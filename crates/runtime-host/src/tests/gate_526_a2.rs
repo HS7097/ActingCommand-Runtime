@@ -25,12 +25,10 @@
 //! - The rest's own run (fix round 1): wakes nothing, dismisses nothing and holds nothing. Read
 //!   awake, the screen dark since: under `wait` and under `wake` it ends `device_asleep` at its
 //!   start gate, nothing sent, no hold, rested (h10); awake on a keyguard without a credential under
-//!   `dismiss`: it ends `device_locked` likewise (h11); another application in front: its first
-//!   press is refused, nothing pressed, its failure recorded, rested (h12).
+//!   `dismiss`: it ends `device_locked` likewise (h11).
 //! - Fix round 2: the rest's run is a run the host starts itself, so a failure before its terminal
 //!   writes no `task.failed`; it is recorded as every host run's failure, one `runtime.failed`
-//!   under the handset with its code on top (h10, h11). h12's records are asserted as the list of
-//!   the handset's error records, so a failure shows what was recorded.
+//!   under the handset with its code on top (h10, h11).
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -869,49 +867,5 @@ fn a2_h11_a_keyguard_on_an_awake_screen_ends_the_rest_with_nothing_dismissed_or_
     let before = head(&phone.host);
     phone.check(NOW_UNIX_MS, Some(DAY_MS));
     phone.assert_rest_failed(before, inputs, DeviceStateCode::DeviceLocked.as_str());
-    phone.close();
-}
-
-// h12: another application in front of the handset's own: the rest's run reaches its first press,
-// which the foreground gate refuses (`application_not_foreground`); nothing is pressed or sent to
-// the device state, no hold enters, the run's failure is recorded and the stretch is rested. The
-// refusal is the gate's own record: one `command.rejected` (outcome `runtime_diagnostic`) and one
-// `runtime.failed` of the refusal, both errors under the handset; the host run's failure record
-// adds none, the refusal's being recorded already, and no `task.failed` is written. Fix round 2:
-// asserted as the list of the handset's error records, so a failure shows what was recorded.
-#[test]
-fn a2_h12_another_application_in_front_refuses_the_rests_first_press() {
-    let phone = android("return_home", &json!({}));
-    *phone
-        .state
-        .foreground_script
-        .lock()
-        .expect("foreground script") = Some(Arc::new(|_: usize, _: usize| {
-        Some("neutral.other_application".to_owned())
-    }));
-    phone.sample();
-    let inputs = phone.inputs();
-    let before = head(&phone.host);
-    phone.check(NOW_UNIX_MS, Some(DAY_MS));
-    phone.assert_rest_ended(before);
-    assert_eq!(
-        phone.error_records(before),
-        [
-            (
-                EventType::CommandRejected,
-                Some(
-                    actingcommand_contract::DiagnosticCode::RuntimeDiagnostic
-                        .as_str()
-                        .to_owned()
-                ),
-            ),
-            (
-                EventType::RuntimeFailed,
-                Some("application_not_foreground".to_owned()),
-            ),
-        ],
-        "the gate's refusal of the rest's first press"
-    );
-    phone.assert_rest_took_nothing(before, inputs);
     phone.close();
 }

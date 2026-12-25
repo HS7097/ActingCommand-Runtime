@@ -4909,9 +4909,9 @@ pub enum RuntimeOperation {
     // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): what is in front of
     // one instance's device now, a read no client of revision 30 sends.
     /// Reads what is in front of the device of `instance_alias` now (`ForegroundView`): the
-    /// activity Android reports as resumed, as the foreground gate reads it, and the window that
-    /// holds the focus of each display. A general read through the instance's ADB endpoint that
-    /// records nothing, writes and invalidates no fact and changes no gate.
+    /// activity Android reports as resumed, as the switch before a run reads it, and the window
+    /// that holds the focus of each display. A general read through the instance's ADB endpoint
+    /// that records nothing and writes and invalidates no fact.
     ForegroundView {
         instance_alias: String,
     },

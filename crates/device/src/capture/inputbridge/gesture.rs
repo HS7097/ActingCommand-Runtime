@@ -600,7 +600,7 @@ pub fn inputbridge_open(
 /// when `frame` carries its screen's rotation (Workflow #515 ACIPB-WIRE), its rotation is it
 /// (`FrameStale` else). A failing answer is `CapabilitiesRefused` (or an outcome not known); each
 /// hands the session back running. Nothing of a package, a user or a window focus is checked: the
-/// module binds none, and the Runtime's foreground gate read the focus before the input. Workflow
+/// module binds none. Workflow
 /// #515 ACIPB-KEEP: [`inputbridge_read_screen`], then [`inputbridge_check_screen`].
 pub fn inputbridge_screen(
     session: InputBridgeSession,

@@ -189,7 +189,7 @@ climbs by the section it was admitted with (§4.7).
 | `recovery_ladder.trigger_defaults.start` | `immediately` \| `after_performance_release` | `immediately` |
 | `recovery_ladder.trigger_defaults.start_rung` | integer 1..=3 | `1` |
 | `recovery_ladder.trigger_defaults.respect_cooldown` | boolean | `true` |
-| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `foreground_lost` (FG-LOST: `stability_warnings`, the code `application_foreground_unknown` alone, `count` 3, `window_ms` 1 800 000, `start_rung` 2; before `stability_burst`, so the foreground gate's refusal of that code counts here too), `stability_burst`, `preparation_backend`, `task_capture_backend` |
+| `recovery_ladder.triggers` | list of trigger items `{id, stages, classes?, codes?, count?, window_ms?, start?, start_rung?, respect_cooldown?}` | `navigation_exhausted` (`start_rung` 3), `pack_logic`, `foreground_lost` (FG-LOST: `stability_warnings`, the code `application_foreground_unknown` alone, `count` 3, `window_ms` 1 800 000, `start_rung` 2; before `stability_burst`, so every record of that code counts here), `stability_burst`, `preparation_backend`, `task_capture_backend` |
 | `recovery_ladder.exclude_codes` | list of codes or `prefix*`: a failure whose code it names starts no ladder by itself; since 0.12.77 (Workflow #490 ENTRY-A) such a code of class `pack_logic_mismatch` that a scheduled run meets at its entry blocks the instance, whose own recovery climbs under the item that takes the class, the list not read ([emulator-control.md](emulator-control.md), "Triggers"; [policy-suspension.md](policy-suspension.md), "A failure at the entry") | `contained_task_prerequisite_*`, `contained_task_return_home_entry_unmatched`, `device_link_lost` |
 | `recovery_ladder.rules.direct_runs` | `exempt` \| `trigger` | `exempt` |
 | `recovery_ladder.rules.preparation_superseded` | `suppress` \| `keep` | `suppress` |
@@ -2264,7 +2264,7 @@ store, as a pack of its own; her question 95, option A; design `rd-1029/design-s
 §2.2): the store applications a store update package may tap in
 ([application-lifecycle.md](application-lifecycle.md), "Store foreground allowance"). A package
 names the store its steps are written for (`control.json` `store_update.store_application_id`);
-its run starts, and each of its store taps is sent, only while this list names that store.
+its run starts only while this list names that store.
 
 | Key | Type | Default (`actingd.defaults.json`) | Settable |
 |---|---|---|---|
@@ -2274,8 +2274,8 @@ its run starts, and each of its store taps is sent, only while this list names t
   `config_key_not_settable`), so no agent can widen it while the Runtime runs; the configuration
   file changes it, and the Runtime takes it at its next start. `actingd-config` revision 21
   ([component-interfaces.md](component-interfaces.md)) adds the section; a file that does not
-  name it keeps its revision. The host reads the list in effect at each store run's start and at
-  each of its store taps; the row is reported in `config.parameters.store_foreground`.
+  name it keeps its revision. The host reads the list in effect at each store run's start (until
+  0.12.185 at each of its store taps too); the row is reported in `config.parameters.store_foreground`.
 - **Refusal**, each `config_value_invalid` naming the key (`config_key`), at start and in
   `check-config`: a value that is no list, or an entry that is no string, `wrong_type`; more than
   16 entries or an entry that is no Android package name, `out_of_range`; an entry listed twice,

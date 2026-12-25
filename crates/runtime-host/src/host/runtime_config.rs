@@ -1726,8 +1726,8 @@ impl HostShared {
     }
 
     /// STORE-FG-2 (design-store-fg §2.2): whether `store_foreground.allowed_application_ids` in
-    /// effect lists `store_application_id`, read at a store update package's run start and at
-    /// each of its store taps. The key is not settable, so the list is the configuration file's
+    /// effect lists `store_application_id`, read at a store update package's run start. The key is
+    /// not settable, so the list is the configuration file's
     /// as the Runtime started with it.
     pub(super) fn store_foreground_allowed(
         &self,

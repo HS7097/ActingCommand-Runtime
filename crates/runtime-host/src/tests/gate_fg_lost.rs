@@ -3,8 +3,8 @@
 //! FG-LOST (the coordinator's ruling of 12-11; `contracts/device-group.md`, "Never a ladder from a
 //! failed switch"; `contracts/emulator-control.md`, "Triggers"). A switch before a run whose
 //! foreground read fails, and fences nothing, records the read's own
-//! `application_foreground_unknown` under the instance with adb's own words, as the foreground gate
-//! records its refusal, and the shipped trigger item `foreground_lost` (stage `stability_warnings`,
+//! `application_foreground_unknown` under the instance with adb's own words, and the shipped
+//! trigger item `foreground_lost` (stage `stability_warnings`,
 //! that code alone, three failures within 1 800 000 ms, from rung 2) counts it. Until then a guest
 //! that stopped answering ADB failed every switch at its read and nothing climbed: only the series'
 //! warning told a person after an hour.
@@ -20,7 +20,7 @@
 //! - T5: a lost read's record carries adb's own words under the run's lease, and no
 //!   `command.rejected` is written for it; the switch's own failure is as before.
 //!
-//! T3 (the foreground gate's refusal of an input, of the same code, goes to the same item) is
+//! T3 (the code goes to the same item whoever wrote it) is
 //! `host/recovery_ladder/tests.rs`' `fg_lost_t3_*`; T6 is the existing gates, unchanged.
 //!
 //! Fix round 1 (the review's M1 and S3): a ladder that brings the instance back ends its series of

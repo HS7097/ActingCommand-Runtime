@@ -4,9 +4,10 @@ Runtime slice #316-B3. Three things, all free of game knowledge:
 
 1. a task package can (re)start or stop *the application the instance is assigned* as one
    operation effect, without naming a package or a coordinate;
-2. no pointer input reaches a physical instance unless the package Android reports in the
-   foreground is that assigned application (`application.foreground`, an instance program
-   fact);
+2. the Runtime reads the package Android reports in the foreground where it has to know it (the
+   switch before a run, an external step) and keeps it as `application.foreground`, an instance
+   program fact; since 0.12.185 no input of an emulator or an Android handset reads it or is
+   refused by it;
 3. an instance may declare a startup package that the host runs by itself, as an ordinary
    contained task, after a successful emulator `start` / `restart`.
 
@@ -42,10 +43,10 @@ After an input, at the entry and in every other wait such a frame still ends the
 
 (MAPP, not built yet; Workflow #437, [device-group.md](device-group.md).) Several instances may
 declare one device as a device group. Each is still one application, and everything above and
-below holds for each member with its own `application_id`; the foreground gate compares a
-member's input with that member's application. In a group of several, before a member's run and
-before every start of a member's application, the Runtime makes the switch: it stops the
-application of the member in front (or of every other member when the front is no member's) and
+below holds for each member with its own `application_id`. In a group of several, before a
+member's run and before every start of a member's application, the Runtime makes the switch: it
+stops the application of the member in front (or of every other member when the front is no
+member's) and
 runs the member's startup package to its home ("The switch before a run" there). So at most one
 member's application is alive on a device. A group of one is today's instance, byte for byte, but
 the switch before a run of an iOS handset alone and (since 0.12.146) of an instance alone that
@@ -165,17 +166,17 @@ packages accept the second form; page-graph packages keep the literal `home`.
 
 ## The foreground gate
 
-Before any pointer input (`tap`, `long_tap`, `swipe`, `single_touch_drag_with_vertical_brake_v1`,
-`single_touch_drag_with_pause_and_brake_v1`) reaches a physical instance, the host reads the
-foreground package through ADB and compares it with the instance's `application_id`. The check
-sits in the single input choke point (`HostShared::input`, after the input-frame resolution and
-before the input is prepared), so one check covers the adb and the Nemu touch backends alike, for
-client `Input` requests and for every step of a contained task. Since Workflow #463 KB-1
-(0.12.69, `v012-register.md` §1.447) a `key` input passes the same gate as a tap: a package's key
-step and the Lab's `key` alike. So an agent cannot leave another application with the back key:
-a `key back` while another package is in front is refused `application_not_foreground` (or
-`application_foreground_unknown`), nothing sent. `text` and `reset` inputs and fixture instances
-are not gated.
+Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of 12-25 on the
+foreground gate) no input of an emulator or an Android handset is refused by the application in
+front or by the window that holds the focus, and none reads either. A tap, a long tap, a swipe, a
+drag and a key, of a client, of the Lab or of a run's step, is sent whatever is in front, and the
+ledger records each (`input.intent`, then its outcome). A run whose step went elsewhere finds it by
+its pages: the step's arrival wait ends with its own code. Only an iOS handset's coordinate input
+still has a check before it is sent ([device-binding.md](device-binding.md), "An iOS handset").
+
+The switch before a run ([device-group.md](device-group.md)), the check of an external step before
+its program starts ([linear-steps.md](linear-steps.md), "External steps"), an idle `close_app`, the
+handset start gate below and `ForegroundView` each read the foreground package through ADB:
 
 - Query: `adb -s <serial> shell "{ dumpsys activity activities; echo ac_dumpsys_rc=$?; } | grep -e topResumedActivity= -e ResumedActivity: -e ac_dumpsys_rc="`
   (filtered on the device; a missing or non-integer `ac_dumpsys_rc=` status and a non-zero
@@ -185,30 +186,27 @@ are not gated.
   guard as `control_application` and opens no session. Only a failed query re-checks the
   transport (get-state, one connect when allowed, get-state); the query runs once more only
   when that connect brought adbd back to `device`.
-- Match: the input proceeds, and the instance program fact `application.foreground` =
-  `string(<package>)` is recorded ledger first (`runtime.fact_recorded`) whenever the observed
-  value differs from the stored one (`contracts/runtime-fact-store.md`, "Producers").
-- Mismatch: `application_not_foreground` (`invalid_request`, receipt state `denied`):
-  `command.rejected` for the input's own action (diagnostic `runtime_diagnostic`, effect
-  `not_performed`, the receipt terminal) plus one `runtime.failed` (stage
-  `runtime_lifecycle_operation_cleanup`) whose outcome names the alias, the observed package and
-  the assigned one as the `raw_text` of a `foreign_other_error` link. The fact
-  is still recorded, so the ledger shows which application took the foreground. Inside a
-  contained task the refusal travels the ordinary refused-input path of the run.
-- No resumed activity reported (a transition, an empty display):
-  `application_foreground_unknown`, same shape, nothing recorded.
-- ADB failure (the query, or the transport re-check it triggers): the ADB baseline is lost. The host
-  invalidates `device.connected`, `application.foreground` and `task.page` with reason
-  `adb_unreachable` (`runtime.fact_invalidated`, absent keys ignored) and refuses with
-  `application_foreground_unknown`, even while a Nemu session still delivers frames. The next
-  successful gate re-records `application.foreground`; `device.connected` is written again by
+- The fact: the instance program fact `application.foreground` = `string(<package>)` is recorded
+  ledger first (`runtime.fact_recorded`) whenever the observed value differs from the stored one
+  (`contracts/runtime-fact-store.md`, "Producers"). Two write it: the switch before a run of an
+  emulator or an Android handset, with the package it read, the instance's own or another, and,
+  once the startup package it ran for another one succeeded, the instance's own again, nothing
+  read a second time; and an external step's check, with the package it read. An instance that
+  declares no startup package and a person's direct run of an instance alone take no switch, so
+  they write none. The switch never writes it for an iOS handset; an external step's check writes
+  what it read of one as of any other.
+- ADB failure (the query, or the transport re-check it triggers): the ADB baseline is lost. The
+  switch, an idle `close_app` and an external step's check invalidate `device.connected`,
+  `application.foreground` and `task.page` with reason `adb_unreachable`
+  (`runtime.fact_invalidated`, absent keys ignored), even while a Nemu session still delivers
+  frames, and end with `application_foreground_unknown` (the switch as its cause). The next
+  switch or check records `application.foreground` again; `device.connected` is written again by
   the next emulator control action, `task.page` by the next matched contained-task recognition.
   When the ADB command's child or pipe cleanup is unconfirmed, the three facts are invalidated
   the same way first, then the instance is fenced (Workflow #387 D1c-G;
-  `contracts/emulator-control.md`, "Resource fence"): the input is refused as above and fails
-  with `instance_resources_fenced`. Only where no fence may take it (no registered owner, a
-  ledger failure, a shutdown) does the host poison under the unconfirmed device-resource rule
-  (`application_foreground_unknown`, `runtime_halted`), with no `command.rejected` written.
+  `contracts/emulator-control.md`, "Resource fence"), `instance_resources_fenced`. Only where no
+  fence may take it (no registered owner, a ledger failure, a shutdown) does the host poison under
+  the unconfirmed device-resource rule (`application_foreground_unknown`, `runtime_halted`).
 - A contained task's capture on an instance (#316-P4; #411 A7, Alice 2026-10-19): a failure
   with one of the instance's capture codes (`capture_backend_open_failed`,
   `paired_backend_open_failed`, `capture_backend_operation_failed`, `capture_frame_invalid`)
@@ -224,44 +222,31 @@ are not gated.
   code that is not the instance's (the execution or capture-geometry kernel closed or
   poisoned).
 
-Rule (ADB baseline, Alice 09-19): whatever other connection is open, the ADB endpoint must
+Rule (ADB baseline, the owner's of 09-19): whatever other connection is open, the ADB endpoint must
 stay bound and answering; Nemu never replaces ADB as instance identity (the port, #322) or as
-the health anchor. The per-input query is that health probe while inputs flow; no separate
-periodic ADB probe is added by this slice. A handset's baseline (Workflow #398 RD-1b,
+the health anchor. Since 0.12.185 no input probes it: a lost baseline is found when the switch
+before a run, an idle `close_app`, an application's start or stop or an external step next asks
+through ADB, and no periodic ADB probe is added. A handset's baseline (Workflow #398 RD-1b,
 [device-binding.md](device-binding.md)) is its USB transport, addressed by its bound serial:
 no path runs `adb connect` against it, the ADB baseline probe included.
 
 **The read of what is in front** (Workflow #515 FOCUS-READ, `runtime-client` 31): the request
 `ForegroundView` (the Lab's `foreground`) answers, through the same endpoint, the resumed activity
-the gate reads and the window that holds the focus of each display that names one, `dumpsys window
-displays` filtered on the device as the gate's query is (the `mCurrentFocus` line of each block
+of the query above and the window that holds the focus of each display that names one, `dumpsys window
+displays` filtered on the device as that query is (the `mCurrentFocus` line of each block
 whose header is `Display: mDisplayId=<n>`: an application's `<package>/<activity>` with its user, a
 system window's word as written, or `null`): every display whose focus line it reports, at least
 one, none picked; an answer that names no display's focus is a failed read. The resumed activity
 and the focus are two queries, one after the other, not one moment. It is a read only: it records
-nothing, writes and invalidates no fact and changes nothing the gate compares; a query that fails
+nothing and writes and invalidates no fact; a query that fails
 ends that request alone (`application_foreground_unknown`, operation `read_foreground_view`), but
-an adb child or pipe it leaves unconfirmed fences the instance as the gate's query does
+an adb child or pipe it leaves unconfirmed fences the instance as above
 (`instance_resources_fenced`); an iOS handset is refused as every operation it has no backend for.
 
 **No input names a package of its own** (since 0.12.185, `runtime-client` 37; the coordinator's
 rulings of 12-25 on the foreground gate): an `Input` that carries the former member
 `named_application_id` does not decode, and an earlier intent that recorded one
 (`named_application`, `ledger` 18) stays readable.
-
-**The window focus of an Android handset** (Workflow #515 FREE-TOUCH, 0.12.175): every input the
-gate checks on an Android handset, whatever its touch (a tap, a long tap, a swipe, a drag, a key; a
-store step's tap too), has, once its resumed activity passed, the window holding the focus of the
-default display (display 0) read as `ForegroundView` reads it, and it must be an application's
-window of the package the input expects (the instance's application, or a store step's store),
-compared by its package alone. No touch checks it itself (an ACIPB handset's touch binds nothing,
-[device-binding.md](device-binding.md), "The ACIPB backends"). Another package's window, a system
-window, no focus (read once: the gate's read of the resumed activity has no read again to follow)
-and no block of that display are `application_not_foreground`; a focus read that fails is
-`application_foreground_unknown`, as a failed read of the gate's own query is (nothing invalidated;
-an adb child left unconfirmed fences the instance as above); the detail names the display, the
-focus read and `expected=` the package; nothing is sent and the lease is kept. An emulator, an iOS
-handset and a fixture read no focus: their inputs pass the gate byte for byte as before.
 
 ## The handset start gate (Workflow #398 RD-5b)
 
@@ -282,7 +267,7 @@ device-state command. In order:
    `device_state.keyguard_insecure = dismiss`, else `device_keyguard_dismiss_failed`; a keyguard
    with a credential, or one without under `wait`, is `device_locked`: nothing is sent and a
    person unlocks the handset.
-3. Under `device_state.in_use_gate`, the foreground (the foreground gate's query): another
+3. Under `device_state.in_use_gate`, the foreground (the query of "The foreground gate"): another
    application than the instance's `application_id` and the home activity's package is
    `device_in_use`. No resumed activity counts as no other application. For a store update
    package's own run (STORE-FG-2, "Store foreground allowance" below), its declared
@@ -336,19 +321,9 @@ compares package ids for equality only and names no store.
   `denied`; values `alias`, `application_id` the declared store; operation
   `admit_store_foreground`), recorded as the run's failure. The kernel asks the same at its
   run start (`ContainedTaskRuntime::admit_store_foreground`).
-- **The store tap.** A declared store step's tap reaches the foreground gate as a store input
-  (`ContainedTaskRuntime::store_input`). For a plain `Tap` the gate first checks the list again
-  (`application_store_not_allowed`, operation `require_foreground_application`, the same
-  `command.rejected` and `runtime.failed` as any refused input, before the foreground is read),
-  then expects **exactly** `store_application_id` in front: the game in front (a store that
-  closed), another package (a sign-in activity, a browser) or no resumed activity refuse the tap
-  as above (`application_not_foreground`, whose detail names `foreground=` the observed package
-  and `expected=` the store; `application_foreground_unknown`). A match records
-  `application.foreground` = the store when it changed. Any other action of a store step expects
-  the assigned application.
-- **Every other input is unchanged.** The package's other steps (the game's own update dialog),
-  every input of every other package, of a layer, of a Lab operation (the store step's included)
-  and of a client `Input` expect the assigned application, as above.
+- **The store tap** is sent as every other input (since 0.12.185 the list is not checked again and
+  nothing in front is read): what admits it is its page and its listing proof on the frame it is
+  decided on, so a tap on a frame of a store that has just closed lands on what is behind it.
 - **The handset start gate** does not count the declared store in front as another application
   for that run (above, item 3).
 - **Never a layer or a startup package.** A store update package as a prerequisite, return-home,
@@ -356,12 +331,11 @@ compares package ids for equality only and names no store.
   prerequisite incompatibility); as a startup package it is refused
   `startup_package_admission_failed` with `reason=store_update`; a ladder rung's restart entry
   runs the restart alone.
-- **The way back** is the package's own `application` `launch` or `restart`, ungated as always;
-  the first ordinary tap after it records `application.foreground` = the assigned application
-  again. The Runtime adds no relaunch of its own when a store run fails (Alice's question 97,
+- **The way back** is the package's own `application` `launch` or `restart`. The Runtime adds no
+  relaunch of its own when a store run fails (the owner's question 97,
   option A): a scheduled run's failure takes the recovery ladder, a direct run's runner relaunches
   the game (`ac_app restart`).
-- Nothing persists: the allowance holds for the store taps of that one run only (no fact, no
+- Nothing persists: the allowance holds for that one run only (no fact, no
   flag, no instance state).
 
 ## The startup package hook
@@ -415,8 +389,8 @@ application in front once, and when it is not the instance's own it records the 
 run's own lease time when less is left) and the run goes on after it
 ([device-group.md](device-group.md), "An instance alone that declares a startup package"). Seen
 with 0.12.144: the owner used the emulator by hand and left the application in the background,
-and every scheduled run after that was refused by the foreground gate with nothing to bring the
-application back.
+and every scheduled run after that failed (the foreground gate of the time refused its inputs)
+with nothing to bring the application back.
 
 The package runs only after ADB is ready: the worker probes the ADB baseline once more
 before admission, and a failed probe is `startup_package_adb_not_ready`
@@ -473,16 +447,15 @@ command.received / command.validated            runtime.task_run (scheduler / ru
 task.requested / task.started ... task.step_started
 application.intent / application.completed      application.restart
 task.effect_completed ... task.step_finished
-runtime.fact_recorded                           application.foreground = <assigned package>
-                                                (first gated pointer input, if the package has one)
 task.completed | task.failed
 lease.released                                  under the run's links; ends the claim's hold
 ```
 
 ## Typed codes
 
-`application_not_foreground`, `application_foreground_unknown` (`invalid_request`, denied;
-an unconfirmed ADB cleanup fences the instance, `instance_resources_fenced`, and is
+`application_not_foreground`, `application_foreground_unknown` (`invalid_request`; since 0.12.185 an
+external step's check and an iOS handset's input, and the second any failed read of the foreground
+above; an unconfirmed ADB cleanup fences the instance, `instance_resources_fenced`, and is
 `runtime_halted` only where no fence may take it);
 `application_effect_requires_assigned_application` (`invalid_request`, denied);
 `startup_package_missing`, `startup_package_admission_failed` (`package_invalid`, denied);

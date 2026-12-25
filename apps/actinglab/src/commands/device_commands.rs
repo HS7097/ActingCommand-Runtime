@@ -95,8 +95,8 @@ fn touch_probe_action() -> Value {
 }
 
 /// The coordinator's rulings of 12-20 on the kept session, item 7 (0.12.183): `touch-probe` on
-/// `instance_alias` under `lease`, a lease of its own. It sends one reset, which presses nothing
-/// and passes no foreground gate; the Runtime opens the instance's touch for it when it is not
+/// `instance_alias` under `lease`, a lease of its own. It sends one reset, which presses nothing;
+/// the Runtime opens the instance's touch for it when it is not
 /// open. The lease is released after it, whatever the reset answered. A reset the Runtime
 /// committed answers `available`, `action` the reset and `input_outcome` its receipt; a release
 /// that failed after it fails the line as before. A reset that failed fails the line with the

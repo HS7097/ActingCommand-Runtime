@@ -211,7 +211,9 @@ pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;
-mod foreground_gate;
+// What the host does with the application in front, beside the reads of `switch.rs`, `idle.rs` and
+// `foreground_view.rs` (until 0.12.185 the foreground gate of every input).
+mod foreground;
 mod frame_retention;
 mod governance;
 mod host_claims;
@@ -424,7 +426,7 @@ use contained_task::{
 };
 #[cfg(test)]
 use contained_task::{ContainedTaskCheckpointTestHook, ContainedTaskTerminalDraft};
-use input::{InputForeground, RuntimeInputContext};
+use input::RuntimeInputContext;
 #[cfg(test)]
 use lease::{LeaseExpiryTestCheckpoint, lease_token_identity_match_count};
 use lease::{

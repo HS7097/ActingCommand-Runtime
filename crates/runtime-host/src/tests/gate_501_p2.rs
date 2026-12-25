@@ -831,19 +831,20 @@ fn assert_ended_by_gate(
     assert_tree_ended(ran);
 }
 
-// Item 7, the foreground: the run's input gate finds another application in front and refuses
-// the tap; a gate that does not stop the run, so the tap is answered `refused`.
+// Item 7, the fence at an input: the instance was fenced after the first capture, and the tap is
+// refused; a gate that does not stop the run, so the tap is answered `refused`. (Until 0.12.185
+// the row's gate was the foreground gate, which no input has any more.)
 #[test]
-fn p2_a_tap_the_foreground_gate_refuses_ends_the_step_with_its_code() {
+fn p2_a_tap_of_a_fenced_instance_ends_the_step_with_its_code() {
     let (ran, requests) = refused_by(
-        "application_not_foreground",
+        "instance_resources_fenced",
         tap(0, 1, 1, 1).action,
         1,
         false,
     );
     assert_ended_by_gate(
         &ran,
-        "application_not_foreground",
+        "instance_resources_fenced",
         &[&requests[0], &requests[1]],
         true,
         1,
@@ -1230,7 +1231,7 @@ fn p2_fix1_events_before_the_output_ends_while_a_capture_waits_are_kept() {
 }
 
 // Item 3 (F3, its first half): a `refused` the program does not take changes nothing. The program
-// closes its standard input after its first answer, then asks for a tap the foreground gate
+// closes its standard input after its first answer, then asks for a tap its instance's fence
 // refuses, and in another run a tap on a frame never handed: neither `refused` can be written, and
 // the step still ends with the gate's own failure, or `external_proxy_input_frame_stale`, never
 // the write's.
@@ -1248,10 +1249,10 @@ fn p2_fix1_a_refused_answer_the_program_does_not_take_keeps_the_steps_own_end() 
         world(&tap(2, 1, 1, 1)),
         None,
         LIMIT,
-        Some((1, ProxyDenied::Refused("application_not_foreground"))),
+        Some((1, ProxyDenied::Refused("instance_resources_fenced"))),
     );
     assert_eq!(gated.run.end, LentEnd::GateRefused);
-    assert_eq!(gated.run.gate_failure, Some("application_not_foreground"));
+    assert_eq!(gated.run.gate_failure, Some("instance_resources_fenced"));
     assert_eq!(disposition(&gated.run), StepDisposition::GateRefused);
     let stale = run_world(world(&tap(2, 7, 1, 1)));
     assert_eq!(stale.run.end, LentEnd::InputFrameStale);
@@ -1406,13 +1407,13 @@ fn p2_fix1_a_step_that_sent_an_input_or_an_application_action_says_the_device_mo
         base().writes(ms(300), sent(&tap(2, 1, 1, 1))),
         None,
         LIMIT,
-        Some((1, ProxyDenied::Refused("application_not_foreground"))),
+        Some((1, ProxyDenied::Refused("instance_resources_fenced"))),
     );
     for (case, ran, moved) in [
         ("captures alone", &captures_alone, false),
         ("a tap", &tapped, true),
         ("an application's restart", &restarted, true),
-        ("a tap the foreground gate refused", &refused, false),
+        ("a tap the fence refused", &refused, false),
     ] {
         assert_eq!(ran.run.device_moved, moved, "{case}");
         assert_tree_ended(ran);

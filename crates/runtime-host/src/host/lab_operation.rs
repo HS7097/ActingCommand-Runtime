@@ -1948,16 +1948,17 @@ struct LabInputEvidence {
     intent: Option<TerminalEvent>,
     event: Option<TerminalEvent>,
     effect: Option<EffectDisposition>,
-    /// #402 HS-5e: the foreground check refused the input before its intent was written: it
-    /// never reached its input (`input_returned` false, effect `not_performed`).
+    /// #402 HS-5e: an iOS handset's foreground check refused the input before its intent was
+    /// written: it never reached its input (`input_returned` false, effect `not_performed`).
     not_reached: bool,
 }
 
-/// #402 HS-5e (register §1.281): a refusal of the foreground check
-/// (`HostShared::require_foreground_application`), which `HostShared::input` makes before it
-/// writes the input's intent: `application_not_foreground` or `application_foreground_unknown`,
-/// its terminal the input's own `command.rejected` with effect `not_performed`. A refusal the
-/// check fenced fails with the fence's code and is not one; nor is any failure after the intent.
+/// #402 HS-5e (register §1.281): a refusal of the foreground check, which since 0.12.185 only an
+/// iOS handset's coordinate input has (`HostShared::require_ios_front`) and which
+/// `HostShared::input` makes before it writes the input's intent: `application_not_foreground` or
+/// `application_foreground_unknown`, its terminal the input's own `command.rejected` with effect
+/// `not_performed`. A refusal the check fenced fails with the fence's code and is not one; nor is
+/// any failure after the intent.
 fn foreground_refusal(failure: &RequestFailure) -> bool {
     let code = failure.error.code();
     failure.terminal.is_some()
@@ -2281,8 +2282,6 @@ impl LabOperationRuntime<'_> {
                 before_frame_id: reference.map(|reference| reference.frame_id),
                 input_frame: reference,
                 input_control: None,
-                // STORE-FG-2 (design §2.3): a Lab operation never taps in a store.
-                foreground: InputForeground::Assigned,
             },
         ) {
             Ok((success, _)) => (success.terminal, None),
@@ -2330,8 +2329,8 @@ impl LabOperationRuntime<'_> {
                 return Err(evidence_failure);
             }
         };
-        // #402 HS-5e: an attempt whose input the foreground check refused before its intent never
-        // reached its input.
+        // #402 HS-5e: an attempt whose input an iOS handset's foreground check refused before its
+        // intent never reached its input.
         if evidence.not_reached {
             attempt.input_returned = false;
             attempt.effect = EffectDisposition::NotPerformed;
@@ -2360,9 +2359,8 @@ impl LabOperationRuntime<'_> {
     }
 }
 
-// STORE-FG-2 (review L5): a declared operation's run never routes a store step (the kernel asks
-// only a package's own run), so this runtime overrides neither `admit_store_foreground` nor
-// `store_input`; its every tap expects the assigned application.
+// STORE-FG-2 (review L5): a declared operation's run never asks a store's admission (the kernel
+// asks only a package's own run), so this runtime does not override `admit_store_foreground`.
 impl ContainedTaskRuntime for LabOperationRuntime<'_> {
     type Error = RequestFailure;
 

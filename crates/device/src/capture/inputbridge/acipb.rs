@@ -20,8 +20,8 @@
 //!   FREE-TOUCH: it binds nothing (the module's touch is the writer session's once its handshake is
 //!   done) and checks that the width, height and rotation of the screen the session's
 //!   `capabilities` answer are the frame's the input rests on ([`InputBackend::rest_on`]); an input
-//!   with no such frame presses nothing (`frame_missing`). Which window is in front is the
-//!   Runtime's foreground gate's to read, before the input. Its time to ask again within is the
+//!   with no such frame presses nothing (`frame_missing`). Which window is in front nothing asks
+//!   (since 0.12.185 the Runtime does not either). Its time to ask again within is the
 //!   input's own ([`input_time_limit`]). Whatever it did is the device layer's class; an outcome
 //!   not known is never asked again.
 //! - **The kept session** (Workflow #515 ACIPB-KEEP; the coordinator's rulings of 12-20 on the kept
@@ -454,8 +454,8 @@ pub struct AcipbInputBackend {
 
 impl AcipbInputBackend {
     /// One gesture on the frame the input rests on: none, and nothing is pressed
-    /// (`frame_missing`). Workflow #515 FREE-TOUCH: no application is bound; the window in front
-    /// was the Runtime's foreground gate's to read. Workflow #515 ACIPB-KEEP: a point outside the
+    /// (`frame_missing`). Workflow #515 FREE-TOUCH: no application is bound, and the window in
+    /// front is not asked. Workflow #515 ACIPB-KEEP: a point outside the
     /// frame or a plan that is none presses nothing and leaves the kept session as it is; each ask
     /// is [`Self::ask`]'s, and the asks again [`inputbridge_asks`]'s, within the input's own time
     /// limit.
