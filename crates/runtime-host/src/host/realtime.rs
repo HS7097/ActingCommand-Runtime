@@ -1843,7 +1843,7 @@ impl Judging<'_> {
 
     /// Presses `set`'s `press` click, resolved on `round`'s frame as `click`, as a Lab operation
     /// presses an element of the projection: through the run's own exit under the display rule the
-    /// frame was read under, bound to that frame, the foreground gate and the lease checked by the
+    /// frame was read under, bound to that frame, its checks and the lease's made by the
     /// input. Answers when its input returned, which the application's last press keeps (S3 item
     /// 2).
     fn press(

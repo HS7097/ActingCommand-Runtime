@@ -194,7 +194,6 @@ fn input(
             token: token.clone(),
             action,
             frame,
-            named_application_id: None,
         },
         connection,
     )

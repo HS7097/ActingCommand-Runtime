@@ -4247,3 +4247,7 @@ mod gate_503_cyc3;
 // their round trips and their public projection.
 #[path = "gate_501_l1.rs"]
 mod gate_501_l1;
+// The named package of an input intent (ledger revision 18), read only since 0.12.185: its reader,
+// its round trip, and a new intent without it.
+#[path = "gate_named_tap_read.rs"]
+mod gate_named_tap_read;

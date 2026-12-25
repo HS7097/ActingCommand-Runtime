@@ -2,26 +2,25 @@
 
 // STORE-FG-2 (0.12.29; design `rd-1029/design-store-fg.md` §2, §5 rows T1 to T9; Alice's ruling
 // of 2026-10-29 10:1x and her questions 95 to 97, option A; register §1.209): a
-// store update package's own run taps its declared store step while exactly its store is in
-// front, and only when `store_foreground.allowed_application_ids` lists that store; every other
-// input expects the assigned application, as before.
+// store update package's own run starts only when `store_foreground.allowed_application_ids`
+// lists its store. Since 0.12.185 (the owner's decision of 12-24; the coordinator's rulings of
+// 12-25 on the foreground gate, item 6) its store step's tap is an input as any other: the page
+// and its proof on the frame decide it, and what is in front is never read, nor recorded by a
+// direct run of an instance alone.
 //
 // - T1 to T5, the resource side's five realistic scenarios, end to end through the
-//   contained-task port: the right listing; another application's listing; the store gone (the
-//   game in front) or a sign-in page (or another package in front); the update finishing and the
-//   game relaunched; no update needed. A completed run has the package's outcome key: `updated`
-//   after its store tap (T1, T4), `not_needed` without one (T5).
+//   contained-task port: the right listing; another application's listing; a sign-in page; the
+//   update finishing and the game relaunched; no update needed. A completed run has the package's
+//   outcome key: `updated` after its store tap (T1, T4), `not_needed` without one (T5).
 // - T6: a store the list does not name ends the run `application_store_not_allowed` before any
 //   capture or input.
-// - T7: an ordinary package's tap, a Lab operation of the store step and a client `Input`, each
-//   with the store in front, are refused `application_not_foreground` (today's guard).
-// - T8: inside a store run, a step that is not a declared store step, with the store in front,
-//   is refused (the non-`Tap` half is `host::foreground_gate::store_fg2_tests`).
 // - T9: on a bound handset under `device_state.in_use_gate`, the declared store in front does
 //   not hold a store run (`device_in_use`); it still holds an ordinary run.
+// - T7 and T8, the refusals of every other input with the store in front, went with the gate; a
+//   store run with something else in front throughout is `gate_fg_gate_removed`'s.
 //
 // A synthetic `neutral` game, 16 x 9 frames on the manual Runtime clock (every kernel wait moves
-// it and returns at once, and so does every foreground read, by a millisecond; T9 runs on the
+// it and returns at once, and so does every scripted capture, by a millisecond; T9 runs on the
 // system clock, as RD-5b's handset tests do). Pixel 0 names the page, pixel 1 is the guard's
 // ready flag (the fake's green), pixel 2 carries the text a fake OCR provider reads: the
 // package's own listing, another listing, or nothing. The device shows segment `n` of a scene
@@ -33,12 +32,9 @@ use super::gate_398_rd1b::{bound, resolved_handset};
 use super::*;
 use crate::codes::DeviceStateHostCode;
 use actingcommand_contract::{
-    APPLICATION_FOREGROUND_FACT_KEY, ContainedLabOperationRequest, LabOperationSelection,
-    LabOperationStage, LabProjectionHint, ObservationFramePlan, RuntimeConfigManifest,
-    RuntimePayload,
+    APPLICATION_FOREGROUND_FACT_KEY, RuntimeConfigManifest, RuntimePayload,
 };
 use actingcommand_recognition_pack::OcrProviderTextBlock;
-use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::{
     DefaultsFile, annotate_settable, mechanism_rows, render_parameters,
 };
@@ -51,11 +47,8 @@ pub(super) const STORE: &str = "test.store.alpha";
 const OTHER_STORE: &str = "test.store.beta";
 /// The fake's assigned application.
 const GAME: &str = "neutral.application";
-/// Another package resumed in front of a listing frame (T3b).
-const OTHER_PACKAGE: &str = "neutral.other.signin";
 const SERIAL: &str = "TESTSERIAL0429";
 const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const NOT_FOREGROUND: &str = "application_not_foreground";
 const NOT_ALLOWED: &str = "application_store_not_allowed";
 const ERROR_PAGE: &str = "contained_task_error_page_reached";
 /// The package's outcome key when its store step tapped (the designated effect completed).
@@ -168,9 +161,9 @@ const fn segment(screens: &'static [&'static str], front: &'static str) -> Segme
     }
 }
 
-/// A foreground read takes time on a device: each scripted read moves the manual Runtime clock
-/// (when the host runs on one) by a millisecond, so the gate records each change it reads
-/// (`application.foreground` keeps the first of two readings inside one millisecond).
+/// A capture takes time on a device: each scripted one moves the manual Runtime clock (when the
+/// host runs on one) by a millisecond, so a fact a run records is observed past one the test
+/// recorded before the run.
 fn tick(clock: Option<&ManualRuntimeClock>) {
     if let Some(clock) = clock {
         clock.advance(1);
@@ -190,6 +183,7 @@ fn scene(run: &Fixture, segments: Vec<Segment>) {
     let frames = Arc::clone(&segments);
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_capture: usize, inputs: usize| {
+            tick(clock.as_deref());
             let applications = device
                 .upgrade()
                 .map_or(0, |state| state.application_count.load(Ordering::Acquire));
@@ -205,7 +199,6 @@ fn scene(run: &Fixture, segments: Vec<Segment>) {
         }));
     *state.foreground_script.lock().expect("foreground script") =
         Some(Arc::new(move |inputs: usize, applications: usize| {
-            tick(clock.as_deref());
             let effects = (inputs + applications).saturating_sub(base);
             segments[effects.min(segments.len() - 1)]
                 .front
@@ -221,6 +214,7 @@ fn ordinary_scene(run: &Fixture, front: &'static str) {
     let base = state.input_count.load(Ordering::Acquire);
     *state.pixel_script.lock().expect("pixel script") =
         Some(Arc::new(move |_capture: usize, inputs: usize| {
+            tick(clock.as_deref());
             vec![(
                 0,
                 if inputs > base {
@@ -232,7 +226,6 @@ fn ordinary_scene(run: &Fixture, front: &'static str) {
         }));
     *state.foreground_script.lock().expect("foreground script") =
         Some(Arc::new(move |_inputs: usize, _applications: usize| {
-            tick(clock.as_deref());
             Some(front.to_owned())
         }));
 }
@@ -268,9 +261,8 @@ fn page(id: &str, required: &[&str]) -> Value {
 /// waits on the updating page with no input, `restart` brings the game back; another listing and
 /// a sign-in page are error pages. `tap_update` is the designated operation: a run that ends on
 /// `home` after it completed has the outcome key [`UPDATED`], one without it [`NOT_NEEDED`]. The
-/// package carries an empty navigation resource: a Lab operation's observation admits only a
-/// package with pack, pages and navigation (`gate_412_b3_s2`'s package carries the same), so T7's
-/// Lab operation of `tap_update` is admitted and reaches its input; a run reads no navigation.
+/// package carries an empty navigation resource, as a package a Lab operation's observation admits
+/// (`gate_412_b3_s2`'s carries the same); a run reads no navigation.
 /// UPD-1 (`gate_upd1`) binds it as a scheduled store update task's package.
 pub(super) fn store_package() -> Vec<u8> {
     let space = json!({"width": 16, "height": 9});
@@ -394,7 +386,7 @@ pub(super) fn allowing(stores: &[&str]) -> Value {
 }
 
 struct Fixture {
-    root: TempDir,
+    _root: TempDir,
     host: RuntimeHost,
     state: Arc<FakeState>,
     /// The manual Runtime clock, `None` for a host on the system clock (T9).
@@ -434,7 +426,7 @@ fn packages(
     let ordinary = root.path().join("ordinary.zip");
     fs::write(&ordinary, neutral_contained_task_package(true)).expect("write the ordinary package");
     Fixture {
-        root,
+        _root: root,
         host,
         state,
         clock,
@@ -480,6 +472,11 @@ impl Fixture {
 
     fn captures(&self) -> usize {
         self.state.capture_count.load(Ordering::Acquire)
+    }
+
+    /// How many times the application in front was asked for.
+    fn foreground_reads(&self) -> usize {
+        self.state.foreground_reads.load(Ordering::Acquire)
     }
 
     /// Every `application.foreground` the Runtime recorded, in order.
@@ -545,32 +542,6 @@ impl Fixture {
             .collect()
     }
 
-    /// The code of every `runtime.failed` record, in order.
-    fn failure_codes(&self) -> Vec<String> {
-        self.host
-            .query_persisted_events_for_test(EventQuery {
-                event_type: Some(EventType::RuntimeFailed),
-                ..EventQuery::default()
-            })
-            .expect("runtime failures")
-            .iter()
-            .filter_map(|event| match event.payload() {
-                EventPayload::Runtime(RuntimePayload::Failed(payload)) => {
-                    Some(payload.outcome().code().as_str().to_owned())
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The `runtime.failed` records of `code`.
-    fn failures(&self, code: &str) -> usize {
-        self.failure_codes()
-            .iter()
-            .filter(|recorded| *recorded == code)
-            .count()
-    }
-
     fn close(self) {
         assert!(self.host.fatal_error().expect("runtime health").is_none());
         self.host.close().expect("close host");
@@ -614,11 +585,11 @@ fn assert_ended_on_error_page(run: &Fixture, receipt: &RuntimeReceipt, page: &st
     );
 }
 
-// T1 (design §5): the store page is the package's own listing. The dialog tap passes with the
-// game in front, the listing page passes with its proof, the store tap passes with the store in
-// front; the run waits while the store updates and restarts the game. One input each,
-// `application.foreground` records the game, then the store, and the run's outcome key is the
-// package's `updated`: the tap sent as a store input counts as the designated effect.
+// T1 (design §5): the store page is the package's own listing. The dialog is tapped, the listing
+// page passes with its proof and the store tap is sent; the run waits while the store updates and
+// restarts the game. One input each, what is in front never read and no `application.foreground`
+// recorded, and the run's outcome key is the package's `updated`: the store tap counts as the
+// designated effect.
 #[test]
 fn store_fg2_t1_the_right_listing_takes_the_store_tap_with_the_store_in_front() {
     let run = fixture(&[STORE]);
@@ -631,10 +602,12 @@ fn store_fg2_t1_the_right_listing_takes_the_store_tap_with_the_store_in_front() 
             segment(&["home"], GAME),
         ],
     );
+    let reads = run.foreground_reads();
     assert_completed_on_home(&run.run_store());
     assert_eq!(run.inputs(), 2, "open_store and tap_update");
     assert_eq!(run.applications(), 1, "the way back");
-    assert_eq!(run.foreground_records(), [GAME, STORE]);
+    assert_eq!(run.foreground_reads(), reads, "nothing in front is read");
+    assert!(run.foreground_records().is_empty());
     assert_eq!(run.outcome_keys(), [Some(UPDATED.to_owned())]);
     run.close();
 }
@@ -654,35 +627,13 @@ fn store_fg2_t2_another_listing_ends_on_its_error_page_with_no_store_tap() {
     );
     assert_ended_on_error_page(&run, &run.run_store(), "another_listing");
     assert_eq!(run.inputs(), 1, "the dialog tap only");
-    assert!(
-        !run.foreground_records()
-            .iter()
-            .any(|package| package == STORE)
-    );
-    run.close();
-}
-
-// T3a: the store crashed: the frame still shows the listing, but Android reports the game. The
-// store tap is refused `application_not_foreground` (it expects the store) once, as the store
-// step is not retryable; nothing reaches the device, and the run fails.
-#[test]
-fn store_fg2_t3a_a_store_that_crashed_gets_no_tap() {
-    let run = fixture(&[STORE]);
-    scene(
-        &run,
-        vec![segment(&["dialog"], GAME), segment(&["listing"], GAME)],
-    );
-    assert_refused(&run.run_store(), NOT_FOREGROUND);
-    assert_eq!(run.inputs(), 1, "the dialog tap only");
-    assert_eq!(run.failures(NOT_FOREGROUND), 1, "the refused store tap");
     run.close();
 }
 
 // T3b: the store asks to sign in: the frame matches the package's sign-in error page and the run
-// ends there with no store tap. And another package resumed in front of a listing frame: the
-// store tap is refused.
+// ends there with no store tap.
 #[test]
-fn store_fg2_t3b_a_sign_in_page_ends_the_run_and_another_package_in_front_gets_no_tap() {
+fn store_fg2_t3b_a_sign_in_page_ends_the_run_with_no_store_tap() {
     let run = fixture(&[STORE]);
     scene(
         &run,
@@ -690,25 +641,14 @@ fn store_fg2_t3b_a_sign_in_page_ends_the_run_and_another_package_in_front_gets_n
     );
     assert_ended_on_error_page(&run, &run.run_store(), "sign_in");
     assert_eq!(run.inputs(), 1, "the dialog tap only");
-
-    scene(
-        &run,
-        vec![
-            segment(&["dialog"], GAME),
-            segment(&["listing"], OTHER_PACKAGE),
-        ],
-    );
-    assert_refused(&run.run_store(), NOT_FOREGROUND);
-    assert_eq!(run.inputs(), 2, "the second run's dialog tap only");
     run.close();
 }
 
 // T4: the update finishes and the game is relaunched: the run waits on the updating page and
-// restarts the game, with the package's `updated`. The next ordinary tap passes the normal gate
-// and records the assigned application in front again; a later ordinary tap with the store
-// still in front is refused as today.
+// restarts the game, with the package's `updated`, and the next ordinary run on the game
+// completes.
 #[test]
-fn store_fg2_t4_after_the_update_the_game_is_back_and_the_ordinary_guard_holds() {
+fn store_fg2_t4_after_the_update_the_game_is_back_and_an_ordinary_run_completes() {
     let run = fixture(&[STORE]);
     scene(
         &run,
@@ -732,22 +672,12 @@ fn store_fg2_t4_after_the_update_the_game_is_back_and_the_ordinary_guard_holds()
         "{receipt:?}"
     );
     assert_eq!(run.inputs(), 3);
-    let records = run.foreground_records();
-    assert_eq!(
-        records.last().map(String::as_str),
-        Some(GAME),
-        "{records:?}"
-    );
-
-    ordinary_scene(&run, STORE);
-    assert_refused(&run.run_ordinary(), NOT_FOREGROUND);
-    assert_eq!(run.inputs(), 3, "nothing reaches the store");
     run.close();
 }
 
 // T5: no update is needed: after the dialog the store shows the listing's current state (its
 // open label, page `done`); no store tap is made, the game is restarted and the run completes
-// with the package's `not_needed`. `application.foreground` records only the game.
+// with the package's `not_needed`. No `application.foreground` is recorded.
 #[test]
 fn store_fg2_t5_no_update_needed_makes_no_store_tap() {
     let run = fixture(&[STORE]);
@@ -762,7 +692,7 @@ fn store_fg2_t5_no_update_needed_makes_no_store_tap() {
     assert_completed_on_home(&run.run_store());
     assert_eq!(run.inputs(), 1, "the dialog tap only");
     assert_eq!(run.applications(), 1, "restart");
-    assert_eq!(run.foreground_records(), [GAME]);
+    assert!(run.foreground_records().is_empty());
     assert_eq!(run.outcome_keys(), [Some(NOT_NEEDED.to_owned())]);
     run.close();
 }
@@ -796,100 +726,6 @@ fn store_fg2_t6_a_store_the_allowlist_does_not_name_ends_the_run_before_any_capt
         assert_eq!(run.applications(), 0, "no application command: {stores:?}");
         run.close();
     }
-}
-
-// T7 (today's guard, pinned): with the store in front, an ordinary package's tap, a Lab
-// operation of the store step and a client `Input` are each refused `application_not_foreground`,
-// and nothing reaches the device.
-#[test]
-fn store_fg2_t7_ordinary_lab_and_client_inputs_never_tap_the_store() {
-    let run = fixture(&[STORE]);
-    ordinary_scene(&run, STORE);
-    assert_refused(&run.run_ordinary(), NOT_FOREGROUND);
-
-    // A client `Input` under the client's own lease, which it then gives back.
-    let refused = run.failures(NOT_FOREGROUND);
-    {
-        let mut client = TestClient::connect(&run.host);
-        let (_, token) = client.acquire(ALIAS);
-        let request = client.request(RuntimeOperation::Input {
-            frame: None,
-            token: token.clone(),
-            action: InputAction::Tap { x: 1, y: 0 },
-            named_application_id: None,
-        });
-        let receipt = client.send(&request);
-        assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
-        assert_eq!(receipt.outcome().code().as_str(), NOT_FOREGROUND);
-        let release = client.request(RuntimeOperation::ReleaseLease { token });
-        let _ = client.send(&release);
-    }
-    assert!(run.failures(NOT_FOREGROUND) > refused, "the client's tap");
-
-    // A Lab operation of the declared store step: a declared operation's run never routes it.
-    // The package is admitted (its navigation resource is there), the step starts on the listing
-    // and its tap is refused: the record fails at `input` with the refusal, as `gate_412_b3_s2`
-    // reads a failed Lab operation.
-    scene(&run, vec![segment(&["listing"], STORE)]);
-    let refused = run.failures(NOT_FOREGROUND);
-    {
-        let lab = RuntimeClient::connect(RuntimeClientConfig::new(
-            run.root.path(),
-            RuntimeChannel::Lab,
-            EventActor::Lab,
-            EventSource::Lab,
-        ))
-        .expect("Lab client");
-        let verified = lab
-            .begin_debug_session()
-            .expect("debug session")
-            .run_contained_lab_declared_operation(
-                ALIAS,
-                ContainedLabOperationRequest {
-                    package_path: run.store.display().to_string(),
-                    selection: LabOperationSelection::Operation {
-                        operation_id: "tap_update".to_owned(),
-                        seed: None,
-                    },
-                    projection_hint: LabProjectionHint::default(),
-                    after: None,
-                },
-                ObservationFramePlan::SINGLE,
-                Duration::from_millis(8_000),
-            )
-            .unwrap_or_else(|error| {
-                panic!(
-                    "the client verifies the operation: {error:?}; runtime.failed: {:?}",
-                    run.failure_codes()
-                )
-            });
-        let failure = verified
-            .operation()
-            .record
-            .failure
-            .as_ref()
-            .expect("the operation failed");
-        assert_eq!(failure.code, NOT_FOREGROUND, "{failure:?}");
-        assert_eq!(failure.stage, LabOperationStage::Input, "{failure:?}");
-        assert_eq!(verified.receipt().outcome().code().as_str(), NOT_FOREGROUND);
-    }
-    assert!(
-        run.failures(NOT_FOREGROUND) > refused,
-        "the Lab operation's tap"
-    );
-    assert_eq!(run.inputs(), 0, "nothing reached the device");
-    run.close();
-}
-
-// T8: inside a store run, a step that is no declared store step (the dialog tap) with the store
-// already in front is refused, as every ordinary input is.
-#[test]
-fn store_fg2_t8_a_non_store_step_with_the_store_in_front_is_refused() {
-    let run = fixture(&[STORE]);
-    scene(&run, vec![segment(&["dialog"], STORE)]);
-    assert_refused(&run.run_store(), NOT_FOREGROUND);
-    assert_eq!(run.inputs(), 0);
-    run.close();
 }
 
 // T9 (design §2.6): on a bound handset under `device_state.in_use_gate`, the declared store in

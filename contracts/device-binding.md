@@ -79,17 +79,16 @@ or a manifest row; both are read once at assembly.
   `--user` Android stops it under every user).
 - **Foreground.** The user of the resumed activity (the `u<user>` of its record) is read with its
   package, and the instance's application is in front only when both are its own: the same package
-  under another user is not, for the foreground gate, an external step's gate and the switch before
-  a run alike.
+  under another user is not, for an external step's check and the switch before a run alike.
 - **An emulator** keeps its commands byte for byte (`monkey -p <package> -c
   android.intent.category.LAUNCHER 1`, `am force-stop <package>`) and compares the package alone.
 - **Not carried by the user.** The device-state check's "another application in front" (`in_use`,
   [runtime-config.md](runtime-config.md), "The `device_state` section") compares packages only, so the
-  instance's own package under a user no instance has counts as no other application there (the
-  foreground gate still refuses an input then); an external runner is handed the adb and the
+  instance's own package under a user no instance has counts as no other application there; an
+  external runner is handed the adb and the
   device's address only, and starts what it starts by its own means; the input bridge's touch names
-  neither a package nor a user (Workflow #515 FREE-TOUCH: nothing binds), the user being compared by
-  the foreground gate at the resumed activity ("Foreground", above).
+  neither a package nor a user (Workflow #515 FREE-TOUCH: nothing binds), and since 0.12.185 no
+  input of an Android handset is compared with either.
 
 The manifest reports the kind of an instance that names `device` as the parameter
 `instance.<instance id>.device_kind` (section `instance`, not settable, read at assembly); an
@@ -197,9 +196,9 @@ application runs is not an open's condition.
   fenced ([nemu-owned-resource-close.md](nemu-owned-resource-close.md), "The opener's own
   connection").
 - **The index read**: `stopped` resolves 0 and only a rebinding drops the resolution (HS-3, above).
-- **Pointer input** while the application does not run meets the foreground gate first, as on adb
-  touch: `application_not_foreground` (or `application_foreground_unknown`), nothing pressed,
-  nothing fenced ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"). The
+- **Pointer input** while the application does not run is sent as any other, as on adb touch (since
+  0.12.185; [application-lifecycle.md](application-lifecycle.md), "The foreground gate"): it
+  presses on the display the session addresses, the main one then. The
   reset of a contact never pressed calls nothing.
 
 No record, key, code or word is added; the switch's refusal no longer names `display_missing` or
@@ -247,8 +246,7 @@ minitouch and adb screencap are unchanged.
   session's `capabilities` answer are the frame's the input rests on and, when that frame's
   producer read one (an ACIPB frame's header), its rotation too (`capture_frame_stale` with
   `frame_stale`); `capabilities` refused are `capabilities_unanswered`. No package, user or window
-  focus is checked here: the foreground gate reads the window focus of an Android handset before
-  the input ([application-lifecycle.md](application-lifecycle.md), "The foreground gate"). The
+  focus is checked, here or (since 0.12.185) before the input. The
   device layer asks again only within the input's own time limit; a layout or touch device changed
   at the press is `capture_frame_stale` (`layout_changed`), and the run ends there (a scheduled
   rerun starts over on a new frame). An outcome not known (`outcome_unknown`, `still_pressed`, an

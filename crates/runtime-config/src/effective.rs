@@ -27,7 +27,6 @@ use crate::idle::IdleConfig;
 use crate::instance::BackendKindRules;
 use crate::ledger_observer::LedgerObserverConfig;
 use crate::live_view::LiveViewConfig;
-use crate::named_tap::NamedTapConfig;
 use crate::recovery_ladder::LadderConfig;
 use crate::scheduling::{
     BlackoutEntry, ExpectedRuntimeConfig, FactRefreshConfig, InstancePoolLineSet,
@@ -42,8 +41,8 @@ use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
     agent_wake, device_link, device_state, display_safe_area, emulator_control, emulator_host,
-    execution, host, host_claims, idle, instance, ledger_observer, live_view, named_tap,
-    performance, recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
+    execution, host, host_claims, idle, instance, ledger_observer, live_view, performance,
+    recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
@@ -676,13 +675,6 @@ impl EffectiveConfig {
     /// each of its store taps.
     pub fn store_foreground(&self) -> Result<StoreForegroundConfig, ConfigFailure> {
         StoreForegroundConfig::parse(&|key: &str| self.value_or_shipped(key))
-    }
-
-    /// Workflow #515 NAMED-TAP: the `named_tap` section in effect, the packages a client's plain
-    /// tap may name as the one whose window it is for, checked whole; the host reads it at each
-    /// such tap, before its foreground is read.
-    pub fn named_tap(&self) -> Result<NamedTapConfig, ConfigFailure> {
-        NamedTapConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
     /// The console's live view, S2: the `live_view` section in effect, checked whole; the host
@@ -1332,9 +1324,6 @@ impl EffectiveConfig {
         }
         if sections.contains(store_foreground::SECTION) {
             self.store_foreground()?;
-        }
-        if sections.contains(named_tap::SECTION) {
-            self.named_tap()?;
         }
         if sections.contains(live_view::SECTION) {
             self.live_view()?;

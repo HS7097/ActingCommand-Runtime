@@ -7,8 +7,8 @@
 //! - `allowed_application_ids`: a list of 0 to [`MAX_ALLOWED_APPLICATION_IDS`] unique Android
 //!   package names ([`actingcommand_contract::android_package_id_valid`]), default `[]` from the
 //!   defaults file. A package's `control.json` `store_update` names the store its steps are
-//!   written for; its run starts only when that store is in this list, and each of its store
-//!   taps checks the list again (`application_store_not_allowed`,
+//!   written for; its run starts only when that store is in this list
+//!   (`application_store_not_allowed`,
 //!   `contracts/application-lifecycle.md`, "Store foreground allowance").
 //!
 //! The list is the operator's: no instruction changes it while the Runtime runs

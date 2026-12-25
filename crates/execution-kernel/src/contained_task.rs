@@ -3142,24 +3142,12 @@ pub trait ContainedTaskRuntime {
 
     /// STORE-FG-1 (design-store-fg §2.7): asked once, before any capture or input, at the start
     /// of the own run of a package that declares `store_update` (never for a layer, a recovery
-    /// entry or a declared operation's run): whether this run may tap while the store application
-    /// `store_application_id` is in front. A refusal ends the run with the runtime's error. A
-    /// runtime without a foreground gate (offline simulation, fixtures) admits every store.
+    /// entry or a declared operation's run): whether this run may tap in the store application
+    /// `store_application_id`. A refusal ends the run with the runtime's error. A runtime without
+    /// a list of allowed stores (offline simulation, fixtures) admits every store. Since 0.12.185
+    /// a declared store step's tap is an input as any other ([`Self::input`]).
     fn admit_store_foreground(&mut self, _store_application_id: &str) -> Result<(), Self::Error> {
         Ok(())
-    }
-
-    /// STORE-FG-1 (design-store-fg §2.7): the tap of a declared store operation of such a run, in
-    /// place of [`Self::input`]: it may land only while `store_application_id` is in front. Every
-    /// other input of every run stays [`Self::input`]. A runtime without a foreground gate makes
-    /// it as any input.
-    fn store_input(
-        &mut self,
-        action: InputAction,
-        frame: Option<InputFrameContext>,
-        _store_application_id: &str,
-    ) -> Result<(), Self::Error> {
-        self.input(action, frame)
     }
 
     /// Slice #316-B3: launches, restarts or stops the application the instance is assigned,
@@ -3202,10 +3190,10 @@ pub trait ContainedTaskRuntime {
     /// Workflow #501 S3 (`contracts/linear-steps.md`, "External steps"): runs an external step's
     /// one process on this runtime's instance, lent to it for that time, and answers how it ended,
     /// as [`Self::control_application`] performs an application step: the runtime fills the
-    /// request's placeholders, passes the foreground gate as for a tap, starts the process and
-    /// ends it, and every process it started, at the request's `max` or at the run's own stop (an
-    /// error of the runtime then, by the run's stop path). The kernel only orders the step. A
-    /// runtime without that surface answers `Unsupported`.
+    /// request's placeholders, checks that the assigned application is in front, starts the
+    /// process and ends it, and every process it started, at the request's `max` or at the run's
+    /// own stop (an error of the runtime then, by the run's stop path). The kernel only orders the
+    /// step. A runtime without that surface answers `Unsupported`.
     fn run_external(
         &mut self,
         _request: &ExternalStepRequest,
@@ -4256,25 +4244,6 @@ impl PreparedContainedTask {
         } else {
             None
         }
-    }
-
-    /// STORE-FG-1 (design §2.3, §2.7): the store a tap goes to: the package's
-    /// `store_application_id` when the run routes store steps (`routing`: the package's own run),
-    /// `operation_label` is one of its declared store operations and the input is a plain `Tap`;
-    /// `None` for every other input, which keeps the assigned application's guard.
-    fn store_input_target(
-        &self,
-        routing: bool,
-        operation_label: &str,
-        action: &InputAction,
-    ) -> Option<&str> {
-        if !routing || !matches!(action, InputAction::Tap { .. }) {
-            return None;
-        }
-        self.control
-            .store_update
-            .as_ref()?
-            .store_for(operation_label)
     }
 
     /// A host-scheduled startup package publishes no instance resource facts. STORE-FG-1
@@ -6036,12 +6005,13 @@ impl PreparedContainedTask {
             )
             .into());
         }
-        // STORE-FG-1 (design §2.3, §2.7): only the package's own run routes its declared store
-        // steps to the store, never a layer or a recovery entry (entry `BoundRecovery`) and never
-        // a declared operation's run (a Lab operation); it asks the runtime once, here, before any
-        // capture or input.
-        let store_routing = entry == ContainedTaskEntry::Ordinary && declared.is_none();
-        if store_routing && let Some(store_update) = &self.control.store_update {
+        // STORE-FG-1 (design §2.3, §2.7): only the package's own run asks for its store, never a
+        // layer or a recovery entry (entry `BoundRecovery`) and never a declared operation's run (a
+        // Lab operation); it asks the runtime once, here, before any capture or input.
+        if entry == ContainedTaskEntry::Ordinary
+            && declared.is_none()
+            && let Some(store_update) = &self.control.store_update
+        {
             runtime
                 .admit_store_foreground(&store_update.store_application_id)
                 .map_err(ContainedTaskRunError::operation::<R>)?;
@@ -6081,7 +6051,6 @@ impl PreparedContainedTask {
                     capture_interval,
                     timing: observation_timing,
                     pacing,
-                    store_routing,
                     // Workflow #463 U1: a task's own run, not a layer's, a recovery entry's or a
                     // run the host starts itself (a startup package, a ladder rung). Fix round 2
                     // (rule 5): a run the host starts itself also enters here as an ordinary run
@@ -6977,17 +6946,9 @@ impl PreparedContainedTask {
                                     )
                                     .into());
                             }
-                            // STORE-FG-1 (design §2.7): a declared store step's tap goes to the
-                            // store; every other input as before.
-                            let sent = match self.store_input_target(
-                                store_routing,
-                                &operation_id,
-                                &action,
-                            ) {
-                                Some(store) => runtime.store_input(action, input_context, store),
-                                None => runtime.input(action, input_context),
-                            };
-                            sent.map_err(ContainedTaskRunError::operation::<R>)?;
+                            runtime
+                                .input(action, input_context)
+                                .map_err(ContainedTaskRunError::operation::<R>)?;
                         }
                         let boundary =
                             actingcommand_contract::TaskTimingBoundary::EffectCompletedRecord;

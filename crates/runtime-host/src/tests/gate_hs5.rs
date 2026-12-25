@@ -60,7 +60,6 @@ use std::sync::atomic::AtomicI32;
 const A: &str = "hs5.instance.a";
 const B: &str = "hs5.instance.b";
 const PAIRED_OPEN_FAILED: &str = "paired_backend_open_failed";
-const NOT_FOREGROUND: &str = "application_not_foreground";
 /// A page the application shows that no package knows.
 const STUCK: [u8; 3] = [0, 128, 0];
 /// The application every instance is assigned (the fake provider's).
@@ -881,18 +880,9 @@ fn lab_request(operation: RuntimeOperation) -> RuntimeRequest {
     .expect("runtime request")
 }
 
-/// `actinglab do --tap 1,0 --package <package>` on `alias`: the operation's failure, if any.
-fn lab_tap(root: &TempDir, alias: &str, package: &Path) -> Option<(String, LabOperationStage)> {
-    lab_tap_verified(root, alias, package)
-        .operation()
-        .record
-        .failure
-        .as_ref()
-        .map(|failure| (failure.code.clone(), failure.stage))
-}
-
-/// The same tap, as the Lab client verified it (`verify_lab_operation_evidence`, the shared
-/// verifier, over the request's native events and artifacts).
+/// `actinglab do --tap 1,0 --package <package>` on `alias`, as the Lab client verified it
+/// (`verify_lab_operation_evidence`, the shared verifier, over the request's native events and
+/// artifacts).
 fn lab_tap_verified(root: &TempDir, alias: &str, package: &Path) -> VerifiedLabOperation {
     let lab = RuntimeClient::connect(RuntimeClientConfig::new(
         root.path(),
@@ -1364,47 +1354,37 @@ fn hs5_startup_package_opens_after_entry() {
     host.close().expect("close host");
 }
 
-// §2 row 7, §4.4: a tap while the application does not run is refused by the foreground gate
-// (`application_not_foreground`, nothing pressed, nothing fenced), as on adb touch; the reset
-// completes. #402 HS-5e (register §1.281, the W5 case of 11-05): the refusal came before any
-// input intent, so the Lab record says the tap never reached its input: receipt `failed`,
-// `input_returned` false, effect `not_performed`, no intent, action or input event. The Lab
-// client's shared verifier accepts the record (`lab_tap_verified`), the final command event's
-// `not_performed` included.
+// §2 row 7, §4.4, since 0.12.185 (the coordinator's rulings of 12-25 on the foreground gate): a
+// Lab tap while the application does not run (Android has the launcher in front) is sent, what is
+// in front never read, nothing fenced; the reset completes. The Lab record says what was done:
+// receipt `completed`, `input_returned` true, its intent, action and input event, effect
+// `performed`; the Lab client's shared verifier accepts it (`lab_tap_verified`).
 #[test]
-fn hs5_pointer_input_before_application_refused_by_foreground_gate() {
+fn hs5_a_lab_tap_before_the_application_runs_is_sent_and_recorded_performed() {
     let root = TempDir::new().expect("tempdir");
     let a = Node::new(A, TouchBackendChoice::NemuIpc, false);
     let host = start(&root, &[&a], false);
     let package = app_entry_package(&root);
+    let reads = a.state.foreground_reads.load(Ordering::Acquire);
 
     let verified = lab_tap_verified(&root, A, &package);
     let record = &verified.operation().record;
-    assert_eq!(
-        record
-            .failure
-            .as_ref()
-            .map(|failure| (failure.code.as_str(), failure.stage)),
-        Some((NOT_FOREGROUND, LabOperationStage::Input))
-    );
-    assert_eq!(verified.receipt().state(), RuntimeReceiptState::Failed);
-    assert!(!record.input_returned, "the tap never reached its input");
-    assert_eq!(record.effect, EffectDisposition::NotPerformed);
-    assert_eq!(
-        (
-            record.input_action_id,
-            record.input_intent,
-            record.input_event
-        ),
-        (None, None, None)
-    );
+    assert!(record.failure.is_none(), "{:?}", record.failure);
+    assert_eq!(verified.receipt().state(), RuntimeReceiptState::Completed);
+    assert!(record.input_returned, "the tap reached its input");
+    assert_eq!(record.effect, EffectDisposition::Performed);
+    assert!(record.input_action_id.is_some());
+    assert!(record.input_intent.is_some());
+    assert!(record.input_event.is_some(), "its input.committed");
+    let sent = a.state.input_actions.lock().expect("input actions").clone();
     assert!(
-        a.state
-            .input_actions
-            .lock()
-            .expect("input actions")
-            .is_empty(),
-        "nothing was pressed"
+        matches!(sent.as_slice(), [InputAction::Tap { .. }]),
+        "the tap was sent: {sent:?}"
+    );
+    assert_eq!(
+        a.state.foreground_reads.load(Ordering::Acquire),
+        reads,
+        "nothing in front was read"
     );
     assert_unfenced(&host, A);
 
@@ -1425,19 +1405,22 @@ fn hs5_pointer_input_before_application_refused_by_foreground_gate() {
         ),
         "{reset:?}"
     );
-    assert_eq!(
-        *a.state.input_actions.lock().expect("input actions"),
-        [InputAction::Reset],
-        "only the reset reached the device"
+    let sent = a.state.input_actions.lock().expect("input actions").clone();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [InputAction::Tap { .. }, InputAction::Reset]
+        ),
+        "the tap, then the reset: {sent:?}"
     );
     assert!(!a.device.running());
     assert_unfenced(&host, A);
     host.close().expect("close host");
 }
 
-// #402 HS-5e (register §1.281): a Lab tap that passed the foreground check and was sent, whose
-// result the device could not tell (the input backend failed after the input intent), still
-// reads as before: receipt `failed` at stage `input`, `input_returned` true, its intent, action
+// #402 HS-5e (register §1.281): a Lab tap that was sent, whose
+// result the device could not tell (the input backend failed after the input intent):
+// receipt `failed` at stage `input`, `input_returned` true, its intent, action
 // and `input.failed` recorded, effect `indeterminate`; the Lab client's shared verifier accepts it.
 #[test]
 fn hs5e_sent_input_with_unknown_result_stays_indeterminate() {
@@ -1465,7 +1448,6 @@ fn hs5e_sent_input_with_unknown_result_stays_indeterminate() {
     let record = &verified.operation().record;
     let failure = record.failure.as_ref().expect("the tap failed");
     assert_eq!(failure.stage, LabOperationStage::Input, "{failure:?}");
-    assert_ne!(failure.code, NOT_FOREGROUND, "{failure:?}");
     assert_eq!(verified.receipt().state(), RuntimeReceiptState::Failed);
     assert!(record.input_returned, "the tap reached its input");
     assert!(record.input_action_id.is_some());
@@ -1517,7 +1499,7 @@ fn hs5_switch_to_nemu_without_application_commits() {
 }
 
 // §2 row 9: the Lab, the application not running: `observe --capture --package` gets a frame
-// (the main display's, no page); `do --tap` is refused by the foreground gate; nothing is fenced.
+// (the main display's, no page); `do --tap` is sent (since 0.12.185); nothing is fenced.
 #[test]
 fn hs5_lab_observe_and_do_without_application() {
     let root = TempDir::new().expect("tempdir");
@@ -1550,16 +1532,16 @@ fn hs5_lab_observe_and_do_without_application() {
         a.device.captures().first().map(|capture| capture.0),
         Some(MAIN_DISPLAY)
     );
-    assert_eq!(
-        lab_tap(&root, A, &package),
-        Some((NOT_FOREGROUND.to_owned(), LabOperationStage::Input))
-    );
+    let failure = lab_tap_verified(&root, A, &package)
+        .operation()
+        .record
+        .failure
+        .clone();
+    assert!(failure.is_none(), "{failure:?}");
+    let sent = a.state.input_actions.lock().expect("input actions").clone();
     assert!(
-        a.state
-            .input_actions
-            .lock()
-            .expect("input actions")
-            .is_empty()
+        matches!(sent.as_slice(), [InputAction::Tap { .. }]),
+        "the tap was sent: {sent:?}"
     );
     assert_unfenced(&host, A);
     host.close().expect("close host");

@@ -12,10 +12,10 @@
 // - T12: a store update package is no prerequisite, return-home, navigation or interrupt layer
 //   (`store_update`, the prerequisite incompatibility every layer check reads) and no startup
 //   package or ladder rung; run as a layer it is refused before any capture.
-// - T13: in the package's own run, a declared store step's tap goes through `store_input` with
-//   the declared store, every other input through `input`, and the run asks `admit_store_foreground`
-//   once, before any capture; a layer, a recovery entry, a declared operation's run (a Lab
-//   operation) and a package without `store_update` never ask and never route.
+// - T13: the package's own run asks `admit_store_foreground` once, before any capture; a layer, a
+//   recovery entry, a declared operation's run (a Lab operation) and a package without
+//   `store_update` never ask. Since 0.12.185 a declared store step's tap is an input as any other
+//   (the coordinator's rulings of 12-25 on the foreground gate, item 6).
 // - §8.3: a store run waits long on the updating page with a wait step, which makes no input;
 //   the tap's own confirmation may hold on that page instead (`expect_after.wait_page`).
 //
@@ -422,21 +422,6 @@ fn effect_records(runtime: &ScriptedRuntime, operation: &str) -> usize {
         .count()
 }
 
-// The stores the taps routed to a store went to, in order.
-fn store_taps(runtime: &ScriptedRuntime) -> Vec<&str> {
-    runtime
-        .store_inputs()
-        .iter()
-        .map(|(action, store)| {
-            assert!(
-                matches!(action, InputAction::Tap { .. }),
-                "a store input is a tap: {action:?}"
-            );
-            store.as_str()
-        })
-        .collect()
-}
-
 // T11 (design §3, `reason=store_update_invalid`): each broken shape of the member, and the member
 // in a package that is neither a page graph nor a step plan, refuses the control declaration with
 // `contained_task_control_invalid` and that reason; the member in a page graph or a step plan
@@ -776,12 +761,14 @@ fn store_fg1_t12_a_store_update_package_is_no_layer_and_no_startup_package() {
     assert_eq!(ordinary.startup_incompatibility(), None);
 }
 
-// T13 (design §2.7): in the package's own run, the store step `tap_update` taps through
-// `store_input` with the declared store, the game's dialog tap `open_store` through `input`, and
-// the run asks `admit_store_foreground` once; on the page graph and on the step plan alike. The
-// step plan restarts the game at its end, its way back, so admission takes it (review L3).
+// T13 (design §2.3, §2.7): only the package's own run asks for the store, once, on the page graph
+// and on the step plan alike (the step plan restarts the game at its end, its way back, so
+// admission takes it, review L3). Its recovery entry run (a bound recovery package, entered as a
+// layer) asks for none, as does a declared operation's run of its store step (a Lab operation,
+// review L2) and a run of the same package without `store_update`; a runtime that refuses the
+// store ends the run before any capture or input.
 #[test]
-fn store_fg1_t13_a_declared_store_step_taps_through_store_input_and_every_other_through_input() {
+fn store_fg1_t13_only_the_package_s_own_run_asks_for_the_store() {
     let graph = prepared(
         control("navigable_route", Some(tap_update(&["proof/title"]))),
         task(store_run()),
@@ -795,7 +782,6 @@ fn store_fg1_t13_a_declared_store_step_taps_through_store_input_and_every_other_
     let outcome = succeeded("page graph", graph.run(&mut runtime));
     assert_eq!(outcome.final_page.as_deref(), Some("neutral/home"));
     assert_eq!(runtime.store_admissions(), [STORE]);
-    assert_eq!(store_taps(&runtime), [STORE]);
     assert_eq!(runtime.inputs().len(), 2, "open_store and tap_update");
     assert_eq!(
         runtime.applications(),
@@ -826,21 +812,12 @@ fn store_fg1_t13_a_declared_store_step_taps_through_store_input_and_every_other_
     let outcome = succeeded("step plan", steps.run(&mut runtime));
     assert_eq!(outcome.final_page.as_deref(), Some("neutral/home"));
     assert_eq!(runtime.store_admissions(), [STORE]);
-    assert_eq!(store_taps(&runtime), [STORE]);
     assert_eq!(runtime.inputs().len(), 2, "open_store and tap_update");
     assert_eq!(
         runtime.applications(),
         [ApplicationLifecycleAction::Restart]
     );
-}
 
-// T13 (design §2.3, §2.7): only the package's own run asks for the store and routes to it. Its
-// recovery entry run (a bound recovery package, entered as a layer) asks for none and taps
-// through `input` alone, as does a declared operation's run of its store step (a Lab operation,
-// review L2) and a run of the same package without `store_update`; a runtime that refuses the
-// store ends the run before any capture or input.
-#[test]
-fn store_fg1_t13_only_the_package_s_own_run_asks_for_the_store_and_routes_to_it() {
     let screens: [&[&str]; 4] = [&["dialog"], &["listing"], &["updating", "done"], &["home"]];
     let store = prepared(
         control("navigable_route", Some(tap_update(&["proof/title"]))),
@@ -849,7 +826,6 @@ fn store_fg1_t13_only_the_package_s_own_run_asks_for_the_store_and_routes_to_it(
     let mut runtime = device(&screens);
     succeeded("recovery entry", store.run_entry_recovery(&mut runtime));
     assert!(runtime.store_admissions().is_empty());
-    assert!(runtime.store_inputs().is_empty());
     assert_eq!(runtime.inputs().len(), 2);
 
     let mut runtime = device(&[&["listing"], &["updating"]]);
@@ -860,14 +836,12 @@ fn store_fg1_t13_only_the_package_s_own_run_asks_for_the_store_and_routes_to_it(
         other => panic!("expected the declared store step to be confirmed, got {other:?}"),
     }
     assert!(runtime.store_admissions().is_empty());
-    assert!(runtime.store_inputs().is_empty());
-    assert_eq!(runtime.inputs().len(), 1, "tap_update through input");
+    assert_eq!(runtime.inputs().len(), 1, "tap_update");
 
     let ordinary = prepared(control("navigable_route", None), task(store_run()));
     let mut runtime = device(&screens);
     succeeded("without store_update", ordinary.run(&mut runtime));
     assert!(runtime.store_admissions().is_empty());
-    assert!(runtime.store_inputs().is_empty());
     assert_eq!(runtime.inputs().len(), 2);
 
     let mut runtime = device(&screens).refusing_store("store not admitted");
@@ -927,7 +901,6 @@ fn store_fg1_s8_3_a_store_run_waits_long_on_the_updating_page_without_an_input()
         2,
         "no input while the store updates"
     );
-    assert_eq!(store_taps(&runtime), [STORE]);
     assert!(
         runtime.pauses().iter().sum::<Duration>() >= Duration::from_millis(90_000),
         "the wait spans the updating frames, 30 s apart: {:?}",

@@ -269,7 +269,7 @@ anything is sent and before an intent is written, as on `nemu_ipc`; since the ke
 own code, `input_key_unsupported`, `nemu_ipc` keeping `nemu_input_capability_unsupported`).
 The `gestures` lists name `key` only for the input that sends every key it is given
 (`maatouch`); the back key of `nemu_ipc` and `adb_shell_input` is in the capability table's
-`input.key` row. A key passes the Runtime's foreground gate as a tap does (KB-1). The value lists of `schema control`
+`input.key` row. The value lists of `schema control`
 (`capture_backend`, `touch_backend`) and `session instance registry`
 (`capture_backends`, `touch_backends`) name the same explicit choices, without
 the automatic ones.

@@ -1059,10 +1059,9 @@ fn d4b_a_vision_provider_failure_counts_toward_the_burst_and_starts_no_ladder_at
 // "Triggers"): the shipped item `foreground_lost` stands before `stability_burst` and takes
 // `application_foreground_unknown` by its code alone at the stage `stability_warnings`: three
 // failures of one instance within 1 800 000 ms, the climb from rung 2. Direction ① counts the
-// code's records whoever wrote them, so the foreground gate's refusal of an input (one failure of
-// its request, or of its run), which `stability_burst` counted until then (three within 600 000 ms,
-// from rung 1), goes there too, as the switch's lost read does since FG-LOST. Three such failures
-// twelve minutes apart, each a request of its own as a gate's refusal is, register one burst of
+// code's records whoever wrote them (the switch's lost read since FG-LOST, the idle check's, an
+// external step's; until 0.12.185 the foreground gate's refusal of an input too). Three such
+// failures twelve minutes apart, each a request of its own, register one burst of
 // the item with its count, window, start rung and code; two register none; and a capture backend's
 // open failure, of the same class `environment_fault`, still goes to `stability_burst` by its
 // class (D4b's vision provider failure is pinned above).
