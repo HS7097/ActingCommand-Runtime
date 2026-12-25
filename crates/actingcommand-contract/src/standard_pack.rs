@@ -15,7 +15,8 @@
 //!   packages that recognise them.
 //! - `interrupts.json` (`actingcommand.interrupts.v1`, §3.6): which listed pages are shared
 //!   interrupt pages, their handler packages, where the run goes after one, and how often a
-//!   run may handle each.
+//!   run may handle each; and, since 0.12.185, the optional member `unknown_screen`
+//!   ([`crate::standard_pack_unknown_screen`]).
 //! - `navigation.json` (`actingcommand.navigation.v1`, §3.5; Workflow #373 NAV-5): the edges
 //!   between listed pages, each run by a package, and the recovery chain a run steps through
 //!   when its page is not recognised.
@@ -25,6 +26,9 @@
 //! The Runtime names no page and no game here: ids are compared as opaque strings.
 
 use crate::standard_pack_display::{StandardPackDisplayLayout, parse_standard_pack_display_layout};
+use crate::standard_pack_unknown_screen::{
+    StandardPackUnknownScreen, check_standard_pack_unknown_screen,
+};
 use crate::{BundleIndex, MaintenanceUse};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,7 +95,9 @@ crate::outcome_vocabulary! {
     /// `realtime.json` has the nine `realtime_*` words of its own and a bundle zip that carries it
     /// `realtime_undeclared`. Workflow #522 C2a (since 0.12.183): the root file
     /// `display-calibration.json` has the eight `display_calibration_*` words of its own and
-    /// `pages_missing`, and a bundle zip that carries it `display_calibration_undeclared`.
+    /// `pages_missing`, and a bundle zip that carries it `display_calibration_undeclared`. Since
+    /// 0.12.185 the member `unknown_screen` of `interrupts.json` has the eleven `unknown_screen_*`
+    /// words.
     pub enum StandardPackProblem: "standard_pack_problem" {
         /// The file is not JSON of the file's shape and version (for a table: not canonical
         /// JSON either, that is with a floating point number, an unsafe integer or a duplicate
@@ -492,6 +498,41 @@ crate::outcome_vocabulary! {
         /// `package` maximum below 56. Refused by the installer's `place` at `interfaces.json`, as
         /// `goal_undeclared` is.
         DisplayCalibrationUndeclared => "display_calibration_undeclared",
+        /// Since 0.12.185 ([`crate::standard_pack_unknown_screen`]): a list, a word, a target id, a
+        /// position's id or a number of the member `unknown_screen` of `interrupts.json` is outside
+        /// its bound, at what exceeds.
+        UnknownScreenOutOfLimits => "unknown_screen_out_of_limits",
+        /// A word of `unknown_screen`'s `close_words` or `choice_words` is written a second time in
+        /// its list, as written (every reader) or once normalized (the tools), at the later.
+        UnknownScreenWordDuplicate => "unknown_screen_word_duplicate",
+        /// A word of `unknown_screen` is in both of its lists, as written (every reader) or once
+        /// normalized (the tools), at the choice word.
+        UnknownScreenWordConflict => "unknown_screen_word_conflict",
+        /// A word of `unknown_screen` normalizes to nothing (blank, or with a control character), so
+        /// no text on a screen could equal it, at the word (the tools).
+        UnknownScreenWordBlank => "unknown_screen_word_blank",
+        /// Two of `unknown_screen`'s `positions` have the same `id`, at the later's `id`.
+        UnknownScreenPositionDuplicate => "unknown_screen_position_duplicate",
+        /// The box of one of `unknown_screen`'s `positions` has no size or does not lie within the
+        /// base (every reader), or within the base of a feature package of `pages.json` (the
+        /// tools), at the position.
+        UnknownScreenPositionOutside => "unknown_screen_position_outside",
+        /// A feature package of `pages.json` has no recognition target of the id
+        /// `unknown_screen`'s `text_target` or one of its `icon_targets` names, at the id (the
+        /// tools).
+        UnknownScreenTargetUnknown => "unknown_screen_target_unknown",
+        /// A feature package's target `unknown_screen`'s `text_target` names is no OCR target, at
+        /// the id (the tools).
+        UnknownScreenTextNotOcr => "unknown_screen_text_not_ocr",
+        /// A feature package's OCR target `unknown_screen`'s `text_target` names does not read the
+        /// whole frame (its region is not `full_frame`), at the id (the tools).
+        UnknownScreenTextNotFullFrame => "unknown_screen_text_not_full_frame",
+        /// A feature package's OCR target `unknown_screen`'s `text_target` names does not read
+        /// block by block (it declares no `locate` with `blocks: "detect"`), at the id (the tools).
+        UnknownScreenTextNotDetected => "unknown_screen_text_not_detected",
+        /// A feature package's target one of `unknown_screen`'s `icon_targets` names is no template
+        /// target, at the id (the tools).
+        UnknownScreenIconNotTemplate => "unknown_screen_icon_not_template",
     }
 }
 
@@ -644,6 +685,10 @@ pub struct StandardPackInterrupts {
     pub schema_version: StandardPackInterruptsVersion,
     pub game: String,
     pub interrupts: Vec<StandardPackInterrupt>,
+    /// Since 0.12.185 (`package` 57): what a run on its way to the home page may do on a screen no
+    /// page is recognised on; absent, nothing. No run uses it in this revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_screen: Option<StandardPackUnknownScreen>,
 }
 
 /// One shared interrupt page: its handler packages (at most one per server), where the run
@@ -959,7 +1004,9 @@ pub fn parse_standard_pack_pages(
 /// an entry whose `then` is `end_run` may name no handler (0..=8); with another `then` an empty
 /// `handlers` stays `packages_count` at `/interrupts/<i>/handlers`; and `limit_cause` beside an
 /// empty `handlers` is `interrupt_limit_cause_invalid` at `/interrupts/<i>/limit_cause`, as
-/// `result` beside another `then` is refused: a member that cannot apply.
+/// `result` beside another `then` is refused: a member that cannot apply. Since 0.12.185: then the
+/// optional member `unknown_screen`, held to its own rules ([`check_standard_pack_unknown_screen`]);
+/// one with a member missing, unknown or of another type is `malformed`, as the rest of the file is.
 pub fn parse_standard_pack_interrupts(
     bytes: &[u8],
     game: Option<&str>,
@@ -1042,6 +1089,9 @@ pub fn parse_standard_pack_interrupts(
                 at("limit_cause"),
             ));
         }
+    }
+    if let Some(declared) = &interrupts.unknown_screen {
+        check_standard_pack_unknown_screen(declared)?;
     }
     Ok(interrupts)
 }

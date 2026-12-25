@@ -193,8 +193,8 @@ pub(crate) fn read_registries(root: Option<&Path>) -> Vec<(String, PathBuf, Stan
 }
 
 /// One game root as read: where it is, its registry and, when present, its page list, its
-/// shared interrupt pages, (Workflow #373 NAV-5) its navigation data and (Workflow #392 DA-2a)
-/// its display declaration.
+/// shared interrupt pages (since 0.12.185 with the file's `unknown_screen`, which no run uses yet),
+/// (Workflow #373 NAV-5) its navigation data and (Workflow #392 DA-2a) its display declaration.
 pub(super) struct GameRoot {
     pub(super) directory: PathBuf,
     pub(super) registry: StandardPackRegistry,

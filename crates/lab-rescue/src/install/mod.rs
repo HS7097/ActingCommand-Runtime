@@ -170,6 +170,10 @@ mod gate_realtime_s1;
 // `display-calibration.json` and the `package` revision 56 a bundle that carries it declares.
 #[cfg(test)]
 mod gate_522_c2a;
+// Test-only: the owner's direction of 12-25, the rescue module's `place` of a bundle whose
+// `interrupts.json` writes the member `unknown_screen`, and the `package` revision 57 it declares.
+#[cfg(test)]
+mod gate_unknown_screen_s1;
 // Test-only: Workflow #477 PC-1, the rescue module's `place` of a bundle's root file
 // `pack-catalog.json`, of one wrong in its business part, and of a game root that still holds
 // `ui.json`.

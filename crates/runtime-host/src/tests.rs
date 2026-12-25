@@ -612,6 +612,9 @@ mod gate_373_nav6;
 // handler ends the run with nothing pressed, as its `result` says (`environment_reset`: rerun
 // only).
 mod gate_463_int1;
+// The owner's direction of 12-25 (0.12.185): a game root whose `interrupts.json` writes the member
+// `unknown_screen` is read and run as the same root without it.
+mod gate_unknown_screen_s1;
 // Workflow #357 DB-1: the shared tables of a standard-pack game root at startup and in
 // check-config's report.
 mod gate_357_db1;

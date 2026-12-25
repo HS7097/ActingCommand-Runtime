@@ -170,6 +170,9 @@
 //!   slice's): `display-calibration.json` at the root, by its presence, as the installer's `place`
 //!   reads it, whatever it holds (what it declares is `package bundle --display-calibration`'s
 //!   check, not the table's).
+//! - **What a run may do on a screen no page is recognised on**, 57 (the owner's direction of
+//!   12-25): the member `unknown_screen` of the root's `interrupts.json` itself, whatever it holds, a
+//!   row of [`ROWS`]; a file without it keeps its revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -346,6 +349,9 @@ const BOOKINGS_REVISION: u64 = 54;
 /// Revision 55: a candidate layout's display anchor (Workflow #522 S4e), the member
 /// `display_anchor` of a task file's candidate layout (a row of [`ROWS`]).
 const LAYOUT_DISPLAY_ANCHOR_REVISION: u64 = 55;
+/// Revision 57: what a run may do on a screen no page is recognised on (the owner's direction of
+/// 12-25), the member `unknown_screen` of `interrupts.json` (a row of [`ROWS`]).
+const UNKNOWN_SCREEN_REVISION: u64 = 57;
 /// The member of a scan's drag that declares its pause.
 const PAUSE_MS: &str = "pause_ms";
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
@@ -500,11 +506,11 @@ const fn when(
 /// drag within a sought page, and OCR-BAND) 42, and (MAINT-HOLD) 44, and (LINEAR-AGAIN) 45, and
 /// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
 /// (Workflow #522 S4b) 49, and (Workflow #522 S4d) 51, and (a drag's pause written as a range) 52,
-/// and (Workflow #522 BOOK-B2) 54, and (Workflow #522 S4e) 55, and the register sections they cite,
-/// and the B train's sections, put into a revision: each with its file, its place, what it holds,
-/// its condition and its revision (`contracts/resource-verify.md`, "The `package` revision", lists
-/// them with their sources).
-const ROWS: [Row; 87] = [
+/// and (Workflow #522 BOOK-B2) 54, and (Workflow #522 S4e) 55, and (the owner's direction of 12-25)
+/// 57, and the register sections they cite, and the B train's sections, put into a revision: each
+/// with its file, its place, what it holds, its condition and its revision
+/// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
+const ROWS: [Row; 88] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -1103,6 +1109,17 @@ const ROWS: [Row; 87] = [
         "display_anchor",
         Place::Under(CANDIDATE_LAYOUTS),
         LAYOUT_DISPLAY_ANCHOR_REVISION,
+    ),
+    // 57, the owner's direction of 12-25 (contracts/package-reference.md, "Standard package root",
+    // `unknown_screen`): what a run on its way to the home page may do on a screen no page is
+    // recognised on, the member `unknown_screen` of the root's `interrupts.json` itself, whatever
+    // it holds (`null` too): every Runtime before it refuses the member's name (`malformed`: the
+    // file denies unknown members), so the whole game root is `standard_pack_root_invalid` there.
+    row(
+        INTERRUPTS,
+        "unknown_screen",
+        Place::Top,
+        UNKNOWN_SCREEN_REVISION,
     ),
 ];
 

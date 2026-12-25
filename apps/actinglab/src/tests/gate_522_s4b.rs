@@ -119,7 +119,7 @@ fn s4b_a_display_anchor_needs_revision_49_and_a_task_without_it_keeps_its_revisi
         );
     }
     let own = own_package_range();
-    assert_eq!(own, [3, 56]);
+    assert_eq!(own, [3, 57]);
     assert!(package_edge_holds(own, [49, 49]));
     assert!(!package_edge_holds([3, 48], [49, 49]));
 }
