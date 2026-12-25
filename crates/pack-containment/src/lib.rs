@@ -83,6 +83,14 @@ impl TryFrom<&str> for InstanceId {
     }
 }
 
+impl std::str::FromStr for InstanceId {
+    type Err = ContainmentError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
 impl fmt::Display for InstanceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
