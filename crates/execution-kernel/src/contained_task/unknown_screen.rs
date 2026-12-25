@@ -22,7 +22,7 @@ use actingcommand_recognition_pack::{
     OcrTextEvidence, PackRect, RecognitionPackCode, RecognitionPackError, RecognitionPackErrorCode,
     RecognitionPackResult, RecognitionTarget, TargetEvaluation, normalize_name,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The largest frame change between the frame whose text was read and the one a press is decided
 /// on ([`judged_screen_moved`]), in milli: a third of the measure's default bound, by which a
@@ -142,43 +142,93 @@ pub fn unknown_screen_verdict(
 }
 
 /// Whether two reads of a screen read the same (the coordinator's rulings of 12-26 on the review of
-/// the unknown screen's loop, item 2 of those that block): as many blocks with a text, each of the
-/// one with its own of the other, whose normalized text is equal (as read, where it is too long for
-/// a name) and which stands at the same place. A press between them that changed nothing leaves both
-/// the same; another dialog in the same frame, which the frame-change measure does not tell, does
-/// not.
-pub fn unknown_screen_reads_same(earlier: &[OcrTextEvidence], later: &[OcrTextEvidence]) -> bool {
+/// the unknown screen's loop, item 2 of those that block and its supplement): a press between them
+/// then changed nothing. Another dialog in the same frame, which the frame-change measure does not
+/// tell, reads otherwise.
+///
+/// - The blocks that equal a word of `declared` are the same words in exactly the same boxes: one
+///   more, one less, another or one elsewhere is another screen.
+/// - The other texts are the same, each once in both, without their numbers and the separators of a
+///   time or a date ([`without_numbers`]), so that a countdown is no new screen; a text of nothing
+///   else is left out. A text's place is its box's middle, up to [`TEXT_JITTER_PX`] apart.
+pub fn unknown_screen_reads_same(
+    declared: &StandardPackUnknownScreen,
+    earlier: &[OcrTextEvidence],
+    later: &[OcrTextEvidence],
+) -> bool {
     let confusions = BTreeMap::new();
-    let texts = |blocks: &[OcrTextEvidence]| {
-        blocks
-            .iter()
-            .map(|block| {
-                let text = normalize_name(&block.text, &confusions)
-                    .unwrap_or_else(|| block.text.trim().to_owned());
-                (text, block.rect)
-            })
-            .filter(|(text, _)| !text.is_empty())
-            .collect::<Vec<_>>()
+    let words = declared
+        .close_words
+        .iter()
+        .chain(&declared.choice_words)
+        .filter_map(|word| normalize_name(word, &confusions))
+        .collect::<BTreeSet<_>>();
+    let read = |blocks: &[OcrTextEvidence]| {
+        let (mut buttons, mut texts) = (Vec::<PlacedText>::new(), Vec::<PlacedText>::new());
+        for block in blocks {
+            let name = normalize_name(&block.text, &confusions);
+            if let Some(word) = name.as_ref().and_then(|name| words.get(name)) {
+                buttons.push((word.clone(), block.rect));
+                continue;
+            }
+            // A text too long for a name is compared as it was read.
+            let text = without_numbers(name.as_deref().unwrap_or(&block.text));
+            if !text.is_empty() {
+                texts.push((text, block.rect));
+            }
+        }
+        (buttons, texts)
     };
-    let earlier = texts(earlier);
-    let mut unmet = texts(later);
-    earlier.len() == unmet.len()
+    let (buttons, texts) = read(earlier);
+    let (later_buttons, later_texts) = read(later);
+    all_met(&buttons, later_buttons, |one, other| one == other)
+        && all_met(&texts, later_texts, near)
+}
+
+/// A text of a screen and its box.
+type PlacedText = (String, PackRect);
+
+/// How far the middle of a text's box may lie, on each axis, from where it was in the read before,
+/// in pixels of the frame the text is read on (1280 by 720 for a game's packages): a detector draws
+/// the box of one text a few pixels apart from one frame to the next, and a number whose digits
+/// change their width moves its middle by half of that. It stays below half the height of a small
+/// line of text there (about 20), so the same text on the next line is at another place. Chosen so,
+/// not measured on stored frames.
+const TEXT_JITTER_PX: u32 = 8;
+
+/// `text` without its numbers and what separates the parts of a time or a date, in half or full
+/// width, and without white space.
+fn without_numbers(text: &str) -> String {
+    text.chars()
+        .filter(|letter| {
+            !letter.is_numeric()
+                && !letter.is_whitespace()
+                && !matches!(letter, ':' | '/' | '.' | '-' | '：' | '／' | '．' | '－')
+        })
+        .collect()
+}
+
+/// Whether each of `earlier` meets one of `later` of its own, the same text `at` its place, and none
+/// of `later` is left.
+fn all_met(
+    earlier: &[PlacedText],
+    mut later: Vec<PlacedText>,
+    at: impl Fn(PackRect, PackRect) -> bool,
+) -> bool {
+    earlier.len() == later.len()
         && earlier.iter().all(|(text, rect)| {
-            let met = unmet
+            let met = later
                 .iter()
-                .position(|(other, place)| other == text && same_place(*rect, *place));
-            met.map(|index| unmet.swap_remove(index)).is_some()
+                .position(|(other, place)| other == text && at(*rect, *place));
+            met.map(|index| later.swap_remove(index)).is_some()
         })
 }
 
-/// Whether the middle of each box lies in the other: a detector draws the box of one text a few
-/// pixels apart from one frame to the next.
-fn same_place(one: PackRect, other: PackRect) -> bool {
-    let holds = |area: PackRect, of: PackRect| {
-        let (x, y) = (of.x + of.width / 2, of.y + of.height / 2);
-        (area.x..area.x + area.width).contains(&x) && (area.y..area.y + area.height).contains(&y)
-    };
-    holds(one, other) && holds(other, one)
+/// Whether the middles of both boxes lie within [`TEXT_JITTER_PX`] of each other.
+fn near(one: PackRect, other: PackRect) -> bool {
+    let middle = |rect: PackRect| (rect.x + rect.width / 2, rect.y + rect.height / 2);
+    let ((x, y), (other_x, other_y)) = (middle(one), middle(other));
+    x.abs_diff(other_x) <= TEXT_JITTER_PX && y.abs_diff(other_y) <= TEXT_JITTER_PX
 }
 
 /// One read of a frame's whole text by a feature package's target that `text_target` names: the

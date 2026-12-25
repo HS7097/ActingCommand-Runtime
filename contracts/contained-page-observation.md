@@ -297,10 +297,15 @@ deals with it by itself; without the member every run is as before.
 - **After it** the Runtime waits `after_press_ms` and until the screen is still. A page of the
   running package, or an interrupt page: the wait goes on. Every other screen is read again before
   the next press, whether or not its frame changed, since one dialog in the place of another changes
-  a frame too little to tell. The same texts at the same places on an unchanged frame: the press did
-  nothing, and the next thing is tried. Anything else: a new screen, from the first thing. A page
-  only the feature package knows is pressed by its one close word, never at a position; one that asks
-  something or cannot be read is left, and one without a word is handed back to the wait.
+  a frame too little to tell. An unchanged frame that reads the same: the press did nothing, and the
+  next thing is tried. It reads the same when the declared words on it are the same ones in exactly
+  the same boxes, and the other texts are the same, each with its box's middle up to 8 pixels from
+  where it was, but for their numbers and the separators of a time or a date (`:`, `/`, `.` and `-`,
+  in half or full width); a text of nothing else is not compared. So a countdown is no new screen,
+  and a button more, less, elsewhere or with another word is one. Anything else: a new screen, from
+  the first thing. A page only the feature package knows is pressed by its one close word, never at a
+  position; one that asks something or cannot be read is left, and one without a word is handed back
+  to the wait.
 - **When it stops.** Everything was tried; `max_presses` or `max_ms` of the run is used up, after
   which the run handles no such screen any more; the run's own time is too short for the next step
   (a press keeps 23000 ms beside `after_press_ms`, for two reads of what is in front and three

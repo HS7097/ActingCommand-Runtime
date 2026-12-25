@@ -88,6 +88,16 @@ const POPUP_ASKS: Colour = [208, 120, 40];
 const POPUP_NEXT: Colour = [200, 128, 40];
 /// In the place of `POPUP`: a read of it drops boxes.
 const POPUP_DROPPED: Colour = [192, 120, 40];
+/// No word, and numbers that run: each read of it finds the next of [`COUNTS`].
+const COUNTING: Colour = [80, 40, 160];
+/// In the place of `COUNTING`: the numbers run on beside `close-a` and `choice-a`.
+const COUNTING_ASKS: Colour = [88, 40, 160];
+/// What the first reads find of a number alone and of a text with one.
+const COUNTS: [(&str, &str); 3] = [
+    ("12/26 0:10", "ends in 0:10"),
+    ("12/26 0:09", "ends in 0:09"),
+    ("12/26 0:08", "ends in 0:08"),
+];
 /// No page and no word, one pixel away from `HOME`: 6 milli.
 const NEARLY_HOME: Colour = [0, 0, 247];
 
@@ -131,8 +141,8 @@ const fn rect(x: i32, y: i32, width: i32, height: i32) -> PackRect {
     }
 }
 
-/// What is written on the screen `colour`, read on a frame `width` wide.
-fn reading(colour: Colour, width: u32) -> Reading {
+/// What is written on the screen `colour`, read on a frame `width` wide after `earlier` reads.
+fn reading(colour: Colour, width: u32, earlier: usize) -> Reading {
     let first = if width == BASE.0 {
         rect(4, 2, 6, 3)
     } else {
@@ -141,12 +151,22 @@ fn reading(colour: Colour, width: u32) -> Reading {
     let second = rect(2, 5, 4, 2);
     let sentence = (SENTENCE, rect(0, 0, 3, 1), 0.9);
     let (close_a, close_b) = (("close-a", first, 0.9), ("close-b", second, 0.9));
+    let (number, ends) = COUNTS[earlier % COUNTS.len()];
+    let counting = [
+        (number, rect(10, 0, 5, 1), 0.9),
+        (ends, rect(0, 8, 8, 1), 0.9),
+    ];
     match colour {
         POPUP | POPUP_SHADE => Reading::Texts(vec![sentence, close_a]),
         SECOND | LISTED | POPUP_NEXT => Reading::Texts(vec![close_b]),
         TWO_BUTTONS => Reading::Texts(vec![close_a, close_b]),
         CHOICE | ASKING => Reading::Texts(vec![("choice-a", first, 0.9)]),
         POPUP_ASKS => Reading::Texts(vec![close_a, ("choice-a", second, 0.9)]),
+        COUNTING => Reading::Texts(counting.to_vec()),
+        COUNTING_ASKS => {
+            let buttons = [close_a, ("choice-a", second, 0.9)];
+            Reading::Texts(counting.into_iter().chain(buttons).collect())
+        }
         SAME_TWICE => Reading::Texts(vec![close_a, ("close-a", second, 0.9)]),
         UNSURE => Reading::Texts(vec![("close-a", first, 0.3)]),
         LATE => Reading::TimedOut,
@@ -199,7 +219,7 @@ impl VisionProvider for Reader {
         &self,
         request: OcrProviderRequest<'_>,
     ) -> Result<OcrProviderResult, VisionProviderError> {
-        self.reads.fetch_add(1, Ordering::AcqRel);
+        let earlier = self.reads.fetch_add(1, Ordering::AcqRel);
         if let Some(hook) = self.on_read.lock().expect("read hook").take() {
             hook();
         }
@@ -214,7 +234,7 @@ impl VisionProvider for Reader {
         let read = if late {
             Reading::TimedOut
         } else {
-            reading(colour, request.frame.width)
+            reading(colour, request.frame.width, earlier)
         };
         let (texts, detection) = match read {
             Reading::Texts(texts) => (texts, None),
@@ -1825,6 +1845,52 @@ fn us2_a_dialog_in_the_place_of_another_is_read_before_the_next_press() {
     );
     assert_eq!(unread.inputs(), [STEP, CLOSE_A]);
     unread.close();
+}
+
+/// The second that blocks, its supplement: a screen without a word whose numbers run reads otherwise
+/// each time and is no new screen for that. The first position did nothing, and the second is tried.
+#[test]
+fn us2_a_screen_with_a_countdown_is_tried_at_the_next_position() {
+    let bench = bench(&Game::declaring(member()));
+    bench.show(vec![
+        vec![TITLE],
+        vec![COUNTING],
+        vec![COUNTING],
+        vec![HOME],
+    ]);
+    let run = bench.run(STARTUP);
+    assert!(run.succeeded(), "{:?}", run.receipt);
+    assert_eq!(
+        run.said(),
+        [
+            "pressed 1/8 position blank",
+            "pressed 2/8 position middle unchanged",
+            "cleared home after 2"
+        ]
+    );
+    assert_eq!(bench.inputs(), [STEP, BLANK, MIDDLE]);
+    assert_eq!(bench.reader.reads(), 2);
+    bench.close();
+}
+
+/// The same supplement: the numbers run on, and beside them two buttons came in a frame that hardly
+/// changed. That is a screen that asks something: the run ends with nothing of it pressed, no
+/// position either.
+#[test]
+fn us2_a_screen_with_a_countdown_that_comes_to_ask_ends_the_run() {
+    let bench = bench(&Game::declaring(member()));
+    bench.show(vec![vec![TITLE], vec![COUNTING], vec![COUNTING_ASKS]]);
+    let run = bench.run(STARTUP);
+    assert!(!run.succeeded(), "{:?}", run.receipt);
+    let failure = run.failure();
+    assert_eq!(failure.code().as_str(), CHOICE_CODE);
+    for key in ["close_words_shown", "choice_words_shown", "presses"] {
+        assert_eq!(failure.value(key), Some(&json!(1)), "{key}: {failure}");
+    }
+    assert_eq!(run.said(), ["pressed 1/8 position blank"]);
+    assert_eq!(bench.inputs(), [STEP, BLANK]);
+    assert_eq!(bench.reader.reads(), 2);
+    bench.close();
 }
 
 /// The third that blocks, and gate 8's recheck of an entry. A main package starts on `shelf`, which

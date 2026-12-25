@@ -27,10 +27,11 @@
 //!   map and the foreground gate hold for it. A press the gate refuses leaves the screen.
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
-//!   changed or not, since a dialog in the place of another changes a frame too little to tell. The
-//!   same texts at the same places on an unchanged frame: the press did nothing, and the next thing
-//!   is tried. Anything else: a new screen, from the first. A page only the feature package knows is
-//!   pressed by its one close word alone, never at a position, and handed back without one.
+//!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
+//!   unchanged frame that reads the same ([`unknown_screen_reads_same`]: the declared words exactly,
+//!   the other texts but for their numbers): the press did nothing, and the next thing is tried.
+//!   Anything else: a new screen, from the first. A page only the feature package knows is pressed by
+//!   its one close word alone, never at a position, and handed back without one.
 //! - **The end.** Nothing left to try, or a limit: the screen is left and not tried again in this
 //!   run, but for a read that only ran out of its time, which a later frame may have again. Every
 //!   press and every end is a `navigation_warning` of the run; the texts of the screen go to its
@@ -592,7 +593,8 @@ impl RuntimeContainedTask<'_> {
             };
             let mut current = match judged.take() {
                 Some(known)
-                    if known.page == listed && unknown_screen_reads_same(&known.texts, &texts) =>
+                    if known.page == listed
+                        && unknown_screen_reads_same(&declared, &known.texts, &texts) =>
                 {
                     Judged { texts, ..known }
                 }

@@ -154,10 +154,11 @@ fn us2_a_word_of_both_lists_asks_something() {
     }
 }
 
-/// Two reads of one screen read the same though a box moved by less than half its size, the blocks
-/// came in another order, a confidence differs, a letter's width or case does, or a blank block came:
-/// each text once more at its place. Another text, one more, one less, one of two equal texts, a
-/// text at another place and a long text that differs only at its end read otherwise.
+/// Two reads of one screen read the same though its texts came in another order, with another
+/// confidence, up to 8 pixels away, and with other numbers: a countdown, a date in full width or a
+/// block of a number alone, which may stand anywhere or be gone. Another text, one more or less, one
+/// 9 pixels away or a long one that differs only at its end reads otherwise; and so does every change
+/// of a declared word: gone, another, twice, beside a choice word, or one pixel away.
 #[test]
 fn us2_two_reads_are_the_same_by_their_texts_and_places() {
     let block = |text: &str, x: i32, confidence: f32| OcrTextEvidence {
@@ -173,68 +174,57 @@ fn us2_two_reads_are_the_same_by_their_texts_and_places() {
     };
     let long = |last: &str| format!("{}{last}", "a long neutral text ".repeat(200));
     let earlier = [
-        block("a notice", 0, 0.9),
+        block("ends in 10:00:00", 0, 0.9),
         block("close-a", 100, 0.9),
         block(&long("one"), 200, 0.9),
+        block("12/26 0:09", 300, 0.9),
     ];
+    // The first read with its block `index` replaced by `blocks`.
+    let with = |index: usize, blocks: Vec<OcrTextEvidence>| {
+        let mut later = earlier.to_vec();
+        later.splice(index..=index, blocks);
+        later
+    };
     for (later, same) in [
         (earlier.to_vec(), true),
         (
             vec![
-                block(&long("one"), 203, 0.6),
-                block("ＣＬＯＳＥ-a", 97, 0.7),
-                block("a notice", 5, 0.8),
+                block("１２／２７　０：０８", 400, 0.6),
+                block(&long("one"), 192, 0.6),
+                block("ＣＬＯＳＥ-a", 100, 0.7),
+                block("ends in 9:59:59", 8, 0.8),
                 block("  ", 60, 0.9),
             ],
             true,
         ),
-        (vec![earlier[0].clone(), earlier[1].clone()], false),
+        (with(3, Vec::new()), true),
+        (with(0, Vec::new()), false),
+        (with(0, vec![block("ends in 10:00:00", 9, 0.9)]), false),
+        (with(0, vec![block("starts in 10:00:00", 0, 0.9)]), false),
+        (with(2, vec![block(&long("two"), 200, 0.9)]), false),
+        (with(3, vec![block("12/26 a gift", 300, 0.9)]), false),
+        (with(1, Vec::new()), false),
+        (with(1, vec![block("closeb", 100, 0.9)]), false),
+        (with(1, vec![block("close-a", 101, 0.9)]), false),
         (
-            vec![
-                earlier[0].clone(),
-                block("close-b", 100, 0.9),
-                earlier[2].clone(),
-            ],
+            with(1, vec![earlier[1].clone(), block("close-a", 400, 0.9)]),
             false,
         ),
         (
-            vec![
-                earlier[0].clone(),
-                block("close-a", 150, 0.9),
-                earlier[2].clone(),
-            ],
-            false,
-        ),
-        (
-            vec![
-                earlier[0].clone(),
-                earlier[1].clone(),
-                block(&long("two"), 200, 0.9),
-            ],
-            false,
-        ),
-        (
-            earlier
-                .iter()
-                .cloned()
-                .chain([block("choice-a", 300, 0.9)])
-                .collect(),
+            with(1, vec![earlier[1].clone(), block("choice-a", 400, 0.9)]),
             false,
         ),
     ] {
-        assert_eq!(
-            unknown_screen_reads_same(&earlier, &later),
-            same,
-            "{later:?}"
-        );
-        assert_eq!(
-            unknown_screen_reads_same(&later, &earlier),
-            same,
-            "the other way round: {later:?}"
-        );
+        for (one, other) in [(&earlier[..], &later[..]), (&later[..], &earlier[..])] {
+            assert_eq!(
+                unknown_screen_reads_same(&declared(), one, other),
+                same,
+                "{one:?} {other:?}"
+            );
+        }
     }
-    let once = [block("close-a", 0, 0.9), block("a notice", 1, 0.9)];
-    let twice = [block("close-a", 0, 0.9), block("close-a", 1, 0.9)];
-    assert!(!unknown_screen_reads_same(&once, &twice));
-    assert!(unknown_screen_reads_same(&[], &[]));
+    let once = [block("a gift", 0, 0.9), block("a notice", 1, 0.9)];
+    let twice = [block("a gift", 0, 0.9), block("a gift", 1, 0.9)];
+    assert!(!unknown_screen_reads_same(&declared(), &once, &twice));
+    assert!(unknown_screen_reads_same(&declared(), &[], &[]));
 }
