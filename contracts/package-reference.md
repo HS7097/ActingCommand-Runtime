@@ -1157,7 +1157,11 @@ data files beside its package directories, one directory per game below the conf
     `standard_pack_unknown_screen_time_short` (since 0.12.187): a package that leads to the home page
     (its server's `startup` or `return_home` package, or a step of the `recovery_chain`) whose
     control's `timeout_ms` is less than the sum `max_ms` is held to, `required_ms`, so that on an iOS
-    handset it could never press; nothing is refused. A target named here need not stand in any page
+    handset it could never press; nothing is refused. Nor is anything where it warns, once per feature
+    package, `standard_pack_unknown_screen_moving_short` (since 0.12.188): `max_ms` (`limit_ms`) is less
+    than three times the `timeout_ms` of `text_target`, 1000, `settle_ms`, `after_press_ms` and 23000
+    together (`required_ms`), so that a run on an iOS handset would never read a screen that does not
+    stand still. A target named here need not stand in any page
     of the feature package: a target no page names is admitted as it is. A file that writes the member
     joins
     `package` revision 57: a Runtime before 0.12.185 refuses it (`malformed`); a file without it

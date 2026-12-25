@@ -22,7 +22,8 @@
 //! no package has would find it out on the device.
 //!
 //! `standard-pack check` alone also warns of each package that leads to the home page and whose own
-//! time is too short for one press ([`time_short_warnings`]).
+//! time is too short for one press ([`time_short_warnings`]), and (since 0.12.188) of a `max_ms` too
+//! short to read a screen that does not stand still ([`moving_short_warnings`]).
 //!
 //! The coordinator's rulings of 12-25 on the unknown screen, item 20, the offline trial
 //! (`unknown-screen probe`, `actingcommand_lab`): [`read_unknown_screen_root`] reads the member of
@@ -42,7 +43,7 @@ use actingcommand_contract::{
     STANDARD_PACK_PAGES_FILE, StandardPackDisplayLayout, StandardPackProblem, StandardPackRoot,
     StandardPackRootBytes, StandardPackRootIssue, StandardPackUnknownScreen,
     check_standard_pack_unknown_screen_references, read_standard_pack_root,
-    unknown_screen_first_press_ms,
+    unknown_screen_first_press_ms, unknown_screen_moving_reads_ms,
 };
 use actingcommand_execution_kernel::{
     ExternallyVerifiedBundle, PreparedContainedTask, canonical_page_anchor,
@@ -66,6 +67,19 @@ pub(crate) struct UnknownScreenFindings {
     /// handset ([`unknown_screen_first_press_ms`]), in milliseconds, by the server of each feature
     /// package that has the text target.
     first_press_ms: BTreeMap<String, u64>,
+    /// The feature packages by whose text target the member's `max_ms` is too short to read screens
+    /// that do not stand still on an iOS handset, in the page list's order.
+    moving_short: Vec<MovingShort>,
+}
+
+/// A feature package by whose text target `max_ms` is below what two reads of screens that do not stand
+/// still need ([`unknown_screen_moving_reads_ms`]).
+#[derive(Debug)]
+struct MovingShort {
+    package_id: String,
+    server: String,
+    max_ms: u32,
+    needed_ms: u64,
 }
 
 /// The findings of the member `unknown_screen` of the game root `root`, whose registry entry's
@@ -84,6 +98,7 @@ pub(crate) fn unknown_screen_findings(
     let mut issues = normalized_word_issues(declared);
     let mut features = Vec::new();
     let mut first_press_ms = BTreeMap::new();
+    let mut moving_short = Vec::new();
     for package_id in root.pages.iter().flat_map(|pages| pages.features.iter()) {
         // The root reader holds every feature package to the registry; one the registry does not
         // list is the caller's error, never a target left unjudged.
@@ -103,6 +118,16 @@ pub(crate) fn unknown_screen_findings(
         if let Some(needed) = unknown_screen_first_press_ms(declared, &package) {
             first_press_ms.insert(entry.server.clone(), needed);
         }
+        if let Some(needed_ms) = unknown_screen_moving_reads_ms(declared, &package)
+            && u64::from(declared.max_ms) < needed_ms
+        {
+            moving_short.push(MovingShort {
+                package_id: package_id.clone(),
+                server: entry.server.clone(),
+                max_ms: declared.max_ms,
+                needed_ms,
+            });
+        }
         features.push(package);
     }
     issues.extend(check_standard_pack_unknown_screen_references(
@@ -111,6 +136,7 @@ pub(crate) fn unknown_screen_findings(
     Ok(UnknownScreenFindings {
         issues,
         first_press_ms,
+        moving_short,
     })
 }
 
@@ -166,6 +192,26 @@ pub(crate) fn time_short_warnings(
         }
     }
     Ok(warnings)
+}
+
+/// The coordinator's rulings of 12-26 on the unknown screen, items 37 and 52: one
+/// `standard_pack_unknown_screen_moving_short` per feature package of the game root of `game` by whose
+/// text target the member's `max_ms` (`limit_ms`) is below the time a run on an iOS handset must have
+/// left to read screens that do not stand still (`required_ms`): it never reads them there, however
+/// long they go on. The sum is the one a run holds its own time to (`unknown_screen_moving_ms`).
+pub(crate) fn moving_short_warnings(game: &str, findings: &UnknownScreenFindings) -> Vec<Outcome> {
+    findings
+        .moving_short
+        .iter()
+        .map(|short| {
+            Outcome::new(SharedCode::StandardPackUnknownScreenMovingShort)
+                .game(game)
+                .package_id(short.package_id.as_str())
+                .server(short.server.as_str())
+                .limit_ms(u64::from(short.max_ms))
+                .required_ms(short.needed_ms)
+        })
+        .collect()
 }
 
 /// The problems of the words of `declared` once normalized, the close words' then the choice

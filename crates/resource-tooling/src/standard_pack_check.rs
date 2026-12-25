@@ -121,7 +121,10 @@
 //! the rest of that file's problems do. The coordinator's rulings of 12-26 on the unknown screen,
 //! item 30 (since 0.12.187): then one `standard_pack_unknown_screen_time_short` warning per startup,
 //! return-home or recovery chain package whose `timeout_ms` is shorter than one press may take on an
-//! iOS handset; `package bundle` does not give it. A root without the member answers as before.
+//! iOS handset; and (items 37 and 52, since 0.12.188) one `standard_pack_unknown_screen_moving_short`
+//! per feature package by which the member's `max_ms` is too short, on such a handset, to read a screen
+//! that does not stand still. `package bundle` gives neither. A root without the member answers as
+//! before.
 //!
 //! Workflow #463 V1 (register §1.378; contracts/package-variables.md): before the goal
 //! declaration, the root check of the variables the packages' control declarations declare: each
@@ -170,7 +173,9 @@ use crate::standard_pack_goals::{
 };
 use crate::standard_pack_realtime::{read_realtime_file, realtime_findings};
 use crate::standard_pack_schedule::{report_schedule, switched_catalog};
-use crate::standard_pack_unknown_screen::{time_short_warnings, unknown_screen_findings};
+use crate::standard_pack_unknown_screen::{
+    moving_short_warnings, time_short_warnings, unknown_screen_findings,
+};
 use crate::{
     DEFAULT_MAX_BUFFERED_PAYLOAD_BYTES, StandardPackCatalogReport, StandardPackCheckRequest,
     StandardPackCheckResponse, StandardPackModel, StandardPackRootFiles,
@@ -590,6 +595,9 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         &unknown_screen,
         &admitted,
     )?);
+    // Items 37 and 52: and one per feature package by which `max_ms` is too short, on such a handset, to
+    // read a screen that does not stand still.
+    warnings.extend(moving_short_warnings(&game, &unknown_screen));
     // Workflow #453 S8: the models the root's packs need, read from the packages the cross-check
     // admitted; nothing is admitted again.
     let models = required_models(&checked, &admitted)?;

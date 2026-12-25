@@ -7,9 +7,9 @@
 //! shows, as a game root's `unknown_screen` reads it. The judgement ([`unknown_screen_verdict`],
 //! and [`unknown_screen_moving_verdict`] of the two frames of a screen that moves) is a pure function
 //! of what was read of the frame and of the declaration: it touches no device, reads no clock and
-//! records nothing, so the Runtime's handling and an offline trial of a stored frame judge alike. So is an icon's evaluation
-//! ([`PreparedContainedTask::read_unknown_screen_icons`]), of the frame and of the feature package's
-//! own template target.
+//! records nothing, so the Runtime's handling and an offline trial of a stored frame judge alike. So
+//! is an icon's evaluation ([`PreparedContainedTask::read_unknown_screen_icons`]), of the frame and of
+//! the feature package's own template target.
 //!
 //! A block of text is a button when its whole text equals a declared word, both under the identity
 //! normalization of names ([`normalize_name`]: full width folded, lower case, white space

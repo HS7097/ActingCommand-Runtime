@@ -25,17 +25,17 @@
 //! - **What.** The whole screen is read. One button with a close word is pressed; a second button, one
 //!   with a choice word beside it, or one box of several declared words in a row, ends the run with
 //!   nothing of it pressed; one choice word alone, as a download shows beside its progress, leaves the
-//!   screen, nothing of it pressed (item 49); a text that could not be read whole leaves the screen as
-//!   it is. Without any
-//!   declared word, and after a word that did nothing, come (since 0.12.188, item 33), each once on a
-//!   screen: the declaration's icons found on the frame that was read, in their order, each in the
-//!   middle of its box (item 34); its positions in their order; and, where it says so and the device's
-//!   input sends it, the back key (item 36). A word and an icon are on the screen: they are pressed as
-//!   soon as it is still. A position and the key are blind: they wait until the screen itself stood for
-//!   the whole of `settle_ms`, the first screen and every later one alike (item 28), its text read
-//!   again after that wait. Nothing is pressed on a look without a word while the screen's other look,
-//!   read before, has a button: that look is waited for, and its button pressed; where it is not back
-//!   within `settle_ms`, the look without a word is a new screen (item 44).
+//!   screen, nothing of it pressed (item 49), and the wait has the time of the handling back (item 53);
+//!   a text that could not be read whole leaves the screen as it is. Without any declared word, and
+//!   after a word that did nothing, come (since 0.12.188, item 33), each once on a screen: the
+//!   declaration's icons found on the frame that was read, in their order, each in the middle of its
+//!   box (item 34); its positions in their order; and, where it says so and the device's input sends
+//!   it, the back key (item 36). A word and an icon are on the screen: they are pressed as soon as it
+//!   is still. A position and the key are blind: they wait until the screen itself stood for the whole
+//!   of `settle_ms`, the first screen and every later one alike (item 28), its text read again after
+//!   that wait. Nothing is pressed on a look without a word while the screen's other look, read before,
+//!   has a button: that look is waited for, and its button pressed; where it is not back within
+//!   `settle_ms`, the look without a word is a new screen (item 44).
 //! - **Each press** follows one read of what is in front (another application: the screen is left;
 //!   no answer: it is pressed) and, after it, a frame that shows the screen that was read and no
 //!   page: a page that came is never pressed on, and a frame that changed a little since the read
@@ -71,24 +71,25 @@
 //!   and goes on where a handling gave the wait a screen back that changed before it stood. Two looks a
 //!   second apart are read. The same one close word at the same place on both, both read whole and with
 //!   no choice word, no page on the second and no other application in front: it is pressed where the
-//!   second read found it, unless one more look right before the press shows a page or a blank frame.
-//!   The same two or more declared words on both end the run: a dialog of several buttons. One choice
-//!   word alone on both does not. Anything else: nothing is done, and the next two reads wait for
-//!   `settle_ms`, or where neither had any declared word for twice the time before these, up to
-//!   [`MOVING_GAP_MAX_SETTLES`] times `settle_ms`. Two reads are made only where they leave the run the
-//!   time to deal with a still screen after them. A screen read as two buttons (item 42) is not dealt
-//!   with so.
+//!   second read found it, unless one more look right before the press shows a page or a blank frame,
+//!   or telling whether a page is on it took more than [`LAST_LOOK_MAX`]. The same two or more declared
+//!   words on both end the run: a dialog of several buttons. One choice word alone on both does not.
+//!   Anything else: nothing is done, and the next two reads wait for `settle_ms`, or where neither had
+//!   any declared word for twice the time before these, up to [`MOVING_GAP_MAX_SETTLES`] times
+//!   `settle_ms`. Two reads are made only where they leave the run the time to deal with a still screen
+//!   after them. A screen read as two buttons (item 42) is not dealt with so.
 //! - **The end.** Nothing left to try, a screen that moves, or a limit: the screen is left and not
 //!   tried again in this run, but for a read that only ran out of its time, a screen that moved and
 //!   one read as two buttons (items 40 and 42), which a later frame may bring again while the run has
 //!   the time for it. Either of the last two is unsteady from then on (item 43): it stands only while
 //!   each look is as near to the one before it as a press asks for, its time starts with the frame that
-//!   starts the handling, not with the wait's before it, and starts again after a press on it. So a
-//!   dialog that took the place of another passes, a screen that goes on moving is dealt with by its
-//!   words alone, and one that goes on between two buttons is not read again. The time a press keeps is
-//!   the device's (item 30): an iOS handset's two reads of what is in front take longer. A frame the
-//!   run cannot use after a press ends the run, whatever is in front. Every press and every end is a
-//!   `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
+//!   starts the handling, not with the wait's before it, and starts again after a press on it. It is
+//!   the same screen as it moves on, also over the reads of two looks at it, however long they took
+//!   (item 54). So a dialog that took the place of another passes, a screen that goes on moving is dealt
+//!   with by its words alone, and one that goes on between two buttons is not read again. The time a
+//!   press keeps is the device's (item 30): an iOS handset's two reads of what is in front take longer.
+//!   A frame the run cannot use after a press ends the run, whatever is in front. Every press and every
+//!   end is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
 
 use super::contained_task::{
     RuntimeContainedTask, ScreenMoment, ScreenPlace, input_not_performed, orientation_refusal,
@@ -103,7 +104,8 @@ use crate::codes::{UnknownScreenCode, UnknownScreenGesture, UnknownScreenStop};
 use actingcommand_contract::outcome::CauseRelation;
 use actingcommand_contract::{
     DeviceSystem, StandardPackUnknownScreen, TaskTimingBudgetOrigin,
-    UNKNOWN_SCREEN_LOOKS_RESERVE_MS, UNKNOWN_SCREEN_PRESS_RESERVE_MS, UnknownScreenPosition,
+    UNKNOWN_SCREEN_LOOK_INTERVAL_MS, UNKNOWN_SCREEN_LOOKS_RESERVE_MS,
+    UNKNOWN_SCREEN_PRESS_RESERVE_MS, UnknownScreenPosition, unknown_screen_moving_ms,
 };
 use actingcommand_device::{DeviceResourceQuiescence, IosFront, IosFrontMismatch};
 use actingcommand_display_adapter::{Anchor, Rect};
@@ -118,11 +120,11 @@ use actingcommand_execution_kernel::{
 use actingcommand_recognition_pack::{OcrTextEvidence, PackRect};
 
 /// How often a screen is looked at while it is waited for.
-const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+const LOOK_INTERVAL: Duration = Duration::from_millis(UNKNOWN_SCREEN_LOOK_INTERVAL_MS as u64);
 
 /// How long after the last look at a screen a press may still go by it (the coordinator's rulings of
 /// 12-26 on the unknown screen, item 31): where telling whether a page is on it took longer, the
-/// screen is looked at once more.
+/// screen is looked at once more, or where it moves nothing is pressed by the two reads before it.
 const LAST_LOOK_MAX: Duration = Duration::from_secs(1);
 
 /// How many times `settle_ms` screens that do not stand still are seen at most before the next two
@@ -230,14 +232,24 @@ impl RunUnknownScreen {
 
     /// [`Self::changed`] for a look the wait's next frame may come after, which that frame is not
     /// compared with: where it shows an unsteady screen it is kept itself, so that the next frame, no
-    /// change from it, shows the same one still, and starts no handling as a screen that stands.
+    /// change from it, shows the same one still, and starts no handling as a screen that stands. A read
+    /// of the text may lie between the two looks: after one of an unsteady screen the later one is of
+    /// the same, however far it moved on meanwhile (item 54), and so is the look after it
+    /// ([`Restless::unsteady`]). One of two buttons is told by the change alone.
     fn moved_on(&mut self, earlier: &ColorDigest, later: &ColorDigest) -> Answer<()> {
+        let unsteady = self.is_unsteady(earlier)?;
         if !self.changed(earlier, later)? {
             for looks in [&mut self.unsteady, &mut self.two_buttons] {
                 if shows_one_of(looks, later)? {
                     looks.push(later.clone());
                 }
             }
+        } else if unsteady {
+            self.unsteady.push(later.clone());
+        }
+        let unsteady = self.is_unsteady(later)?;
+        if let Some(restless) = &mut self.restless {
+            restless.unsteady = unsteady;
         }
         Ok(())
     }
@@ -257,10 +269,17 @@ impl RunUnknownScreen {
         self.unsteady.extend(looks);
     }
 
-    /// The wait offered `scene`, seen at `seen`, on which no page is known: it goes on with the
-    /// screens seen before where it came right after the frame the run looked at last (`moment`,
-    /// [`ScreenMoment::follows`]), and is the first of them otherwise.
-    fn goes_on(&mut self, scene: &Scene, seen: Instant, moment: ScreenMoment, observation: u32) {
+    /// The wait offered `scene`, of `digest` and seen at `seen`, on which no page is known: it goes on
+    /// with the screens seen before where it came right after the frame the run looked at last
+    /// (`moment`, [`ScreenMoment::follows`]), and is the first of them otherwise.
+    fn goes_on(
+        &mut self,
+        scene: &Scene,
+        digest: &ColorDigest,
+        seen: Instant,
+        moment: ScreenMoment,
+        observation: u32,
+    ) {
         if !self
             .restless
             .as_ref()
@@ -268,12 +287,19 @@ impl RunUnknownScreen {
         {
             self.restless = None;
         }
-        self.seen_on(Some(scene), seen, moment);
+        self.seen_on(Some(scene), digest, seen, moment);
     }
 
-    /// A look at `seen` on which no page is known goes on with the screens seen before, or is the first
-    /// of them; `scene` is that look where no page was looked for on it yet.
-    fn seen_on(&mut self, scene: Option<&Scene>, seen: Instant, moment: ScreenMoment) {
+    /// A look of `digest` at `seen` on which no page is known goes on with the screens seen before, or
+    /// is the first of them; `scene` is that look where no page was looked for on it yet. The first after
+    /// two reads whose last look was of an unsteady screen is of the same one (item 54).
+    fn seen_on(
+        &mut self,
+        scene: Option<&Scene>,
+        digest: &ColorDigest,
+        seen: Instant,
+        moment: ScreenMoment,
+    ) {
         let gap = self.gap();
         match &mut self.restless {
             Some(Restless {
@@ -282,11 +308,15 @@ impl RunUnknownScreen {
                 ..
             }) => *last = moment,
             restless => {
+                if restless.as_ref().is_some_and(|reads| reads.unsteady) {
+                    self.unsteady.push(digest.clone());
+                }
                 *restless = Some(Restless {
                     since: Some(seen),
                     first: scene.cloned(),
                     moment,
                     gap,
+                    unsteady: false,
                 });
             }
         }
@@ -308,6 +338,7 @@ impl RunUnknownScreen {
             first: None,
             moment,
             gap,
+            unsteady: self.restless.as_ref().is_some_and(|reads| reads.unsteady),
         });
     }
 
@@ -348,32 +379,31 @@ impl RunUnknownScreen {
     /// The time of a press on a screen already read, with the looks around it and the reads of what
     /// is in front before it.
     fn press_time(&self, handling: &Handling<'_>) -> Duration {
-        milliseconds(self.declared.after_press_ms) + handling.press_reserve
+        milliseconds(self.declared.after_press_ms) + milliseconds(handling.press_reserve_ms)
     }
 
-    /// The time of one read of the whole screen, at most its target's own limit.
-    fn text_time(&self, handling: &Handling<'_>) -> Duration {
-        let read = handling
+    /// The time of one read of the whole screen, at most its target's own limit, in milliseconds.
+    fn text_ms(&self, handling: &Handling<'_>) -> u64 {
+        handling
             .features
             .text_target_timeout_ms(&self.declared.text_target)
-            .unwrap_or(0);
-        Duration::from_millis(read)
+            .unwrap_or(0)
     }
 
     /// The time of one read of the whole screen and of a press by it.
     fn read_time(&self, handling: &Handling<'_>) -> Duration {
-        self.text_time(handling)
-            .saturating_add(self.press_time(handling))
+        Duration::from_millis(self.text_ms(handling)).saturating_add(self.press_time(handling))
     }
 
     /// The time of two reads of a screen that moves, one look after the other (item 37), and of the
-    /// handling of a still screen after them (item 52): it stands, is read once and pressed once.
+    /// handling of a still screen after them (item 52), as the tools count it too
+    /// ([`unknown_screen_moving_ms`]).
     fn moving_time(&self, handling: &Handling<'_>) -> Duration {
-        self.text_time(handling)
-            .saturating_mul(2)
-            .saturating_add(LOOK_INTERVAL)
-            .saturating_add(self.settle())
-            .saturating_add(self.read_time(handling))
+        Duration::from_millis(unknown_screen_moving_ms(
+            &self.declared,
+            self.text_ms(handling),
+            handling.press_reserve_ms,
+        ))
     }
 }
 
@@ -389,6 +419,9 @@ struct Restless {
     moment: ScreenMoment,
     /// How long they are seen before two of them are read (item 52).
     gap: Duration,
+    /// Whether the last look of two reads before them was of an unsteady screen
+    /// ([`RunUnknownScreen::moved_on`]).
+    unsteady: bool,
 }
 
 /// A frame a page was recognised on, and the package whose wait saw it: another package has pages of
@@ -648,8 +681,8 @@ struct Handling<'a> {
     /// The package's own pages as ids of `pages.json`.
     own: BTreeSet<String>,
     started: Instant,
-    /// The time a press keeps on the run's device beside `after_press_ms`.
-    press_reserve: Duration,
+    /// The time a press keeps on the run's device beside `after_press_ms`, in milliseconds.
+    press_reserve_ms: u32,
     /// Whether the back key may be pressed: the declaration says so and the device's input sends it
     /// (item 36).
     back_key: bool,
@@ -968,7 +1001,7 @@ impl RuntimeContainedTask<'_> {
             run.page_seen(started);
             return Ok(SharedInterruptVerdict::NotHandled);
         }
-        run.goes_on(frame.scene, started, moment, observation);
+        run.goes_on(frame.scene, &digest, started, moment, observation);
         // One of them stood, whether or not the run left it before: those after it are seen anew.
         if since.is_some_and(|since| started.saturating_duration_since(since) >= run.settle()) {
             run.restless = None;
@@ -990,7 +1023,7 @@ impl RuntimeContainedTask<'_> {
                 .map(|page| canonical_page_anchor(frame.game, page))
                 .collect(),
             started,
-            press_reserve: self.press_reserve()?,
+            press_reserve_ms: self.press_reserve_ms()?,
             back_key: run.declared.back_key && !run.key_refused && self.sends_back_key()?,
             reads: 0,
             presses: 0,
@@ -1150,12 +1183,6 @@ impl RuntimeContainedTask<'_> {
                     None,
                 ) => {
                     let digest = &shown.screen.digest;
-                    // Item 49: one word alone may break off a download that goes on so slowly that two
-                    // looks at it are alike. Nothing of it is pressed; that it stays ends no run.
-                    if close_words.saturating_add(choice_words) < 2 {
-                        let stop = UnknownScreenStop::LoneChoice;
-                        return self.leave_screen(run, handling, Some(digest), stop, None);
-                    }
                     return self.asked(run, handling, digest, (close_words, choice_words));
                 }
                 (UnknownScreenVerdict::Unread(why), _) => {
@@ -1363,7 +1390,10 @@ impl RuntimeContainedTask<'_> {
 
     /// The screen of `digest` asks something, with so many close and choice words (`words`): the run
     /// ends with nothing of it pressed. What another application asks is no question of the game's: the
-    /// screen is left.
+    /// screen is left. So is one with a choice word alone (item 49), which may break off a download that
+    /// goes on so slowly that two looks at it are alike: that it stays ends no run, and the wait, which
+    /// is for the download now, has the time of this handling back, as for a screen that stayed blank
+    /// (item 53). The screen is not tried again, so only this once.
     fn asked(
         &mut self,
         run: &mut RunUnknownScreen,
@@ -1376,6 +1406,11 @@ impl RuntimeContainedTask<'_> {
             return self.leave_screen(run, handling, Some(digest), stop, None);
         }
         let (close_words, choice_words) = words;
+        if close_words.saturating_add(choice_words) < 2 {
+            let stop = UnknownScreenStop::LoneChoice;
+            self.leave_screen(run, handling, Some(digest), stop, None)?;
+            return Ok(SharedInterruptVerdict::Handled);
+        }
         Err(interrupt_failure(
             RuntimeHostError::request(
                 UnknownScreenCode::Choice,
@@ -1468,7 +1503,7 @@ impl RuntimeContainedTask<'_> {
             // The first of them showed a page: `now` is the first without one.
             Ok(Some(_)) => {
                 run.restless = None;
-                run.seen_on(None, now.seen, self.screen_moment());
+                run.seen_on(None, &now.digest, now.seen, self.screen_moment());
                 Ok(Onward::Stays)
             }
             Err(refused) => self
@@ -1499,8 +1534,9 @@ impl RuntimeContainedTask<'_> {
     /// page on the second look and no other application in front: the button is pressed where the second
     /// read found it. That both found it there stands for the comparison with the screen that was read;
     /// the reads and the question may have taken long, so one more look comes right before the press
-    /// (item 50), and a page, a blank frame or one the run cannot use keeps it from being made. No icon,
-    /// position or key is ever pressed here.
+    /// (item 50), and a page, a blank frame, one the run cannot use or one that took longer than
+    /// [`LAST_LOOK_MAX`] to tell a page on keeps it from being made. No icon, position or key is ever
+    /// pressed here.
     /// The same two or more declared words on both: the screen asks something (item 48). Anything else,
     /// one choice word alone on both included: nothing is done, and the next two reads come no sooner
     /// than after `settle_ms`; where neither read found a declared word, after twice the time before
@@ -1569,6 +1605,10 @@ impl RuntimeContainedTask<'_> {
             Further::Screen(now) => now,
             Further::Ends(answer) => return Ok(answer),
         };
+        // Telling whether a page is on that look took too long: a page may be there by now (item 31).
+        if self.monotonic_now().saturating_duration_since(now.seen) > LAST_LOOK_MAX {
+            return Ok(None);
+        }
         let Some(action) = self.gesture_input(&gesture) else {
             return Ok(None);
         };
@@ -2112,7 +2152,7 @@ impl RuntimeContainedTask<'_> {
             if page.is_some() {
                 run.restless = None;
             } else {
-                run.seen_on(None, screen.seen, self.screen_moment());
+                run.seen_on(None, &screen.digest, screen.seen, self.screen_moment());
             }
             if let Some(before) = earlier.as_ref().or(pressed) {
                 *broken |= page != before.page || moved(&before.screen.digest, &screen.digest)?;
@@ -2152,18 +2192,17 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
-    /// The time a press keeps on the run's device beside `after_press_ms` (item 30).
-    fn press_reserve(&self) -> Answer<Duration> {
+    /// The time a press keeps on the run's device beside `after_press_ms` (item 30), in milliseconds.
+    fn press_reserve_ms(&self) -> Answer<u32> {
         let resolved = self
             .host
             .resolve_instance(self.instance_alias)
             .map_err(operation_failure)?;
-        let reserve = if resolved.handset_system() == Some(DeviceSystem::Ios) {
+        Ok(if resolved.handset_system() == Some(DeviceSystem::Ios) {
             UNKNOWN_SCREEN_PRESS_RESERVE_MS
         } else {
             UNKNOWN_SCREEN_LOOKS_RESERVE_MS
-        };
-        Ok(milliseconds(reserve))
+        })
     }
 
     /// What is in front of the run's device now, asked for the frame the run took last.

@@ -2706,6 +2706,14 @@ tests = [
 ]
 incident = ["unknown screen S3a"]
 
+# The second review of unknown screen S3b and the coordinator's rulings of 12-26 on the unknown screen, items 37 and 52 (0.12.188; contracts/package-reference.md, "Standard package root", unknown_screen), the tools, over the same feature packages: standard-pack check of a root whose max_ms is 36999 warns standard_pack_unknown_screen_moving_short once per feature package, in the page list's order, with that limit and the 37000 a run on an iOS handset must have left to read a screen that does not stand still, by the sum the run itself holds its time to; of a max_ms of 37000 it warns of none, and the root is checked either way
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_unknown_screen_s1::us3b_a_max_ms_too_short_for_a_screen_that_moves_is_warned_of",
+]
+incident = ["unknown screen S3b second review"]
+
 # #455 SL1 (0.12.97; register §1.540; brief rd-1123/brief-455-sl1.md, ruling 6 and tests 1 and 6; contracts/standard-pack-schedule.md, "`requires`"; contracts/actingd-check-config.md, the row pool_spend_line): this build's assembled configuration manifest names pool_spend_line, enabled, beside standard_pack_schedule, and the composer given those subsystems composes a schedule.json whose pool writes spend_line (33333, 6000, 71429) and lists the subsystem in requires, the composed catalog's pool holding the three numbers; on the fake host of fixture.rs, a rollback to a build whose check-config names pool_lines and pool_target_defaults but not pool_spend_line, while the game root in use requires pool_lines and pool_spend_line, is refused interface_edge, its one failed row requires next_names_required and requires_missing naming the game, its schedule.json and pool_spend_line
 [[gate]]
 coverage = "Y"

@@ -19,7 +19,8 @@
 //   those of 12-26 on the unknown screen, item 22, one that merges boxes of a line farther apart than
 //   a gap factor of 2, and item 39, a word that is others of either list in a row.
 // - Item 30 of the same: `standard-pack check` warns of a package that leads to the home page and
-//   whose own time is shorter than one press may take on an iOS handset.
+//   whose own time is shorter than one press may take on an iOS handset. Items 37 and 52: and of a
+//   `max_ms` too short there to read a screen that does not stand still.
 //
 // A refusal is `standard_pack_root_invalid` by both tools, `package bundle` writing no `--out`.
 //
@@ -676,6 +677,43 @@ fn us3_a_way_home_too_short_for_one_press_is_warned_of() {
         .expect("interrupts.json")
         .remove("unknown_screen");
     assert!(warned(&without).is_empty());
+}
+
+// Items 37 and 52 of the rulings of 12-26 on the unknown screen: a run on an iOS handset reads screens
+// that do not stand still only while 37000 ms of `max_ms` are left, by the member that keeps every rule
+// (three reads of 1000, 1000 between two looks, 8000 to settle, 2000 after the press and the 23000 a press
+// keeps). `standard-pack check` warns of a `max_ms` of 36999 by each feature package, in the page list's
+// order, with both times, and of none of 37000; the root is checked either way.
+#[test]
+fn us3b_a_max_ms_too_short_for_a_screen_that_moves_is_warned_of() {
+    let warned = |max_ms: u64| {
+        let checked = check(&with("max_ms", json!(max_ms)), true).unwrap_or_else(|error| {
+            panic!("the root is checked: {}: {}", error.code, error.message)
+        });
+        assert_eq!(checked.status, "checked");
+        checked
+            .warnings
+            .iter()
+            .filter(|warning| {
+                warning.code().as_str() == SharedCode::StandardPackUnknownScreenMovingShort.as_str()
+            })
+            .map(|warning| {
+                ["game", "package_id", "server", "limit_ms", "required_ms"]
+                    .map(|key| warning.value(key).cloned().unwrap_or_default())
+            })
+            .collect::<Vec<_>>()
+    };
+    let short = SERVERS.map(|server| {
+        [
+            json!(GAME),
+            json!(features_of(server)),
+            json!(server),
+            json!(36_999),
+            json!(37_000),
+        ]
+    });
+    assert_eq!(warned(36_999), short);
+    assert!(warned(37_000).is_empty());
 }
 
 // Every feature package has each target the member names, of the kind it needs: one the second

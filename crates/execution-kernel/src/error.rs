@@ -763,6 +763,15 @@ impl ExecutionKernelError {
         self.lifecycle.frame_refused().is_some()
             && self.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
     }
+    /// Since 0.12.188: whether this failure is an input its backend refused before it sent anything,
+    /// because it does not perform it ([`ExecutionFailureContext::input_unsupported`]), and leaves no
+    /// resource unconfirmed. As after a refused picture ([`Self::frame_refused_holding_nothing`]) the
+    /// session goes on and nothing is closed (the session's worker and the host's close read this one
+    /// test): the run that asked for it goes on with its own capture session.
+    pub fn input_refused_holding_nothing(&self) -> bool {
+        self.lifecycle.input_unsupported()
+            && self.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
+    }
     pub const fn resource_count(&self) -> u16 {
         self.resource_count
     }

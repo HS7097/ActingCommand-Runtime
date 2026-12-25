@@ -319,7 +319,9 @@ itself; without the member every run is as before.
   none of the other words (since 0.12.188, on the first screen of a handling and on every one after a
   press): nothing is pressed either, no position, but the run does not end by it, since a download or a
   connection may show the word that breaks it off beside a progress too slow to tell from a still screen.
-  The screen is left (`lone_choice`) and not tried again, and the wait goes on by its own rules. A word
+  The screen is left (`lone_choice`, or `other_application` where the one read of what is in front says
+  so) and not tried again, and the wait goes on by its own rules; for `lone_choice` it has the time of
+  the handling back, this once, so that a download has the whole of the step's own limit. A word
   pressed in vain is followed by the icons, the positions and the key.
 - **A screen that does not stand still** (since 0.12.188). Screens without a page were seen for the whole
   of `settle_ms`, and none of them stood for it: one goes on moving, or others take its place every
@@ -336,7 +338,8 @@ itself; without the member every run is as before.
   middle at most 8 pixels away, no choice word is on either, no page is on the second look, and what is
   in front, read once, is no other application. That the word is there twice stands for the comparison
   with the screen that was read, below; one more look right before the press is made all the same, whose
-  text is not read: a page on it, a blank frame or one the run cannot use, and nothing is pressed. The run
+  text is not read: a page on it, a blank frame or one the run cannot use, or more than a second spent on
+  telling whether a page is on it, and nothing is pressed. The run
   ends with `contained_task_unknown_screen_choice` only where both show the same two or
   more declared words at the same places (a box of several counts each): one choice word alone on both
   does not end it, and nothing is recorded of it. In every
@@ -409,14 +412,18 @@ itself; without the member every run is as before.
   wait's frames included, differs by at most 500 milli from the one before it, not by the 1500 of a
   change: a farther one starts the time anew, with nothing read and nothing pressed. It is the same
   screen as long as no look differs from the one before it by a change, however far it moves from where
-  it was left. Its time counts from the frame that starts the handling: what lay between the wait's
-  frames before that, which nobody saw, is no part of it. It counts anew after a press on such a
-  screen, before anything is read again. (Once it stood and was read, a small change before the press
-  is dealt with as on every other screen.) So a dialog that took the place of another is dealt with
-  once it stands, by what is read of it then alone; a screen that goes on moving is dealt with by its
-  words alone (above), and one that goes on between two buttons is not pressed as far as looks a second
-  apart tell. The run goes on as without the member,
-  and the time the handling took counts in the wait it interrupted, which may end with it.
+  it was left. Over the two reads of a screen that does not stand still (above), which may take long, a
+  look after one of such a screen is of the same screen too, whatever it differs by: the second look,
+  the one right before the press and the first after them; not so for one read as two buttons, which is
+  told by that change alone. Its time counts from the frame that starts the handling: what lay between
+  the wait's frames before that, which nobody saw, is no part of it. It counts anew after a press on
+  such a screen, before anything is read again. (Once it stood and was read, a small change before the
+  press is dealt with as on every other screen.) So a dialog that took the place of another is dealt
+  with once it stands, by what is read of it then alone; a screen that goes on moving is dealt with by
+  its words alone (above), and one that goes on between two buttons is not pressed as far as looks a
+  second apart tell. The run goes on as without the member, and the time the handling took counts in
+  the wait it interrupted, which may end with it, but for a screen that stayed blank and one with a
+  choice word alone (above).
 - **A frame the run cannot use** (of the other orientation than its package's, or of a display not
   calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
   one, whatever is in front, the screen is left and the run ends with `contained_task_page_unknown`,
