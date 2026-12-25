@@ -531,9 +531,22 @@ fn a_ladder_without_its_frames_row_compares_nothing_and_holds() {
         ladder_finished(&all_events(&ladder.host)).is_none(),
         "the ladder holds"
     );
+    // The record carries the stage of the place that refused the ladder's frame, which is not the
+    // display map's build: the problem word and the frame are what this test pins.
     let refusals = failures(&ladder.host);
     assert_eq!(
-        refusals.iter().filter(|outcome| missing(outcome)).count(),
+        refusals
+            .iter()
+            .filter(|outcome| {
+                outcome.code().as_str() == "display_map_unresolved"
+                    && outcome.value("display_problem").and_then(Value::as_str)
+                        == Some("calibration_missing")
+                    && outcome.value("frame_width").and_then(Value::as_u64)
+                        == Some(u64::from(FRAME.0))
+                    && outcome.value("frame_height").and_then(Value::as_u64)
+                        == Some(u64::from(FRAME.1))
+            })
+            .count(),
         1,
         "{refusals:?}"
     );
