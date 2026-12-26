@@ -584,10 +584,10 @@
     "record_click_follow_check": {
       "owner": "lab",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking a Lab recording click that follows a template mark (Workflow #396 REC-4) or a located-text mark (#463 L2): its declaration, and the followed mark and its click box on every live frame of the step."
+      "description": "Check the template or located-text mark and guard for a following click. Recording also tests click geometry on saved frames; generation rechecks guard eligibility."
     }
   }
 }

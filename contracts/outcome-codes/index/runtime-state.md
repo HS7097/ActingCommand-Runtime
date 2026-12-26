@@ -6,179 +6,179 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `approval_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection changed. |
-| `approval_projection_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection encode failed. |
+| `approval_projection_changed` | error | none | 0.12.0 | active | settled | written | While recording a configured approval at start, the ledger writer found the stored approval row different from the one read just before. |
+| `approval_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | A validated approval decision could not be encoded as JSON for its stored approval row, so nothing was written for it. |
 | `approval_projection_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The transaction event differs from the prepared approval decision. |
-| `approval_projection_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection missing. |
-| `approval_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection owner required. |
-| `approval_projection_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection position mismatch. |
-| `approval_projection_rollback_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection rollback failed. |
+| `approval_projection_missing` | error | none | 0.12.0 | active | settled | written | Approval recovery listed a stored approval row and then could not find that same row. |
+| `approval_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store's general projection write refused the approval namespace, which only the approval path may write. |
+| `approval_projection_position_mismatch` | error | none | 0.12.0 | active | settled | written | After an approval row was written, the row handed back did not carry the decision and ledger position just written. |
+| `approval_projection_rollback_failed` | error | none | 0.12.0 | active | settled | written | Rebuilding the stored approval rows failed, and SQLite then refused the rollback as well. |
 | `approval_projection_source_unproven` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection source unproven. |
-| `approval_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection transaction failed. |
-| `catalog_migration_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports catalog migration identity invalid. |
-| `catalog_state_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports catalog state owner required. |
-| `catalog_state_too_large` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports catalog state too large. |
+| `approval_projection_transaction_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while the Runtime was rebuilding its stored approval rows from the approval decisions in the ledger. |
+| `catalog_migration_identity_invalid` | error | none | 0.12.0 | active | settled | written | The state store was asked for the catalog document behind a migration record of another state key and refused without reading anything. |
+| `catalog_state_owner_required` | error | none | 0.12.0 | active | settled | written | A general state document write, migration or rollback refused the key of the active policy catalog, which only the catalog's own path may change. |
+| `catalog_state_too_large` | error | none | 0.12.0 | active | settled | written | The record that names the active policy catalog was larger than 16 KiB, so the state store refused to prepare it and the stored active catalog did not change. |
 | `fact_invalidation_publication_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact invalidation publication missing. |
 | `fact_invalidation_trigger_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact invalidation trigger missing. |
 | `fact_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode invalidation data to prepare or check a tombstone. |
 | `fact_projection_history_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection history order invalid. |
 | `fact_projection_origin_invalid` | error | none | 0.12.0 | active | settled | written | A fact publication or invalidation failed the event type or origin checks for a tombstone. |
-| `fact_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection owner required. |
+| `fact_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store refused a general projection write into the fact tombstone namespace and wrote nothing. |
 | `fact_projection_payload_mismatch` | error | none | 0.12.0 | active | settled | written | The event lacked the fact payload required by its type. |
 | `fact_projection_rollback_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection rollback failed. |
-| `fact_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection transaction failed. |
+| `fact_projection_transaction_failed` | error | none | 0.12.0 | active | settled | written | The state store found a stored fact tombstone but could not begin the read transaction that rechecks it. |
 | `fact_projection_work_poisoned` | error | none | 0.12.0 | active | settled | written | The fact projection could not lock its record of the attempted invalidation because the mutex was poisoned. |
 | `fact_tombstone_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode the identity used to derive a tombstone key. |
-| `fact_tombstone_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact tombstone projection changed. |
-| `fact_tombstone_projection_source_unproven` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact tombstone projection source unproven. |
-| `planning_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports planning projection owner required. |
+| `fact_tombstone_projection_changed` | error | none | 0.12.0 | active | settled | written | A stored fact tombstone was not the row the state store had read just before, either when it was writing an invalidation or when it rechecked the tombstone. |
+| `fact_tombstone_projection_source_unproven` | error | none | 0.12.0 | active | settled | written | While preparing a fact invalidation, the state store found a tombstone already stored for the same scope, key and source snapshot. |
+| `planning_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store refused a general projection write into the planning signal or detection quota namespace and wrote nothing. |
 | `policy_detection_quota_projection_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection conflict. |
 | `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the detection quota row for a budget-bearing signal. |
-| `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection invalid. |
+| `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | settled | written | A stored detection quota entry could not be decoded, or names another schema, instance or window than the one asked for, so the usage already spent in that… |
 | `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the checkpoint for the new ledger position. |
 | `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The stored planning checkpoint could not be decoded or did not match its schema or ledger position. |
-| `policy_planning_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection changed. |
+| `policy_planning_projection_changed` | error | none | 0.12.0 | active | settled | written | The stored planning rows were not the ones the state store had read before its write, or a replay page did not begin at the stored checkpoint. |
 | `policy_planning_projection_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The planning observation differs from the prepared signal. |
-| `policy_planning_projection_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection origin invalid. |
-| `policy_planning_projection_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection position mismatch. |
+| `policy_planning_projection_origin_invalid` | error | none | 0.12.0 | active | settled | written | The planning projection refused a ledger event whose type, source, actor or module is not that of a scheduler planning signal. |
+| `policy_planning_projection_position_mismatch` | error | none | 0.12.0 | active | settled | written | After writing a planning row, the state store got back a different row from the one it had prepared. |
 | `policy_planning_projection_rollback_failed` | error | none | 0.12.0 | active | settled | written | Planning recovery failed and SQLite also failed to confirm rollback of that interval. |
-| `policy_planning_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection transaction failed. |
+| `policy_planning_projection_transaction_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while a starting Runtime was storing planning signals it had read from the ledger, so the start was refused. |
 | `policy_planning_projection_unprepared` | error | none | 0.12.0 | active | settled | written | A planning operation requested a key outside its prepared row map. |
 | `policy_planning_signal_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the signal observation for storage after checking its budget requirements. |
-| `policy_planning_signal_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning signal projection invalid. |
-| `projection_entry_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry identity invalid. |
-| `projection_entry_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry integrity mismatch. |
-| `projection_entry_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry invalid. |
-| `projection_entry_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry payload invalid. |
-| `projection_entry_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry query failed. |
+| `policy_planning_signal_projection_invalid` | error | none | 0.12.0 | active | settled | written | A stored planning signal entry could not be decoded, or names another schema or signal id than the one asked for, so the Runtime cannot tell whether that signal… |
+| `projection_entry_identity_invalid` | error | none | 0.12.0 | active | settled | written | The state store refused a projection namespace or entry key that was empty, too long or held a disallowed character. |
+| `projection_entry_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A stored projection entry passed the format checks, but its payload digest or its integrity tag did not verify. |
+| `projection_entry_invalid` | error | none | 0.12.0 | active | settled | written | A stored projection entry broke the identity, position, size or JSON rules, or an entry being prepared had position zero or an empty or oversized payload. |
+| `projection_entry_payload_invalid` | error | none | 0.12.0 | active | settled | written | The state store refused a projection payload that was within the size limit but did not parse as JSON. |
+| `projection_entry_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not look up a projection entry, or could not begin the check of all entries made when it opens the database. |
 | `projection_entry_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan started but could not read a projection row. |
-| `projection_entry_sequence_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry sequence conflict. |
-| `projection_entry_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry write failed. |
-| `projection_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection sequence overflow. |
-| `release_active_history_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active history mismatch. |
-| `release_active_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active missing. |
-| `release_already_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release already active. |
-| `release_artifact_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact cleanup failed. |
+| `projection_entry_sequence_conflict` | error | none | 0.12.0 | active | settled | written | A projection write found the stored row at the same ledger position but with different content, so it was refused. |
+| `projection_entry_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not insert or update a projection row (approval, fact tombstone, planning signal or release source), and its transaction was not committed. |
+| `projection_sequence_overflow` | error | none | 0.12.0 | active | settled | written | A ledger position was above the signed 64-bit limit of the projection table, so the row was refused. |
+| `release_active_history_mismatch` | fatal | none | 0.12.0 | active | settled | written | Startup found that the stored pointer to the active release does not match the newest entry of the release history, so the Runtime refused to start. |
+| `release_active_missing` | error | none | 0.12.0 | active | settled | written | The state store was asked for a file of the active release while no release was active. |
+| `release_already_active` | error | none | 0.12.0 | active | settled | written | A release switch named the release that is already active, so no switch was prepared. |
+| `release_artifact_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The store could not delete the temporary copy of a release file after copying it or moving it into place had failed. |
 | `release_artifact_hash_invalid` | error | none | 0.12.0 | active | settled | written | A release artifact digest failed the blob path syntax check. |
-| `release_artifact_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact hash mismatch. |
-| `release_artifact_publish_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact publish failed. |
-| `release_artifact_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact read failed. |
+| `release_artifact_hash_mismatch` | error | none | 0.12.0 | active | settled | written | A release file's bytes did not match the SHA-256 digest recorded for it. |
+| `release_artifact_publish_failed` | error | none | 0.12.0 | active | settled | written | The store could not move the finished copy of a release file to its final name, and no file with that digest was there to use instead. |
+| `release_artifact_read_failed` | error | none | 0.12.0 | active | settled | written | The store could not open a release file or read it to the end. |
 | `release_artifact_root_create_failed` | error | none | 0.12.0 | active | settled | written | State initialization could not create the release artifact directory under the state root. |
-| `release_artifact_source_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact source invalid. |
-| `release_artifact_sources_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact sources mismatch. |
-| `release_artifact_stage_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact stage failed. |
-| `release_artifact_unavailable` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact unavailable. |
-| `release_baseline_active_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline active mismatch. |
+| `release_artifact_source_invalid` | error | none | 0.12.0 | active | settled | written | A file supplied for staging a release was missing, could not be examined, or was not a plain file (a directory, link or reparse point). |
+| `release_artifact_sources_mismatch` | error | none | 0.12.0 | active | settled | written | The resource files supplied for staging a release were not exactly the resources its manifest lists, and no file was copied. |
+| `release_artifact_stage_failed` | error | none | 0.12.0 | active | settled | written | The store could not create, write or synchronize the temporary copy of a release file. |
+| `release_artifact_unavailable` | error | none | 0.12.0 | active | settled | written | A file that a stored release generation names in release-blobs is missing, cannot be inspected or is not an ordinary file. |
+| `release_baseline_active_mismatch` | fatal | none | 0.12.0 | active | settled | written | Startup found that the frozen release baseline names another active release than the newest pointer among its own records, so the Runtime refused to start, as… |
 | `release_baseline_changed` | error | none | 0.12.0 | active | settled | written | The release freeze recheck found a different snapshot or generation digest. |
-| `release_baseline_digest_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline digest mismatch. |
+| `release_baseline_digest_mismatch` | fatal | none | 0.12.0 | active | settled | written | Startup recomputed the digest over the frozen release baseline's records and got another value than the one stored when the baseline was made, so the Runtime… |
 | `release_baseline_member_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
-| `release_baseline_member_limit` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member limit. |
-| `release_baseline_member_size_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member size invalid. |
+| `release_baseline_member_limit` | fatal | none | 0.12.0 | active | settled | written | The start refused a state database with more than 16384 release records, counted live or declared by the frozen release baseline. |
+| `release_baseline_member_size_invalid` | fatal | none | 0.12.0 | active | settled | written | The start refused a release manifest over 1 MiB or a release transition over 64 KiB stored in the state database. |
 | `release_baseline_members_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
-| `release_baseline_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline query failed. |
-| `release_boundary_already_present` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary already present. |
-| `release_boundary_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary fact mismatch. |
+| `release_baseline_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not answer the row-count or row-size check made before the stored release rows are read together. |
+| `release_boundary_already_present` | fatal | none | 0.12.0 | active | settled | written | The start found records of the release baseline but not the baseline document itself, and refused. |
+| `release_boundary_fact_mismatch` | fatal | none | 0.12.0 | active | settled | written | The ledger event offered for the release baseline did not carry the migration derived from that baseline. |
 | `release_boundary_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
-| `release_boundary_migration_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration conflict. |
+| `release_boundary_migration_conflict` | fatal | none | 0.12.0 | active | settled | written | The start found that the migration records of the release baseline do not agree with the baseline document, and refused. |
 | `release_boundary_migration_invalid` | error | none | 0.12.0 | active | settled | written | The release boundary migration builder rejected its generated fields. |
 | `release_boundary_migration_mismatch` | error | none | 0.12.0 | active | settled | written | The migration returned during a release freeze differed from the prepared one. |
-| `release_boundary_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary missing. |
-| `release_boundary_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary query failed. |
-| `release_boundary_source_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source mismatch. |
-| `release_boundary_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source missing. |
-| `release_boundary_state_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary state missing. |
+| `release_boundary_missing` | error | none | 0.12.0 | active | settled | written | A guard on release state work that needs the frozen release baseline and read none. |
+| `release_boundary_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not count the records that show whether the release baseline is absent or stored consistently. |
+| `release_boundary_source_mismatch` | fatal | none | 0.12.0 | active | settled | written | The ledger event bound to the release baseline is not the one the baseline calls for, by event, sequence or migration. |
+| `release_boundary_source_missing` | fatal | none | 0.12.0 | active | settled | written | The start found the release baseline without its ledger source binding, and refused. |
+| `release_boundary_state_missing` | fatal | none | 0.12.0 | active | settled | written | The ledger records the release baseline but the state database holds none of its records, so the start refused. |
 | `release_critical_outcome_mismatch` | error | none | 0.12.0 | active | settled | written | The release outcome failed the transaction's critical intent check. |
 | `release_generation_identity_conflict` | error | none | 0.12.0 | active | settled | written | A generation identity conflicts with its manifest or is occupied at insertion. |
-| `release_generation_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation integrity mismatch. |
-| `release_generation_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation missing. |
-| `release_generation_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation query failed. |
-| `release_generation_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation read failed. |
-| `release_generation_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation unknown. |
-| `release_generation_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation write failed. |
-| `release_history_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history query failed. |
-| `release_history_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history read failed. |
-| `release_history_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history transition missing. |
+| `release_generation_integrity_mismatch` | fatal | none | 0.12.0 | active | settled | written | A stored release generation failed its integrity check while the state database was being opened. |
+| `release_generation_missing` | fatal | none | 0.12.0 | active | settled | written | The ledger records a staged release that the state database does not hold, so the start refused. |
+| `release_generation_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not prepare the scan of the stored release generations, or could not look one generation up. |
+| `release_generation_read_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while stepping through the stored release generations, or a row held a column that could not be decoded. |
+| `release_generation_unknown` | error | none | 0.12.0 | active | settled | written | A release activation or rollback named a release generation that the state store does not hold. |
+| `release_generation_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not insert the row of a release generation that was being staged. |
+| `release_history_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not prepare the scan of the release pointer history, or could not test whether one release was ever active. |
+| `release_history_read_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while stepping through the release pointer history, or a row held a column that could not be decoded. |
+| `release_history_transition_missing` | fatal | none | 0.12.0 | active | settled | written | The start is refused because a stored revision of the release pointer history has no release transition recorded for it. |
 | `release_intent_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The verified intent was not earlier than the outcome or differed from the transition preview. |
-| `release_legacy_member_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release legacy member unknown. |
+| `release_legacy_member_unknown` | error | none | 0.12.0 | active | settled | written | A guard against recovering the ledger fact of a release member that is a pointer or is not in the frozen release baseline. |
 | `release_manifest_encode_failed` | error | none | 0.12.0 | active | settled | written | Legacy release staging could not encode the validated manifest after processing its artifacts. |
 | `release_manifest_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Legacy staging checks whether the manifest digest agrees with the release identifier. |
 | `release_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest invalid. |
-| `release_pointer_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer changed. |
-| `release_pointer_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history conflict. |
-| `release_pointer_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history missing. |
-| `release_pointer_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history write failed. |
-| `release_pointer_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer integrity mismatch. |
-| `release_pointer_missing_after_transition` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer missing after transition. |
-| `release_pointer_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer query failed. |
-| `release_pointer_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer revision overflow. |
-| `release_pointer_target_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer target missing. |
-| `release_pointer_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer write failed. |
-| `release_projection_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection query failed. |
-| `release_projection_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection read failed. |
-| `release_projection_size_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection size invalid. |
-| `release_resource_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release resource unknown. |
-| `release_rollback_target_not_active_history` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release rollback target not active history. |
-| `release_rollback_without_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release rollback without active. |
+| `release_pointer_changed` | error | none | 0.12.0 | active | settled | written | A release switch was refused because the current release or its pointer revision no longer matched the switch's preview. |
+| `release_pointer_history_conflict` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the stored release pointer history is not one unbroken chain, or one of its revisions disagrees with the release transition… |
+| `release_pointer_history_missing` | fatal | none | 0.12.0 | active | settled | written | The state store cannot be opened because the current release pointer names a revision that the release pointer history does not hold. |
+| `release_pointer_history_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused the insert of a release switch's new pointer revision into release_pointer_history. |
+| `release_pointer_integrity_mismatch` | fatal | none | 0.12.0 | active | settled | written | The state store cannot be opened because a row of the release pointer or of its history fails its keyed integrity tag, or names an impossible revision or… |
+| `release_pointer_missing_after_transition` | error | none | 0.12.0 | active | settled | written | A release switch found its own transition already recorded, but there was no current release pointer to return. |
+| `release_pointer_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not read the current release pointer row (release_pointer), so it is not known whether a release is active. |
+| `release_pointer_revision_overflow` | error | none | 0.12.0 | active | settled | written | The next release pointer revision did not fit the counter's integer range: unsigned 64-bit when it is advanced, signed 64-bit when it is stored. |
+| `release_pointer_target_missing` | error | none | 0.12.0 | active | settled | written | The active release pointer names a release whose generation record is not in the store, so the active release cannot be read. |
+| `release_pointer_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused the update of the current release pointer, after the switch's history row was inserted in the same transaction. |
+| `release_projection_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not measure or start reading the stored release baseline members or source bindings (projection_entries). |
+| `release_projection_read_failed` | error | none | 0.12.0 | active | settled | written | The state store failed part way through reading the release baseline members or source bindings (projection_entries) and discarded the incomplete list. |
+| `release_projection_size_invalid` | fatal | none | 0.12.0 | active | settled | written | A stored release projection holds more than 16385 entries or an entry over 64 KiB, so the start would be refused before scanning it. |
+| `release_resource_unknown` | error | none | 0.12.0 | active | settled | written | A lookup of a release artifact by resource ID found no such resource in the active release's manifest, and no file path was returned. |
+| `release_rollback_target_not_active_history` | error | none | 0.12.0 | active | settled | written | A release rollback was refused because its target has never been active: it is not in the pointer history and is not the current release's predecessor. |
+| `release_rollback_without_active` | error | none | 0.12.0 | active | settled | written | A release rollback was refused at its preview because no release was active, so there was nothing to roll back from. |
 | `release_source_already_bound` | error | none | 0.12.0 | active | settled | written | Legacy release application found an existing source for a member prepared without one. |
-| `release_source_effect_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source effect mismatch. |
+| `release_source_effect_mismatch` | fatal | none | 0.12.0 | active | settled | written | A ledger event offered as the record of a stored release or switch does not say that its effect was performed, so the start would be refused. |
 | `release_source_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
-| `release_source_fact_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact missing. |
-| `release_source_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source identity conflict. |
-| `release_source_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source origin invalid. |
-| `release_source_payload_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source payload mismatch. |
-| `release_source_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source query failed. |
-| `release_source_set_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source set mismatch. |
-| `release_source_unclosed` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source unclosed. |
+| `release_source_fact_missing` | fatal | none | 0.12.0 | active | settled | written | While linking the baseline's releases to the ledger, the start holds a verified link for one of them but was given no ledger event for it, so it would be… |
+| `release_source_identity_conflict` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the ledger holds a release event for a stored release or switch whose link names a different event. |
+| `release_source_origin_invalid` | fatal | none | 0.12.0 | active | settled | written | The start is refused because a release event in the ledger does not name the Runtime as its source, module and actor, so it cannot stand as the record of a… |
+| `release_source_payload_mismatch` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the ledger event found for a stored release switch carries other transition data than the stored row, so it cannot stand as the… |
+| `release_source_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not count the stored release source bindings (projection_entries), so the release check was left unfinished. |
+| `release_source_set_mismatch` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the stored links from release records to ledger events outnumber the releases, switches and baseline they belong to. |
+| `release_source_unclosed` | fatal | none | 0.12.0 | active | settled | written | A start found a staged release or release switch in the state database with no entry binding it to its ledger record, so the Runtime refused to start. |
 | `release_stage_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The staging event does not carry the prepared release manifest. |
-| `release_state_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state changed. |
-| `release_state_decode_failed` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state decode failed. |
-| `release_state_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state encode failed. |
-| `release_state_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state owner required. |
-| `release_transaction_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transaction owner required. |
-| `release_transition_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition encode failed. |
-| `release_transition_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition history conflict. |
-| `release_transition_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition identity conflict. |
-| `release_transition_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition integrity mismatch. |
+| `release_state_changed` | error | none | 0.12.0 | active | settled | written | A prepared release change was refused in its ledger transaction because the stored release state no longer matched the fingerprint taken at preparation. |
+| `release_state_decode_failed` | fatal | none | 0.12.0 | active | settled | written | A start could not read a stored release record as the shape this build expects, so the Runtime refused to start. |
+| `release_state_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode a release record, a source binding or the baseline summary as JSON while checking or recording release state. |
+| `release_state_owner_required` | error | none | 0.12.0 | active | settled | written | A general document or projection write named data that only release reconciliation may write: the release baseline document, or a baseline member or source… |
+| `release_transaction_owner_required` | error | none | 0.12.0 | active | settled | written | An older release function that works without a release baseline found that the ledger already records one, and refused. |
+| `release_transition_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode a release transition as JSON after it had written the new pointer and its history row in the same open transaction. |
+| `release_transition_history_conflict` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release transition that contradicts the other release records, so the Runtime refused to start. |
+| `release_transition_identity_conflict` | error | none | 0.12.0 | active | settled | written | A switch of the active release set found a stored transition with its own ID but different data, and stopped before changing the pointer. |
+| `release_transition_integrity_mismatch` | fatal | none | 0.12.0 | active | settled | written | A stored release transition does not fit its row: its ID differs from the row's key, or the row's keyed integrity tag does not match its bytes. |
 | `release_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition invalid. |
 | `release_transition_manifest_changed` | error | none | 0.12.0 | active | settled | written | The target manifest digest differs from the transition preview. |
 | `release_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
-| `release_transition_pointer_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition pointer missing. |
-| `release_transition_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition query failed. |
-| `release_transition_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition read failed. |
-| `release_transition_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition write failed. |
-| `state_document_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
+| `release_transition_pointer_missing` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release transition whose pointer revision has no row in release_pointer_history, so the Runtime refused to start. |
+| `release_transition_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused a read of the stored release transitions: the full listing could not be prepared or started, or the lookup of one transition by its ID failed. |
+| `release_transition_read_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed to deliver a row while the state store was listing the stored release transitions, so the whole list was discarded. |
+| `release_transition_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not insert the release transition row after the new pointer and its history row were written in the same open transaction. |
+| `state_document_history_missing` | fatal | none | 0.12.0 | active | settled | written | A current state document has no history row with the same key, revision and payload digest. |
 | `state_document_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A current or historical state document failed its revision, payload digest or integrity tag check. |
 | `state_document_invalid` | error | none | 0.12.0 | active | settled | written | A stored state document failed the key, schema version, size or JSON checks before integrity verification. |
-| `state_document_json_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document json invalid. |
-| `state_document_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document missing. |
-| `state_document_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document query failed. |
+| `state_document_json_invalid` | error | none | 0.12.0 | active | settled | written | A document handed to the state store for writing was within the size limit but was not valid JSON, and was refused before it was stored. |
+| `state_document_missing` | error | none | 0.12.0 | active | settled | written | A rollback of one state document to an older revision found no current document under that key and changed nothing. |
+| `state_document_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not query a current state document, or the stored revision a recorded catalog import names. |
 | `state_document_read_failed` | error | none | 0.12.0 | active | settled | written | The validation scan could not read a current document row after opening the query. |
-| `state_document_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document size invalid. |
-| `state_document_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document write failed. |
-| `state_history_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history query failed. |
+| `state_document_size_invalid` | error | none | 0.12.0 | active | settled | written | A state document was refused before any write because its JSON was empty or larger than 1 MiB. |
+| `state_document_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused the update of the current state document after the new revision had entered history in the same transaction. |
+| `state_history_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not query document history: its complete history check did not begin, or a start's lookup of the release baseline's first revision failed. |
 | `state_history_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan could not read a document history row. |
-| `state_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history write failed. |
-| `state_key_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state key invalid. |
+| `state_history_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused the history row of a new state document revision, the first of the two writes that store it, so the current document was not touched. |
+| `state_key_invalid` | error | none | 0.12.0 | active | settled | written | A state document key was refused because it was empty, longer than 128 bytes or held a character other than a lowercase ASCII letter, digit, period, underscore,… |
 | `state_migration_content_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration content conflict. |
 | `state_migration_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode the validated migration record as JSON. |
-| `state_migration_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration identity conflict. |
-| `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration integrity mismatch. |
-| `state_migration_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration invalid. |
-| `state_migration_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration query failed. |
+| `state_migration_identity_conflict` | error | none | 0.12.0 | active | settled | written | The state store found that a migration carrying the expected migration id differs in another field from the one being applied or replayed. |
+| `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A stored migration record decoded correctly, but its own id differs from the row's id or its integrity tag did not verify. |
+| `state_migration_invalid` | error | none | 0.12.0 | active | settled | written | A stored migration record could not be decoded or broke the migration format, so the store cannot tell what was migrated. |
+| `state_migration_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not look up a migration record by its id or begin reading the migration table. |
 | `state_migration_read_failed` | error | none | 0.12.0 | active | settled | written | The migration inventory scan started but could not read a result row. |
-| `state_migration_record_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration record missing. |
+| `state_migration_record_missing` | error | none | 0.12.0 | active | settled | written | The active catalog's migration from the old pointer file has no record in the state store, though the ledger holds its event or the store already holds the… |
 | `state_migration_schema_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
-| `state_migration_schema_unchanged` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema unchanged. |
+| `state_migration_schema_unchanged` | error | none | 0.12.0 | active | settled | written | A state migration was refused before any write because its source and target schema versions were the same. |
 | `state_migration_state_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state conflict. |
-| `state_migration_state_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state missing. |
-| `state_migration_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration write failed. |
-| `state_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state revision overflow. |
-| `state_rollback_revision_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision invalid. |
-| `state_rollback_revision_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision missing. |
-| `state_rollback_revision_not_older` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision not older. |
+| `state_migration_state_missing` | error | none | 0.12.0 | active | settled | written | The store has the record of the active catalog's migration from the old pointer file, but not the catalog document that record describes. |
+| `state_migration_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused to insert the record of a state migration after its document revision was written in the same transaction. |
+| `state_revision_overflow` | error | none | 0.12.0 | active | settled | written | The next revision number of a stored document is above SQLite's signed 64-bit maximum, so the revision was not inserted. |
+| `state_rollback_revision_invalid` | error | none | 0.12.0 | active | settled | written | A state document rollback was asked for revision 0 and was refused before any database work. |
+| `state_rollback_revision_missing` | error | none | 0.12.0 | active | settled | written | A state document rollback found no history row for the older revision it was asked for, and wrote nothing. |
+| `state_rollback_revision_not_older` | error | none | 0.12.0 | active | settled | written | A state document rollback named the current revision or a later one and was refused before the history was read. |
 | `state_snapshot_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while opening, reading or finishing the state snapshot used to calculate the maintenance digest. |
-| `state_snapshot_too_large` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state snapshot too large. |
-| `state_transaction_begin_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state transaction begin failed. |
-| `state_transaction_commit_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state transaction commit failed. |
-| `state_transaction_owner_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state transaction owner mismatch. |
-| `state_version_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state version invalid. |
+| `state_snapshot_too_large` | error | none | 0.12.0 | active | settled | written | The byte count of a ledger-maintenance state digest would pass the unsigned 64-bit maximum. |
+| `state_transaction_begin_failed` | error | none | 0.12.0 | active | settled | written | The state store could not begin a SQLite transaction, so none of that transaction's reads or writes ran. |
+| `state_transaction_commit_failed` | error | none | 0.12.0 | active | settled | written | SQLite reported an error on the commit of a state transaction, so whether its writes took effect is unknown. |
+| `state_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | A state write or its readback was handed a transaction of another database object than the state store's own, and it was refused. |
+| `state_version_invalid` | error | none | 0.12.0 | active | settled | written | The schema version given for a state document or migration was empty, longer than 128 bytes or held a character outside ASCII letters, digits, period,… |

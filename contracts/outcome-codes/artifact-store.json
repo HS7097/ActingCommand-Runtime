@@ -57,12 +57,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact collision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A file already stood where the store was about to write or rename an artifact, so the store left that file alone. The target is a newly issued object key, the staging name to which a rollback moves a rejected object, or, in an offline restore, the object's recorded key when a file appears there while the restore runs. In a running Runtime any artifact write that meets it halts the whole Runtime.",
+      "common_causes": "Another program may have put a file under the artifacts folder at that name. A new object's key and its staging name both carry the identifier issued for it, so files the store itself left behind, in an earlier process too, are not expected to meet it.",
+      "handling": "The ledger's artifact failure record gives the artifact id that is part of the file name: find the file in the way and check whether another artifact record names it. Never overwrite or delete a referenced file. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. After the restart a new write takes a new key; check what the interrupted run or request had already done before repeating it. As a secondary cause beside a failed verification it means the rejected object still stands at its key: treat that artifact as unverified. In an offline restore only that restore fails; use a new target."
     },
     "artifact_directory_failed": {
       "category": "error",
@@ -77,12 +77,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact directory failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not create the folder an artifact's object goes into, so that object was not published. In a running Runtime any artifact write that meets it (a captured frame, a run's diagnostics or attachments, an OCR or strategic report) halts the whole Runtime.",
+      "common_causes": "A file may stand where a folder is needed, or the volume may be full, missing or closed to writing.",
+      "handling": "Check the artifacts folder under the state root: every part of the path must be a folder, on a volume that is present and writable. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. A restart alone does not help while the cause stands: the next write into that folder halts the Runtime again. After the restart, check what the interrupted run or request had already done before repeating it. In an offline restore only that restore fails; clear the cause and restore into a new target. The frame cleaner reports a kept folder it cannot create as frame_retention_move_failed, not here."
     },
     "artifact_hash_mismatch": {
       "category": "error",
@@ -100,12 +100,12 @@
         "actual_bytes": "optional",
         "actual_sha256": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact hash mismatch. #503 SEAL-KEEP (since 0.12.123): at seal_artifact_stream, where expected_bytes are the bytes the stream wrote and actual_bytes the bytes its staging file holds, actual_sha256 is that file's SHA-256, and the store keeps the file in its seal-quarantine folder (at most 8, the oldest removed first) instead of removing it; the record never holds its bytes.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Artifact bytes did not match the length or SHA-256 recorded for them, so the store did not accept them. At seal_artifact_stream the staging file differs from what the stream wrote: expected_bytes is what was written, actual_bytes and actual_sha256 describe the file, nothing is published, and the file is kept in the store's seal-quarantine folder (at most 8, the oldest removed first) unless artifact_quarantine_failed is joined at seal_artifact_quarantine; joined at cleanup_artifact_quarantine, that code only says that an older kept file could not be removed. Elsewhere a written, stored or restored object differs from its reference.",
+      "common_causes": "Another program or a storage fault may have changed or cut the file after the store wrote it, or while the store read it back.",
+      "handling": "Do not use the bytes. At seal_artifact_stream only the work that owns the stream fails and the Runtime keeps running, unless a joined artifact_cleanup_failed makes host_halted true; compare the quarantined file with the three values. When a write's own check or the read-back of a captured frame (page observation, Lab operation, recovery-ladder check, end of a run) fails, the whole Runtime halts: check the disk, and after the restart check whether the ledger holds a verified record of the artifact and what the interrupted run or request had already done before repeating it. At a start (operation artifact_material_use) an eviction left unfinished by an older Runtime names a changed file and every start fails on it: move that file out of the artifacts folder and keep it, and the next start records the object as absent. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone; an offline restore needs another copy of the source file and a new target."
     },
     "artifact_issue_failed": {
       "category": "error",
@@ -120,12 +120,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not issue the identity of a new artifact, or refused to open a stream without a positive creation time, so it published nothing and the ledger names no such artifact. No writer in this build is known to cause it; if one did, it would halt the whole Runtime.",
+      "common_causes": "An artifact of zero bytes, a creation time of zero or an exhausted 64-bit identifier counter. This build's writers pass nonempty bytes and a time read from the system clock, and a clock before 1970 is refused earlier as system_clock_invalid; only a clock standing at the very start of 1970 would give a zero time.",
+      "handling": "Treat it as an internal defect: keep the failure text, which names the refused field, with the operation and the build, and report it. Do not retry the write to get past it, and conclude nothing else from it. If host_halted is true, actingd stops: check the system clock, and after the restart check in the ledger what the interrupted run or request had already done before repeating it."
     },
     "artifact_issuer_failed": {
       "category": "error",
@@ -140,12 +140,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact issuer failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not set up its identifier issuer, either while opening or at the end of a verified read, after the bytes had already matched their reference; the read returned nothing. While the Runtime runs, reading back a captured frame for a page observation, a Lab operation, a recovery-ladder check or the end of a run halts the whole Runtime.",
+      "common_causes": "The system clock stood before 1970 at that moment. Exhausting the process's 64-bit issuer counter is the only other cause and is not expected. A start checks the clock earlier and refuses it as event_issuer_failed, so there the clock would have to move back meanwhile.",
+      "handling": "Set the system clock right; the object that was read is not at fault. When host_halted is true, actingd stops; a scheduled run has no receipt, so read actingd's final line. After the restart, check what the interrupted run or Lab operation had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) and an offline restore fail alone: repeat them once the clock is right, a restore into a new target. A start that fails with it succeeds once the clock is right."
     },
     "artifact_path_invalid": {
       "category": "error",
@@ -160,12 +160,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store's artifact-use-locks folder is a link or not a folder, or an object's .lock entry in it is a link or not a regular file, so the store did not touch the artifact. In a running Runtime any artifact write, or reading back a captured frame, that meets it halts the whole Runtime. A start that must finish an eviction left by an older Runtime fails on it.",
+      "common_causes": "Someone may have replaced the artifact-use-locks folder or a .lock file with a link, or put a folder under a lock's name. The code's other checks cannot fail in this build: an object key that would leave the store root is refused first by the reference check as artifact_reference_invalid, and the store makes every other name and stream it checks itself.",
+      "handling": "When the operation is artifact_material_use, stop the Runtime and every tool that uses the state root, then make artifact-use-locks a real folder holding only regular files; lock files are empty and are made again when needed. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. A restart alone does not help while the folder is wrong. After it, check what the interrupted run or request had already done before repeating it. Reading stored material (ReadMaterial, an offline tool) fails alone; under the operation recognize_artifact the folder to put right is the one of the request's source state root. With any other operation, keep the evidence and report an internal defect."
     },
     "artifact_publish_failed": {
       "category": "error",
@@ -240,12 +240,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact read budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read of stored material did not finish checking the object within its fixed four-second budget, so the reader returned no bytes. The answer is not_provided with the limit budget_exceeded. The stored object is untouched and the Runtime keeps running.",
+      "common_causes": "The volume was slow or busy, or the object is large: the whole object is read and checked even when only a range was asked for. In the Runtime the request's two ledger lookups use up the same four seconds.",
+      "handling": "Check the object's size and how busy or slow the volume is, then repeat the read when it is quieter. The budget is built in: no request member or setting raises it, and asking for a smaller range does not help. After one complete read the Runtime keeps an object of at most 8 MiB in memory for a time and cuts later ranges from it; a larger object is read whole for every range. The offline actingledger material command gives its reading step four seconds of its own."
     },
     "artifact_read_material_limit": {
       "category": "error",
@@ -300,12 +300,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact root failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not create its root folder or resolve the root's real path, so it opened or read nothing there. A start creates and resolves the state root earlier and refuses it there with another code (state_root_create_failed or state_root_inspect_failed), so a start meets this one, and fails, only if the root goes away in between. While the Runtime runs, reading back a captured frame for a page observation, a Lab operation, a recovery-ladder check or the end of a run halts the whole Runtime.",
+      "common_causes": "While the Runtime runs, the state root may have become unreachable or closed to access, for example because its volume went away. In an offline restore the artifact source may be missing, unreachable or closed to access.",
+      "handling": "Check that the root exists, that its volume is present and that the account running the program may open it. Restarting does not help while it is unreachable. Never put an empty folder in its place. When host_halted is true, actingd stops; a scheduled run has no receipt, so read actingd's final line. Once the root is back and the Runtime runs again, check what the interrupted run or Lab operation had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone; a failed offline restore needs a new target."
     },
     "artifact_sync_failed": {
       "category": "error",
@@ -340,12 +340,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact use lock failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not open or take the use lock that protects an artifact's file, so it did not write, read or delete that artifact. In a running Runtime any artifact write, or reading back a captured frame, that meets it halts the whole Runtime. A start that must finish an eviction left by an older Runtime fails on it.",
+      "common_causes": "The artifact-use-locks folder or a lock file in it could not be created or opened, for example because access was denied or a file stands in the folder's place. For a read, another program may still hold the object after three retries 20 ms apart.",
+      "handling": "Check access to the artifact-use-locks folder under the state root, and which program holds the object. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. Remove the cause first, because the next write fails the same way, and after the restart check what the interrupted run or request had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone: repeat it once the file is free. A failed offline restore needs a new target. Do not delete lock files while anything uses the state root."
     },
     "artifact_use_lock_missing": {
       "category": "error",
@@ -360,12 +360,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact use lock missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A check after opening an artifact's use lock found no lock file handle, so the write or deletion it guards would not have happened. This build cannot raise it: the lock is opened with permission to create it, and such an opening either returns a handle or fails as artifact_use_lock_failed.",
+      "common_causes": "None in this build. It would take an opening that neither failed nor returned a handle, which breaks an internal rule of the store.",
+      "handling": "Treat it as an internal defect: keep the failure text, the operation and the build, and report it. Do not retry, do not touch the lock files, and conclude nothing else from it. In a running Runtime any artifact write that met it would halt the whole Runtime, and a start would fail; if host_halted is true, check after the restart what the interrupted run or request had already done before repeating it."
     },
     "artifact_writer_poisoned": {
       "category": "error",
@@ -380,12 +380,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact writer poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store's writer lock was poisoned by an earlier panic, so the store published nothing for this write. In a running Runtime the next artifact write of any instance meets it and halts the whole Runtime.",
+      "common_causes": "A thread panicked while it was publishing an artifact. The Runtime catches an instance worker's panic, records panic_caught and goes on; it fences that instance only when the panic poisoned one of the instance's own locks or was its worker's second in a row. So the write that reports this code is a later one, of the same or of another instance. An offline restore works on a fresh store in one thread and cannot meet it in this build.",
+      "handling": "Look for the earlier panic, a panic_caught record or actingd's log, and report it as a defect with the build; this code is only its consequence. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. The restart gives the store a new lock. After it, check the artifact the panicked thread was publishing, which may have a created record and no verified one, and what both the panicked and the refused work had already done before repeating either."
     },
     "capacity_admission_already_installed": {
       "category": "error",
@@ -620,12 +620,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence artifact evicted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence exporter refuses a required frame whose artifact the ledger records as deleted, or as absent at recovery. This build has no path that reaches the check: the debug export is refused first, because no capture summary is ever committed under the debug run's own run id.",
+      "common_causes": "None in this build. The builder gives this code when the first eviction observation for a frame is valid and ended as deleted or as absent at recovery. An eviction that failed or is still open has its own code.",
+      "handling": "Seeing it means an export passed the capture-summary check that should have refused it. Keep the build id, the ledger and the artifact's eviction records, and report a defect. Do not retry the export, do not run the task again to get another frame, and conclude nothing else from it. If host_halted is true, the Runtime serves nothing until a restart. After the restart confirm that the ledger opened and the eviction records are still there; the debug run itself does not survive."
     },
     "evidence_artifact_eviction_failed": {
       "category": "error",
@@ -960,12 +960,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence manifest invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay of an evidence ZIP rejected its evidence/manifest.json: it does not decode, contradicts itself or lists its entries wrongly. The archive is not verified. The replay changed nothing and involved no Runtime.",
+      "common_causes": "With operation parse_evidence_manifest, the JSON is malformed or has a missing, unknown or mistyped member. With verify_evidence_manifest, one of these is wrong: the schema version; the ledger sequence bounds; the capture summary's sequence, which must lie inside them and before the terminal event; the terminal event's sequence, run id or correlation id, or its type, which must match task_outcome; an output path that is not absolute on this system; a repeated entry path; or an entry digest that is not sha256: and 64 lowercase hex digits.",
+      "handling": "Compare the ZIP's SHA-256 with the receipt of its export first, because replay checks that digest only after the manifest. If it differs, fetch the original file again. If it matches, check the members named by the cause, including whether the terminal event's type fits task_outcome, and report the build that made the archive. Do not edit the manifest to make it pass. The Lab's replay shows this code only inside the text of package_invalid. On a receipt of an export request, where it would halt the Runtime, it is an internal defect, because this build refuses every debug export earlier for want of a matching capture summary: keep the evidence and do not retry."
     },
     "evidence_manifest_missing": {
       "category": "error",
@@ -1060,12 +1060,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence package invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay of an evidence ZIP found that the package file name recorded in its manifest is not a plain file name. The archive is not verified; the package itself was not looked at.",
+      "common_causes": "The recorded name is empty, holds a slash or a backslash, or is not a file name by itself, such as a dot entry or, on Windows, a name with a drive prefix. The exporter applies the same rule before it records a name, so the manifest was edited or came from another producer.",
+      "handling": "Compare the ZIP's SHA-256 with the receipt of its export and get an intact copy from its producer; do not edit the manifest. The Lab's replay shows this code only inside the text of package_invalid. A debug_package receipt with this code is not about an archive: the Runtime passes only the last component of the package path it has just loaded. On Windows an ordinary path satisfies the rule, so the code there points to an internal defect: keep the evidence, report it and do not retry. On other systems a backslash in the package's file name causes it: rename the file and send the request again. That refusal does not halt the Runtime and starts no debug run."
     },
     "evidence_pinned_mismatch": {
       "category": "error",
@@ -1320,12 +1320,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store device.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store for captured frames failed in its own work: computing its memory budget, taking a frame in or encoding it as PNG. It is not a device fault. In a running Runtime it halts the whole Runtime wherever it is met: in a task run, an observation, a monitor probe, a connection preparation or the periodic sweep. A start that meets it fails.",
+      "common_causes": "The host's physical memory could not be sampled again, or the budget not recomputed, while memory for a frame was being reserved; the PNG could not be encoded, for example because its buffer could not be allocated; a frame was charged to another store or its memory accounting did not add up; or an earlier panic poisoned a lock of the budget. A full frame budget is frame_workspace_unavailable. A bad pixel layout is no cause in this build: the capture refuses such a frame before the store sees it, normally as capture_frame_invalid, which by itself does not halt the Runtime, in a task run, an observation and a monitor probe alike. A detail text of this code that names a layout mismatch means that this check was bypassed, which is a defect.",
+      "handling": "Read the failure's detail text: the operation is frame_store for every cause and only the text tells them apart. For a failed memory sample or allocation, relieve the host's memory pressure. For the others, keep the daemon's output, the capture backend and the frame size, and report a defect. If host_halted is true, the Runtime serves nothing until it is restarted; after the restart check in the ledger which frames and inputs the interrupted run had recorded before you repeat any of it. Do not treat it as a lost device."
     },
     "frame_store_flush_reserve_invalid": {
       "category": "error",
@@ -1340,12 +1340,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store flush reserve invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a flush workspace reserve of zero bytes. This build has no path that gives this code: the reserve is fixed at 8 MiB, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. The Runtime always uses the built-in reserve, and no configuration key changes it. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_invalid": {
       "category": "error",
@@ -1380,12 +1380,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store memory limit invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a memory cap or a memory floor of zero bytes. This build has no path that gives this code: the Runtime sets no cap and a fixed floor of 256 MiB, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. No configuration key sets the cap or the floor. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid. Low host memory gives the warning frame_store_budget_floor_applied instead.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing about the host's memory from it. There is no setting to correct. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_ratio_invalid": {
       "category": "error",
@@ -1400,12 +1400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store ratio invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a ratio that is not strictly between 0 and 1. This build has no path that gives this code: the similarity, pressure and hysteresis ratios are built-in constants, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. The ratios in effect are 0.95 for similarity, 0.60, 0.75 and 0.90 for the pressure tiers and 0.10 for hysteresis, and no configuration key changes them. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct: the ledger_observer.buffer ratios belong to the ledger's own buffer. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_usage": {
       "category": "error",
@@ -1440,12 +1440,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store watermarks invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses pressure ratios that do not rise strictly from tier 1 to tier 3. This build has no path that gives this code: the ratios are the built-in constants 0.60, 0.75 and 0.90, and nothing can change them.",
+      "common_causes": "None in this build. Two of the three ratios would have to be equal or out of order, but no configuration key exists for them, and package loading refuses any frame_store member of control.json as an unknown field. The callers of the check keep only its text and report frame_store_usage or invalid_frame_store_config.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct: the ledger_observer.buffer ratios belong to the ledger's own buffer, and Lab's retired tier flags are refused."
     },
     "invalid_frame_store_config": {
       "category": "error",
@@ -1540,12 +1540,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports screenshot name exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence exporter refuses a frame when the file name for its creation millisecond and all 9,999 numbered variants are already taken in the same archive. This build has no path that reaches the naming: the debug export is refused first, because no capture summary is ever committed under the debug run's own run id.",
+      "common_causes": "None in this build. More than 10,000 frames of one export would have to share one creation millisecond. The names are reserved in memory for that export only, so files already on disk play no part.",
+      "handling": "Seeing it means an export passed the capture-summary check that should have refused it. Keep the build id, the ledger and the frames' creation times, and report a defect. Do not retry the export, change capture times or delete files, and conclude nothing else from it. If host_halted is true, the Runtime serves nothing until a restart. After the restart confirm that the ledger opened; the debug run itself does not survive."
     },
     "sha256_invalid": {
       "category": "error",
@@ -1572,738 +1572,738 @@
     "admit_artifact_bytes": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: admit artifact bytes."
+      "description": "Obtain the capacity owner's decision for a target and byte count: before bytes are staged, when a pressure poll retries a refused frame, and for zero bytes when a stream opens or is sealed. Opening an evidence exporter also takes over the store's owner here, which no debug run of this build reaches."
     },
     "admit_frame_workspace": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: admit frame workspace."
+      "description": "Check the frame memory budget and reserve memory before a captured frame is admitted or copied, its PNG is encoded, its metadata and thumbnail are kept, or its material is read and written for publication."
     },
     "allocate_screenshot_name": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: allocate screenshot name."
+      "description": "Reserve an unused PNG name for a screenshot after formatting its timestamp, testing numbered suffixes on collision."
     },
     "append_artifact_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append artifact event."
+      "description": "Mint the event identity and submit a creation, verification or persistence failure record to the artifact event sink."
     },
     "append_capture_pipeline_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append capture pipeline event."
+      "description": "Mint an event ID and submit a capture policy, pressure, deduplication or missing-pin event with the links and timestamp its caller supplies. A deduplication event pairs the representative frame's links with the timestamp of the current recording or poll."
     },
     "append_evidence_export_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append evidence export event."
+      "description": "Submit an evidence export completion or failure event, attaching the stored archive only to the completion record."
     },
     "artifact_material_use": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: artifact material use."
+      "description": "Take an artifact's use lock and check the lock and the file before the artifact is published, restored, read or evicted. The frame cleaner also deletes a frame or diagnostic object, or moves a frame into its kept folder, here while it holds the lock."
     },
     "begin_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: begin artifact stream."
+      "description": "Check the creation time and open an artifact staging stream before issuing its reference or publishing an event."
     },
     "build_capture_summary": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build capture summary."
+      "description": "Order frames and pins and reconcile capture counts to derive evidence completeness before validating the summary."
     },
     "build_capture_summary_record": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build capture summary record."
+      "description": "Convert a capture summary's counts, completeness, frames and pins into a validated summary record, to check a newly built summary or to make the record a run commits with its terminal. The evidence export code also rebuilds it for comparison with the committed record, which no debug run of this build reaches."
     },
     "build_evidence_entries": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build evidence entries."
+      "description": "Assemble the evidence documents and verified screenshots, checking frame retention before adding each image to the archive entries."
     },
     "build_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build evidence manifest."
+      "description": "Build the evidence manifest from the projected ledger range, task terminal, entry digests, screenshots and pin accounting before ZIP creation."
     },
     "canonicalize_artifact_root": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: canonicalize artifact root."
+      "description": "Resolve the artifact root to its canonical path after directory creation and before initializing the store's issuers."
     },
     "canonicalize_evidence_output_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: canonicalize evidence output directory."
+      "description": "Resolve the created evidence output directory to a canonical path before reattaching the requested filename."
     },
     "cleanup_artifact_quarantine": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.123",
-      "description": "#503 SEAL-KEEP: the removal of the oldest staging files the store's seal quarantine keeps beyond its 8."
+      "description": "Prune the oldest recognized quarantine files beyond the retention limit after moving a mismatched stream into quarantine."
     },
     "cleanup_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup artifact temp."
+      "description": "Remove an abandoned staging file on abort or failure, including the temporary file obtained by rolling back a published artifact."
     },
     "cleanup_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup evidence temp."
+      "description": "Remove the temporary evidence ZIP after a write, inspection or manifest comparison fails before publication."
     },
     "cleanup_frame_spills": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup frame spills."
+      "description": "Check that all retained frames are persisted before releasing resident spill memory at pipeline cleanup."
     },
     "complete_evidence_export": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: complete evidence export."
+      "description": "Include the stored ZIP in the final artifact count before submitting the evidence export completion event."
     },
     "count_evidence_artifacts": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: count evidence artifacts."
+      "description": "Count the persisted frame references for the evidence manifest or export event before adding any archive object."
     },
     "create_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create artifact temp."
+      "description": "Create a new staging file exclusively for an artifact stream or a prepared write before writing object bytes."
     },
     "create_artifact_temp_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create artifact temp path."
+      "description": "Derive a temporary pathname from the target filename, process ID and a counter before creating or renaming a file."
     },
     "create_evidence_documents": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence documents."
+      "description": "Validate the summary text and combine it with result and diagnostics JSON documents before preparing the evidence export."
     },
     "create_evidence_output_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence output directory."
+      "description": "Create the evidence destination's parent directories after initial capacity admission and before resolving their canonical path."
     },
     "create_evidence_package": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence package."
+      "description": "Check that a source package's file name is one plain file name and pair it with its verification status, when a debug run records the package it examined or an evidence manifest is verified. It is the package the evidence came from, not the evidence ZIP."
     },
     "create_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence temp."
+      "description": "Create a unique temporary ZIP beside the requested evidence output before writing any archive members."
     },
     "create_screenshot_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create screenshot directory."
+      "description": "Create the screenshot directory for a name allocator that also checks the names of files already on disk. No program in this version uses that allocator or emits this location; the evidence exporter allocates screenshot names in memory."
     },
     "emit_capture_dedup_window": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: emit capture dedup window."
+      "description": "Account for a deduplication window and locate its representative frame's event links before emitting the capture record."
     },
     "emit_capture_similarity": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: emit capture similarity."
+      "description": "Locate the preserved original frame's links for a similarity event after resolving the representative frame."
     },
     "flush_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: flush evidence archive."
+      "description": "Pass a flush request from the evidence ZIP writer on to its staging file, apart from the durability sync after the ZIP is finished. No program in this version requests this flush or emits this location."
     },
     "format_screenshot_name": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: format screenshot name."
+      "description": "Convert a positive Unix timestamp in milliseconds into the UTC date and time stem for a PNG name before collision checks."
     },
     "frame_store": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: frame store."
+      "description": "Manage the capture frame store's memory budget, retained material and frame operations, including reporting entry into the memory floor."
     },
     "hash_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: hash evidence entry."
+      "description": "Record a validated archive member path, byte count and SHA-256 before assembling the evidence entry list."
     },
     "hash_evidence_entry_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: hash evidence entry manifest."
+      "description": "Serialize and hash the ordered list of entry digests to compute the evidence manifest's content hash before ZIP generation."
     },
     "install_capacity_admission": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: install capacity admission."
+      "description": "Bind the store to its capacity admission owner during setup, before checking new writes."
     },
     "mark_capture_frame_persisted": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: mark capture frame persisted."
+      "description": "Compare the published reference with the retained frame's original PNG identity before marking it persisted and releasing memory."
     },
     "normalize_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: normalize evidence output."
+      "description": "Check the evidence destination's filename, parent and text representation for use as the output path and in the manifest."
     },
     "normalize_sha256": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: normalize sha256."
+      "description": "Normalize the expected whole-ZIP SHA-256 and check its 64 lowercase hexadecimal digits before reading the evidence archive."
     },
     "open_artifact_for_verification": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open artifact for verification."
+      "description": "Open the staged, published or restored object for a full read against its issued artifact reference."
     },
     "open_artifact_store": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open artifact store."
+      "description": "Prepare the artifact root and initialize the artifact and event identifier issuers before returning a store handle."
     },
     "open_evidence_exporter": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open evidence exporter."
+      "description": "Initialize the evidence exporter's event identifier issuer after opening its artifact store and before submitting any export."
     },
     "parse_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: parse evidence events."
+      "description": "Decode the evidence archive's newline-terminated UTF-8 event records into projected events before checking order and links."
     },
     "parse_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: parse evidence manifest."
+      "description": "Decode the manifest member's JSON into an evidence manifest after extracting it from the ZIP and before checking its contents."
     },
     "persist_capture_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: persist capture frame."
+      "description": "Check that a capture frame is still retained, hand it over for publication under its original context and count the stored reference, whether it was requested directly, pinned, flushed under memory pressure or still unpublished at the end of the capture."
     },
     "pin_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: pin frame."
+      "description": "Check that a frame belongs to the capture and still has original material before setting its pin reason and marking it as a key frame."
     },
     "publish_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: publish artifact."
+      "description": "Check that the destination is free and rename a verified staging file to its final path in the store: its object key, or the kept path when a kept frame is restored. A published object that fails its recheck is moved aside by the same step."
     },
     "publish_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: publish evidence archive."
+      "description": "Link the verified temporary ZIP at the final evidence path and remove its staging name before syncing the output."
     },
     "read_artifact_for_verification": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read artifact for verification."
+      "description": "Read staged or stored artifact bytes to compute length and SHA-256 for verification before comparing with the expected material."
     },
     "read_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read evidence archive."
+      "description": "Read the evidence ZIP and open its archive structure and indexed members before inspecting their contents."
     },
     "read_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read evidence entry."
+      "description": "Read one opened ZIP member into memory after validating its path and before adding it to the evidence member map."
     },
     "read_frame_thumbnail": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read frame thumbnail."
+      "description": "Look up a retained frame's thumbnail by capture index for comparison without reading the full original image."
     },
     "read_original_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read original frame."
+      "description": "Materialize the original PNG from a resident frame or stored artifact and check it against the recorded frame identity before reuse."
     },
     "read_projected_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read projected artifact."
+      "description": "Resolve an artifact reference and the store root, open the file at its object key or in the kept frame folders, and read its bytes. Listing the kept folders, which reads no file contents, also uses this location."
     },
     "read_projected_artifact_complete": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read projected artifact complete."
+      "description": "Accumulate a complete projected artifact within the caller's memory bound and check its length after verified end of file."
     },
     "read_published_evidence": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read published evidence."
+      "description": "Reread the verified output ZIP from its published path to obtain the bytes for artifact storage."
     },
     "record_capture_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record capture frame."
+      "description": "Check the frame index and pause state, then register the frame context and update the captured count before frame store admission."
     },
     "record_pinned_persistence_failure": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record pinned persistence failure."
+      "description": "Resolve the original frame's event context and report a missing pin after a pinned publication attempt fails."
     },
     "record_pressure_skip": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record pressure skip."
+      "description": "Add the capture intervals skipped while capture is paused under memory pressure to the captured and dropped totals. No program in this version calls this operation or emits this location."
     },
     "recover_frame_capacity": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: recover frame capacity."
+      "description": "Recover the original refused frame's context and recheck byte admission during pressure polling before resuming persistence."
     },
     "release_persisted_frame_memory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: release persisted frame memory."
+      "description": "Replace a resident frame with its persisted material reference and release the resident payload and workspace from memory accounting."
     },
     "resolve_artifact_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: resolve artifact path."
+      "description": "Validate a relative artifact path and join it to the store root before using the resulting child path."
     },
     "resolve_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: resolve evidence output."
+      "description": "Resolve a relative evidence destination against the current directory before checking and creating its parent."
     },
     "restore_recovery_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: restore recovery artifact."
+      "description": "Restore a ledger-referenced artifact under byte and time limits, verifying the source and any existing or newly copied target."
     },
     "rewind_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: rewind artifact temp."
+      "description": "Seek the synced staging stream back to the start before rereading the bytes for seal verification."
     },
     "rollback_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: rollback evidence output."
+      "description": "Attempt to remove a linked evidence output after a later export step fails, separately from any stored archive or ledger references."
     },
     "seal_artifact_quarantine": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.123",
-      "description": "#503 SEAL-KEEP: the move of a stream's staging file, whose seal read back other bytes than it wrote, into the store's seal-quarantine folder."
+      "description": "Move a staged stream that failed seal comparison into the store's quarantine before pruning excess files."
     },
     "seal_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: seal artifact stream."
+      "description": "Check that a stream belongs to this store and is still open, compare its reread staging bytes with the accumulated writes and issue the artifact reference, all before the file is published."
     },
     "seek_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: seek evidence archive."
+      "description": "Reposition the underlying temporary file while the ZIP writer assembles the evidence archive."
     },
     "serialize_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence events."
+      "description": "Encode each projected event as one newline-terminated JSON record for the evidence archive's event stream."
     },
     "serialize_evidence_json": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence json."
+      "description": "Convert a result or diagnostics value into a JSON object and encode its document bytes before assembling the evidence documents."
     },
     "serialize_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence manifest."
+      "description": "Encode the assembled evidence manifest as formatted JSON before computing its digest and opening the temporary ZIP."
     },
     "store_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: store artifact."
+      "description": "Take the store's writer lock and create the destination folder before a prepared write or a sealed stream is published; for a prepared write also issue its reference and check that its object key is free. A recorded failure cause whose own location is not registered is filed here too."
     },
     "store_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: store evidence archive."
+      "description": "Store the reread evidence ZIP as an archive artifact and compare its issued size and digest with the published ZIP before completion."
     },
     "sync_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync artifact temp."
+      "description": "Sync artifact staging data before rereading a stream or verifying a temporary file for publication."
     },
     "sync_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync evidence temp."
+      "description": "Sync the finished temporary evidence ZIP to storage before reopening it for internal inspection."
     },
     "sync_published_evidence": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync published evidence."
+      "description": "Reopen and sync the linked evidence output after removing the temporary name and before verifying the published ZIP."
     },
     "validate_evidence_capture_summary": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence capture summary."
+      "description": "Check that one committed capture summary precedes the terminal receipt and matches the export identity, origin and pipeline record."
     },
     "validate_evidence_entry_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence entry path."
+      "description": "Check that a ZIP entry name is a relative path under evidence/ or screenshots/ before hashing, writing or accepting it."
     },
     "validate_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence events."
+      "description": "Check the projected event order and links and require the exact task terminal receipt for the specified outcome."
     },
     "verify_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify artifact."
+      "description": "Compare supplied or reread artifact bytes with the issued byte count and SHA-256 before accepting the material."
     },
     "verify_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence archive."
+      "description": "Check ZIP structure, member uniqueness and manifest presence, then compare the whole ZIP with the expected digest when supplied to the verifier."
     },
     "verify_evidence_content_hash": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence content hash."
+      "description": "Serialize the checked manifest entries and recompute their aggregate SHA-256 for comparison with the declared content hash."
     },
     "verify_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence manifest."
+      "description": "Validate the manifest against archived events, capture facts, member bytes, screenshot references and pin accounting before accepting the ZIP."
     },
     "verify_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence temp."
+      "description": "Compare the inspected temporary ZIP's manifest and manifest digest with the generated originals before publishing the archive."
     },
     "verify_projected_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify projected artifact."
+      "description": "Check streamed material against the projected reference's length and SHA-256 before granting verified access."
     },
     "verify_projected_read_only": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify projected read only."
+      "description": "Construct the verified reference from a matching projected object at end of file without modifying the stored material."
     },
     "verify_recovery_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify recovery artifact."
+      "description": "Reread a stored artifact and compare it with its projected ledger reference after an offline restore found it in the target or copied it there. The evidence export code makes the same check on each captured frame, which no debug run of this build reaches."
     },
     "write_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write artifact stream."
+      "description": "Append admitted bytes to the staging stream and update the running material identity for the bytes actually written."
     },
     "write_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write artifact temp."
+      "description": "Write the complete prepared artifact buffer to the newly created staging file before syncing it."
     },
     "write_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence archive."
+      "description": "Write ZIP data to the temporary evidence file under capacity admission, including opening members and finishing the archive."
     },
     "write_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence entry."
+      "description": "Write the bytes of a named document or screenshot into its opened ZIP member before adding the manifest."
     },
     "write_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence manifest."
+      "description": "Write the serialized evidence manifest into its own ZIP member after the other entries and before finishing the archive."
     }
   }
 }
