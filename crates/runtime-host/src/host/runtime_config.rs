@@ -591,7 +591,8 @@ impl HostShared {
             config, settings, ..
         } = applied;
         let config_version = config.version();
-        *lock(&self.runtime_config, ConfigHostLocation::ConfigureSettings)? = config;
+        self.put_config_in_effect(config)
+            .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #387 D1c (§5.8): the next trigger, admission and renewal read the new values;
         // a ladder already admitted keeps its snapshot (§4.7).
         self.refresh_ladder_config()
@@ -1508,6 +1509,71 @@ impl HostShared {
             enabled.insert((*alias).to_owned(), on);
         }
         Ok(enabled)
+    }
+
+    /// Workflow #522 BOOK-B4a-3: `scheduling.resource_book.enabled` in effect for each instance
+    /// `aliases` name (`EffectiveConfig::resource_book_enabled` by its registry id; an alias the
+    /// registry does not hold takes the section's key), by alias, read at every authoritative policy
+    /// cycle and every policy admission.
+    pub(super) fn resource_book_context(
+        &self,
+        aliases: &[&str],
+        operation: HostLocation,
+    ) -> RuntimeHostResult<BTreeMap<String, bool>> {
+        let ids = self.registry_ids(operation)?;
+        let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
+        let mut enabled = BTreeMap::new();
+        for alias in aliases {
+            let id = ids.get(*alias).map_or(*alias, String::as_str);
+            // The key is checked whenever the configuration is loaded or changed, so a value
+            // that cannot be read here is a halt, as a no-progress key's is.
+            let on = config
+                .resource_book_enabled(id)
+                .map_err(remedy_config_failure)?;
+            enabled.insert((*alias).to_owned(), on);
+        }
+        Ok(enabled)
+    }
+
+    /// Workflow #522 BOOK-B4a-3: puts `config` in effect and, in the same hold of the
+    /// configuration's lock, notes each registered instance whose
+    /// `scheduling.resource_book.enabled` it turns off or on (`BookUse::note_switched`). An
+    /// evaluation that reads the switch off thus finds the note too, and never takes the record of
+    /// a key booked meanwhile as it stands. A change that turns no switch puts `config` in effect
+    /// and does nothing else.
+    fn put_config_in_effect(&self, config: EffectiveConfig) -> RuntimeHostResult<()> {
+        let ids = self.registry_ids(ConfigHostLocation::ConfigureSettings)?;
+        let mut in_effect = lock(&self.runtime_config, ConfigHostLocation::ConfigureSettings)?;
+        for (alias, id) in &ids {
+            let before = in_effect
+                .resource_book_enabled(id)
+                .map_err(remedy_config_failure)?;
+            let after = config
+                .resource_book_enabled(id)
+                .map_err(remedy_config_failure)?;
+            if before != after {
+                let at_unix_ms = self.clock.sample()?.unix_ms;
+                self.book_use.note_switched(alias, after, at_unix_ms);
+            }
+        }
+        *in_effect = config;
+        Ok(())
+    }
+
+    /// Each registered instance's registry id, its text, by its alias.
+    fn registry_ids(
+        &self,
+        operation: impl Into<Location>,
+    ) -> RuntimeHostResult<BTreeMap<String, String>> {
+        Ok(lock(&self.registered_instances, operation)?
+            .values()
+            .map(|instance| {
+                (
+                    instance.instance_alias.clone(),
+                    crate::failure_identity::identifier_text(&instance.instance_id),
+                )
+            })
+            .collect())
     }
 
     /// Workflow #438 HELD-1 (register §1.322 HELD-R8): `scheduling.task_held.enabled` and

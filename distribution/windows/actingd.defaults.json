@@ -409,6 +409,9 @@
     "no_progress": {
       "enabled": true
     },
+    "resource_book": {
+      "enabled": false
+    },
     "task_held": {
       "enabled": true,
       "after_ms": 1800000

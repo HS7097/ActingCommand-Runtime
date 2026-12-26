@@ -571,12 +571,17 @@ struct TrustedPolicyDispatch {
 /// resolves, so the whole snapshot identity is the view. Workflow #455 RR3 (register §1.538,
 /// ruling 6): with `needs_identity`, the identity of the needs computed from the instance's stored
 /// records, hashed after the rest; without stored records the bytes hashed are those of before.
+/// Workflow #522 BOOK-B4a-3: with `book_identity`, the identity of what the instance's own resource
+/// book gives the inputs, hashed last; without a book in use the bytes hashed are those of before.
+/// A book holds its own instance's keys and is written at that instance's runs, inputs and pauses, so
+/// one that moved moves this view and, as a fact of the instance does, no other instance's.
 fn dispatch_view_identity(
     facts: &EvaluationFacts,
     resources: &EvaluationResources,
     pool_scopes: &BTreeMap<String, actingcommand_policy::ScopeSelector>,
     instance_id: &str,
     needs_identity: Option<&str>,
+    book_identity: Option<&str>,
 ) -> RuntimeHostResult<String> {
     use actingcommand_policy::ScopeSelector;
     let Some(instance) = facts
@@ -624,10 +629,15 @@ fn dispatch_view_identity(
     pools.sort_by(|left, right| left.pool_id.cmp(&right.pool_id));
     let mut hosts = resources.hosts.iter().collect::<Vec<_>>();
     hosts.sort_by(|left, right| left.host_id.cmp(&right.host_id));
-    let bytes = match needs_identity {
-        None => serde_json::to_vec(&(instance, observed, outcomes, tasks, offsets, pools, hosts)),
-        Some(needs) => serde_json::to_vec(&(
+    let bytes = match (needs_identity, book_identity) {
+        (None, None) => {
+            serde_json::to_vec(&(instance, observed, outcomes, tasks, offsets, pools, hosts))
+        }
+        (Some(needs), None) => serde_json::to_vec(&(
             instance, observed, outcomes, tasks, offsets, pools, hosts, needs,
+        )),
+        (needs, Some(book)) => serde_json::to_vec(&(
+            instance, observed, outcomes, tasks, offsets, pools, hosts, needs, book,
         )),
     }
     .map_err(|_| {
@@ -670,12 +680,14 @@ pub(super) struct TrustedPolicyDispatchStore {
 
 /// What an intent's instance view is computed from (`dispatch_view_identity`): the evaluation's
 /// facts and resources, the scopes of the active catalog's pools, and (Workflow #455 RR3) the needs
-/// computed from the instances' stored records for the evaluation at `time`.
+/// computed from the instances' stored records for the evaluation at `time`; Workflow #522
+/// BOOK-B4a-3: and the identity of each resource book the evaluation was given.
 struct DispatchView<'a> {
     facts: &'a EvaluationFacts,
     resources: &'a EvaluationResources,
     pool_scopes: &'a BTreeMap<String, actingcommand_policy::ScopeSelector>,
     record_needs: &'a actingcommand_policy::RecordNeeds,
+    books: &'a super::resource_book::GivenBookIdentities,
     time: EvaluationTime,
 }
 
@@ -719,6 +731,7 @@ impl TrustedPolicyDispatchStore {
                     view.pool_scopes,
                     &intent.instance_id,
                     needs_identity.as_deref(),
+                    view.books.get(&intent.instance_id).map(String::as_str),
                 )?,
                 needs_identity,
                 evaluation_time: view.time,
@@ -2322,6 +2335,7 @@ impl HostShared {
             left_out_lists,
             availability_withdrawals,
             pool_readings,
+            book_identities,
             record_needs,
             handed_runs,
             dispatches_read,
@@ -2391,13 +2405,13 @@ impl HostShared {
             let confirmed_before = policy.confirmed_run_reads();
             let projection_started = crate::policy_host::lap_instant();
             let (
-                facts,
+                mut facts,
                 resources,
                 missing_instance_facts,
                 unknown_offset_tasks,
                 left_out_lists,
                 availability_withdrawals,
-                pool_readings,
+                mut pool_readings,
             ) = self.project_authoritative_policy_inputs_with_gaps_under_gate(
                 &mut policy,
                 HostLocation::EvaluatePolicyCycle,
@@ -2406,6 +2420,12 @@ impl HostShared {
                 Some(time.unix_ms),
                 Some(time.unix_ms),
             )?;
+            // Workflow #522 BOOK-B4a-3: the resource books of the instances whose switch is on,
+            // read in the hold of the gate the facts were projected in, before the needs and the
+            // evaluation read a pool. With every switch off neither is touched: the inputs, their
+            // identity and everything decided by them are those without a book.
+            let book_identities =
+                self.give_resource_books_under_gate(&mut facts, &mut pool_readings, time.unix_ms)?;
             let projection_micros = crate::policy_host::micros_since(projection_started);
             let outcome_reads = policy.confirmed_run_reads().since(confirmed_before);
             // #477 LF-1 (register §1.509): the pairs whose latest dispatch at the inputs' position
@@ -2443,6 +2463,7 @@ impl HostShared {
                 left_out_lists,
                 availability_withdrawals,
                 pool_readings,
+                book_identities,
                 record_needs,
                 handed_runs,
                 dispatches_read,
@@ -2866,6 +2887,7 @@ impl HostShared {
                 resources: &resources,
                 pool_scopes: &pool_scopes,
                 record_needs: left_out.record_needs(),
+                books: &book_identities,
                 time,
             },
             &random_delays,
@@ -3841,7 +3863,14 @@ impl HostShared {
                 HostLocation::SnapshotPolicyOutcomeState,
             )?;
             let mut policy = lock(self.policy()?, HostLocation::ReadPolicyOutcomeKeys)?;
-            let (outcome_keys, current_facts, current_resources, current_needs, fact_gate) = {
+            let (
+                outcome_keys,
+                current_facts,
+                current_resources,
+                current_needs,
+                current_books,
+                fact_gate,
+            ) = {
                 let outcome_keys = policy.outcome_key_snapshot()?;
                 if outcome_keys.generation.as_ref().is_none_or(|generation| {
                     generation.catalog_hash() != intent.catalog_hash
@@ -3858,7 +3887,7 @@ impl HostShared {
                 )?;
                 // The eligibility ages are projected as of the intent's evaluation instant, as
                 // that evaluation projected them (Workflow #308 slice 5b).
-                let (current_facts, current_resources, _, _, _, _, current_readings) = self
+                let (mut current_facts, current_resources, _, _, _, _, mut current_readings) = self
                     .project_authoritative_policy_inputs_with_gaps_under_gate(
                         &mut policy,
                         HostLocation::AdmitPolicyDispatch,
@@ -3867,6 +3896,13 @@ impl HostShared {
                         None,
                         Some(trusted.intent.prerequisites.evaluated_at_unix_ms),
                     )?;
+                // Workflow #522 BOOK-B4a-3: the books as they stand now, read as the evaluation
+                // read them, at its time and in the hold of the gate the lease is granted in.
+                let current_books = self.give_resource_books_under_gate(
+                    &mut current_facts,
+                    &mut current_readings,
+                    trusted.evaluation_time.unix_ms,
+                )?;
                 // Workflow #455 RR3 (register §1.538, ruling 6): the needs of the intent's
                 // instance computed again from what the store holds now, at its evaluation's
                 // time, under the same gate. #455 RR3c (register §1.543): with the handed runs at
@@ -3888,6 +3924,7 @@ impl HostShared {
                     current_facts,
                     current_resources,
                     current_needs,
+                    current_books,
                     fact_gate,
                 )
             };
@@ -3898,7 +3935,11 @@ impl HostShared {
             // when its own instance view moved too. Workflow #455 RR3 (ruling 6): the needs
             // computed from its instance's stored records are part of that view, and the lists
             // and the tables they read are in no snapshot identity: an intent whose needs moved
-            // is stale whatever the snapshot.
+            // is stale whatever the snapshot. Workflow #522 BOOK-B4a-3: a book in use is in the
+            // snapshot identity and in its own instance's view. A run booked, a row stopped or the
+            // switch turned since the evaluation takes back what this intent was judged by, so it
+            // is refused; another instance's intent was judged by nothing of that book, its view is
+            // as it was, and it is admitted.
             let current_needs_identity = current_needs
                 .get(&intent.instance_id)
                 .map(|needs| needs.identity().to_owned());
@@ -3910,6 +3951,7 @@ impl HostShared {
                     &catalog_pool_scopes(&policy),
                     &intent.instance_id,
                     current_needs_identity.as_deref(),
+                    current_books.get(&intent.instance_id).map(String::as_str),
                 )? != trusted.view_identity
             {
                 return Err(policy_admission_request(

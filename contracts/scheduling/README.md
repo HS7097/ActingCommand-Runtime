@@ -2781,8 +2781,8 @@ that hold ended.
   - *Held, either* (by the row's eligibility): `fact_refresh_pending`, `fact_refresh_unresolved`,
     `fact_refresh_exhausted`, `fact_refresh_unbound`.
   - *Held by a value*: `benefit_unknown` with `benefit_gap` `reading_unknown`; `pool_line_held`
-    with `pool_line_hold` `capped_not_head` or `capped_cap_unknown`, and with
-    `capped_not_dispatchable` when its `gate_code` is itself held.
+    with `pool_line_hold` `capped_not_head`, `capped_cap_unknown` or (Workflow #522 BOOK-B4a-3)
+    `goal_pool_book_stopped`, and with `capped_not_dispatchable` when its `gate_code` is itself held.
   - Never held: what a person, the configuration or the values said (the control gates, a
     suspension, a blackout and its quiet, the day boundary, a closed package, a remedy stopped for
     a person, a spent budget, a closed activity window, a paused pair (told once instead,
@@ -3406,7 +3406,12 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   the instance's recognition maintenance package marks every key that is booked ("Fact Refresh"): a
   candidate whose turns a goal bounds is held once the row of the goal's pool stops ("Task Reserves",
   *Turns a goal bounds*), and of a key that package cannot read it stays held until the key's record
-  expires.
+  expires. BOOK-B4a-3: the switch is `scheduling.resource_book.enabled` of the instance
+  ([runtime-config.md](../runtime-config.md), "Resource books"), off by default. Turn it on for one
+  instance first, one whose keys have shown no `resource_book_drift` for a while (a key a timeline
+  reset clears is not compared across it), and only after its rows were written by a Runtime since
+  BOOK-B4a-1: a row stopped by an earlier one may rest on a record an adjustment has replaced, and
+  then says nothing of it.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,
@@ -3678,7 +3683,10 @@ without a valuation is untouched.
     chain handover's `successor_wait_codes`); one a chain step goes before; one the pools' lines
     hold. Workflow #522 BOOK-B4a-2: one held with `goal_pool_book_stopped` ("Task Reserves", *Turns a
     goal bounds*) is held by no line of the round's pool and is passed, `gate_code`
-    `pool_line_held`.
+    `pool_line_held`. BOOK-B4a-3: the round can last while another member waits, at another pool's
+    line say, so while the goal's pool is still unread each later evaluation of the round gives the
+    passed one `goal_pool_book_stopped` again after its `capped_not_dispatchable`, and it asks for
+    the pool's reading as it did when it was passed. It stays passed.
   - **Fallbacks.** So that the next one is tried at once, the block goes on, after its planned
     candidates, with what the round would plan once every candidate of the block before is passed,
     taken the same way (candidates now, until one would end below `H`), again while one is added.

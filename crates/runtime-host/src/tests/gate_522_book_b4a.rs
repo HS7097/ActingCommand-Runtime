@@ -320,6 +320,118 @@ fn book_b4a_p3_a_row_based_before_a_reset_is_not_compared() {
     }
 }
 
+// Workflow #522 BOOK-B4a-3 (what BOOK-B4a-1 left open): 100 read, 90 of it booked, and a run that spends
+// 30 more before the next reading. With no reset of the key, and with one a millisecond before the
+// row's base, the step leaves the range: `underflow`. With a reset at the very millisecond of the
+// base or after it, what the row holds is of before the reset and says nothing of what there was to
+// spend: no underflow, and the row ends `run_unbooked`, its sums kept. An adjustment's change is not
+// booked on such a row either; the row ends on the write. Nor does a row open on such a reading,
+// the run's own (which keeps a row that lets no other run open one) or the key's.
+#[test]
+fn book_b4a_p4_a_run_books_nothing_on_a_reading_a_reset_cleared() {
+    let based_at = START_MS + 10;
+    let live = in_force(
+        "event-a",
+        100,
+        based_at,
+        0,
+        90,
+        3,
+        ("run-1", "run-3"),
+        NOW_MS - 100,
+    );
+    let spending = |reset: Option<u64>| {
+        let mut booking = run("run-4", Some("done"), vec![spent(8)], &[NOW_MS - 2]);
+        booking.cleared = reset.map(|at| (KEY_A.to_owned(), at)).into_iter().collect();
+        booking
+    };
+    let bases = [(KEY_A, base("event-a", 100, based_at))];
+    for (reset, reason, underflows) in [
+        (
+            None,
+            ResourceBookEndReason::Underflow,
+            vec![(KEY_A.to_owned(), 3)],
+        ),
+        (
+            Some(based_at - 1),
+            ResourceBookEndReason::Underflow,
+            vec![(KEY_A.to_owned(), 3)],
+        ),
+        (
+            Some(based_at),
+            ResourceBookEndReason::RunUnbooked,
+            Vec::new(),
+        ),
+        (
+            Some(based_at + 1),
+            ResourceBookEndReason::RunUnbooked,
+            Vec::new(),
+        ),
+    ] {
+        let mut book = book_of(&[(KEY_A, live.clone())]);
+        let written = plan(&mut book, &spending(reset), &bases)
+            .unwrap_or_else(|| panic!("the run's end, {reset:?}"));
+        assert_eq!(written.underflows, underflows, "{reset:?}");
+        assert_eq!(
+            written.write,
+            Some(ResourceBookWrite::Stopped(reason)),
+            "{reset:?}"
+        );
+        assert_eq!(
+            book.row(KEY_A),
+            Some(&stopped(
+                &live,
+                ResourceBookState::Ended,
+                reason,
+                Some("run-4")
+            )),
+            "{reset:?}"
+        );
+    }
+
+    let cleared = Some(based_at + 1);
+    let mut adjusted = adjusting(
+        run("run-4", Some("done"), Vec::new(), &[]),
+        KEY_A,
+        "event-a",
+        "event-w",
+    );
+    adjusted.cleared = spending(cleared).cleared;
+    let mut book = book_of(&[(KEY_A, live.clone())]);
+    plan(&mut book, &adjusted, &[(KEY_A, write("event-w", 95))]).expect("the adjustment's write");
+    assert_eq!(
+        book.row(KEY_A),
+        Some(&stopped(
+            &resting_on(&live, "event-w"),
+            ResourceBookState::Ended,
+            ResourceBookEndReason::RunUnbooked,
+            Some("run-4")
+        ))
+    );
+
+    let mut empty = book_of(&[]);
+    assert_eq!(plan(&mut empty, &spending(cleared), &bases), None);
+    assert!(empty.is_empty(), "no row opens on the key's reading");
+    let mut own = spending(cleared);
+    own.trails.insert(
+        KEY_A.to_owned(),
+        KeyTrail {
+            root: TrailRoot::Reading {
+                value: Some(100),
+                observed_at_unix_ms: based_at,
+            },
+            changes: Vec::new(),
+            last_event: "event-a".to_owned(),
+        },
+    );
+    plan(&mut empty, &own, &bases).expect("the run's own reading");
+    let row = empty.row(KEY_A).expect("the row on the run's own reading");
+    assert_eq!(
+        (row.state, row.runs, row.value),
+        (ResourceBookState::Ended, 0, 100)
+    );
+}
+
 // The minute of the day of the fixture's reset, ten minutes after the bench's start (noon UTC).
 const RESET_MINUTE: u64 = 12 * 60 + 10;
 const RESET_AT_UNIX_MS: u64 = POLICY_NOW_UNIX_MS + 600_000;
@@ -429,6 +541,53 @@ fn book_b4a_e1_a_key_a_timeline_reset_cleared_since_its_base_is_not_compared() {
     );
     assert_eq!(bench.drifts(None).len(), 2);
     assert!(warnings_of(&bench.host, "resource_book_unwritten").is_empty());
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// Workflow #522 BOOK-B4a-3, end to end: the reset is read from the catalog in force for a run that
+// books the key and does not read it. A row based at 12:05 with 70 booked takes the 5 a run gains at
+// 12:06 (75). At 12:11, the reset of 12:10 past and the key not read since, the same package's run
+// books nothing: the row ends `run_unbooked` at 75, with no warning.
+#[test]
+fn book_b4a_e2_a_run_after_a_reset_ends_the_row_it_would_have_booked_on() {
+    let bench = ReadBench::new(&catalog_with_a_reset());
+    let gains = bench.package("gains", false, true);
+    let at = bench.at(RESET_AT_UNIX_MS - 300_000);
+    let event = bench
+        .host
+        .publish_fact(policy_reading(KEY_A, 70, at))
+        .expect("a reading of a before the reset");
+    write_rows(
+        &bench.host,
+        POLICY_INSTANCE_ALIAS,
+        "run-1",
+        &[(
+            KEY_A,
+            in_force(&event_text(&event), 70, at, 0, 0, 1, ("run-1", "run-1"), at),
+        )],
+    );
+    for (run_at, state) in [
+        (RESET_AT_UNIX_MS - 240_000, ResourceBookState::InForce),
+        (RESET_AT_UNIX_MS + 60_000, ResourceBookState::Ended),
+    ] {
+        bench.at(run_at);
+        let (receipt, _) = bench.run(&gains, 0);
+        assert!(succeeded(&receipt), "{receipt:?}");
+        let row = bench.row();
+        assert_eq!(
+            (row.state, row.value, row.runs),
+            (state, 75, 2),
+            "the run at {run_at}"
+        );
+    }
+    assert_eq!(
+        bench.row().end.map(|end| end.reason),
+        Some(ResourceBookEndReason::RunUnbooked)
+    );
+    for code in ["resource_book_underflow", "resource_book_unwritten"] {
+        assert!(warnings_of(&bench.host, code).is_empty(), "{code}");
+    }
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }

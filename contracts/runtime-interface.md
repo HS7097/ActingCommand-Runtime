@@ -1417,7 +1417,12 @@ read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
   does, from the latest reading: what a run dispatched since that reading consumed or produced is
   neither taken off nor added until a reading shows it, and a `static_snapshot` pool (the default
   without `value_source`) is given as its fact reads, where the evaluation reads the snapshot the
-  policy inputs give it.
+  policy inputs give it. Workflow #522 BOOK-B4a-3 (since 0.12.190): on an application whose
+  `scheduling.resource_book.enabled` is on, the scheduler may read a key at what its runs booked since
+  the reading, or as unknown. This view, `ResourceTargetView` and the goal page's observations still
+  give the record and when it was read, and none of them says so; the instance's `session.book`
+  ([instance-fact-store.md](instance-fact-store.md), "Resource book facts") does. The needs and the
+  lines the goal page shows are the last evaluation's own numbers, so there they may be booked ones.
 - **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
   each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
   `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not

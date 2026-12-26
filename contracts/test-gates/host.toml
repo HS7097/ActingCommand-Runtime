@@ -3086,6 +3086,118 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a-1"]
 
+# Workflow #522 BOOK-B4a-3 (contracts/resource-readings.md, "Stopping"), the plan of a run's end: a run that spends more than a row holds ends it underflow with no reset of the key and with one a millisecond before the row's base; with a reset at the base's very millisecond or after it the row ends run_unbooked, its sums kept, and no underflow is told, an adjustment's change is not booked on it either, and no row opens on such a reading, the key's or the run's own
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_p4_a_run_books_nothing_on_a_reading_a_reset_cleared",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3, end to end on a manual Runtime clock, the catalog in force holding a daily reset that clears the key at 12:10: a run that books the key and does not read it books on a row based at 12:05 at 12:06, and at 12:11, the key not read since, ends that row run_unbooked with its sums kept; no resource_book_underflow, no resource_book_unwritten, nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_e2_a_run_after_a_reset_ends_the_row_it_would_have_booked_on",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; contracts/instance-fact-store.md, "Resource book facts"), what a row says of its key: in force on the key's record its booked value and what the gates may count on; ended by a run or a start, based on a reading at or before a write that failed, or on a record that holds no amount, a key not known; ended drift, held, booked on by no run or resting on another record, nothing; and which keys still wait for a reading once the switch is turned off
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_p1_what_a_row_says_of_its_key",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/instance-fact-store.md, "Projection into the evaluation"): with scheduling.resource_book.enabled off, the default, and a row in force, every decision with its reasons, every dispatch and the inputs' identity are those before the book was written, the intent is admitted, and no book is read; turned on, the same row is read, that instance's alone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e1_switched_off_no_book_is_read_and_the_inputs_are_the_same",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: on one reading, a scheduled run that books what it gained is followed by another judged by the booked value, and by none once that value ends the trigger, whose reason names the key read from the book; with the switch off the second waits (policy_no_progress), the book written the same
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e2_switched_on_a_run_goes_on_without_a_reading",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a run booked on one instance's key between an evaluation and its admissions refuses that instance's intent (policy_facts_stale) and no other's, both switches on; evaluated again it is admitted
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e3_a_booking_between_evaluation_and_admission_refuses_that_instance_alone",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a key whose row stopped after it booked is unknown (fact_stale), the instance's recognition maintenance package is dispatched for it and reads it, and the next evaluation knows it and asks for nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e4_a_stopped_row_is_read_once_and_then_known",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a row that ended drift, one no run booked on and one on another record leave the key's record read as it is; the same row in force gives its booked value and one a run stopped leaves the key unknown
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e5_a_drifted_row_reads_its_reading",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a stop the store refused leaves the row in force in the book and the key unknown to every evaluation until it is read again; a stored book the format cannot read leaves the keys it may have booked unknown, through the write that replaces it too, until a reading taken since; no evaluation fails, and the other instance is evaluated as before each time
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e6_a_stop_that_could_not_be_written_counts_as_a_stop",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: the switch turned off by an instruction leaves each key booked by then unknown until it is read once; the evaluation that finds none left is the last that reads the book
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e7_switching_off_keeps_the_booked_keys_unknown_until_read",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: PoolView and ResourceTargetView answer the record's amount with the switch on as with it off, while the evaluation reads the booked one
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e8_the_views_answer_the_records_with_the_switch_on",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a start ends the row in force (restart), so with the switch on its key is unknown until one reading and known from then on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e9_a_restart_reads_each_booked_key_once",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/scheduling/README.md, "Held records"): a pair the pools' lines hold past the threshold leaves its held record for each word that waits for something to come: the order's head, a fact that gives no value, and the reading of a goal's pool whose resource book row stopped
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_438_held::held_b4a_a_pair_the_lines_hold_for_something_to_come_is_reported",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/runtime-config.md, "The scheduling section"; actingd-config revision 65): scheduling.resource_book.enabled defaults to false, for the section and for every instance; the file or an instruction turns it on for one instance alone, an instance's own value stands against the section's, and a cleared instruction returns to it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_522_book_b4a::book_b4a_c1_the_switch_defaults_off_and_an_instance_overrides_it",
+]
+incident = ["#522 BOOK-B4a-3"]
+
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
 coverage = "Y"

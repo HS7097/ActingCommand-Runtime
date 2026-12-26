@@ -1237,6 +1237,10 @@ mod gate_522_book_b3;
 // Workflow #522 BOOK-B4a-1: a stopped row goes with an adjustment's write of its key, and a key a
 // timeline reset cleared since its row's base is not compared.
 mod gate_522_book_b4a;
+// Workflow #522 BOOK-B4a-3: the switch, off by default, and what the host gives an evaluation and an
+// admission of an instance's book where it is on: what a row says of its key, a write that failed, a
+// book it cannot read, the switch turned off, the views and a restart.
+mod gate_522_book_b4a3;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

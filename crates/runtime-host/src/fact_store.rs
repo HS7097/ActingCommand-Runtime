@@ -2018,6 +2018,28 @@ impl InstanceFactStore {
             })
     }
 
+    /// Workflow #522 BOOK-B4a-3: the active records the Runtime published under exactly the instance
+    /// scope of `alias` from a reading mark or an adjustment of one ([`package_reading`]), the only
+    /// ones a run's end books on, in key order, each with whether it is a real reading
+    /// ([`Self::active_is_reading`]).
+    pub(crate) fn own_package_readings(&self, alias: &str) -> Vec<(&FactRecord, bool)> {
+        self.active
+            .values()
+            .filter(|stored| {
+                matches!(&stored.record.scope, FactScope::Instance { instance_id }
+                    if instance_id == alias)
+                    && package_reading(stored)
+            })
+            .map(|stored| {
+                let reading = stored
+                    .record
+                    .source_detector
+                    .starts_with(actingcommand_contract::RESOURCE_READING_DETECTOR_PREFIX);
+                (&stored.record, reading)
+            })
+            .collect()
+    }
+
     /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 7): every instance alias
     /// whose own active record of `key` the store holds, whatever instance is registered.
     pub(crate) fn instances_holding(&self, key: &str) -> BTreeSet<String> {
@@ -2774,6 +2796,22 @@ fn combined_policy_snapshot_id<T: serde::Serialize>(
         ))
     }
     .map_err(|_| {
+        fact_fatal(
+            HostCode::FactSnapshotEncodeFailed,
+            HostLocation::HashPolicyFactSnapshot,
+        )
+    })?;
+    Ok(format!("snapshot:policy-fact:{:x}", Sha256::digest(bytes)))
+}
+
+/// Workflow #522 BOOK-B4a-3: the identity of the inputs `snapshot_id` names with the resource books
+/// an evaluation of them is given, `books` the identity of each instance's by its alias. Asked only
+/// when a book is given: without one the inputs keep the identity they have.
+pub(crate) fn snapshot_id_with_books(
+    snapshot_id: &str,
+    books: &BTreeMap<String, String>,
+) -> RuntimeHostResult<String> {
+    let bytes = serde_json::to_vec(&(snapshot_id, books)).map_err(|_| {
         fact_fatal(
             HostCode::FactSnapshotEncodeFailed,
             HostLocation::HashPolicyFactSnapshot,
