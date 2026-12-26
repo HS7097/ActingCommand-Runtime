@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup busy exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite returned Busy or Locked for the fourth time during this backup, ending the copy before completion.",
+      "common_causes": "Repeated contention used all three waits. Progress between waits does not reset the count.",
+      "handling": "Check the first warning and competing database users. Preserve the incomplete output and start a fresh backup at a new destination only after contention clears."
     },
     "backup_destination_exists": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup destination exists.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Backup creation stopped because the resolved destination already exists.",
+      "common_causes": "The destination may contain an earlier backup or an incomplete attempt; even an empty directory counts.",
+      "handling": "Identify and preserve the existing contents. Choose an unused destination outside the source tree."
     },
     "backup_key_mismatch": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored backup manifest could not be decoded. The same code guards in-memory encoding of the manifest or its identity fields, which normally succeeds in this build.",
+      "common_causes": "The stored JSON may be malformed or incompatible with the expected fields. The encoding guards handle already typed fields, JSON values and structured warnings.",
+      "handling": "Check the operation. Preserve the original backup and reject it for use if its manifest cannot be read. Obtain a complete, verified backup instead of editing the manifest. If encoding fails, preserve partial output and report the internal error."
     },
     "backup_manifest_mismatch": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decoded backup manifest failed its schema, identity or integrity check.",
+      "common_causes": "The format may be unsupported, or the manifest may not match its recorded identity or the current root's key.",
+      "handling": "Confirm the source root, backup version and provenance. Reject this copy until the complete set verifies; do not edit its manifest."
     },
     "backup_manifest_order_invalid": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Backup verification found duplicate or out-of-order manifest paths. This build sorts the inventory and collects ordinary and locked paths separately, so a newly generated set should pass.",
+      "common_causes": "A manifest that passed identity checks contains two adjacent paths that are not strictly increasing.",
+      "handling": "Retain the original manifest and backup identity. For output from this build, report an inventory construction defect. Verify a complete replacement set without reordering the manifest by hand."
     },
     "backup_manifest_size_invalid": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest size invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored backup manifest was empty or larger than 8 MiB, so verification stopped before decoding it.",
+      "common_causes": "The file may be truncated to zero or its final encoded form may exceed the reader's limit.",
+      "handling": "Check the stored length and backup source. Obtain a complete manifest within the limit with its matching files; do not truncate it."
     },
     "backup_manifest_too_large": {
       "category": "error",
@@ -154,12 +154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Backup creation stopped because the encoded material used to identify the backup exceeded 8 MiB.",
+      "common_causes": "The binding or file inventory may make the manifest material too large even if the file data fit the maintenance budget.",
+      "handling": "Review inventory and binding size with the backup producer. Preserve incomplete output and use a fresh destination for a bounded complete backup."
     },
     "backup_material_mismatch": {
       "category": "error",
@@ -174,12 +174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup material mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A written item did not match its locked source bytes, or a backup file did not match the manifest.",
+      "common_causes": "The inspected size or digest differs from the expected content during creation or verification.",
+      "handling": "Identify the failing phase and compare the inventory against the trusted source. Keep the suspect copy out of restore and import until a complete set verifies."
     },
     "backup_material_missing": {
       "category": "error",
@@ -254,12 +254,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup page size invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A backup page size would be rejected if negative. The bundled SQLite engine reports a nonnegative size in bytes, so this conversion guard is not expected to fire.",
+      "common_causes": "A negative byte count per page would indicate an unexpected result from the SQLite binding.",
+      "handling": "Preserve the incomplete target and record the SQLite and reader versions. Report the invalid page size as an internal sizing defect before starting a new backup at a fresh destination."
     },
     "backup_parent_missing": {
       "category": "error",
@@ -274,12 +274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup parent missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A written backup directory or material file had no parent for the final directory sync step. Normal destination resolution and file construction supply a parent first.",
+      "common_causes": "A path construction defect would have to leave a completed output without a parent component after the write.",
+      "handling": "Preserve the written files and record the resolved destination and operation if available. Report a path construction defect; withhold the copy until finalization and verification can be established."
     },
     "backup_result_unknown": {
       "category": "error",
@@ -314,12 +314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup source changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An ordinary backup item failed comparison with the source inventory before or after copying.",
+      "common_causes": "The source may have changed since inventory, or the destination bytes may differ even if the source is stable.",
+      "handling": "Check source ownership and stability, compare both sides with the inventory and take a fresh backup in a new directory."
     },
     "database_maintenance_io_failed": {
       "category": "error",
@@ -374,12 +374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A maintenance or startup checkpoint ran over its byte or file allowance or reached its deadline. Work already completed can remain on disk.",
+      "common_causes": "The inventory or copy may be too large, or the deadline may have elapsed. Offline maintenance uses a single 120-second deadline, including backup waits and restore copies.",
+      "handling": "Check the affected operation, sizes, item counts and elapsed time. Preserve partial output. For another backup or restore use an unused destination after addressing the cause; the command uses built-in limits."
     },
     "maintenance_deadline_overflow": {
       "category": "error",
@@ -394,12 +394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monotonic deadline could not be represented. This is a defensive check: the preceding timeout validation permits at most 600 seconds.",
+      "common_causes": "The clock would have to be too close to its representable limit to add a validated interval. An ordinary slow operation cannot cause this.",
+      "handling": "Preserve the operation, build and clock context and report a deadline calculation defect. Verify any earlier startup work before resuming; do not increase the timeout or mistake this for an elapsed deadline."
     },
     "maintenance_limits_invalid": {
       "category": "error",
@@ -414,12 +414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance limits invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A maintenance limit was outside its accepted range. The current command uses valid built-in limits, and startup validates its ledger timeout before converting it to seconds.",
+      "common_causes": "A caller would have to supply an invalid size, count or step bound, or a timeout outside 1 through 600 seconds. Normal command and startup settings pass these checks.",
+      "handling": "Check the calling build and the effective limits. Report a defect if the built-in command or validated startup configuration reaches this guard; there are no maintenance limit switches to adjust."
     },
     "maintenance_material_changed": {
       "category": "error",
@@ -434,12 +434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance material changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Maintenance read a different number of bytes than the file length recorded before hashing.",
+      "common_causes": "The file may have grown or shrunk during the scan.",
+      "handling": "Stabilize the material under its owner's control and repeat the inventory. Verify any existing copy against a stable source before use."
     },
     "maintenance_path_invalid": {
       "category": "error",
@@ -494,12 +494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance paths overlap.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resolved maintenance roots coincide or one contains the other.",
+      "common_causes": "A backup, source or restore path may resolve inside another root even when spelled differently.",
+      "handling": "Compare the resolved roots and choose separate trees for the source, backup and restore destination."
     },
     "maintenance_size_overflow": {
       "category": "error",
@@ -514,12 +514,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance size overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A page size calculation or material byte total exceeded the unsigned 64-bit range. Normal SQLite page values and bounded inventories keep this defensive check from firing.",
+      "common_causes": "A metadata value or declared file size would have to put a product or running sum outside its range. Verification checks the sum before applying its byte budget.",
+      "handling": "Preserve the sizing inputs and inventory and report the unexpected arithmetic failure. Verify the source and any existing output. Do not truncate the inventory or reuse an incomplete destination."
     },
     "maintenance_target_invalid": {
       "category": "error",
@@ -534,12 +534,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance target invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The destination path was empty or a new target lacked a parent or final name. The CLI already rejects an empty path argument before this guard.",
+      "common_causes": "A prospective destination may not split into a parent and a usable final component. An empty path would require a caller that bypasses command parsing.",
+      "handling": "Check the requested destination and its parent. Use a named, disjoint target under an existing directory. If a parsed empty argument reaches this guard, preserve the request and report the validation defect."
     },
     "restore_target_not_empty": {
       "category": "error",
@@ -554,12 +554,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports restore target not empty.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Database restore found an entry other than the owner lock in the target directory.",
+      "common_causes": "Another file or directory may have appeared after the restore target was prepared.",
+      "handling": "Check ownership and concurrent writers. Preserve the contents and select a fresh disjoint restore target."
     },
     "restored_material_mismatch": {
       "category": "error",
@@ -614,12 +614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd ledger-maintenance backup: a step of SQLite's online backup of the runtime database answered SQLITE_LOCKED. The backup waits and steps again, at most three times within its deadline, and fails with backup_busy_exhausted after that; the first busy or locked step of a backup records this warning or sqlite_backup_busy in the backup's warnings.",
-      "common_causes": "SQLite's online backup step of the runtime database answered SQLITE_LOCKED: a lock on the source or the destination database could not be obtained.",
-      "handling": "Nothing to do when the backup finished: it waited and stepped again, and this warning stays in the backup's warnings. When it ended in backup_busy_exhausted instead, run the backup again once nothing else has the database open."
+      "description": "The backup loop would warn if the first contention result were Locked. The bundled SQLite returns Busy for a source write, so this branch is defensive.",
+      "common_causes": "Only an exact Locked result from the binding selects this warning. The backup holds the source connection, and the normal contention path uses Busy instead.",
+      "handling": "Preserve the build and step result if this warning appears. Check the final backup status and verify the complete copy before use. Do not assume the backup failed or start another copy on this warning alone."
     },
     "state_connection_busy": {
       "category": "error",
@@ -714,12 +714,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database inspect failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The database file guard could not inspect a required database, key, manifest or material file. This includes a missing key when opening an existing database.",
+      "common_causes": "A required path may be missing or its metadata inaccessible.",
+      "handling": "Check the surrounding operation and root selection. For an existing database verify the original key and database together; for maintenance verify the file inventory. Preserve partial output and never fabricate a missing key."
     },
     "state_database_journal_invalid": {
       "category": "error",
@@ -734,12 +734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database journal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite reported a journal mode other than WAL for a writable existing database or a separate read snapshot. An active background scrub finding halts the Runtime.",
+      "common_causes": "The selected file may not be the expected WAL database.",
+      "handling": "Check the selected database and its journal configuration under owner control. Resume these operations only on a verified WAL database. If a failure receipt shows host_halted=true, verify storage and the first failure before restarting."
     },
     "state_database_open_failed": {
       "category": "error",
@@ -754,12 +754,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database open failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite could not open the database during fresh initialization after the integrity key was obtained.",
+      "common_causes": "The new database file may be inaccessible or SQLite may be unable to create it in the prepared root.",
+      "handling": "Preserve the key and any database files. Check permissions and the root's initialization state before another start. A partial root can take the existing-only path, which does not complete bootstrap."
     },
     "state_database_sync_config_failed": {
       "category": "error",
@@ -774,12 +774,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database sync config failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not set or verify SQLite synchronization around an observational batch. In the running writer this can end the writer and halt the Runtime.",
+      "common_causes": "The synchronization update or query failed, or the level read back differed from the requested level.",
+      "handling": "Check the first sync failure and restoration detail. If host_halted=true is reported, verify FULL synchronization on recovery. Reconcile the last committed batch before any replay."
     },
     "state_database_sync_relaxed": {
       "category": "error",
@@ -814,12 +814,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database unsafe.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A required database, key, manifest or material path failed the regular-file safety check.",
+      "common_causes": "The entry may be a directory, symbolic link or Windows reparse point.",
+      "handling": "Verify the root and file provenance. Use an ordinary file from the correct verified set without bypassing the guard."
     },
     "state_integrity_check_failed": {
       "category": "error",
@@ -834,12 +834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity check failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fresh database initializer could not obtain SQLite's integrity check result after creating the state schema. Startup stopped before initializing the ledger.",
+      "common_causes": "The quick check query or text extraction failed. This path does not retain the underlying SQLite error.",
+      "handling": "Preserve the database and matching key and inspect storage and integrity independently. Verify state and ledger readiness before using this root; another start skips initialization if files remain."
     },
     "state_integrity_key_clock_failed": {
       "category": "error",
@@ -854,12 +854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity key clock failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The clock was before the Unix epoch when a fresh state root needed its integrity key. The release directory was already prepared, but the key and database were not created.",
+      "common_causes": "The wall clock may have moved behind the epoch after the startup clock check and before key creation.",
+      "handling": "Preserve the partially prepared root for diagnosis. The next start treats it as existing storage and will not resume initialization. Correct the clock and initialize a separate fresh root. Verify the new key and database before use."
     },
     "state_integrity_key_create_failed": {
       "category": "error",
@@ -874,12 +874,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity key create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Fresh database initialization could not create the new integrity key file exclusively. SQLite has not been opened by this initializer.",
+      "common_causes": "The root may not be writable or another file may have appeared at the key path.",
+      "handling": "Check permissions, concurrent initialization and any files already present. Preserve the root and verify ownership and bootstrap status before continuing; never overwrite an existing key."
     },
     "state_integrity_key_invalid": {
       "category": "error",
@@ -954,12 +954,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity key write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Fresh initialization created a new key file but could not finish writing or synchronizing it. SQLite has not yet been opened by this initializer.",
+      "common_causes": "The storage device may have run out of space or rejected the write or sync.",
+      "handling": "Preserve the file and inspect storage and root ownership. Check for a partial key and incomplete initialization before any new start. Do not overwrite the file or assume bootstrap resumes automatically."
     },
     "state_schema_initialize_failed": {
       "category": "error",
@@ -994,12 +994,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state schema metadata missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fresh database initializer could not read the schema version after applying the schema. This build inserts that row in the same batch, so an absent row is unexpected.",
+      "common_causes": "The SQLite query or text conversion may fail. A missing version immediately after a successful fresh schema batch would indicate inconsistent initialization.",
+      "handling": "Preserve the new database and key. Check storage and the bundled schema; report a missing or mistyped version after a successful batch. Verify state and ledger readiness before using the root."
     },
     "state_schema_version_unsupported": {
       "category": "error",
@@ -1014,12 +1014,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state schema version unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The new database's schema version would be rejected if it differed from the initializer's expected version. This build inserts the same constant, and existing-root startup skips this check.",
+      "common_causes": "An internal build mismatch or unexpected change during initialization would be required. Opening an older existing root does not trigger this comparison.",
+      "handling": "Preserve the build identity and schema evidence and report an initialization invariant failure. Verify the partial root and ledger before reuse; do not edit the version or infer existing-root compatibility from this check."
     }
   },
   "locations": {

@@ -181,6 +181,148 @@ fn s4_package_dry_run_simulates_a_content_directory() {
     assert!(record.get("package_sha256").is_none());
 }
 
+// Workflow #522 BOOK-B6 (`contracts/resource-readings.md`, "Bookings", "The Lab's checks"): the dry
+// run of a package that books lists its bookings as declared, pending a real run, in its answer, in
+// its result file and in the details of a refused decision; nothing is booked or added up, and the
+// decision and its fingerprint are those of the same package without them, whose answer and result
+// have no such member.
+#[test]
+fn book_b6_d1_package_dry_run_lists_the_bookings_a_real_run_books() {
+    let bookings = json!([
+        {"id": "spent", "fact_key": "resource.neutral_a", "direction": "consume", "amount": 30,
+         "per": {"operation_id": "open_terminal"}, "on_outcomes": ["done"], "max_runs": 8},
+        {"id": "got", "fact_key": "inventory.neutral_b", "direction": "gain", "amount": 5,
+         "per": "run", "on_outcomes": ["done"], "max_runs": 4}
+    ]);
+    let pending = json!({"executed": false, "pending_real_execution": true, "bookings": bookings});
+    let temp = TempDir::new().unwrap();
+
+    let (output, out) = dry_run_booker(&temp, "books", Some(&bookings), home_frame(true));
+    assert_success(&output, "would_click");
+    assert_eq!(envelope_data(&output)["resource_bookings"], pending);
+    let mut books = read_result_record(&out)["simulation"].clone();
+    assert_eq!(books["resource_bookings"], pending);
+    assert_eq!(
+        books["post_admission_ocr"],
+        json!({"declared": false, "executed": false, "pending_real_execution": true})
+    );
+
+    let (output, out) = dry_run_booker(&temp, "plain", None, home_frame(true));
+    assert_success(&output, "would_click");
+    let answer = envelope_data(&output);
+    assert!(answer.get("resource_bookings").is_none(), "{answer}");
+    let plain = read_result_record(&out)["simulation"].clone();
+    books.as_object_mut().unwrap().remove("resource_bookings");
+    books["post_admission_ocr"]["pending_real_execution"] = json!(false);
+    assert_eq!(books, plain);
+
+    let (output, out) = dry_run_booker(
+        &temp,
+        "refused",
+        Some(&bookings),
+        solid_frame_1x1([255, 0, 0]),
+    );
+    assert_refusal_receipt(&output, &out, "display_map_unresolved");
+    assert_eq!(envelope(&output)["details"]["resource_bookings"], pending);
+}
+
+/// The dry run, in the directory `case` of `temp`, of a content directory of one tap from `home` to
+/// `terminal` that ends `done` and declares `bookings` when given, over `fixture_png`: its output
+/// and the path of its result file.
+fn dry_run_booker(
+    temp: &TempDir,
+    case: &str,
+    bookings: Option<&Value>,
+    fixture_png: Vec<u8>,
+) -> (Output, PathBuf) {
+    let case = temp.path().join(case);
+    let package = case.join("neutral.semantic.booker");
+    let probe = |id: &str, expected: [u8; 3]| {
+        json!({
+            "id": id,
+            "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
+            "expected": expected
+        })
+    };
+    let mut task = json!({
+        "schema_version": "0.9",
+        "task_id": "task",
+        "game": "neutral",
+        "server_scope": ["test"],
+        "locale": "en-US",
+        "goal": "neutral booking fixture",
+        "coordinate_space": {"width": 2, "height": 1},
+        "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+        "color_probes": [probe("home_red", [255, 0, 0]), probe("terminal_blue", [0, 0, 255])],
+        "page_rules": {
+            "home": {"required": ["home_red"]},
+            "terminal": {"required": ["terminal_blue"]}
+        },
+        "entry_page": "home",
+        "target_page": "terminal",
+        "operations": [{
+            "id": "open_terminal",
+            "from": "home",
+            "to": "terminal",
+            "click": {"kind": "point", "x": 1, "y": 0},
+            "unguarded_trusted_coordinate": true,
+            "retryable": false
+        }],
+        "scheduling_outcome": {"mappings": [
+            {"outcome_key": "done", "effect": "no_designated_effect",
+             "terminal_pages": ["terminal"]}
+        ]}
+    });
+    if let Some(bookings) = bookings {
+        task["resource_bookings"] = bookings.clone();
+    }
+    for (path, value) in [
+        (
+            "control.json",
+            json!({
+                "schema_version": "Lab-1y.control.v2",
+                "package_id": "neutral.semantic.booker",
+                "execution_mode": "navigable_route",
+                "game": "neutral",
+                "server": "test",
+                "resolution": {"width": 2, "height": 1},
+                "entry_task_id": "task",
+                "capture_interval_ms": 10,
+                "step_timeout_ms": 600,
+                "timeout_ms": 8000,
+                "max_steps": 2
+            }),
+        ),
+        (
+            "resources/operations/resources.json",
+            json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+        ),
+        ("resources/operations/task/task.json", task),
+    ] {
+        let file = package.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    }
+    let fixture = case.join("fixture.png");
+    fs::write(&fixture, fixture_png).unwrap();
+    let out = case.join("result.zip");
+    let output = run_actinglab(
+        temp,
+        [
+            OsString::from("--json"),
+            OsString::from("package"),
+            OsString::from("dry-run"),
+            OsString::from("--package"),
+            package.as_os_str().to_owned(),
+            OsString::from("--fixture"),
+            fixture.as_os_str().to_owned(),
+            OsString::from("--out"),
+            out.as_os_str().to_owned(),
+        ],
+    );
+    (output, out)
+}
+
 #[test]
 fn package_dry_run_admits_schema_0_7_through_the_formal_parser() {
     let fixture = TestFixture::new(

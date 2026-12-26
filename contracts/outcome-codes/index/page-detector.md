@@ -6,5 +6,5 @@ hand. The [summary](README.md) says what each column means. 2 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `batch_terminated` | warning | none | 0.12.0 | active | pending | written | A page of an evaluation batch was not evaluated because the batch stopped early after a page evaluation broke an invariant. |
+| `batch_terminated` | warning | none | 0.12.0 | active | settled | written | This page would be skipped if an earlier evaluation returned the wrong page ID. |
 | `batch_validation_failed` | warning | none | 0.12.0 | active | settled | written | The detector skipped this page because the batch failed its scene check before any page ran. |

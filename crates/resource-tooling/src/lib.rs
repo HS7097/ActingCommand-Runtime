@@ -252,6 +252,12 @@ mod gate_522_c2a;
 #[cfg(test)]
 mod gate_522_anchor_crosscheck;
 
+// Workflow #522 BOOK-B6: standard-pack check and package bundle --schedule list the bookings the
+// packages declare and warn of a booked key nothing reads and of a rule's amount that is not the
+// one its package books.
+#[cfg(test)]
+mod gate_522_book_b6;
+
 // package bundle and standard-pack check hold the member `unknown_screen` of a game root's
 // `interrupts.json` to its words once normalized and to every feature package's targets.
 #[cfg(test)]
@@ -278,6 +284,9 @@ mod privacy_zones;
 mod resource_convert;
 mod resource_restore;
 mod standard_pack_anchors;
+// Workflow #522 BOOK-B6: the bookings of a game root's packages in `package bundle --schedule` and
+// `standard-pack check`.
+mod standard_pack_bookings;
 // Workflow #477 PC-1: `standard-pack catalog`, the writer of a game root's `pack-catalog.json`.
 mod standard_pack_catalog;
 mod standard_pack_check;
