@@ -3525,6 +3525,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# Workflow #522 BOOK-B5-2 (the coordinator's rulings of 12-26 on B5; contracts/lab-operations.json, the rows targets, goals and goals get; contracts/resource-targets.md), over the scripted Runtime: each of the three rows reads the pool view with the book after its own read and puts beside its answer, as pool_books by pool, the book of the pools the answer names, with the second read's own reading and times; a pool with a book that no answer names is not there. A Runtime whose manifest declares runtime-client up to 38 is read once, and its line is the view, the page or the entry alone; a book in use without a row, the switch off and an entry on a pool without a book give that line byte for byte, and an entry that names no pool is followed by no read. A named pool the pool view left out past its bound is said (pool_books_truncated) while the book is in use. The second read refused, or no program root found: the answer is whole and its one warning is why
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-ops::lib::gate_pool_view::goals_b1_the_books_of_the_pools_named_stand_beside_the_answer",
+]
+incident = ["#522 BOOK-B5"]
+
 # POOL-VIEW fix round 1 (X6; the coordinator's ruling P7, the answer of pools never written to a file), actinglab-mcp's half: the row pools is the core module's and reads only, its tool ac_pools offered and served in this process (Serving::Core, lab_ops::core_ops cutting its answer to this server's budget), never by a serve child, and the front gives it no export directory; should a child ever answer pools, its success line past the 24 KiB budget is answered as it is, never written whole to the export directory (which stays absent), and the call is refused output_budget_exceeded (after_child::NEVER_EXPORTED), where the same line of resource regression, a row whose line is exported, is written there whole
 [[gate]]
 coverage = "Y"

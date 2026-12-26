@@ -19,6 +19,7 @@ use actingcommand_contract::{
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,6 +34,18 @@ const MAX_POINTER_BYTES: usize = 512;
 /// `targets`: what the instance `alias` can target and the policy it holds.
 pub fn view(client: &RuntimeClient, alias: &str) -> Result<ResourceTargetView, RuntimeClientError> {
     client.resource_target_view(alias)
+}
+
+/// Workflow #522 BOOK-B5-2: the pools an answer that holds `view` names, which `pools::books_beside`
+/// looks up: the two lists name every pool of the active catalog, those of the policy it holds among
+/// them.
+pub fn named_pools(view: &ResourceTargetView) -> BTreeSet<&str> {
+    let targetable = view.targetable.iter().map(|pool| pool.resource.as_str());
+    let not_targetable = view
+        .not_targetable
+        .iter()
+        .map(|pool| pool.resource.as_str());
+    targetable.chain(not_targetable).collect()
 }
 
 /// The members every answer of `targets` starts with.

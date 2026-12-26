@@ -2113,7 +2113,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a"]
 
-# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: pool_amount_source book with the row's amount on resource_reserve_insufficient, pool_line_held, capped_spend, spend_line_pressed and instance_asleep_below_trigger_line and on a basis reading of policy_no_progress, fact_keys on trigger_false, task_eligible and feedback_stop_true, held_source=book on goal_records_need; none of it without the row
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: pool_amount_source book with the row's amount on resource_reserve_insufficient, pool_line_held, capped_spend, spend_line_pressed and instance_asleep_below_trigger_line and on a basis reading of policy_no_progress, fact_keys on trigger_false, task_eligible and feedback_stop_true, held_source=book on goal_records_need; none of it without the row. BOOK-B5-2 (the coordinator's rulings of 12-26 on B5): a target's own text ends with held_source=book too, a v3 record's item of resource_targets and a v1 one's resource_target_applied and resource_target_satisfied, short of the amount and met: the text a reading of the row's value gives and that end, nothing else
 [[gate]]
 coverage = "Y"
 tests = [

@@ -973,11 +973,7 @@ fn served(
                 )
             }
         },
-        "targets" => {
-            let alias = alias_of(client, required_text(params, "instance")?)?;
-            let view = targets::view(client, &alias).map_err(|error| client_failed(&error))?;
-            completed(serde_json::to_value(&view).map_err(|error| output_failed(&error))?)
-        }
+        "targets" => targets_view(params, client, crate::locate::program_root())?,
         "targets set" => {
             let alias = alias_of(client, required_text(params, "instance")?)?;
             let document = match (text(params, "file"), params.get("targets")) {
@@ -1251,8 +1247,8 @@ fn served(
         "pack-schedule" => pack_schedule_view(params, client)?,
         "pack-schedule set" => pack_schedule_set(params, client)?,
         // Workflow #463 V3: one application's goals, read and set by name.
-        "goals" => goals_view(params, client)?,
-        "goals get" => goals_get(params, client)?,
+        "goals" => goals_view(params, client, crate::locate::program_root())?,
+        "goals get" => goals_get(params, client, crate::locate::program_root())?,
         "goals set" => goals_edit(params, client, GoalChange::Set)?,
         "goals clear" => goals_edit(params, client, GoalChange::Clear)?,
         // POOL-VIEW: one application's pools read now, cut to the caller's budget, never written
@@ -1372,11 +1368,36 @@ fn pack_schedule_set(params: Params<'_>, client: &RuntimeClient) -> Result<Exit,
     ))
 }
 
+/// Workflow #338 R5: `targets <inst>`, `ResourceTargetView`: what the instance can target and the
+/// policy it holds. Workflow #522 BOOK-B5-2: beside it what the application's resource book says of
+/// the pools it names, by a second read of a Runtime whose manifest in the program root `root`
+/// answers it (`pools::books_beside`).
+pub(crate) fn targets_view(
+    params: Params<'_>,
+    client: &RuntimeClient,
+    root: Result<PathBuf, Outcome>,
+) -> Result<Exit, Exit> {
+    let alias = alias_of(client, required_text(params, "instance")?)?;
+    let view = targets::view(client, &alias).map_err(|error| client_failed(&error))?;
+    let mut members = serde_json::to_value(&view)
+        .map(|value| cli_line::members(value, RESULT_MEMBER))
+        .map_err(|error| output_failed(&error))?;
+    let named = targets::named_pools(&view);
+    pools::books_beside(client, &alias, root, &named, &mut members)
+        .map_err(|error| output_failed(&error))?;
+    Ok(completed(Value::Object(members)))
+}
+
 /// Workflow #463 V3: `goals <inst> [--package <package_id>]`, `GoalView`: the application's goal
 /// page, every entry with its value, its default and whether it is in effect, beside the read's
 /// success code; with `--package`, only the entries of the variables that package declares and its
-/// remedy parameters. A refusal is the client's failure.
-fn goals_view(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
+/// remedy parameters. A refusal is the client's failure. Workflow #522 BOOK-B5-2: beside the page
+/// what the application's resource book says of the pools it names, as [`targets_view`] puts it.
+pub(crate) fn goals_view(
+    params: Params<'_>,
+    client: &RuntimeClient,
+    root: Result<PathBuf, Outcome>,
+) -> Result<Exit, Exit> {
     let alias = alias_of(client, required_text(params, "instance")?)?;
     let mut view = client
         .goal_view(&alias)
@@ -1391,13 +1412,25 @@ fn goals_view(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> 
         view.remedy_parameters
             .retain(|parameter| parameter.package_id == package_id);
     }
-    let members = serde_json::to_value(view)
+    let mut members = serde_json::to_value(&view)
         .map(|value| cli_line::members(value, RESULT_MEMBER))
+        .map_err(|error| output_failed(&error))?;
+    let mut named = targets::named_pools(&view.targets);
+    named.extend(view.entries.iter().filter_map(pool_of_entry));
+    pools::books_beside(client, &alias, root, &named, &mut members)
         .map_err(|error| output_failed(&error))?;
     Ok(cli_line::success(
         members,
         &Outcome::new(ReceiptCode::GoalViewCompleted),
     ))
+}
+
+/// Workflow #522 BOOK-B5-2: the pool a resource entry of the goal page shows.
+fn pool_of_entry(entry: &actingcommand_contract::GoalViewEntry) -> Option<&str> {
+    entry
+        .resource
+        .as_ref()
+        .map(|resource| resource.pool.as_str())
 }
 
 /// Workflow #463 V3: `goals get <inst> <name>`, `GoalView`: the page's one entry of that name (or
@@ -1407,7 +1440,13 @@ fn goals_view(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> 
 /// failure. Fix round 2 (#1731, item 4): a page that lists nothing because it is not checked
 /// (`not_checked_yet`, `root_failing`, `no_schedule`) answers its state with its word, as `goals`
 /// does, and no entry: nothing is known of the name, so it is not refused as not recognised.
-fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
+/// Workflow #522 BOOK-B5-2: beside a resource entry what the application's resource book says of its
+/// pool, as [`targets_view`] puts it; any other entry names no pool, and nothing more is read.
+pub(crate) fn goals_get(
+    params: Params<'_>,
+    client: &RuntimeClient,
+    root: Result<PathBuf, Outcome>,
+) -> Result<Exit, Exit> {
     let alias = alias_of(client, required_text(params, "instance")?)?;
     let name = required_text(params, "name")?;
     let view = client
@@ -1433,7 +1472,8 @@ fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
             &Outcome::new(ReceiptCode::GoalViewCompleted),
         ));
     }
-    let found = match view.entries.iter().find(|entry| entry.name == name) {
+    let entry = view.entries.iter().find(|entry| entry.name == name);
+    let found = match entry {
         Some(entry) => serde_json::to_value(entry).map(|entry| ("entry", entry)),
         None => match view.orphans.iter().find(|orphan| orphan.name == name) {
             Some(orphan) => serde_json::to_value(orphan).map(|orphan| ("orphan", orphan)),
@@ -1442,6 +1482,9 @@ fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
     };
     let (member, value) = found.map_err(|error| output_failed(&error))?;
     members.insert(member.to_owned(), value);
+    let named = entry.and_then(pool_of_entry).into_iter().collect();
+    pools::books_beside(client, &alias, root, &named, &mut members)
+        .map_err(|error| output_failed(&error))?;
     Ok(cli_line::success(
         members,
         &Outcome::new(ReceiptCode::GoalViewCompleted),
