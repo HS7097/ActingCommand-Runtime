@@ -634,6 +634,15 @@ tests = [
 ]
 incident = ["#386"]
 
+# The registered values of four codes match what their emitters attach, and every form is written without a debug panic: a sampling timeout (recognition_sample_deadline_exceeded, candidate_sample_deadline_exceeded) with attempts, timeout_ms and stage once its retries are spent, with none of them where no retry answers it, and with the stage read_list alone from a list reading's scan; a changed page or geometry (selection_page_changed, candidate_sample_page_or_geometry_changed) with the stage read_list from a list reading's scan, the first one of them from a run, and with no stage from a select step
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_386_sr1::sr1_a_sampling_timeout_is_written_with_and_without_the_values_of_its_retries",
+    "actingcommand-execution-kernel::lib::contained_task::gate_428_s168_lk::lk_a_changed_page_or_geometry_is_written_with_and_without_the_readings_stage",
+]
+incident = []
+
 # Template masks score only the pixels they select and are admitted with at least 16 of them; verify_templates take absolute and relative color checks; a ccorr_normed threshold lies at least 50 milli above the template's flat-field score, checked where the package is admitted
 [[gate]]
 key = "46"
