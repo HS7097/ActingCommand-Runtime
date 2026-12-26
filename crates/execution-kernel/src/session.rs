@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 // Workflow #463 KB-1 fix round 1: a key on its step's frame reaches the input as one.
 #[cfg(test)]
 mod gate_463_kb1;
+// Workflow #515 S2a: every capture after an input is bounded by it; a backend's own opens stay.
+#[cfg(test)]
+mod gate_515_s2a;
 
 const SESSION_CHANNEL_CAPACITY: usize = 8;
 
@@ -372,7 +375,9 @@ enum SessionCommand {
         /// #411 A49: whose input frame the capture makes.
         owner: FrameOwner,
         memory: Option<actingcommand_device::FrameMemoryBudget>,
-        /// #398 R1 §5.2 (RD-3i): the floor the captured frame must meet.
+        /// #398 R1 §5.2 (RD-3i): the floor the caller asks the captured frame to meet. Workflow
+        /// #515 S2a: the worker raises it to the session's last input ([`floor_after_input`]), so
+        /// a caller that names none is bounded too.
         floor: Option<actingcommand_device::CaptureFloor>,
         response: SyncSender<ExecutionKernelResult<Frame>>,
     },
@@ -1179,6 +1184,12 @@ fn run_session(
     tap: &FrameTapPoint,
 ) -> ExecutionKernelResult<()> {
     let mut input_frames = InputFrames::default();
+    // Workflow #515 S2a: when this session's last input completed, `None` before its first one.
+    // It outlives the lease that sent the input and the backends it went through: a frame of
+    // before the input is as old for the next lease, and a capture backend opened later meets it
+    // with its first frame. A session started later begins without one for the same reason: its
+    // capture backend opens after the input.
+    let mut last_input: Option<Instant> = None;
     // The console's live view, S3: the stream this worker handed its tap point, withdrawn when the
     // worker ends, whichever way it ends (its drop).
     let mut stream_hand_over = StreamHandOver::new(tap);
@@ -1201,6 +1212,12 @@ fn run_session(
                     check,
                     &step,
                 );
+                // Workflow #515 S2a: only an input that was done bounds the captures after it. One
+                // its backend refused before it sent anything changed nothing on the screen, and
+                // after any other failure this worker takes no capture.
+                if result.is_ok() {
+                    last_input = Some(Instant::now());
+                }
                 drop(step);
                 let result = result
                     .map(|mut outcome| {
@@ -1263,7 +1280,7 @@ fn run_session(
                     &instance_alias,
                     backends,
                     memory.as_ref(),
-                    floor,
+                    floor_after_input(floor, last_input),
                 )
                 .map(|mut frame| {
                     for observation in &mut frame.backend_open_observations {
@@ -1366,6 +1383,7 @@ fn run_session(
                     backends,
                     &memory,
                     deadline,
+                    floor_after_input(None, last_input),
                 )
                 .map(|mut observations| {
                     for observation in &mut observations {
@@ -2019,6 +2037,38 @@ fn execute_input(
     }
 }
 
+/// Workflow #515 S2a (`contracts/backend-open-observation.md`, "Stream backends and frame
+/// freshness"): the floor a capture hands its backend. This session's worker is the one place
+/// every input and every capture of the instance goes through, whoever asked for it, so all of
+/// them are bounded here: `after` is the later of the caller's own (`asked`) and the moment the
+/// session's last input completed (`last_input`); the caller's sequence goes on as it came. A
+/// session that made no input adds nothing: `asked` goes on unchanged, `None` included.
+///
+/// Which moment, on which clock. `last_input` is read by the worker right after the input
+/// backend's call returned, so it is never earlier than the last contact that backend sent. That
+/// is the safe side: a floor a little late only asks for a newer frame, one too early would let a
+/// frame of before the input through. It is an [`Instant`], the host's monotonic clock: the clock
+/// a run reads its own floor on, and the one a stream backend stamps a frame's arrival with
+/// (`FrameStreamStamp::received_at`). When a frame was taken is on the device's clock, which is
+/// another one; bringing it to this clock is the stream backend's own work and is not done here.
+///
+/// Why no snapshot backend's result changes: its `capture_fresh` is its `capture_timed`, which
+/// reads no floor and acquires after the call, so after the input too, this one thread doing both
+/// in order. The frame its open primed is given back for any floor, and never predates an input:
+/// the command that opens a capture backend with a prime takes that frame itself.
+fn floor_after_input(
+    asked: Option<actingcommand_device::CaptureFloor>,
+    last_input: Option<Instant>,
+) -> Option<actingcommand_device::CaptureFloor> {
+    let Some(completed) = last_input else {
+        return asked;
+    };
+    Some(actingcommand_device::CaptureFloor {
+        after: asked.and_then(|floor| floor.after).max(Some(completed)),
+        after_sequence: asked.and_then(|floor| floor.after_sequence),
+    })
+}
+
 fn execute_capture(
     provider: &dyn ExecutionBackendProvider,
     instance_alias: &str,
@@ -2099,6 +2149,13 @@ fn execute_capture(
         }
         captured
             .and_then(|mut frame| {
+                // Workflow #515 S2a: the opens the backend made itself inside this capture (a
+                // stream it started again) come on its frame and are kept, after this command's
+                // own. They are taken before the memory admission, so a frame refused there leaves
+                // them on the failure, as a failed capture's error brings its own. The loop above
+                // completes the provider's opens alone; what a backend reports of its own open,
+                // its check included, stays as the backend made it.
+                observations.append(&mut frame.backend_open_observations);
                 if let Some(memory) = memory {
                     frame.admit_memory(memory)?;
                 }
@@ -2125,13 +2182,15 @@ fn execute_capture(
 /// the lazy paths open, each only when absent: the Nemu pair, else the input and then the capture
 /// backend. A capture opened here gives its first frame at once, exactly as the first lazy
 /// capture does, so its report carries that frame's check and size and no primed frame outlives
-/// this command; the frame itself is dropped.
+/// this command; the frame itself is dropped. `floor` (Workflow #515 S2a) bounds that frame as
+/// every capture's ([`floor_after_input`]).
 fn open_backends(
     provider: &dyn ExecutionBackendProvider,
     instance_alias: &str,
     backends: &mut SessionBackends,
     memory: &actingcommand_device::FrameMemoryBudget,
     deadline: Option<Instant>,
+    floor: Option<actingcommand_device::CaptureFloor>,
 ) -> ExecutionKernelResult<Vec<actingcommand_device::BackendOpenObservation>> {
     let before_open = |observations: &[actingcommand_device::BackendOpenObservation]| {
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -2170,7 +2229,7 @@ fn open_backends(
     }
     if capture_opens {
         before_open(&observations)?;
-        match execute_capture(provider, instance_alias, backends, Some(memory), None) {
+        match execute_capture(provider, instance_alias, backends, Some(memory), floor) {
             Ok(mut frame) => observations.append(&mut frame.backend_open_observations),
             Err(error) => return Err(error.with_backend_open_observations(&observations)),
         }

@@ -319,6 +319,12 @@ returns no new open report or first-check claim; its old occurrence is not copie
 or mutated. Independent backends reopened after application invalidation supply
 their new actual open report, while an existing paired owner retains its history.
 
+A capture backend that opens anew inside a capture (Workflow #515 S2a: a stream
+it started again) reports that open on the frame it returns. The kernel keeps such
+a report after the opens its provider made for the same capture, and on the failure
+when the frame is refused by its memory admission; it leaves the report's
+`capture_check` as the backend made it. No backend of this version makes one.
+
 The kernel stamps the original session generation and all formal Host consumers
 drain the report under the current request/correlation/frame/run/instance links.
 The existing strict codec, sanitizer, Sensitive native details and public summary
@@ -371,6 +377,18 @@ otherwise the sequence of the frame it received last; the kernel hands the floor
 to the session's capture backend, and wrappers (the selected and the primed
 backend) forward it.
 
+Since Workflow #515 S2a the execution session itself remembers when its last input
+completed (the host's monotonic clock, read once the input backend's call
+returned) and hands every later capture a floor whose `after` is no earlier: a
+run's, a Lab operation's or a read-only observe's, a monitor probe's and the first
+frame of an explicit open, also under a later lease of the same session. A caller's
+own later `after` stays, and its `after_sequence` is passed on as it came. An input
+its backend refused before it sent anything does not count, and before the
+session's first input the caller's floor, or none, goes on unchanged. So on a
+stream backend a Lab capture after a tap no longer gets the picture of before the
+tap: on a still screen it can wait for one more frame (below), and it fails
+`capture_frame_stale` as a run's capture does when none comes.
+
 A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures; Workflow #515
 ACIPB-WIRE: `acipb`, one single-frame command per frame) acquires after
 the call, so every frame it returns meets any floor: `capture_fresh` is its
@@ -405,7 +423,9 @@ let through because the backend asked for it. A capture sends at most one reset;
 a reset is never sent while the last one is in flight (no session started since
 it, for less than `fresh_wait`), nor within 1 s of the last one (`RESET_MIN_INTERVAL`);
 a capture that may not send one yet waits for the moment it may, within its
-`fresh_wait`. A capture without a floor never sends one. The session a reset
+`fresh_wait`. A capture without a floor never sends one, nor does one whose floor
+the latest frame already meets: once a capture got its frame after an input, the
+next one that names no sequence takes the latest frame at once. The session a reset
 starts is judged by the size rule below, as every session: the same size or its
 quarter turn goes on, any other ends the stream with `scrcpy_video_size_mismatch`.
 Sequences go on across sessions, and the offset window keeps its samples across
