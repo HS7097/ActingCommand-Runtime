@@ -93,8 +93,9 @@ fn interval_ms(count: u32) -> u64 {
     (MINUTE_MS << count.saturating_sub(1).min(16)).min(30 * MINUTE_MS)
 }
 
-/// A game root (`gate_373_nav6`'s) whose `notice` is a maintenance page with no handler.
-fn maintenance_root(base: &Path) -> GameRoot {
+/// A game root (`gate_373_nav6`'s) whose `notice` is a maintenance page with no handler; shared
+/// with `gate_526_rest_quiet`.
+pub(super) fn maintenance_root(base: &Path) -> GameRoot {
     let mut root = GameRoot::new(base);
     root.features().bundle().pages().interrupts(json!([{
         "page": "notice",

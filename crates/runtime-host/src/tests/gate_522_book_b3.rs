@@ -49,13 +49,14 @@ use std::sync::atomic::AtomicU64;
 
 const DRIFT: &str = "resource_book_drift";
 const UNWRITTEN: &str = "resource_book_unwritten";
-// When the readers of the plan's tests read their key.
-const READ_AT: u64 = NOW_MS - 10;
+// When the readers of the plan's tests read their key. Workflow #522 BOOK-B4a-1: its gate
+// (`gate_522_book_b4a`) takes the reader, the catalog and the bench of this one as they are.
+pub(super) const READ_AT: u64 = NOW_MS - 10;
 
 // A run that publishes one reading of `resource.neutral_a`, `value` at `READ_AT` as `event`, its
 // first record of the key, replacing `replaced`, and books nothing (a recognition maintenance
 // package's): compared by `rule`, not at all without one.
-fn reader(
+pub(super) fn reader(
     run_id: &str,
     replaced: &str,
     event: &str,
@@ -978,7 +979,7 @@ impl VisionProvider for ShownCount {
 
 // The fixture catalog of `key_a_catalog`, its pool of `resource.neutral_a` regenerating by
 // `projection`.
-fn key_a_catalog_with(projection: Value) -> CatalogSources {
+pub(super) fn key_a_catalog_with(projection: Value) -> CatalogSources {
     let mut sources = key_a_catalog();
     let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("pools JSON");
     pools["pools"][0]["projection"] = projection;
@@ -990,17 +991,17 @@ fn key_a_catalog_with(projection: Value) -> CatalogSources {
 /// capture a millisecond on): `home` (red) until the device's input count passes `base`, then
 /// `done` (white); every OCR read shows `shown`. The catalog the bench is made with is in force, and
 /// books are in use from the start when it is made so.
-struct ReadBench {
+pub(super) struct ReadBench {
     root: TempDir,
     clock: Arc<ManualRuntimeClock>,
     state: Arc<FakeState>,
     base: Arc<AtomicUsize>,
     shown: Arc<AtomicU64>,
-    host: RuntimeHost,
+    pub(super) host: RuntimeHost,
 }
 
 impl ReadBench {
-    fn new(catalog: &CatalogSources) -> Self {
+    pub(super) fn new(catalog: &CatalogSources) -> Self {
         Self::with_books(catalog, true)
     }
 
@@ -1049,14 +1050,14 @@ impl ReadBench {
         }
     }
 
-    fn at(&self, at: u64) -> u64 {
+    pub(super) fn at(&self, at: u64) -> u64 {
         advance_manual_clock_to(&self.clock, at);
         at
     }
 
     // `policy_package` written to the bench's root: with `reads`, a reading mark of
     // `resource.neutral_a` on `home`; with `books`, a gain of 5 of it a run.
-    fn package(&self, name: &str, reads: bool, books: bool) -> PathBuf {
+    pub(super) fn package(&self, name: &str, reads: bool, books: bool) -> PathBuf {
         let path = self.root.path().join(format!("{name}.zip"));
         fs::write(
             &path,
@@ -1068,7 +1069,7 @@ impl ReadBench {
 
     // One direct run of the package at `package`, its OCR reads showing `shows`, the device on
     // `home` until the run's own input: its receipt and correlation.
-    fn run(
+    pub(super) fn run(
         &self,
         package: &Path,
         shows: u64,
@@ -1097,7 +1098,7 @@ impl ReadBench {
         stored_book(&self.host, POLICY_INSTANCE_ALIAS)
     }
 
-    fn row(&self) -> ResourceBookRow {
+    pub(super) fn row(&self) -> ResourceBookRow {
         self.book().row(KEY_A).cloned().expect("the row of a")
     }
 
@@ -1142,7 +1143,7 @@ impl ReadBench {
 
     // The outcomes of the ledger's Warnings `resource_book_drift`, those under the run of
     // `correlation_id` when one is named.
-    fn drifts(
+    pub(super) fn drifts(
         &self,
         correlation_id: Option<actingcommand_contract::CorrelationId>,
     ) -> Vec<Outcome> {
@@ -1175,7 +1176,7 @@ impl ReadBench {
 }
 
 // A row in force on the reading `event` of 100, after two runs that each spent 30: 40 booked.
-fn booked_forty(event: &str, at: u64) -> ResourceBookRow {
+pub(super) fn booked_forty(event: &str, at: u64) -> ResourceBookRow {
     in_force(event, 100, at, 0, 60, 2, ("run-0", "run-1"), at)
 }
 

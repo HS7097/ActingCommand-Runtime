@@ -206,7 +206,8 @@ pub struct ResourceBookRow {
     pub state: ResourceBookState,
     /// The `fact.published` event of the record the row rests on, its identifier's text: the real
     /// reading it opened on, or (Workflow #522 BOOK-B2) the latest adjustment write of the key whose
-    /// change the row booked; `base_value` and `base_observed_at_unix_ms` stay the reading's.
+    /// change the row booked, or (BOOK-B4a-1) on a stopped row the latest one that replaced the
+    /// record it rested on; `base_value` and `base_observed_at_unix_ms` stay the reading's.
     pub base_event: String,
     /// What that reading read, 0 or more.
     pub base_value: i64,

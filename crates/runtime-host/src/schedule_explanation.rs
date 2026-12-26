@@ -188,10 +188,13 @@ struct InstanceRows {
 /// Workflow #526 rest undispatchable (0.12.188; the coordinator's ruling of 12-26;
 /// `contracts/runtime-config.md`, "The `idle` section"): beside an instance's idle plan, what the
 /// same evaluation answers of why its work was not dispatched. The rest of a device group of
-/// several reads the first of another member, the record of a withheld rest the other two; nothing
-/// else does, and the rows stay the evaluation's own.
+/// several reads `undispatchable` of another member, the record of a withheld rest the others;
+/// nothing else does, and the rows stay the evaluation's own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct IdleNotRun {
+    /// Workflow #526 rest quiet (0.12.189): a task of the instance or its fact-refresh reading was
+    /// selected: the evaluation dispatches it, and its run takes the instance's device next.
+    pub(crate) selected: bool,
     /// No task of the instance could be dispatched, whatever the task: none was selected (its
     /// fact-refresh reading included), and a reason that holds the whole instance held one of its
     /// decisions: `instance_unavailable`, `activity_profile_missing` (no activity profile matches
@@ -256,6 +259,7 @@ impl NotRunDraft {
     /// `task_gate`: the plan's due task's ([`IdleDraft::due_task`]).
     const fn read(&self, task_gate: Option<Code>) -> IdleNotRun {
         IdleNotRun {
+            selected: self.selected,
             undispatchable: !self.selected
                 && (self.held_whole || (self.entry_blocked && !self.store_update_due)),
             task_gate,

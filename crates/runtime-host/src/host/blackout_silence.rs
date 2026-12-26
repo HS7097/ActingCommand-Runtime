@@ -215,8 +215,9 @@ impl HostShared {
     }
 
     /// The server and game the policy names the instance by (a catalog event's scope matches
-    /// them); empty for an instance the policy does not name.
-    fn silence_identity(&self, alias: &str) -> RuntimeHostResult<(String, String)> {
+    /// them); empty for an instance the policy does not name. Workflow #522 BOOK-B4a-1: what a
+    /// timeline reset's scope is matched with too (`HostShared::book_rules`).
+    pub(super) fn silence_identity(&self, alias: &str) -> RuntimeHostResult<(String, String)> {
         Ok(lock(&self.policy_inputs, HostLocation::ReadPolicyInputs)?
             .as_ref()
             .and_then(|inputs| {
