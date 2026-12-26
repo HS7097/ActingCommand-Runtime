@@ -50,16 +50,17 @@ const MINUTE_MS: u64 = 60_000;
 const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
 /// `idle.return_home_min_gap_ms`'s default.
 const HOME_MS: u64 = 10 * MINUTE_MS;
-/// Neutral task ids.
-const TASK_A: &str = "neutral.task.a";
-const TASK_B: &str = "neutral.task.b";
+/// Neutral task ids. Workflow #526 rest quiet: shared with `gate_526_rest_quiet`, as are the
+/// decisions, the latest plans and the records read below (`pub(super)`).
+pub(super) const TASK_A: &str = "neutral.task.a";
+pub(super) const TASK_B: &str = "neutral.task.b";
 const OTHER_TASK_B: &str = "neutral.task.b.other";
 const STORE_TASK_B: &str = "neutral.task.b.store";
 
 // ---- The scheduler's latest plans.
 
 /// One decision of `alias`'s task `task_id` whose last reason is `code`, with its own wake `wake`.
-fn decision(
+pub(super) fn decision(
     alias: &str,
     task_id: &str,
     state: SchedulingDecisionState,
@@ -97,7 +98,7 @@ fn blocked(alias: &str, task_id: &str, code: Code, wake: Option<u64>) -> TaskDec
 }
 
 /// `alias`'s candidate `task_id` deferred with `code` and no wake of its own.
-fn waiting(alias: &str, task_id: &str, code: Code) -> TaskDecision {
+pub(super) fn waiting(alias: &str, task_id: &str, code: Code) -> TaskDecision {
     decision(
         alias,
         task_id,
@@ -109,7 +110,7 @@ fn waiting(alias: &str, task_id: &str, code: Code) -> TaskDecision {
 }
 
 /// `alias`'s task `task_id` selected.
-fn selected(alias: &str, task_id: &str) -> TaskDecision {
+pub(super) fn selected(alias: &str, task_id: &str) -> TaskDecision {
     decision(
         alias,
         task_id,
@@ -121,7 +122,7 @@ fn selected(alias: &str, task_id: &str) -> TaskDecision {
 }
 
 /// A's one task, its trigger's next time a day after `at`: A may rest.
-fn a_far(at: u64) -> TaskDecision {
+pub(super) fn a_far(at: u64) -> TaskDecision {
     decision(
         A,
         TASK_A,
@@ -134,7 +135,7 @@ fn a_far(at: u64) -> TaskDecision {
 
 /// The scheduler's latest plans after an evaluation at `at` that decided `decisions`, each plan
 /// read as one a rest is decided by, [`STORE_TASK_B`] the one store update task.
-fn latest(at: u64, decisions: Vec<TaskDecision>) -> ScheduleExplanationTable {
+pub(super) fn latest(at: u64, decisions: Vec<TaskDecision>) -> ScheduleExplanationTable {
     let mut table = ScheduleExplanationTable::default();
     let store_tasks = BTreeSet::from([STORE_TASK_B.to_owned()]);
     let none = BTreeSet::new();
@@ -191,6 +192,7 @@ fn undispatchable_p1_only_a_reason_that_holds_the_whole_instance_counts() {
                 waiting(B, TASK_B, code),
             ]),
             IdleNotRun {
+                selected: false,
                 undispatchable: true,
                 task_gate: Some(code),
                 reading_gate: Some(code),
@@ -208,6 +210,7 @@ fn undispatchable_p1_only_a_reason_that_holds_the_whole_instance_counts() {
         assert_eq!(
             b_not_run(vec![waiting(B, TASK_B, code)]),
             IdleNotRun {
+                selected: false,
                 undispatchable: false,
                 task_gate: Some(code),
                 reading_gate: None,
@@ -265,7 +268,7 @@ fn undispatchable_p1_only_a_reason_that_holds_the_whole_instance_counts() {
 
 /// The group with both members under `return_home`, the device sampled, A in front, the lease
 /// sweep's idle check spent and the scheduler's latest plans `table`'s.
-fn group_on(table: ScheduleExplanationTable) -> Device {
+pub(super) fn group_on(table: ScheduleExplanationTable) -> Device {
     let device = both_resting_a_in_front(&[]);
     device
         .host
@@ -280,7 +283,7 @@ fn group_on(table: ScheduleExplanationTable) -> Device {
 
 /// One idle check at `at` on the scheduler's latest plans, both members' policy identity the
 /// neutral game and server.
-fn check(device: &Device, at: u64) {
+pub(super) fn check(device: &Device, at: u64) {
     device.clock.set_unix_ms(at);
     let identity = || ("neutral".to_owned(), "test".to_owned());
     device
@@ -295,17 +298,17 @@ fn check(device: &Device, at: u64) {
 /// One `instance_idle_rest_withheld` as the ledger holds it: the instance it is recorded under and
 /// its `idle_hold`, `idle_hold_alias`, `task_id` and `gate_code`.
 #[derive(Debug, PartialEq, Eq)]
-struct Told {
-    instance: Option<InstanceId>,
-    hold: Option<String>,
-    member: Option<String>,
-    task_id: Option<String>,
-    gate: Option<String>,
+pub(super) struct Told {
+    pub(super) instance: Option<InstanceId>,
+    pub(super) hold: Option<String>,
+    pub(super) member: Option<String>,
+    pub(super) task_id: Option<String>,
+    pub(super) gate: Option<String>,
 }
 
 impl Told {
     /// The record under A of a rest withheld by `hold` of `member`'s plan.
-    fn under_a(
+    pub(super) fn under_a(
         device: &Device,
         hold: IdleHold,
         member: &str,
@@ -323,7 +326,7 @@ impl Told {
 }
 
 /// Every `instance_idle_rest_withheld` after `after`, in ledger order.
-fn told(host: &RuntimeHost, after: u64) -> Vec<Told> {
+pub(super) fn told(host: &RuntimeHost, after: u64) -> Vec<Told> {
     let events = all_events(host);
     phases(&events)
         .into_iter()

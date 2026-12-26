@@ -915,6 +915,12 @@ mod gate_526_rest_withheld;
 // itself, keep the device from resting; the record of a withheld rest names the code the work waits
 // with.
 mod gate_526_rest_undispatchable;
+// Workflow #526 rest quiet (0.12.189): a device of several whose front the Runtime left down (a
+// failed switch, a failed application restart of the ladder, a maintenance page's stop) rests
+// nothing and says nothing, while one whose front is not known since a start still says so; a task
+// that comes due as the device is taken adds no record of a withheld rest, one that cannot be
+// dispatched does.
+mod gate_526_rest_quiet;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;

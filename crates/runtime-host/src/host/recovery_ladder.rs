@@ -4286,9 +4286,11 @@ impl HostShared {
         // Workflow #437 ORD-1c fix round 1 (`contracts/device-group.md`, "The member in front"): a
         // rung that fails after it stopped the others leaves the device with none in front. Fix
         // round 2: so does one that ends with a Runtime-level failure after the stop, forgotten
-        // before that error is returned as it is.
+        // before that error is returned as it is. Workflow #526 rest quiet: the front is down,
+        // whoever the map names by now (as after a switch that failed): the startup package's own
+        // start, when its command failed, has already made it not known.
         if stops && matches!(attempt, Err(_) | Ok(RungAttempt::Failed { .. })) {
-            self.forget_front(pending.instance_id, super::switch::FrontLoss::Member)?;
+            self.forget_front(pending.instance_id, super::switch::FrontLoss::SwitchFailed)?;
         }
         attempt
     }

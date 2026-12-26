@@ -86,6 +86,9 @@ pub(super) struct FakeState {
     // Workflow #403: the error the next application command returns, taken once, so one
     // command can end with an unconfirmed close while later ones succeed.
     application_error: std::sync::Mutex<Option<DeviceError>>,
+    // Workflow #526 rest quiet, fix round 1: the application command of this number (from 1, as
+    // `application_count` counts them) fails, every other one succeeds; 0, none.
+    fail_application_on: AtomicUsize,
     // Workflow #387 D1c-G: the error every ADB baseline probe of the instance returns while it
     // is set (`probe_adb_baseline`); unset, adbd answers.
     adb_probe_error: std::sync::Mutex<Option<DeviceError>>,
@@ -2628,7 +2631,7 @@ impl ExecutionBackendProvider for FakeProvider {
             .entries
             .get(instance_alias)
             .expect("resolved fake application instance");
-        entry.state.application_count.fetch_add(1, Ordering::AcqRel);
+        let number = entry.state.application_count.fetch_add(1, Ordering::AcqRel) + 1;
         // Workflow #479 IOS-ENTRY: the captures the turned frames after this command count from.
         entry.state.captures_at_application.store(
             entry.state.capture_count.load(Ordering::Acquire),
@@ -2648,6 +2651,9 @@ impl ExecutionBackendProvider for FakeProvider {
             .take()
         {
             return Err(error);
+        }
+        if entry.state.fail_application_on.load(Ordering::Acquire) == number {
+            return Err(DeviceError::transient("fixture application command failed"));
         }
         if entry.state.fail_application.load(Ordering::Acquire) {
             Err(DeviceError::fatal("private application failure"))

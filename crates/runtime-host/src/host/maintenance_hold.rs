@@ -349,7 +349,8 @@ impl HostShared {
             )?;
         }
         // Workflow #437 ORD-1c: a member whose application is stopped leaves its device with none
-        // in front, whatever the stop's result, as the idle action's close does.
+        // in front, whatever the stop's result, as the idle action's close does. Workflow #526 rest
+        // quiet: down, since what would be left in front is the maintenance page.
         self.forget_front(instance_id, super::switch::FrontLoss::Member)?;
         match self.application_control(
             &stop,
