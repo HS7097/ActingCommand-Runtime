@@ -1172,12 +1172,14 @@ a file that does not name it keeps its revision.
 | `emulator_control.restart_attempts` | integer `1..=100`, the most starts of one configured instance's stopped emulator by the watch within `restart_window_ms` (emu-watch R3) | `3` | yes |
 | `emulator_control.restart_window_ms` | milliseconds `60000..=86400000`, the window `restart_attempts` counts in | `1800000` | yes |
 | `emulator_control.start_commit_reserve_bytes` (#503 MEM, since 0.12.102) | integer `0..=1099511627776`, the host's available commit, in bytes, an automatic emulator start requires; `0` checks nothing | `17179869184` | yes |
-| `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing | `30000` | yes |
+| `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing (the default was `30000` before 0.12.191) | `120000` | yes |
 | `emulator_control.relief_commit_bytes` (#503 MEM-R, since 0.12.105) | integer `0..=1099511627776`, the relief line, in bytes: below the lesser of it and `start_commit_reserve_bytes` for the confirm time the Runtime stops one emulator that runs nothing; `0` turns relief off | `6442450944` | yes |
 | `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
 | `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
 | `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
 | `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again (since 0.12.139, EMU-HANG H1, so does an automatic Stop: the idle action's `stop_emulator`), and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
+| `emulator_control.start_memory_reserve_bytes` (#503 MEM-5, since 0.12.191) | integer `0..=1099511627776`, the host's available physical memory, in bytes, an automatic emulator start waits for, at most `start_memory_wait_ms`; `0` checks nothing | `6442450944` | yes |
+| `emulator_control.start_memory_wait_ms` (#503 MEM-5, since 0.12.191) | milliseconds `1000..=3600000`, how long at most an automatic start waits for that memory before it goes on all the same, on the Runtime clock | `600000` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
@@ -1246,6 +1248,17 @@ an emulator started again counted once from its latest Start. Either key `0`, or
 `0`, turns the share off. Both keys are settable and read at every ask of the gate; no
 per-instance form; no cross-key rule refuses a value; `hidden` in the console's tiers, as the
 gate's. A file that names neither keeps its revision, and the defaults file's values apply.
+
+**The physical memory an automatic start waits for (#503 MEM-5, since 0.12.191; `actingd-config`
+revision 66; [emulator-control.md](emulator-control.md), "Physical memory").** An automatic emulator
+start the commit and the spacing let go on also waits while the host's available physical memory is
+below `start_memory_reserve_bytes`, for at most `start_memory_wait_ms` from when the memory first
+held it, and then goes on all the same. `start_memory_reserve_bytes` `0` turns the check off and
+reads nothing; the wait takes no `0`, so it always ends. The recovery ladder's emulator-restart rung
+and a person's, an agent's or the Lab's control are never held for it. Both keys are settable and
+read at every tick of the waiting claim; no per-instance form; no cross-key rule refuses a value;
+`hidden` in the console's tiers, as the gate's. A file that names neither keeps its revision, and
+the defaults file's values apply.
 
 **The end of an instance's own emulator process (#503 EMU-UNSTOP, since 0.12.128; `actingd-config`
 revision 43; [emulator-control.md](emulator-control.md), "Restart" and "An instance's own

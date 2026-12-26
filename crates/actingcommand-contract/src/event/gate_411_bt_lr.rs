@@ -366,6 +366,8 @@ fn target_row(
         correction: None,
         value_test: value_test.map(Box::new),
         skipped: None,
+        color_share: None,
+        color_compare: None,
     }))
 }
 

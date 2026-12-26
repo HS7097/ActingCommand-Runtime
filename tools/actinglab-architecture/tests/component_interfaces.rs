@@ -167,7 +167,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   refused; a file of revisions 5 to 63 that does not name it is still read, so [5, 64].
 ///   Workflow #522 BOOK-B4a-3 raises it to 65: the member `resource_book` (`enabled`) of the
 ///   `scheduling` section and of an instance entry's own `scheduling`, which an earlier Runtime
-///   refuses; revisions 5 to 64 are still read, so [5, 65].
+///   refuses; revisions 5 to 64 are still read, so [5, 65]. #503 MEM-5 raises it to 66: the
+///   members `start_memory_reserve_bytes` and `start_memory_wait_ms` of the `emulator_control`
+///   section, which an earlier Runtime refuses; revisions 5 to 65 are still read, so [5, 66].
 ///   External runners E3 raises it to 67: the members `label` and `describe` of a runner of
 ///   `external_runners`, which an earlier Runtime refuses; revisions 5 to 66 are still read, so
 ///   [5, 67].
@@ -228,7 +230,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `named_application` of an input intent's provenance, written only for a plain tap that names
 ///   the package of the window it is for; revision-3 to revision-17 ledgers are still read, so
 ///   [3, 18], one way. Since 0.12.185 the member is read only: nothing writes it, and the range
-///   stays.
+///   stays. The evidence of two color judgements raises `max` to 19: the optional members
+///   `color_share` and `color_compare` of a task-diagnostic target row, shapes and reader only;
+///   revision-3 to revision-18 ledgers are still read, so [3, 19], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -521,7 +525,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 18]),
+    ("ledger", [3, 19]),
     ("package", [3, 57]),
     ("runtime-client", [18, 38]),
     ("runtime-outcomes", [1, 1]),

@@ -18,6 +18,11 @@
 //! #503 MEM-4 (0.12.120): every host here starts with a configuration (`manifest`, naming no
 //! instance unless a test names one) whose `start_ramp_reserve_bytes` is 0, so that the gate is
 //! this file's, the reserve alone; the share of the emulators just started is `gate_503_mem4`'s.
+//!
+//! #503 MEM-5 (0.12.191): the shipped `start_spacing_ms` is two minutes since then, as long as a
+//! waiting claim's key lasts. `manifest` names 30 s, so that the spacing passes in one step of the
+//! clock; test 7, which holds at the defaults, takes the shipped spacing in steps its key is
+//! renewed in. No host here has the physical memory's seam, so none asks for it (`gate_503_mem5`).
 
 use super::gate_369_s6c::{GATE_WAIT, connectivity, control, instance_scope, pause, send, stop};
 use super::gate_idle1p::{emulator_starts, stops, x_state};
@@ -47,8 +52,10 @@ const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 100 * GIB;
 /// `emulator_control.start_commit_reserve_bytes`'s default.
 const RESERVE: u64 = 17_179_869_184;
-/// `emulator_control.start_spacing_ms`'s default.
+/// The `emulator_control.start_spacing_ms` the hosts here name (`manifest`).
 const SPACING_MS: u64 = 30_000;
+/// `emulator_control.start_spacing_ms`'s default.
+const SHIPPED_SPACING_MS: u64 = 120_000;
 /// How far the manual clock moves between a Start and the next Stop of the same emulator, as a
 /// real host's clock moves: each records the instance's `device.connected` at the clock, and a
 /// second record of one key at the same millisecond is refused as not newer
@@ -144,9 +151,19 @@ pub(super) fn mem_host(
     .expect("runtime host")
 }
 
+/// [`manifest_with_the_shipped_spacing`] of `file`, whose `emulator_control.start_spacing_ms` is
+/// `SPACING_MS` unless it names it.
+pub(super) fn manifest(ids: &[String], file: &Value) -> RuntimeConfigManifest {
+    let mut file = file.clone();
+    if file.pointer("/emulator_control/start_spacing_ms").is_none() {
+        file["emulator_control"]["start_spacing_ms"] = json!(SPACING_MS);
+    }
+    manifest_with_the_shipped_spacing(ids, &file)
+}
+
 /// The configuration actingd assembles over the defaults file from `file` for the instances `ids`.
 /// #503 MEM-4: the file's `emulator_control.start_ramp_reserve_bytes` is 0 unless it names it.
-fn manifest(ids: &[String], file: &Value) -> RuntimeConfigManifest {
+fn manifest_with_the_shipped_spacing(ids: &[String], file: &Value) -> RuntimeConfigManifest {
     let mut file = file.clone();
     if file
         .pointer("/emulator_control/start_ramp_reserve_bytes")
@@ -192,17 +209,17 @@ fn configure_key(host: &RuntimeHost, key: &str, value: Value, connection: u64) {
 }
 
 /// The report lines once `done` holds for them (none is taken).
-fn await_lines(host: &RuntimeHost, done: impl Fn(&[Outcome]) -> bool) -> Vec<Outcome> {
+pub(super) fn await_lines(host: &RuntimeHost, done: impl Fn(&[Outcome]) -> bool) -> Vec<Outcome> {
     host.emulator_autostart_reports()
         .await_lines_for_test(done, GATE_WAIT)
         .expect("the awaited report lines")
 }
 
-fn count(lines: &[Outcome], code: HostCode) -> usize {
+pub(super) fn count(lines: &[Outcome], code: HostCode) -> usize {
     lines.iter().filter(|line| line.is(code)).count()
 }
 
-fn of_alias(line: &Outcome, code: HostCode, alias: &str) -> bool {
+pub(super) fn of_alias(line: &Outcome, code: HostCode, alias: &str) -> bool {
     line.is(code) && line.value("alias") == Some(&json!(alias))
 }
 
@@ -214,12 +231,12 @@ fn started(lines: &[Outcome], alias: &str) -> bool {
 }
 
 /// The report lines once the configured start of `alias` was reported started.
-fn await_started(host: &RuntimeHost, alias: &str) -> Vec<Outcome> {
+pub(super) fn await_started(host: &RuntimeHost, alias: &str) -> Vec<Outcome> {
     await_lines(host, |lines| started(lines, alias))
 }
 
 /// The one line of `code` among `lines`.
-fn the_one(lines: &[Outcome], code: HostCode) -> Outcome {
+pub(super) fn the_one(lines: &[Outcome], code: HostCode) -> Outcome {
     let found = lines
         .iter()
         .filter(|line| line.is(code))
@@ -237,7 +254,7 @@ fn gate_lines(lines: &[Outcome]) -> usize {
 }
 
 /// When the latest emulator Start returned, as the spacing reads it.
-fn stamp(host: &RuntimeHost) -> Option<u64> {
+pub(super) fn stamp(host: &RuntimeHost) -> Option<u64> {
     host.emulator_start_returned_for_test()
         .expect("the start gate's memory")
 }
@@ -636,8 +653,10 @@ fn mem_6_the_reserve_0_never_holds_and_reads_nothing() {
 }
 
 // A configuration whose file names neither key holds at the defaults: a byte under 16 GiB is short,
-// exactly 16 GiB goes on, and the next automatic start waits 30 s after the first Start returned
-// (held at 29 999 ms, started at 30 000 ms after it).
+// exactly 16 GiB goes on, and the next automatic start waits two minutes after the first Start
+// returned (held at 119 999 ms, started at 120 000 ms after it). Its key, granted at 0 for 120 s, is
+// renewed at a tick with less than 30 s left: the second of the reads at 100 s and 110 s is of a
+// tick that began past 90 s.
 #[test]
 fn mem_7_a_configuration_without_the_keys_holds_at_the_defaults() {
     let root = TempDir::new().expect("tempdir");
@@ -651,7 +670,7 @@ fn mem_7_a_configuration_without_the_keys_holds_at_the_defaults() {
         &[A, B],
         &clock,
         &commit,
-        |config| config.with_config_manifest(manifest(&[], &json!({}))),
+        |config| config.with_config_manifest(manifest_with_the_shipped_spacing(&[], &json!({}))),
     );
     stop(&host, A, 5_061);
     stop(&host, B, 5_062);
@@ -676,15 +695,20 @@ fn mem_7_a_configuration_without_the_keys_holds_at_the_defaults() {
     assert_eq!(ready.value("commit_available_bytes"), Some(&json!(RESERVE)));
 
     assert_eq!(available(next_read(&commit)), RESERVE, "B's read at 5 s");
-    clock.advance(SPACING_MS - 1);
-    assert_eq!(
-        available(next_read(&commit)),
-        RESERVE,
-        "B's read at 34 999 ms"
-    );
+    let mut since_a = 0;
+    for step in [95_000, 10_000, SHIPPED_SPACING_MS - 1 - 105_000] {
+        clock.advance(step);
+        since_a += step;
+        assert_eq!(
+            available(next_read(&commit)),
+            RESERVE,
+            "B's read {since_a} ms after A's Start"
+        );
+        assert_eq!(emulator_starts(&b_state), 0, "B held at {since_a} ms");
+    }
     clock.advance(1);
     await_started(&host, B);
-    assert_eq!(stamp(&host), Some(5_000 + SPACING_MS));
+    assert_eq!(stamp(&host), Some(5_000 + SHIPPED_SPACING_MS));
     assert_eq!(emulator_starts(&a_state), 1);
     assert_eq!(emulator_starts(&b_state), 1);
     assert!(host.fatal_error().expect("runtime health").is_none());

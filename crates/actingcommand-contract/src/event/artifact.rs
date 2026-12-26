@@ -278,6 +278,56 @@ pub struct TaskDiagnosticTargetData {
     /// not pass and has no evidence. Absent for an evaluated target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<TaskDiagnosticTargetSkip>,
+    /// Ledger revision 19: how much of its area is near its colors, for a target that asks for a
+    /// share of them; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_share: Option<Box<TaskDiagnosticColorShareData>>,
+    /// Ledger revision 19: how two areas of the frame differ, for a target that compares them;
+    /// absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_compare: Option<Box<TaskDiagnosticColorCompareData>>,
+}
+
+/// Ledger revision 19: the share of an area's pixels that are near one of the declared colors,
+/// within `tolerance` on each of R, G and B. `share_milli` is `floor(1000 * near_pixels / pixels)`;
+/// the target passed when it is at least `min_milli`. `median`, the area's per-channel median,
+/// tells an area that shows another color from one whose threshold or place is a little off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskDiagnosticColorShareData {
+    pub region: crate::OcrRegionRect,
+    pub pixels: u64,
+    pub near_pixels: u64,
+    pub share_milli: u32,
+    pub min_milli: u32,
+    pub colors: Vec<[u8; 3]>,
+    pub tolerance: u8,
+    pub median: [u8; 3],
+}
+
+/// Ledger revision 19: two areas of one frame, each by its per-channel median, and the first less
+/// the second: in luma, in whole levels, beside the least difference asked, or on each of R, G and
+/// B beside the difference expected and the tolerance on each channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "measure", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TaskDiagnosticColorCompareData {
+    Luma {
+        region: crate::OcrRegionRect,
+        against: crate::OcrRegionRect,
+        region_median: [u8; 3],
+        against_median: [u8; 3],
+        luma_delta: i16,
+        min_delta: u8,
+    },
+    Rgb {
+        region: crate::OcrRegionRect,
+        against: crate::OcrRegionRect,
+        region_median: [u8; 3],
+        against_median: [u8; 3],
+        rgb_delta: [i16; 3],
+        expected_delta: [i16; 3],
+        tolerance: u8,
+    },
 }
 
 /// Workflow #383 register X9: the match's top-left corner minus the mapped region's, in
