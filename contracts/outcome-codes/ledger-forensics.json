@@ -734,18 +734,18 @@
     "bound_stability_artifact": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: bound stability artifact."
+      "description": "Check the diagnostic reference and both declared and stored file sizes before reading stability or effective configuration content."
     },
     "parse_event_query": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: parse event query."
+      "description": "Convert a chain request filter or the export's empty filter into a typed event query before selecting events."
     },
     "project_effective_configuration": {
       "owner": "ledger-forensics",
@@ -758,18 +758,18 @@
     "project_stability_artifact": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: project stability artifact."
+      "description": "Decode a stability diagnostic and check comparison fields and source links before adding it to the stability report."
     },
     "read_instance_bindings": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: read instance bindings."
+      "description": "Read full instance binding events through a snapshot and group identities by recorded port and device before resolving a view filter."
     },
     "read_ledger_material": {
       "owner": "ledger-forensics",
@@ -782,10 +782,10 @@
     "read_runtime_facts_at": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: read runtime facts at."
+      "description": "Reconstruct the Runtime fact store through one requested ledger position before reporting availability or failure."
     },
     "read_task_diagnostic": {
       "owner": "ledger-forensics",
@@ -798,26 +798,26 @@
     "render_storage_snapshot": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: render storage snapshot."
+      "description": "Encode the storage snapshot observation as JSON while assembling the human forensic export."
     },
     "resolve_instance_port": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: resolve instance port."
+      "description": "Resolve the requested port against historical bindings at the view snapshot before applying the instance filter."
     },
     "serialize_forensic_export": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: serialize forensic export."
+      "description": "Serialize event, artifact and configuration details while preparing the forensic export or its verification diagnostics."
     },
     "task_evidence": {
       "owner": "ledger-forensics",
@@ -830,122 +830,122 @@
     "validate_event_filter": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate event filter."
+      "description": "Convert forensic filter options into a typed event query and check its rules before reading matching events."
     },
     "validate_event_page": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate event page."
+      "description": "Check the forensic event page size and sequence order, including the effective upper position once the snapshot is known."
     },
     "validate_forensic_replay": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate forensic replay."
+      "description": "Check that an evidence archive path was supplied before invoking the replay verifier."
     },
     "validate_forensic_request": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate forensic request."
+      "description": "Check the state root and any chain request identifier before opening ledger evidence for the report."
     },
     "validate_performance_page": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate performance page."
+      "description": "Check that a performance report uses an ordered sequence window without event filters before projecting observations."
     },
     "validate_signature_replay": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate signature replay."
+      "description": "Check both state roots, positive snapshot bounds and page options before opening evidence for signature replay."
     },
     "validate_stability_page": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate stability page."
+      "description": "Check the resolved sequence window and absence of event filters before selecting diagnostics for stability projection."
     },
     "validate_view_request": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: validate view request."
+      "description": "Decode bounded view options and validate the state root, query and page before opening the metadata snapshot."
     },
     "resolve_material_reference": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 1 of an offline material read (Workflow #395): open the ledger metadata and resolve the selected reference and its retention. A failure whose deadline ran out in this phase names it."
+      "description": "Resolve the original material reference and retention evidence from authenticated metadata before opening the object reader."
     },
     "resolve_current_material_reference": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 2 of an offline material read (Workflow #395): under the reader's use guard, reopen the ledger metadata and confirm the same reference and its current retention. A failure whose deadline ran out in this phase names it."
+      "description": "Open the selected object reader and resolve the reference again under that reader's guard before reading material bytes."
     },
     "read_verified_material": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 3 of an offline material read (Workflow #395): read and verify the material and encode the reply. A failure whose deadline ran out in this phase names it."
+      "description": "Read and verify the requested material range against the confirmed reference and encode the bounded reply."
     },
     "read_runtime_facts_position": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 1 of an offline runtime fact read (Workflow #395): open the read-only metadata snapshot and read the event at the position. A failure whose deadline ran out in this phase names it."
+      "description": "Open the metadata snapshot, locate the requested event and find the latest timestamp through that position before replay."
     },
     "read_runtime_fact_snapshot_set": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 2 of an offline runtime fact read (Workflow #395): find the newest complete runtime fact snapshot set at or before the position. A failure whose deadline ran out in this phase names it."
+      "description": "Find the newest complete Runtime fact snapshot set through the requested position before replaying changes."
     },
     "read_runtime_fact_changes": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Phase 3 of an offline runtime fact read (Workflow #395): apply the runtime fact events after that set through the position. A failure whose deadline ran out in this phase names it."
+      "description": "Replay fact changes and invalidations through the requested position, starting after a complete snapshot set or at the beginning if none was found."
     },
     "list_frames": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #375 R5e: actingledger frames, the read-only frame listing (open, view, stat, kept walk)."
+      "description": "Combine ledger retention facts and cleaner settings with live and kept frame listings before reporting frame status."
     }
   }
 }

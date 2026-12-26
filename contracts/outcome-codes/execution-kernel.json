@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution kernel's provider resolves no instance for the requested alias.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The execution provider could not resolve the requested instance alias.",
+      "common_causes": "The alias may be absent from the provider's current registrations.",
+      "handling": "Compare the alias with the active provider and host registrations before requesting a session."
     },
     "execution_instance_identity_mismatch": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's worker thread panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An execution session worker panicked. The interrupted command and resource cleanup need separate verification.",
+      "common_causes": "The session loop or a backend call may have unwound; the worker may also have panicked during exit.",
+      "handling": "Inspect the panic and cleanup record, reconcile any input against a fresh observation and confirm session retirement before further work."
     },
     "execution_session_state_poisoned": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An execution session's state lock was poisoned by a panic.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The execution session's state lock was poisoned, preventing safe command or cleanup handling.",
+      "common_causes": "A thread may have panicked while holding this session's lock.",
+      "handling": "Inspect the panic and the session's last action and close evidence. Confirm retirement and actual effects before further input."
     },
     "execution_session_closed": {
       "category": "error",
@@ -154,12 +154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session is closed and accepts no further commands.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The selected execution session was closed or had no command sender for this operation.",
+      "common_causes": "The worker's session may already have entered cleanup or lost its sender after a prior failure.",
+      "handling": "Check the session's prior failure and close result. Use a current session only after reconciling outstanding work."
     },
     "execution_session_unavailable": {
       "category": "error",
@@ -174,12 +174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's command channel is disconnected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The execution session could not deliver a command to its worker because the command channel was disconnected.",
+      "common_causes": "The receiving worker may have exited before the send.",
+      "handling": "Check worker exit and resource ownership. Verify cleanup before replacing the session; a failed close send is not a confirmed close."
     },
     "execution_session_response_lost": {
       "category": "error",
@@ -214,12 +214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session refuses a command because its owner is closing it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session is holding resources for its owner's cleanup after a failure and cannot serve this frame or geometry request.",
+      "common_causes": "An earlier operation failed and the owner has not finished closing the retained resources.",
+      "handling": "Find the original failure and confirm owner cleanup before obtaining a fresh frame. Discard references from the failing session."
     },
     "execution_session_close_in_progress": {
       "category": "error",
@@ -374,12 +374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session has no input backend for an input command.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session guards against a missing input backend before dispatch. Normal preparation resolves the session and fills the input slot or fails earlier.",
+      "common_causes": "This would require the session to remain pending or the independent input slot to be empty after successful preparation and opening.",
+      "handling": "Preserve the preparation and open evidence and report a session invariant failure. Reconcile the session and target before further input; do not resend blindly."
     },
     "input_backend_close_failed": {
       "category": "error",
@@ -394,12 +394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's input backend failed to close.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The independent input backend reported a failure or panicked during closure. Its resource state must be checked separately.",
+      "common_causes": "The backend's close operation returned an error or could not finish normally.",
+      "handling": "Inspect the input close cause and the separate capture result. Keep the backend out of use until inactivity is confirmed; do not repeat input to test it."
     },
     "input_frame_capture_mismatch": {
       "category": "error",
@@ -414,12 +414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The frame named for an input commit is not the session's pending captured frame.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session refused to commit a frame because its reference did not match that owner's pending capture.",
+      "common_causes": "The pending capture may have been replaced or the reference may belong to another owner.",
+      "handling": "Discard the stale reference. Capture and commit a fresh frame under the same owner before using it for input."
     },
     "input_frame_not_committed": {
       "category": "error",
@@ -434,12 +434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The frame named for an input is not the session's committed input frame.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session could not find a committed frame matching the reference needed for lookup or input.",
+      "common_causes": "A later capture may have cleared the commitment, or the supplied reference was never committed in this session.",
+      "handling": "Obtain and commit a fresh frame. Recheck the intended target on it before authorizing input."
     },
     "input_frame_session_missing": {
       "category": "error",
@@ -454,12 +454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No execution session holds the frame an input names.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not find an existing session for the requested input frame commit or lookup.",
+      "common_causes": "The producing session may have retired or never been registered for the resolved instance.",
+      "handling": "Verify the active session and obtain a new capture there before committing a reference for input."
     },
     "capture_backend_missing": {
       "category": "error",
@@ -474,12 +474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session has no capture backend for a capture command.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session guards against a missing capture backend before acquisition. Normal preparation resolves the session and opens capture or fails earlier.",
+      "common_causes": "This would require a pending session after preparation or an independent capture slot still empty after opening.",
+      "handling": "Preserve the preparation and open evidence and report the broken session invariant. Require a fresh verified capture before basing input on the screen."
     },
     "capture_backend_close_failed": {
       "category": "error",
@@ -574,12 +574,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The paired session could not invalidate its display frames before an application lifecycle action.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The session cleared its input frames but could not invalidate the Nemu display before application control.",
+      "common_causes": "The paired owner failed to invalidate the current display state.",
+      "handling": "Inspect the owner's failure and cleanup result. Establish a fresh display and verify application state before requesting control again."
     },
     "application_resource_close_required": {
       "category": "error",
@@ -614,12 +614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ADB baseline probe of a bound instance failed before its deadline.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The provider could not establish the ADB readiness required for application access within the probe's constraints.",
+      "common_causes": "The endpoint may be unbound or the readiness check may have failed or been interrupted.",
+      "handling": "Check the provider cause, current endpoint and probe deadline. Verify readiness before relying on application control; reconcile any earlier lifecycle request separately."
     },
     "capture_geometry_kernel_busy": {
       "category": "error",
@@ -634,12 +634,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The kernel's session registry was busy when a capture geometry read was requested.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame geometry check could not immediately lock the kernel's session registry.",
+      "common_causes": "Another operation was using the shared registry.",
+      "handling": "Recheck the producing session within the original deadline or obtain a fresh frame before input. Do not assume the old mapping is current."
     },
     "capture_geometry_kernel_closed": {
       "category": "error",
@@ -674,12 +674,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No execution session exists for a capture geometry read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not find the frame's producing session for geometry validation.",
+      "common_causes": "The producer may have retired since capture.",
+      "handling": "Check session retirement and acquire a new frame from a current producer before mapping input."
     },
     "capture_geometry_session_changed": {
       "category": "error",
@@ -694,12 +694,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session changed between capture geometry checks.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The current session for the instance is not the one that produced the frame. Its geometry cannot validate that frame.",
+      "common_causes": "A new worker session may have replaced the producer since capture.",
+      "handling": "Discard the old mapping and capture a new frame from the current session. Verify its geometry before input."
     },
     "capture_geometry_session_busy": {
       "category": "error",
@@ -714,12 +714,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's state was busy for a capture geometry read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The geometry check found the producing session's state lock busy.",
+      "common_causes": "A command or cleanup operation may be holding the worker session lock.",
+      "handling": "Recheck only while the original deadline and frame identity remain valid. Otherwise obtain fresh geometry before input."
     },
     "capture_geometry_session_closed": {
       "category": "error",
@@ -734,12 +734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The producing execution session closed before a capture geometry read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame producer was found but its session could no longer accept a geometry check.",
+      "common_causes": "The session had closed or lost its command sender by the time its state was checked.",
+      "handling": "Verify the close result. Discard that frame and validate a new capture from a live session before input."
     },
     "capture_geometry_queue_full": {
       "category": "error",
@@ -774,12 +774,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The task deadline elapsed before a capture geometry read completed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The capture geometry check could not complete within the original task deadline. No timely geometry result was accepted.",
+      "common_causes": "Time ran out before or during producer validation, or the worker did not answer in time.",
+      "handling": "Check producer latency and remaining task time. Stop using the unverified mapping; obtain fresh geometry under valid timing before input."
     },
     "capture_geometry_read_failed": {
       "category": "error",
@@ -794,12 +794,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture backend failed to read the capture geometry.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame producer's capture backend failed while reading current geometry.",
+      "common_causes": "The backend could not obtain the display information requested by the session.",
+      "handling": "Inspect the backend cause and obtain a fresh, validated frame mapping before permitting input."
     },
     "monitor_observation_invalid": {
       "category": "error",
@@ -834,12 +834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution provider has no monitor observation surface.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The execution provider does not supply monitor observations for the captured frame.",
+      "common_causes": "The provider uses the default monitor method, which cannot classify a page.",
+      "handling": "Check provider support before enabling monitoring. Keep this probe unclassified; do not infer that the expected page was absent."
     },
     "contained_task_admission_failed": {
       "category": "error",
@@ -874,12 +874,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package needs a vision provider that is not configured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Task admission has a guard for a missing vision provider. The current loader accepts an evaluator without one, so this admission guard does not normally fire.",
+      "common_causes": "Recognition pack loading would have to reject the missing provider before evaluation.",
+      "handling": "Preserve the load error and provider configuration. Report an unexpected admission mapping and verify provider requirements before running the package."
     },
     "contained_task_vision_provider_failed": {
       "category": "error",
@@ -894,12 +894,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The vision provider failed or answered invalidly while a contained task package was admitted, or while a run evaluated its pages (home preflight, page evaluation, a shared interrupt check); a page evaluation that fails for any other cause stays contained_task_recognition_failed (Workflow #387 D1c-G). So does a failure of the provider while a run evaluates a step's guard target, an operation's when target or an expected identity's target (#469 D4b, since 0.12.63), with the detail that place writes and no values; an evaluation there that fails for any other cause stays contained_task_guard_evaluation_failed (the guard) or contained_task_recognition_failed (the when, the identity). Its ladder class is environment_fault: no default trigger item starts a recovery ladder at the end of a run with it, and the default stability_burst item counts it toward a burst.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The vision provider failed or returned an unusable answer during recognition. Admission also maps these errors, although ordinary loading does not run inference.",
+      "common_causes": "A model request failed, or the provider's response did not meet the recognition contract.",
+      "handling": "Inspect the affected target and provider diagnostics. Restore valid inference and observe again before acting; reconcile earlier input if execution had begun."
     },
     "resource_declaration_diagnostic_invalid": {
       "category": "error",
@@ -914,12 +914,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource declaration refusal carried a diagnostic that could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel guards against unreadable details on a resource declaration refusal. The current validator writes a typed issue that normally decodes.",
+      "common_causes": "The supplied details would have to differ from the declaration issue structure expected by the kernel.",
+      "handling": "Preserve the original refusal and diagnostic shape and report a producer and reader mismatch. Keep the declaration rejected until it can be verified."
     },
     "bundle_maintenance_invalid": {
       "category": "error",
@@ -934,12 +934,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A bundle's maintenance index does not match its admitted packages or their chains.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The bundle's maintenance index is invalid or inconsistent with the admitted packages and their permitted uses.",
+      "common_causes": "A package identity may disagree with the index, or a listed package may not support its assigned role.",
+      "handling": "Compare the indexed package set, server, entry task and maintenance roles with the admitted descriptors. Correct discrepancies before bundling."
     },
     "contained_task_control_missing": {
       "category": "error",
@@ -954,12 +954,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package has no control document.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The loaded package has no task control declaration for preparation or metadata inspection.",
+      "common_causes": "The package may contain operations but omit the required control document.",
+      "handling": "Supply a matching task control declaration and validate the package and its reading and remedy metadata again."
     },
     "contained_task_control_invalid": {
       "category": "error",
@@ -994,12 +994,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's declared resolution is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task does not define a usable base resolution for its coordinate space.",
+      "common_causes": "The package specifies zero width or height.",
+      "handling": "Provide positive base dimensions consistent with the operation program and revalidate before mapping any input."
     },
     "contained_task_program_invalid": {
       "category": "error",
@@ -1017,12 +1017,12 @@
         "path": "optional",
         "json_pointer": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's task program breaks a rule. Workflow #411 A39: where the refusal names its rule, program_problem is that rule, path the task declaration's path inside the package and json_pointer the refused member. MARK-LOUD ML8 (since 0.12.161): so do the public checks of the task declaration against its schema and its control declaration (schema_version_unknown, post_admission_ocr_invalid, entry_page_set_unsupported, task_id_mismatch, game_mismatch, server_out_of_scope, coordinate_space_mismatch, error_page_blank, timeout_mismatch, max_steps_mismatch); what is refused is as before.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operation program could not be parsed or does not form a valid task with the declared controls and resources.",
+      "common_causes": "Task identity or coordinates may disagree with control, or operations may reuse an ID or require another schema.",
+      "handling": "Use program_problem, path and json_pointer when present. Match the program to its control and references, then validate before running it."
     },
     "contained_task_phases_invalid": {
       "category": "error",
@@ -1057,12 +1057,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package has no page set.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task has recognition resources but no page set for classifying frames.",
+      "common_causes": "A recognition pack was loaded without a corresponding page definition.",
+      "handling": "Supply the task's page set and verify its references against the recognition pack before admission."
     },
     "contained_task_page_set_invalid": {
       "category": "error",
@@ -1077,12 +1077,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's page set or page references are invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's page declarations do not resolve to a unique, consistent set of detector pages.",
+      "common_causes": "Different references may resolve to the same page, or one detector page may be both a destination and an error.",
+      "handling": "Check nonempty, distinct references against the detector after anchor resolution. Separate success and error pages before validation."
     },
     "contained_task_recognition_pack_missing": {
       "category": "error",
@@ -1117,12 +1117,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's recognition pack is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's recognition resources could not support the required page validation or calibration.",
+      "common_causes": "A layout may reference an undefined page, or a calibration template or scale frame may be unusable.",
+      "handling": "Check the detector pages, layout references and required calibration assets and dimensions. Validate them before relying on recognition."
     },
     "contained_task_recognition_target_region_invalid": {
       "category": "error",
@@ -1177,12 +1177,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package names an operation that it does not declare.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not find the referenced operation in the task's available operations or candidates.",
+      "common_causes": "A route, selection or inspection request may refer to an ID absent from this program.",
+      "handling": "Compare the requested ID with the current package and route candidates. Resolve the reference and check prior steps before continuing."
     },
     "contained_task_operation_invalid": {
       "category": "error",
@@ -1197,12 +1197,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation breaks a rule.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task could not validate an operation or construct its requested action from the declared parameters.",
+      "common_causes": "A gesture may lack valid points or durations, or retry and destination settings may be inconsistent.",
+      "handling": "Check the operation against its mode and schema, including timing, destinations and coordinate bounds. Verify current state and earlier steps before using a corrected action."
     },
     "contained_task_destination_conflict": {
       "category": "error",
@@ -1217,12 +1217,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation declares conflicting destination pages.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operation declares a destination that disagrees with its expected postcondition pages.",
+      "common_causes": "The two declarations may name different pages or omit a member from one set.",
+      "handling": "Match both page sets to the intended transition and revalidate the operation before running it."
     },
     "contained_task_primitive_unsupported": {
       "category": "error",
@@ -1257,12 +1257,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation that needs a guard declares none.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task did not supply the required guard for an operation or combined it with an incompatible trusted coordinate declaration.",
+      "common_causes": "A target click may lack a guard, or both guarded and unguarded modes may be set.",
+      "handling": "Provide the required page and target guard for this operation and remove conflicting modes. Validate before input."
     },
     "contained_task_guard_invalid": {
       "category": "error",
@@ -1277,12 +1277,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's guard is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's guard does not define a valid verification for the operation's source page and target.",
+      "common_causes": "The source and guard pages may differ, or text verification may refer to a target without located text.",
+      "handling": "Check the page anchor, target ID and verification method against the evaluator. Validate the guard before input."
     },
     "contained_task_guard_target_missing": {
       "category": "error",
@@ -1297,12 +1297,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's guard names no target.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The click builder rejects a target-relative click without an evaluated target. Normal validation requires a guard and a passed guard supplies that target.",
+      "common_causes": "The guarded target would have to be missing when the action builder receives the operation.",
+      "handling": "Preserve the guard evaluation and operation reference and report the missing target as an invariant failure. Obtain fresh evidence before authorizing a click."
     },
     "contained_task_guard_target_invalid": {
       "category": "error",
@@ -1317,12 +1317,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's guard target is not usable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The guard target was present but supplied no usable box for a target-relative click.",
+      "common_causes": "The chosen target may report a score without a template rectangle or located text.",
+      "handling": "Use a target that supplies the required location and verify its box on a fresh frame before clicking."
     },
     "contained_task_recovery_missing": {
       "category": "error",
@@ -1337,12 +1337,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package names a recovery task that it does not provide.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The bundle lacks a readable task definition for the requested recovery route.",
+      "common_causes": "The recovery reference may not match a bundled task, or an error handler requires a return-home task that was omitted.",
+      "handling": "Check the referenced task and include its definition in the bundle. Revalidate the recovery route before execution."
     },
     "contained_task_recovery_invalid": {
       "category": "error",
@@ -1357,12 +1357,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's recovery declaration is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The declared recovery route or the referenced task definition is invalid for this package.",
+      "common_causes": "The recovery kind may be unsupported, or the bundled program may declare a different task or game.",
+      "handling": "Check the recovery kind and nonempty task reference, then validate the referenced program and its identity against the caller."
     },
     "contained_task_sampling_invalid": {
       "category": "error",
@@ -1417,12 +1417,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's scheduling outcome declaration does not cover a reachable terminal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The schedule declaration does not cover every reachable route and effect state with a valid, unambiguous outcome.",
+      "common_causes": "A reachable operation may lack a finite destination, or a terminal page may have missing or overlapping mappings for its effect state.",
+      "handling": "Trace each reachable destination through capped and completed effects. Supply a legal continuation or a unique matching terminal outcome and revalidate."
     },
     "contained_task_designated_effect_cap_unresolved": {
       "category": "error",
@@ -1626,12 +1626,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "A contained task run used up its step budget before it ended: it completed as many steps as its max_steps allows (the default 100 when the control declares none) without reaching a terminal page, or a stability termination declaration reached its step limit, which equals the run's max_steps, before the screen held still for its threshold (#411 A28).",
-      "common_causes": "The steps did not move the screen towards the target page (taps that land on nothing, a carousel or a list that turns without end); an operation keeps being chosen on a page the package should leave by another operation; max_steps is too low for the work the package does.",
-      "handling": "Read the run's steps and frames to see where the run turned in place; give the package a way off that page or a named end for it, or raise max_steps when the work needs more steps."
+      "description": "The contained task reached its step limit without a normal endpoint.",
+      "common_causes": "The route still needs another operation, or the stability condition did not end the run within the step bound.",
+      "handling": "Inspect completed steps and the current page. Correct loops or progress conditions before reconsidering the limit; do not replay completed input."
     },
     "contained_task_home_entry_not_required": {
       "category": "error",
@@ -1646,12 +1646,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task was asked for a home entry it does not require.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel guards against checking a required entry on a task with none. This host normally skips the check and runs the main task directly.",
+      "common_causes": "A caller would have to invoke the entry check despite the absence of required pages on the prepared task.",
+      "handling": "Preserve the prepared task and calling stage and report an entry-routing defect. Check any prior recovery actions before proceeding; do not repeat navigation to force a match."
     },
     "contained_task_entry_pages_invalid": {
       "category": "error",
@@ -1668,12 +1668,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Admission refuses a contained task's entry page set (Workflow #373 NAV-3b): it is empty, names more than 16 pages, names a page twice, names any, names a page that is not exactly one page of the package, or a page of a phased route starts no stage or more than one (a stage starts the page when one of its operations leaves from it or it lists the page in its entry_pages; a stage that lists the page in its end_pages is a start of its own, #411 B14, B20). entry_problem names the rule; for phase_start_missing and phase_start_ambiguous, page_id is the entry page whose stage start was refused, and the detail lists the stages that start it.",
-      "common_causes": "An entry page that no stage's operation leaves from, or one that operations of two stages both leave from (for example a return stage with an operation from the business stage's page); an entry set that is empty, too long, names a page twice, names any, or names a page the package does not have.",
-      "handling": "phase_start_missing: add an operation from the page named by page_id to the stage the run should enter at, or drop the page from the set. phase_start_ambiguous: keep the operations from that page in one stage, or drop the page. Otherwise correct the set as entry_problem names."
+      "description": "The task's entry pages do not form a valid set of starting points for its detector and phases.",
+      "common_causes": "Entries may resolve to the same page, or a page may identify no starting phase or more than one.",
+      "handling": "Use entry_problem and any page_id to check 1 to 16 distinct concrete pages and a unique start for each phased entry."
     },
     "contained_task_prerequisite_unbound": {
       "category": "error",
@@ -1709,12 +1709,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task's prerequisite chain repeats a package.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The prerequisite chain revisited a package already on the path and was rejected as cyclic.",
+      "common_causes": "A package may point to itself or back to an earlier dependency.",
+      "handling": "Trace the package IDs from the root, remove the circular reference and revalidate the complete chain."
     },
     "contained_task_prerequisite_depth_exceeded": {
       "category": "error",
@@ -1729,12 +1729,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task's prerequisite chain is deeper than allowed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The chain would exceed the limit of three declared prerequisite layers.",
+      "common_causes": "A prerequisite adds another explicit dependency after the third layer.",
+      "handling": "Shorten the declared chain and validate its depth and total step allowance before execution."
     },
     "contained_task_prerequisite_mismatch": {
       "category": "error",
@@ -1749,12 +1749,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A loaded prerequisite package declares another package ID than its link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The loaded package declares a different identity from the requested prerequisite or configured package.",
+      "common_causes": "A registry entry may refer to the wrong bundle, or a package may retain an obsolete ID.",
+      "handling": "Compare the configured binding with the package's own declaration and correct the pairing before admission."
     },
     "contained_task_prerequisite_entry_unmatched": {
       "category": "error",
@@ -1790,12 +1790,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A linear task's first page was not seen within its budget after its return-home package ran.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After the return-home fallback, the dependent task's required entry page was not confirmed in time.",
+      "common_causes": "The fallback may have finished on another page or the intended entry may not yet be recognizable.",
+      "handling": "Review the fallback's outcome and recent entry frames. Check the current page before allowing navigation or another recovery action."
     },
     "contained_task_linear_entry_unmatched": {
       "category": "error",
@@ -1813,12 +1813,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A linear task's entry page was not recognized. LOAD-4 (since 0.12.38): loading_page_id, loading_ms and loading_limit_ms are present when the entry wait ended on a transition frame after the package's loading allowance was spent under execution.loading.mode on.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The linear task could not confirm the first step's required page within the entry wait.",
+      "common_causes": "The screen may show another page, or a declared loading allowance may have run out.",
+      "handling": "Check the first source page and recent frames. If present compare loading_ms with loading_limit_ms for loading_page_id before deciding how to restore entry."
     },
     "contained_task_timeout": {
       "category": "error",
@@ -1833,12 +1833,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task or step passed its time budget.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task ran out of time for the current stage or could not fit a required delay within its remaining budget.",
+      "common_causes": "Observation or execution may have consumed the task allowance, or a post-input delay may equal or exceed the remaining time.",
+      "handling": "Check stage timing and the last confirmed action. Reconcile the current screen before more input and adjust the task budget or waits only after identifying the overrun."
     },
     "contained_task_record_boundary": {
       "category": "error",
@@ -1853,12 +1853,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime refused a contained task record at a boundary.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR evaluation could not be recorded. The collector uses this internal signal while the caller returns the original recording error.",
+      "common_causes": "The runtime rejected or failed to record a target evaluation in the observation callback.",
+      "handling": "Follow the original boundary error and verify which observations were retained. Do not infer a recognition miss or repeat input to recreate the record."
     },
     "contained_task_frame_invalid": {
       "category": "error",
@@ -1873,12 +1873,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A captured frame could not be converted for contained task recognition. Workflow #392 DA-2a: also a frame whose own geometry does not show the logical display it names (another aspect ratio, or a crop that is not the frame), when it reaches the kernel's frame gate without the host's task geometry check.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The captured frame or its geometry could not be used for task observation or stability comparison.",
+      "common_causes": "Pixel bytes may not fit the reported dimensions and format, or display evidence may disagree with the frame.",
+      "handling": "Verify capture dimensions, format, byte length and display evidence. Obtain a usable fresh frame before interpreting the page or sending input."
     },
     "contained_task_frame_resolution_mismatch": {
       "category": "error",
@@ -1893,14 +1893,14 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.15",
       "replaced_by": "display_map_unresolved",
-      "description": "Retired (Workflow #392 DA-2a, model 392 v1.2 §0.2 C10). A captured frame's size differed from the task resolution and the run was refused. Since 0.12.15 every frame passes the display adapter's frame gate: a frame of the package's size is the identity, a larger frame of its ratio a pure scale, and any other frame is display_map_unresolved.",
-      "common_causes": "A device or emulator display of another size than the package's coordinate space.",
-      "handling": "None in 0.12.15 and later: the code is no longer emitted."
+      "description": "Earlier kernels rejected a captured frame whose width or height differed from the task's declared resolution.",
+      "common_causes": "The delivered display size differed from the package's coordinate space, even when the proportions matched.",
+      "handling": "Current builds no longer emit this code. Since 0.12.15 check the display mapping and any display_map_unresolved result before relying on coordinates."
     },
     "contained_task_input_out_of_bounds": {
       "category": "error",
@@ -1935,12 +1935,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "More than one page matched a contained task frame.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The same observation supports conflicting page matches where the task needs a single page decision.",
+      "common_causes": "Overlapping page conditions may both match during a transition.",
+      "handling": "Inspect competing page evaluations on the same frame. Require a unique decision before input and check earlier actions before retrying a transition."
     },
     "contained_task_guard_refused": {
       "category": "error",
@@ -1959,12 +1959,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's guard did not pass before its input. page_id is the page of the frame the guard judged on and artifact_id that frame, the run's GuardRejection pin (#411 A30). Workflow #469 V0 (since 0.12.62): guard_problem, when present, says why the guard refused, and failure_code beside target_not_passed is the target's own failure. Workflow #469 K2 (since 0.12.62): every refusal carries it: page_mismatch when the frame's page is not the guard's page (a later attempt's frame on another page included), target_not_passed when the guard's target was evaluated on its page and did not pass (failure_code is the target's registered reason when it has one, the detail's cause= token), page_moved when a trusted-coordinate step's frame after its action gap shows another page than the one it was dispatched from.",
-      "common_causes": "On the frame before an input, the page recognised is not the guard's page, or the guard's target was evaluated on that page and did not pass: the screen is not in the state the operation expects, or the target no longer matches it. No on_guard_refused passed the operation over or ended the run with a key, and no on_error recovery was requested.",
-      "handling": "Look at the frame artifact_id names and at page_id, the page it showed (actinglab run evidence <run_id>): another page means the flow differs from the pack there, the guard's page with a failing target means the target no longer matches; both are the pack author's. A scheduled run's failure starts the default recovery ladder (trigger pack_logic), and the same refusal again with a similar frame can pause the task (actinglab diagnose lists it under suspended)."
+      "description": "The current page or target evidence did not authorize input for this attempt.",
+      "common_causes": "The page may have changed since selection, or the required target did not pass on the observed frame.",
+      "handling": "Use guard_problem and any page_id, artifact_id or failure_code to check the actual frame. Require fresh passing evidence before input and reconcile any earlier attempt."
     },
     "contained_task_operation_candidates_exhausted": {
       "category": "error",
@@ -1981,12 +1981,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #390 EXEC-1: on a frame of the page page_id, every candidate operation of a page-graph task was passed over, count of them: its when did not hold, or its guard refused before any input of its step and it declared on_guard_refused next_candidate. No candidate was left to run; no further input was made.",
-      "common_causes": "On one frame of the page page_id every operation that leaves it was passed over (count says how many): its when did not hold, or its guard refused before its first input and it declares on_guard_refused next_candidate; an operation capped by its designated effect set or by max_runs with on_max_runs next_candidate is left out as well. The screen shows a state of that page none of its operations accepts.",
-      "handling": "Look at the frame and at the when and guard evaluations of those operations (actinglab run evidence <run_id>, its overlay read with ac_material): a state the package should handle needs an operation for it or a keyed end, a when or guard that should have held needs its target fixed; both are the pack author's. No input was made from that frame."
+      "description": "No eligible operation remained on the current page after the run passed over candidates.",
+      "common_causes": "The applicable candidates may all have failed their conditions or been skipped by guard policy.",
+      "handling": "Review the count and reasons for passing over candidates on page_id. Verify the observed page and correct the route before continuing."
     },
     "contained_task_operation_runs_capped": {
       "category": "info",
@@ -2006,12 +2006,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.10",
-      "description": "Workflow #411 B16 part 1: the page-graph operation pack_operation_id declares max_runs (limit_count) and on_max_runs with an outcome_key; the run had dispatched it count times, its cap, and it was the operation the page page_id would dispatch next. No step started: the run ended Completed on page_id with outcome_key as its scheduling outcome. The outcome of the run's one task.operation_capped record (ledger revision 4, register §1.153 LR-7).",
-      "common_causes": "The operation repeats on its own page (a refresh, a claim, a page turn) and the package declared how often one run may do it.",
-      "handling": "None: the run ended normally with the declared key. Raise max_runs if the operation must run more often in one run."
+      "description": "The run reached the operation's limit and took its declared outcome branch without executing the operation again.",
+      "common_causes": "The recorded run count met or exceeded the configured cap for a keyed ending.",
+      "handling": "Compare count and limit_count for pack_operation_id on page_id. Check the resulting outcome_key and final task result; no extra execution is needed."
     },
     "contained_task_declared_operation_unknown": {
       "category": "error",
@@ -2027,12 +2027,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.10",
-      "description": "#412 Lab B-3: a Lab operation named pack_operation_id as the declared operation to run, and the package's entry task declares no operation of that id. Refused by the kernel's admission of the declared operation, before any lease, capture or input.",
-      "common_causes": "A mistyped operation id, or the id of an operation of another task or package.",
-      "handling": "Name an operation id of the package's entry task."
+      "description": "The Lab requested a declared operation that the loaded task does not contain.",
+      "common_causes": "The operation ID may belong to another task or package revision.",
+      "handling": "Compare pack_operation_id with the exact loaded program and choose a declared operation before requesting execution."
     },
     "contained_task_declared_operation_unsupported": {
       "category": "error",
@@ -2049,12 +2049,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.10",
-      "description": "#412 Lab B-3: a Lab operation named pack_operation_id as the declared operation to run, and the Lab does not run it as the kernel runs a step (page-graph clicks only), for the reason lab_operation_problem: application_effect (the operation is an application effect), select_step (a select step, which needs a policy and the instance's facts), linear_steps (the package runs linear_steps), recognize_only (the package only recognises), chosen_identity (its expect_after reads the identity an earlier select step of the same run chose), wait (a wait step, which makes no input and waits on its page; #411 B36/B19). Refused by the kernel's admission of the declared operation, before any lease, capture or input.",
-      "common_causes": "The named operation is not a page-graph click: an application effect, a select step, a wait step, an operation that reads a choice, or an operation of a linear_steps or recognize_only package.",
-      "handling": "Run the whole package, or exercise the input in the Lab's element or coordinate mode."
+      "description": "The requested operation exists but cannot run in isolation through the Lab's declared-operation path.",
+      "common_causes": "The task mode may require a full sequence, or the operation may depend on selection or application state.",
+      "handling": "Check lab_operation_problem for pack_operation_id. Use the appropriate task flow or choose an eligible operation before requesting execution."
     },
     "contained_task_declared_operation_page_mismatch": {
       "category": "error",
@@ -2072,12 +2072,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.10",
-      "description": "#412 Lab B-3: a Lab operation ran the declared operation pack_operation_id, which runs from the page page_ids (its declared from), and the first page the kernel recognised was page_id. The run ended before any input. Workflow #469 V0 (since 0.12.62): its class is pack_logic_mismatch, the screen differing from the declaration; it starts nothing, since only a Lab operation raises it and a Lab operation's failure reaches no trigger of the recovery ladder and no warning count.",
-      "common_causes": "The device did not show the operation's page when the Lab operation started.",
-      "handling": "Bring the device to the operation's from page, or name an operation of the page it shows."
+      "description": "The recognized page is not a valid starting page for the requested Lab operation.",
+      "common_causes": "The current screen may have changed or the chosen operation may belong to a different page.",
+      "handling": "Compare page_id with page_ids for pack_operation_id. Confirm the intended source on a fresh observation before proceeding."
     },
     "contained_task_step_unconfirmed": {
       "category": "error",
@@ -2104,12 +2104,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A page-graph step's postcondition was not confirmed within its wait and its operation decided to fail. pack_operation_id is the operation, page_ids its destination pages, attempts its attempts; page_id is the page the last frame of the wait matched and is absent when that frame matched no page; artifact_id is that frame. STILL-1: held_ms and limit_ms are present when the wait ended early on execution.capture.still_limit_ms: how long its frames had stayed unchanged, and the limit in effect. LOAD-3 (since 0.12.37): loading_page_id, loading_ms and loading_limit_ms are present when the wait ended on a transition frame after its loading allowance was spent under execution.loading.mode on; page_id is then the page of the package the loading page suppressed, if one held. Workflow #469 V0 (since 0.12.62): confirmation_problem, when present, says what the program saw where the wait ended. Workflow #469 K2 (since 0.12.62): loading_limit when the loading allowance ended the wait, screen_still when the still limit did, otherwise by the page the wait's last frame matched: nothing_recognised for none (moving or still alike: the page graph compares no frames), final_state_unmet for one of the step's destinations whose declared final state did not hold, input_not_taken for the page the step was dispatched from, returned_to_own_page for that page at the end of an observation window (which opens on the destination), other_page_shown for another page of the package; so for a wait step's away clock. A wait step whose max_ms ran out on its own page carries wait_max_reached. Since 0.12.181 (the coordinator's ruling of 12-19): touch_response_us, when present, is the backend's span in microseconds of the last input the step committed (its last attempt's; a tap, a drag or a key alike), from its send to the backend's answer, as that input's input.committed records it; it is absent where the step committed no input (a wait step, an application step, a step that ended before its input) or that input's span was not measured. The host adds it to the run's terminal and receipt; nothing decides by it.",
-      "common_causes": "The tap was ignored (page_id is the departure page); the screen moved to a page the step does not expect (page_id is that page); the last frame matched no page (no page_id: an animation, a dialog the package does not declare, or a page whose targets no longer match).",
-      "handling": "Read page_id and look at the frame artifact_id names: an ignored tap needs a longer settle or a click box that lands on the control; an unexpected page needs that page declared as a destination or an interrupt; no page needs the frame's page declared or its targets fixed. A touch_response_us far above the instance's usual spans (the touch_response_us of its input.committed records) says the touch itself was slow, not the package: read the instance's perf_signal_slow records first."
+      "description": "The step ended without confirming its expected page condition. This can follow input or an observation-only wait.",
+      "common_causes": "The destination may not have held, or the allowed wait or loading interval may have elapsed.",
+      "handling": "Check confirmation_problem, page_ids and any observed page_id or artifact_id. Inspect the current screen before further input; do not repeat a possibly effective step."
     },
     "contained_task_error_page_reached": {
       "category": "error",
@@ -2125,12 +2125,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A page-graph step reached a declared error page and its operation decided to fail; or (#411 A45) a page-graph run observed a page it declares as an error page and no operation leaves that page, so it ended there before any input from it. Workflow #469 V0 (since 0.12.62): confirmation_problem, when present, says which the run met (error_page, error_page_no_exit). Workflow #469 K2 (since 0.12.62): error_page when a wait ended on the error page (a step's confirmation after its input, a retry's confirmation, a wait step's wait), error_page_no_exit when the run stood on it and no operation leaves it.",
-      "common_causes": "After a step's input the screen showed a page the task lists in error_pages, and the operation, which declares retries, had no retryable on_error recovery to request, so it failed there; or a wait step saw such a page, or the run stood on an error page no operation leaves. An operation that declares no retries fails with page_confirmation_failed (hit_error_page=true) instead.",
-      "handling": "Read after_page in the detail of the run's runtime.failed record and the run's last frames (actinglab run evidence <run_id>): if the application did show its error page, the run stopped as the package declares and the cause is the application's state then; if the page was recognised wrongly, its targets are the pack author's to fix. A scheduled run's failure starts the default recovery ladder (trigger pack_logic) and does not pause the task by repetition."
+      "description": "The task encountered a declared error page and could not continue through the current route or confirmation check.",
+      "common_causes": "A post-action observation or wait may have reached an error page, or that page has no applicable exit.",
+      "handling": "Inspect the error-page observation and any confirmation_problem. Resolve the page condition and verify prior effects before further actions."
     },
     "contained_task_linear_intermediate_unobserved": {
       "category": "error",
@@ -2145,12 +2145,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A linear step's declared intermediate page was not observed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The linear step did not observe its required intermediate page before the transition wait ended.",
+      "common_causes": "The page may have passed between captures or the expected transition may not have occurred.",
+      "handling": "Compare the transition declaration with recent frames and current state. Do not repeat the preceding action just to obtain that observation."
     },
     "contained_task_linear_application_unconfirmed": {
       "category": "error",
@@ -2168,12 +2168,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A linear application step's next page did not pass. LOAD-4 (since 0.12.38): loading_page_id, loading_ms and loading_limit_ms are present when the step's wait ended on a transition frame after its loading allowance was spent under execution.loading.mode on.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The application control step returned, but the linear task could not confirm the expected transition.",
+      "common_causes": "The application may still be loading or may have reached a different page.",
+      "handling": "Check application state and current frames, including any loading limit in milliseconds. Do not repeat the lifecycle command solely because confirmation failed."
     },
     "contained_task_linear_unrecorded_screen": {
       "category": "error",
@@ -2193,12 +2193,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "Workflow #463 U1: after the input of a linear_steps click or select step (pack_operation_id, after attempts attempts) the step's closing decision found a screen the package never recorded: where its failed wait ended the run with page_confirmation_failed (the last attempt's arrival, the next page after a seen intermediate page or skip target, the continued wait after a late gate, a retry decision that saw neither page), it observed for the step timeout, and from its first frame to its bound's end no frame passed the pages the wait awaited or the step's own page (page_ids, the awaited pages first and the step's own page last), none was a loading frame or showed a shared interrupt page, its last two captures and its first and last frames were unchanged by the Runtime's one frame-change measure, and no other page the package declares passed on its last frame. The closing decision never inputs, never hands a frame to the shared interrupt pages and only classifies: every other end of it keeps page_confirmation_failed, and so does every error raised by its own capture, recognition or evaluation, whatever its kind; the one exception is a failure of the Runtime's own bookkeeping (a record it cannot write), which ends the run as it ends any run. It is made only in a task's own run (a scheduled, a direct or a Lab run of the package; never a prerequisite, return-home, navigation or interrupt layer, a startup package or a ladder rung), outside a restart segment, after a wait that neither missed the intermediate page nor ended on its loading allowance, for a package without sample consensus, and when the run's time left before its deadline or the end of its admitted runtime budget is at least twice its bound (a scheduled run whose budget's end could not be read makes none). The run ends with no further input; its detail and timing are those page_confirmation_failed gives that end (operation, attempts, after_page, hit_error_page, transition, intermediate_seen, awaited). artifact_id is the frame of the run's Failure pin, the closing decision's last frame. A scheduled run pauses its pair (catalog task, instance) at once, whatever its on_failure, with no rerun; nothing else is paused. Its class starts the stuck-recovery ladder through the default item pack_logic, as page_confirmation_failed does. Workflow #469 V0 and K1 (since 0.12.62): confirmation_problem is always present and is unrecorded_screen, the word page_confirmation_failed carries for the same screen. Workflow #463 U1b (since 0.12.63): a scheduled run raises it only during its pair's break-in of the package's content, until scheduling.suspension.break_in_runs runs of that content have settled as a success or a failure and scheduling.suspension.break_in_ms have passed since the first of them (defaults 20 runs and 7 days; a new content starts a new break-in; a stopped run, a condition end and a run that never began its package count nothing); after it the same verdict ends the run with page_confirmation_failed, its confirmation_problem unrecorded_screen. A direct run and a Lab run raise it always.",
-      "common_causes": "A result the recording never met: a dialog nobody recorded (a balance that is not enough, a notice, a confirmation), or a page a game update added, shown after the step's click. Also a static screen nobody declared that outlasted the failed wait and the closing decision (a connecting overlay, a slow loading screen).",
-      "handling": "Take the pinned frame as a file: artifact_id is no material reference by itself; actinglab run evidence <request_id> lists the run's frames as material references <seq>:<event_id>:<artifact_id>, and the one whose last part is this artifact_id is the pinned frame; actinglab material <ref> --out <dir> writes it as <dir>/<sha256>.png (the MCP tool ac_material with mode export writes the same file). Take it in time: a pinned frame nobody confirmed as read is removed once frame_retention_evidence_max_age_days (a top-level key, 15 by default) have passed since its ingestion, and one confirmed as read at the ledger store's next pass. A screen that ends the business after the path's last press (too little balance, nothing to collect) is an ending of the recording, its message left on the screen: on the stopped recording, actinglab record mark --ending --frame <png> --outcome-key <key> with a mark of that screen only (such as --template of its message) adds it, and actinglab record stop regenerates the package, which then ends that run Completed on the screen with that key; a frame of another resolution that is a pure scale of the recording's is converted by the Lab itself, so give the file as written. A pop-up after which the path goes on (a notice, a reward) is an optional step of the recording: on the stopped recording, actinglab record mark --optional-after <k> --frame <png> with a mark of the pop-up only (such as --template of its title) and the click that closes it inserts it after step k, the step whose press the run met it after, its frame taken and converted as an ending's; k is that step's serial number in the recording, not the number inside the package that pack_operation_id carries (step_<nn>_click or step_<nn>_select): in actinglab record status, find the row whose artifact_step is the number nn (02 is 2) and take its index; actinglab record stop then checks it as every optional step and regenerates the package, whose runs press it when it shows and go on as before when it does not. Every other answer is a new recording: a result after an earlier press or a branch that continues the business (a step and a page). A slow screen is declared as a page or a loading page. A changed package content lifts the pause at the pair's next due evaluation; actingd suspended and ac_diagnose list the paused pair until then."
+      "description": "The linear step ended on a still screen that matched no checked page. Scheduled runs use this code during break-in and pause the affected task on that instance.",
+      "common_causes": "The action may have opened an undeclared screen or the available page rules may not cover it.",
+      "handling": "Inspect page_ids and any artifact_id for pack_operation_id. Check the current screen and package coverage before resuming a paused task; do not repeat the input blindly."
     },
     "contained_task_linear_key_unsupported": {
       "category": "error",
@@ -2214,12 +2214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "Workflow #463 KP-1: a linear_steps package declares a key step (its operation's effect \"key\": {\"key\": \"back\"}), and the input of the instance it runs on does not send that key, as the instance's capability table declares (the row input.key says its configured input does not implement it). The run asks once, after RunStarted and before any capture, input or effect intent, and ends here: nothing was sent and no effect was intended, so no record of the run calls an effect indeterminate. pack_operation_id names the package's first key step. A runtime without a capability table (an instance whose provider declares none, a fixture, the offline simulation) refuses nothing here; the input path still answers for every key it is sent. The key train (since 0.12.69): the table declares input.key for the touch backends maatouch (every key), nemu_ipc and adb_shell_input (the back key alone), so a run with a key step starts on those and is refused here on minitouch. The table is built without opening the emulator's library: on an installation whose library lacks the two key calls the run starts, and its key is refused when it is sent, with nemu_input_capability_unsupported, not this code. On such an installation every attempt of the run really performs the steps before its key step, their inputs sent to the device, before its key is refused. A scheduled run that ends with this code is a recoverable failure that does not accumulate toward a pause, so its failure identity is new at every dispatch and the policy counts each such failure as the first of its kind: while the task's on_failure.retry_limit is at least 1 it is retried after the first back-off step every time (on_failure.retry_backoff_ms, never doubled), its pair is not paused, and no recovery ladder starts, since no trigger of the shipped recovery_ladder names the code or its class; only the task's own failure policy can pause it at the first failure (a task marked sensitive, an on_failure.escalation_threshold of 1, or an on_failure.retry_limit of 0 with the action pause), as for any failure.",
-      "common_causes": "The instance's touch backend is minitouch, which sends no key, or the instance was switched to it. The package was made with a back-key step (an agent added it to a recording) for an instance whose input sends keys.",
-      "handling": "Read the instance's capability table (actinglab status, or ac_status: the instance's capabilities, the row input.key and its evidence_ref, the configured touch backend). Run the package on an instance whose input sends the key, or configure the instance's touch backend to one that does (maatouch, nemu_ipc or adb_shell_input). Or record the step again as a press of the screen's own control instead of the back key. A scheduled task whose package has such a step is not paused for it: at every dispatch its run fails with this code before anything is sent, which is what a person sees at each attempt, and the task is retried after its retry backoff and fails the same way until one of these changes. The code does not accumulate toward a pause and starts no recovery ladder, so actingd suspended does not list the task; only a task whose own failure policy pauses on a first failure (a task marked sensitive) is paused, as for any failure."
+      "description": "The linear task stopped at preflight because the capability check explicitly reported no support for its first required key. No step ran through this check.",
+      "common_causes": "The configured input backend is listed as unsupported for key input. An absent capability table alone does not trigger this refusal.",
+      "handling": "Check pack_operation_id and the runtime's key capabilities. Use a supported input path and validate the sequence before running it."
     },
     "contained_task_linear_external_unsupported": {
       "category": "error",
@@ -2236,12 +2236,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: a linear_steps step whose effect is an external step (\"external\": {\"runner\", \"args\", \"max_ms\"}) reached its turn, and the runtime it runs on runs no external step (a fixture, or since Workflow #501 S4 a run of the host on an instance with no physical device to lend), though its configuration named the runner; nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner its runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause: a scheduled task is retried after its back-off and fails the same way until the instance or the package changes.",
-      "common_causes": "The instance has no physical device for the host to lend; or the runtime is a fixture.",
-      "handling": "Run the package on an instance with a physical device, or take the external step out of it."
+      "description": "This execution path cannot run the linear task's external step. It did not start the requested runner.",
+      "common_causes": "The host may be using nonphysical execution or an implementation without external step support.",
+      "handling": "Verify external_runner and pack_operation_id against the execution mode. Review earlier steps before continuing on a supported path."
     },
     "contained_task_linear_external_unconfirmed": {
       "category": "error",
@@ -2261,12 +2261,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: a linear_steps external step's process exited by itself with 0 (its effect completion is written), and the step's destination did not pass within its arrival budget; detail operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false, with awaited=<pages> when the step awaited several, the postcondition timing of the spent budget, and loading_page_id, loading_ms and loading_limit_ms when the wait ended on its loading allowance (LOAD-4); the step's StepFinished names <unrecognized>. The operation: the step is never retried and makes no closing decision, as an application step whose next page does not pass (contained_task_linear_application_unconfirmed); its class pack_logic_mismatch starts the stuck-recovery ladder; the failure does not accumulate toward a pause.",
-      "common_causes": "The external program said it was done but left the screen on a page the package does not await (a result dialog, a slower way back), or the destination page's recognition no longer holds.",
-      "handling": "Look at the run's last frames. Declare the page the program leaves the screen on as the step's destination, or add the steps that bring the screen there after it; raise its expect_after.timeout_ms when the page comes later."
+      "description": "The external runner exited successfully, but the task could not confirm the expected page transition.",
+      "common_causes": "The screen may still be loading or the runner may have left a different page visible.",
+      "handling": "Check external_runner, pack_operation_id and the current page against the required transition. Review any loading limit and do not relaunch solely for a missing match."
     },
     "external_run_unsupported_backend": {
       "category": "error",
@@ -2283,12 +2283,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: an argument of a linear_steps external step names {adb_path} or {device_address}, and the backend of the instance the run is on gives no such value, so nothing was started or lent; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
-      "common_causes": "The instance's device is bound through a backend that is no adb device; the package was made for an instance bound through adb.",
-      "handling": "Run the package on an instance bound through adb, or write the step's arguments without those placeholders."
+      "description": "The backend cannot supply a device argument required by the external step. The runner was not launched.",
+      "common_causes": "An ADB path or address placeholder requires a device binding unavailable on this backend.",
+      "handling": "Check the declared arguments for pack_operation_id and external_runner against backend capabilities. Use a compatible binding before proceeding."
     },
     "external_run_spawn_failed": {
       "category": "error",
@@ -2307,12 +2307,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: the runtime could not start the process of a linear_steps external step; nothing ran and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner; Workflow #501 S4 fix round 1: external_run_stage where the start stopped (the runner's working directory, the greeting's nonce or the greeting, then the process tree's own steps) and os_error the system's error when it gave one. The operation: the run ends there; its class is environment_fault, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again.",
-      "common_causes": "The program cannot run on this machine now: its file is locked or blocked, a part it needs is missing, the system has no resources left.",
-      "handling": "Start the runner's program by hand with the same arguments to see why it does not start."
+      "description": "The host could not complete setup or startup of the external runner. A process may already have been created.",
+      "common_causes": "Preparation of the working directory or greeting may fail, or the operating system may reject a process startup step.",
+      "handling": "Inspect external_run_stage and any os_error. Verify process cleanup, ownership and prior effects before requesting another run."
     },
     "external_run_handshake_failed": {
       "category": "error",
@@ -2331,12 +2331,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: the process of a linear_steps external step started and did not answer the Runtime's handshake as its rule says within its time, so the runtime ended it and every process it started and went no further; no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner; Workflow #501 S4 fix round 1: external_handshake_failure how it failed (no_reply, nonce_mismatch, protocol_mismatch, output_before_reply, output_ended, exited, input_refused) and exit_code when the process exited first; the handshake has three steps on a lent stream (hello, ready, then the Runtime's begin once the device is lent), its time the runner's handshake_ms (30 s when left out), and the first bytes the process wrote are an attachment of the run, this machine's ledger only. The operation: the run ends there; its class is environment_fault, as when the process does not start, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again.",
-      "common_causes": "The configured program is no runner made for the Runtime (it does not speak the handshake), or it started too slowly to answer in time.",
-      "handling": "Check that the configured program is the runner meant for the Runtime and starts by hand with the same arguments."
+      "description": "The external runner did not complete the opening exchange needed to begin the step.",
+      "common_causes": "The reply may be absent or incompatible, or the runner may exit before accepting the start signal.",
+      "handling": "Check external_handshake_failure and any exit_code. Verify cleanup, device ownership and actual state before another launch; a failed opening exchange does not authorize replay."
     },
     "external_run_timed_out": {
       "category": "error",
@@ -2377,12 +2377,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"; E4): the result: the process of a linear_steps external step exited by itself with another code than 0 (exit_code), which says it did not do what it was asked; the step's effect completion is written first; detail operation=<id> runner=<id> exit_code=<code>, pack_operation_id the step, external_runner the runner. The operation: the run ends there. A scheduled run's failure identity keeps the runner and the exit code (detail′), so two exit codes are two causes; the failure accumulates: it is rerun at once, and the same identity again pauses the pair until the package's content changes. Its class pack_logic_mismatch starts the stuck-recovery ladder.",
-      "common_causes": "The program met a screen or a state it could not deal with, or its work cannot be done now.",
-      "handling": "Look at what the program did in the run and at its own meaning of the exit code; change the package (its steps before the external step, or the step's arguments), whose new content lifts the pause."
+      "description": "The external runner finished with a nonzero exit code. The step did not proceed to normal page confirmation.",
+      "common_causes": "The runner reported an unsuccessful execution after the opening exchange.",
+      "handling": "Check exit_code and the runner's retained evidence for pack_operation_id. Verify the current screen and any applied effects before another run."
     },
     "external_run_argument_refused": {
       "category": "error",
@@ -2400,12 +2400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: an argument of a linear_steps external step, once the runtime filled it, holds :// or a NUL character, or its {var:<name>} names a variable the run holds no choice or integer value of, or (Workflow #501 P2) it is {adb_path} or {device_address} of a runner whose device_access is proxy, which reaches no device of its own; index is the argument's place among the step's own arguments (from 0), so nothing was started or lent and no effect completion is written; detail operation=<id> runner=<id> argument=<index>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; the class declaration_error starts no recovery ladder, and the failure does not accumulate toward a pause.",
-      "common_causes": "A choice variable whose value is a web address, or a run that holds no value of the variable the argument names.",
-      "handling": "Give the variable a value without ://, or change the step's argument; a value the program must fetch from elsewhere is not handed through an argument."
+      "description": "The host refused one of the external step's arguments before launching the runner.",
+      "common_causes": "A proxy request may include a direct device placeholder, or a substituted argument may have an unsupported type or content.",
+      "handling": "Inspect the zero-based index in the step's declared arguments. Correct the binding or value and validate it against the runner's access mode."
     },
     "external_run_wait_failed": {
       "category": "error",
@@ -2447,12 +2447,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A click declared input_recheck stable_frames, and its fresh frames did not show the step's page with its guard passing on that many consecutive frames before the wait (the control step timeout, timeout_ms) ended; pack_operation_id names the operation. No input was made.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pre-input check could not establish enough consecutive guard-passing frames within its stability window.",
+      "common_causes": "An unrecognized page or a failed guard may have broken the sequence.",
+      "handling": "Check the guard and recent frames for the operation and any timeout_ms. Require fresh consecutive passes before input."
     },
     "contained_task_input_still_unconfirmed": {
       "category": "error",
@@ -2469,12 +2469,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "A click declared input_recheck still_frames, and its fresh frames did not show the step's page with its guard passing on that many consecutive frames, each changed by at most the threshold from the frame before it in the declared region (the frame-change measure of contracts/color-digest.md), before the wait (the control step timeout, timeout_ms) ended; pack_operation_id names the operation. No input was made.",
-      "common_causes": "A looping animation in the region, or a region that includes a clock, a counter or particles.",
-      "handling": "Narrow the region to the part that must stop moving, lower frames, raise max_distance_milli, or raise the control step timeout."
+      "description": "The pre-input check could not confirm both the guard and a sufficiently still image within the required window.",
+      "common_causes": "The monitored region may keep changing, or fresh frames may fail the guard.",
+      "handling": "Review the region, motion threshold and guard results against timeout_ms when present. Wait for fresh still evidence before authorizing input."
     },
     "contained_task_observation_stability_unconfirmed": {
       "category": "error",
@@ -2491,12 +2491,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A page-graph operation declared a stable observation window, and no destination of the operation passed on that many consecutive frames before the window (timeout_ms) ended; pack_operation_id names the operation. The input had been made; no further input was made.",
-      "common_causes": "The destination did not hold for frames consecutive frames within window_ms (the window's extra rounds, when the task's budget left room for them, included): a frame of no destination (another page of the package, no page, a transition or loading frame, or a destination that is not the step's final state), a frame whose sampling failed, or a frame of another destination starts the count again, so a page that settles slowly, an animation, toast or popup over it, or a destination whose recognition passes on some frames only ends the window first. A window too short for frames frames one confirmation interval apart, each frame's capture and recognition added, does the same.",
-      "handling": "Read the step's frames in the run's evidence (run evidence, ac_run_evidence) to see which frame broke the count. Make the destination pass on every frame of the state it settles in, lower frames, raise window_ms (at most 60,000) or, when only a late popup matters, declare until window_end. A scheduled run's failure starts the recovery ladder by the default pack_logic trigger (class pack_logic_mismatch)."
+      "description": "The task saw a destination but could not confirm that the same page remained visible for the required sequence.",
+      "common_causes": "A changed or missing page may have reset the count before the stable window ended.",
+      "handling": "Review the sequence for pack_operation_id and timeout_ms. Confirm the current page before further input; do not repeat an earlier action solely for confirmation."
     },
     "page_confirmation_failed": {
       "category": "error",
@@ -2519,12 +2519,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A step's expected page was not confirmed after its input. STILL-1: held_ms and limit_ms are present when the wait ended early on execution.capture.still_limit_ms: how long its frames had stayed unchanged, and the limit in effect. LOAD-3 (since 0.12.37): loading_page_id, loading_ms and loading_limit_ms are present when the wait ended on a transition frame after its loading allowance was spent under execution.loading.mode on. LOAD-4 (since 0.12.38): so in a linear_steps task, for the wait of the intermediate page, of the next step's page or of its candidates, and of the retry decision. Workflow #469 V0 (since 0.12.62): confirmation_problem, when present, says what the program saw where the confirmation ended. Workflow #469 K2 (since 0.12.62): in a page-graph task, error_page on a declared error page, loading_limit when the loading allowance ended the wait, screen_still when the still limit did, otherwise by the page the wait's last frame matched: nothing_recognised for none (moving or still alike), final_state_unmet for one of the step's destinations whose declared final state did not hold, input_not_taken for the page the step was dispatched from, returned_to_own_page for that page at the end of an observation window (which opens on the destination), other_page_shown for another page of the package. Workflow #463 U1b (since 0.12.63): a scheduled run of a linear_steps task whose pair is past the break-in of its package's content (scheduling.suspension.break_in_runs runs settled and scheduling.suspension.break_in_ms passed since the first) ends with this code, not contained_task_linear_unrecorded_screen, where the step's closing decision found a screen the package never recorded: confirmation_problem is unrecorded_screen, the detail and the timing are this code's for that end, artifact_id names the frame of the run's Failure pin, the closing decision's last frame, and the run follows on_failure as every page_confirmation_failed does (no pause at its first occurrence). Since 0.12.181 (the coordinator's ruling of 12-19): touch_response_us, when present, is the backend's span in microseconds of the last input the step committed (its last attempt's; a tap, a drag or a key alike), from its send to the backend's answer, as that input's input.committed records it; it is absent where the step committed no input or that input's span was not measured. The host adds it to the run's terminal and receipt; nothing decides by it.",
-      "common_causes": "After a step's input the page it expects next did not pass within its confirmation wait: in a page-graph task an operation that declares no retries (none of retryable, max_attempts, retry_interval_ms) ended its wait without a destination page or on a declared error page (hit_error_page=true), or a retry's wait matched no page at all; in a linear_steps task the next step's page did not pass after the step's attempts. held_ms or loading_ms mean the wait ended early on an unchanged or a loading screen.",
-      "handling": "Read the detail of the run's runtime.failed record (after_page is the page the last frame matched, or <unrecognized>) and the run's frames (actinglab run evidence <run_id>): the step's own page means its input did not take, another page needs declaring as a destination or an interrupt, no page needs the frame's page declared or its targets fixed; all are the pack author's. A scheduled run's failure starts the default recovery ladder (trigger pack_logic), and the same failure again with a similar frame can pause the task until the package changes. A touch_response_us far above the instance's usual spans (the touch_response_us of its input.committed records) says the touch itself was slow, not the package: read the instance's perf_signal_slow records first."
+      "description": "The task could not confirm the required page after a step. This may be the reason for a recovery decision rather than the final run result.",
+      "common_causes": "The observed page may be unexpected or unrecognized, or the expected page may not hold long enough.",
+      "handling": "Check confirmation_problem, any recorded frame and timing evidence, and the final run decision. Verify the current page before any further input; do not repeat a possibly effective action blindly."
     },
     "contained_task_resource_reading_unresolved": {
       "category": "warning",
@@ -2547,12 +2547,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #384 D2-S2: a reading mark gave no reading on a frame the run handed to recognition (its text did not parse, its confidence was missing or below the mark's floor, its region or provider failed, or its recognition had not returned when the join timeout ended). The run goes on and settles as it would without the mark; the key's earlier record stays until its own expiry. Written as a recognition error row of the task diagnostic, on the frame. Workflow #428 S168-4 (since 0.12.50): a read_list step's list that could not be read whole (reading_problem list_position_unread, list_duplicate_key or list_rows_exceeded), with reading_id the operation's id and count the unread positions, the repeated keys or the position past the bound (1025 since 0.12.55, Workflow #428 S168-LB1a; 257 before), written on the step's last viewport; nothing is written for the list. Workflow #428 S168-LB1a (since 0.12.55): a list read whole whose record is larger than one observation holds (512 KiB) is reading_problem list_bytes_exceeded, count the rows read, written the same way; the run settles as without the list. Workflow #450 FL-1b (since 0.12.59): a field list that could not be read whole, with reading_id the list's id: reading_problem list_start_unseen, list_position_unread, list_duplicate_key or list_rows_exceeded on the frame its end was read on, or list_end_unseen at a successful end on the frame captured last, each with count and frame_indices, the fields report's frames it names (frame_indices_total past 64); nothing is written for the list and the key's earlier record stays. READ-LOUD (package 46): the row of a list's miss stays as it is, and the run then fails with contained_task_list_reading_unresolved, unless the list declares on_unresolved warn, whose run goes on as above; a mark's miss never fails its run. MARK-LOUD (since 0.12.161; contracts/resource-readings.md \"A reading the run left unresolved\"): the result: a run that succeeded left a reading unresolved (a mark, an adjustment's amount, or a list that declares on_unresolved warn) that, on its instance and package, the last successful run that judged it read, or that the Runtime has not seen unresolved since its start, or that gave another reading_problem then; the operation: the host's comparison of the run's readings after its terminal. The host then also writes this code as one Warning runtime.failed record of the run, under the run's links, after its terminal and before its lease ends, and hands it to the daemon's log: reading_id, fact_key and reading_problem of the first such reading, reading_misses every reading the run left unresolved, instance_id the instance's alias, package_id the package, request_id the run's request. A run that leaves the same readings unresolved with the same problems writes none, and one that reads such a reading again writes contained_task_resource_reading_recovered; a run that fails or is cancelled writes neither. The run still succeeds: its receipt, terminal and published facts are as before.",
-      "common_causes": "The marked page showed no readable value on that frame, or the OCR provider was slow or failed.",
-      "handling": "Read the task diagnostic row and the OCR evaluation of the frame; adjust the mark's target or confidence floor in the package if the value was on screen. For the run's Warning runtime.failed record, read that run's diagnostic rows by its request (actinglab run show answers them as unresolved_readings while its stream is kept); each key the record names keeps its earlier fact only until that fact's own expiry."
+      "description": "The task could not establish a usable reading or adjustment amount. A new or changed miss can also produce this warning after a successful run.",
+      "common_causes": "A reading may fail agreement or provider checks, or a list or amount may be unavailable for publication.",
+      "handling": "Check reading_id, fact_key and reading_problem and any frame_indices or reading_misses. A prior value may still be valid until expiry. Verify freshness and the separate task result; do not substitute zero."
     },
     "contained_task_resource_reading_passed_over": {
       "category": "info",
@@ -2597,12 +2597,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.112",
-      "description": "Workflow #482 6b and READ-LOUD: the result: the run failed at a list that gave no reading and does not declare on_unresolved warn: a read_list step (reading_id the operation's id, fact_key the list's key, stage read_list) or a field list (below); the operation: reading the list whole. reading_problem and count are the miss's, as the warning contained_task_resource_reading_unresolved written just before on the step's last viewport gives them (list_position_unread, list_duplicate_key, list_rows_exceeded, or list_bytes_exceeded for a list read whole whose record is over one observation). The run ends there with this code, after the step's moves and before any later step; nothing is written for the list and the key's earlier record stays. READ-LOUD (package 46): every list that gives no reading fails its run so unless it declares on_unresolved warn, which warns and goes on as every list did before: a read_list step without the member, and a field list (reading_id the list's id, no stage, and frame_indices, with frame_indices_total past 64, as its warning gives them: the frames its miss names, none for list_bytes_exceeded), on the frame its list was decided on, or at the run's successful end for list_end_unseen (contracts/resource-readings.md, \"A list that must be read whole\").",
-      "common_causes": "The list's screen showed a card the reading could not read: a name out of its dictionary or read too unsure, two cards of one key, more cards than a list holds, or a list too large to write; for a field list also an item whose name is out of the dictionary or below the list's floor, a key read twice, or a list whose start or end was not seen.",
-      "handling": "Read the warning row before it and the step's frames (a field list's frames by its frame_indices, in the fields projection); the Lab's offline check (actinglab package list-check) names each position a read_list step could not read. Add the missing name to the layout's identity entries or the fields dictionary, or declare others pass_over for cards nobody wants, then run the package again. A package whose list may give no reading and whose run should go on declares on_unresolved warn."
+      "description": "The task could not supply a required list reading and the declaration does not allow continuing with a warning alone.",
+      "common_causes": "A required row may be unreadable or the runtime may be unable to retain the list.",
+      "handling": "Check reading_problem, count and available frame_indices for reading_id and fact_key. Require a complete valid reading before using the list and reconcile prior scan movements."
     },
     "contained_task_stability_comparison_failed": {
       "category": "error",
@@ -2617,12 +2617,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Two stability samples could not be compared.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task could not compare consecutive stability samples because their dimensions or pixel formats differed.",
+      "common_causes": "The capture format or sampled extent changed between observations.",
+      "handling": "Check the frame source and sampled region. Establish comparable fresh observations before using stability to decide whether to continue; verify prior actions first."
     },
     "contained_task_stability_counter_invalid": {
       "category": "error",
@@ -2637,12 +2637,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A stability termination counter is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stability tracker rejects a count above its stop threshold. Normal execution stops when the threshold is reached, before a higher count is needed.",
+      "common_causes": "The tracker may have advanced after termination or received a step index inconsistent with the plan.",
+      "handling": "Preserve the step sequence, limits and sample history. Report an invariant failure and reconcile earlier effects before resuming the run."
     },
     "contained_task_stability_counter_overflow": {
       "category": "error",
@@ -2657,12 +2657,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A stability termination counter overflowed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stability tracker guards against overflow when incrementing the streak or step index. Normal validation and stopping rules keep both far below that limit.",
+      "common_causes": "A counter or step index was already at its integer maximum.",
+      "handling": "Preserve the counter history and report an internal tracking fault. Verify prior actions before further input and never wrap or reset the count to continue."
     },
     "recognition_samples_unavailable": {
       "category": "error",
@@ -2719,12 +2719,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A running task had less time left (remaining_ms) than the next page recognition needs (required_ms), so it ended before sampling. Only for a run in progress; at admission the same condition is recognition_sample_budget_invalid. A scheduled run that ends with it settles as a condition termination and is rerun. Not a recovery ladder trigger.",
-      "common_causes": "Slow steps or long waits earlier in the run used up the task time; host load lengthened the run.",
-      "handling": "Nothing to repair for one occurrence; the rerun follows. Repeated occurrences at stage s0 mean the task timeout is too tight for its declared sampling."
+      "description": "The kernel could not fit the required recognition sampling work into the remaining observation window.",
+      "common_causes": "The target evaluation and sampling allowance may exceed the time remaining at the initial check.",
+      "handling": "Compare required_ms and remaining_ms. Check the target and timing declarations and obtain a fresh observation with sufficient time before acting."
     },
     "recognition_sample_deadline_exceeded": {
       "category": "error",
@@ -2784,12 +2784,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The frame geometry changed between recognition samples. Workflow #469 V0: by this code's name, the confirmation wait after an input (a page-graph step's confirmation, a linear step's wait after its input) takes it as a frame that did not confirm the step and waits on in its window; every other observation (an entry, a frame before an input, a retry's decision) ends the run with it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recognition samples do not share a consistent frame geometry or display mapping.",
+      "common_causes": "Dimensions, mapping or available source geometry changed between captures.",
+      "handling": "Discard the incompatible set. Obtain consistent fresh frames within the remaining window and verify the current page before any further input."
     },
     "candidate_sampling_runtime_unsupported": {
       "category": "error",
@@ -2889,12 +2889,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime has no instance fact snapshot or instant for a select step.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Selection could not obtain a valid fact snapshot and evaluation time.",
+      "common_causes": "The runtime may supply no state, or replay data may contain an invalid snapshot or zero timestamp.",
+      "handling": "Verify the snapshot and original evaluation time before selecting. Restore valid state instead of supplying default facts."
     },
     "selection_fact_context_mismatch": {
       "category": "error",
@@ -2949,12 +2949,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's selection policy selected no candidate.",
-      "common_causes": "The step's selection policy decided on what it read and chose no candidate: none survived its filters (empty) and the step declares no on_empty, fewer survived than it requires (insufficient), its tie-break order did not separate them (ambiguous), or an unknown input reached a rule that ends the evaluation (unknown).",
-      "handling": "Read the step's task.selection_evaluated record (actinglab events --run <run_id> --event-type task.selection_evaluated --detail payload): its selection_result, verdicts and reasons show why each candidate fell out. Candidates the screen showed but the step read wrongly need their targets fixed, a screen with no suitable candidate can end the run by on_empty, and a policy that rules them out is its document's; all are the pack author's."
+      "description": "The selection policy returned no choice the step could act on or accept as a declared ending.",
+      "common_causes": "The candidate set may yield an empty or otherwise nonselecting decision without a matching fallback.",
+      "handling": "Inspect the decision, gates and allowed empty endings. Do not choose an arbitrary candidate; obtain new evidence or correct the declared policy first."
     },
     "selection_page_changed": {
       "category": "error",
@@ -2989,12 +2989,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's confirmation candidate set differs from the evaluated one.",
-      "common_causes": "A single-frame select step with confirm candidate_set, the default, read its candidates again on a fresh frame before its tap, and that set's hash differed from the one it decided on: a candidate appeared, left or read another value between the two frames, as while a list still moves or a feature reads unstably. Nothing was tapped.",
-      "handling": "Compare the evaluated projection with the confirmation's candidate_set_sha256 and projection in the step's task.selection_evaluated record (actinglab events --run <run_id> --event-type task.selection_evaluated --detail payload). A list that was still moving or a feature that reads differently on a still screen is the pack author's: fix the target, or declare confirm decision, which compares the two decisions only."
+      "description": "The candidate set changed between selection and confirmation, so the original choice was withheld.",
+      "common_causes": "The fresh projection may contain different candidates or different evidence for them.",
+      "handling": "Compare both projections on the source page. Reevaluate with fresh evidence and require a matching confirmation before tapping."
     },
     "selection_decision_mismatch": {
       "category": "error",
@@ -3074,12 +3074,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session could not prove the start of its list: the declared start check failed on the settled first frame and the scan declares no rewind, or two consecutive rewind viewports repeated the one before them without the start check passing (stage select_scan_start). No selecting input was made.",
-      "common_causes": "The scan's start check did not pass on its first settled frame and the scan declares no rewind, or with rewind two consecutive rewind viewports repeated the one before them, the list no longer moving, while the check still did not pass: the list was left part-way down, or the check's target does not match the list's real start.",
-      "handling": "Look at the scan's first frames (actinglab run evidence <run_id>): a list left part-way down needs start.rewind declared, a list at its start where the check fails needs the check's target fixed; both are the pack author's. No selecting input was made."
+      "description": "The scan could not establish its required starting position before proceeding.",
+      "common_causes": "The start check may fail with rewind disabled, or repeated attempts to reposition may leave the view unchanged.",
+      "handling": "Inspect stage, viewport_index and the actual start marker or page order. Verify position before any more movement rather than repeating a drag blindly."
     },
     "selection_scan_settle_incomplete": {
       "category": "error",
@@ -3097,12 +3097,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session captured frames at the declared settle interval, and no two consecutive captures gave the same core anchor set before the settle timeout (timeout_ms) ended; viewport_index names the viewport being settled.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan could not establish a stable viewport from consecutive anchor observations before the settling timeout.",
+      "common_causes": "The anchor counts or positions may differ, or a first capture after movement may consume the available settling time.",
+      "handling": "Check viewport_index, timeout_ms and successive anchor positions. Confirm the current view has settled before more movement or selection."
     },
     "selection_scan_alignment_rejected": {
       "category": "error",
@@ -3122,12 +3122,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session found no single shift for a frame: not exactly one consistent cluster of anchor pairs lay inside the window its motion admits (scan_alignment_failure says why; count is the pairs of the best cluster, limit_count the declared min_overlap_instances). Under page-order evidence (Workflow #308 SEL-L3b) the shift is the page: not exactly one declared page check passed, or the one page is neither the previous viewport's nor the next (no_consistent_shift, ambiguous_shift, unexpected_displacement; count is the page checks that passed, limit_count 1). The Runtime never guesses a second time.",
-      "common_causes": "Between two viewports of a select step's scan the Runtime could not place the new frame against the earlier one: too few anchor pairs matched (too_few_matches, count below limit_count), none formed a consistent shift (no_consistent_shift), two fit the drag's window (ambiguous_shift), or the only one lay outside it (unexpected_displacement). Under page-order evidence not exactly one page check passed, or the one that passed was neither the previous viewport's page nor the next.",
-      "handling": "Look at the frames of viewport_index and the one before it (actinglab run evidence <run_id>): too little of the list stayed in view or its anchors read differently, its rows look alike to the tracker, or it moved by more or less than the drag admits; the scan's track and moves are the pack author's to adjust. The scan's drags already moved the list and the Runtime does not try again; a scheduled run's failure starts the default recovery ladder (trigger pack_logic)."
+      "description": "The scan could not align the viewport to a single allowed position using overlapping anchors or page checks.",
+      "common_causes": "Overlap may be insufficient or ambiguous, or the detected displacement may be outside the permitted window.",
+      "handling": "Check scan_alignment_failure, stage and viewport_index. Compare count with limit_count for that check and reestablish position before further movement or selection."
     },
     "selection_scan_gap_detected": {
       "category": "error",
@@ -3145,12 +3145,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session left a gap in its coverage: after the one corrective reverse advance of that gap, a coverage band still started gap_px later than the union before it minus the instance extent allows; viewport_index names the corrective viewport.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The aligned scan still leaves a gap in full candidate coverage after a corrective movement.",
+      "common_causes": "The captured bands may not overlap enough to contain every candidate at full extent.",
+      "handling": "Check gap_px and viewport_index against the band layout and actual scroll position. Restore continuous coverage before relying on the list; avoid blind corrective drags."
     },
     "selection_scan_instance_missing": {
       "category": "error",
@@ -3171,12 +3171,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session found a missed anchor through a declared spacing check (scan_spacing_failure: a row gap, a short row, a leading, trailing or cross gap); gap_px is the distance found, or count and limit_count the positions of a row and the declared columns.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observed scan layout violates a spacing or row count rule, so the list cannot be treated as complete.",
+      "common_causes": "A gap may exceed the declared spacing or a row may not contain the expected number of positions.",
+      "handling": "Inspect scan_spacing_failure and viewport_index. Compare gap_px or count and limit_count when present with the visible layout before moving or selecting again."
     },
     "selection_scan_identity_mismatch": {
       "category": "error",
@@ -3196,12 +3196,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session read a position with another Known identity (observed_identity) than the one it had read there before (expected_identity); position_index names the position and viewport_index the viewport of the later reading.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan read two different identities at the same tracked position.",
+      "common_causes": "Content may have changed or the aligned observations may refer to different items.",
+      "handling": "Compare expected_identity and observed_identity at position_index and viewport_index. Recheck alignment and current content before selecting."
     },
     "selection_scan_end_unconfirmed": {
       "category": "error",
@@ -3218,12 +3218,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared end check passing; the scan is stuck, and repeats never end a scan by themselves. Package 42: likewise a scan that reads its sought page by its seek's within_page drag and whose page stopped moving (its foot, viewport_index) before every key of the page's group of members was read, the positive evidence of a whole page; nothing is tapped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan could not confirm its declared end or establish that every required member on the sought page was read.",
+      "common_causes": "Movement may have stopped before the end check passed, or required identities may be missing from the observed positions.",
+      "handling": "Check stage and viewport_index, the end condition and expected membership. Verify position and coverage before further movement; do not assume the list is complete."
     },
     "selection_scan_early_stop_unreached": {
       "category": "error",
@@ -3240,12 +3240,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "Workflow #463 K-c: a select step's scan that declares no end (it declares early_stop) advanced twice without the list moving (two consecutive forward viewports repeated the one before them, stage select_scan_end, viewport_index the last of them) before its early stop held: the wanted item was not read on the list as far as it moved, and nothing is pressed, a lower preference it read neither.",
-      "common_causes": "The item the package wants (its variable's first preference) is not on the list today; or the list stopped short of it, so that what follows was never shown.",
-      "handling": "Read the step's frames up to the last viewport: if the list ends there and the item is absent, the run's goal does not hold today; if the list goes on, the package's moves or bounds need the pack author's fix. The scan has no end mark, so it never decides that the list holds no wanted item."
+      "description": "The scan stopped making progress before reaching its early-stop condition and had no declared end to accept instead.",
+      "common_causes": "Repeated observations showed no further movement while the desired condition remained unsatisfied.",
+      "handling": "Inspect viewport_index and the stop predicate against the observed content. Recheck current position before any more scrolling; do not infer that the target is absent."
     },
     "selection_scan_position_unread": {
       "category": "error",
@@ -3263,12 +3263,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session tracked a position that never entered the readable band of any coverage viewport, so the coverage cannot be complete; position_index names the first such position and viewport_index the viewport that first saw it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan reached its coverage decision with a required position still unread.",
+      "common_causes": "A tracked item may never have entered a usable reading region before the scan ended.",
+      "handling": "Inspect position_index and the first viewport_index where it appeared. Obtain complete coverage before relying on the resulting selection or list."
     },
     "selection_scan_bounds_exceeded": {
       "category": "error",
@@ -3287,12 +3287,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's scan session ran out of a declared bound (scan_bound): its coverage viewports or its rewind and return viewports (limit_count), or its time (timeout_ms: max_ms, or the task's remaining time when shorter).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan exhausted its time, coverage viewport or repositioning allowance before completing the current stage.",
+      "common_causes": "Exploration may require more viewports than allowed, or rewinding may leave too few moves for returning to the chosen item.",
+      "handling": "Check scan_bound and stage with timeout_ms or limit_count as applicable. Verify current position and prior movement before replanning within the limits."
     },
     "selection_scan_replay_frame_missing": {
       "category": "error",
@@ -3333,12 +3333,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's decision did not stand because positions it could not read might change it (rules 2 and 3 of the frozen selector model S0 §3.2, stage select_decide): an empty or insufficient decision with at least one unknown instance (selection_blocking unknown_instances), or a selected one that an unknown instance might outrank (outranked_possible). selection_kind and outcome_key are the evaluator's own; count is the number of unknown instances. The decision is recorded and nothing is tapped.",
-      "common_causes": "The step's scan, or its single frame when it declares on_empty, left positions it could not read (unknown instances, count of them), and the decision depends on them: an empty or insufficient decision with an unknown instance present (selection_blocking unknown_instances), or a selected candidate an unknown one might outrank (outranked_possible).",
-      "handling": "Read the step's task.selection_evaluated record (its unknown_check and verdicts) and the scan's frames (actinglab run evidence <run_id>) to see why those positions stayed unread; a feature or identity its targets cannot read there is the pack author's to fix. Nothing was tapped; a scheduled run's failure starts the default recovery ladder (trigger pack_logic)."
+      "description": "Unresolved candidates prevent the kernel from accepting a choice or concluding that too few candidates qualify.",
+      "common_causes": "Unknown members may change an empty result, or their possible score may exceed the proposed winner's score.",
+      "handling": "Check selection_blocking, count, selection_kind and outcome_key. Resolve the missing candidate evidence before choosing or accepting an empty result."
     },
     "selection_identity_unconfirmed": {
       "category": "error",
@@ -3357,12 +3357,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scan select's fresh confirmation frame did not show the chosen business ID at the chosen member's content position (stage select_confirm): no actionable instance there (identity_state absent), an identity that stayed Unknown until the settle timeout (unknown), or another Known identity, given as observed_identity (different). The decision is recorded and nothing is tapped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scan could not verify the chosen item's identity in the final frame before tapping.",
+      "common_causes": "The expected item may be absent, read differently or remain unreadable through the allowed wait.",
+      "handling": "Check identity_state, expected_identity and any observed_identity. Reestablish the view and confirm the item on a fresh frame before input."
     },
     "selection_identity_mismatch": {
       "category": "error",
@@ -3381,12 +3381,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An expect_identity did not read the business ID its choice_of select step chose in this run on the destination page (stage select_expect_identity), through its OCR target_id or, on the template path, through its pool of template targets, of which exactly one business ID passing is a reading: another Known identity, given as observed_identity (identity_state different), readings without a Known identity until expect_after.timeout_ms, reported by the last one (unknown: Unknown text, or two or more business IDs of the pool passing; absent: no pool entry passing), or a choice_of step that chose nothing in this run (no_choice, without expected_identity). It follows the step's input; there is no retry.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task could not verify that the destination corresponds to the earlier selection. The preceding action may already have taken effect.",
+      "common_causes": "The referenced choice may be unavailable, or the destination may show a different or unreadable identity.",
+      "handling": "Check identity_state and any expected_identity and observed_identity. Reconcile the destination with the original choice before further input; do not repeat the selection blindly."
     },
     "selection_passed_over": {
       "category": "info",
@@ -3425,12 +3425,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR observation was requested without prepared OCR fields.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR field collector found no prepared fields. Current dispatch calls it only when fields are present, so normal runs do not report this error.",
+      "common_causes": "The collector would have to receive a task without the prepared field declaration that its caller already checked.",
+      "handling": "Preserve the task declaration, build and collector trace and report an internal consistency defect. Do not retry the task to recover missing readings."
     },
     "ocr_fields_dictionary_missing": {
       "category": "error",
@@ -3505,12 +3505,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR declaration lacks its scheduling outcome.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Post-admission OCR comparison requires a scheduling outcome declaration that this task does not provide.",
+      "common_causes": "The comparison names an outcome but the program omits its scheduling declaration.",
+      "handling": "Declare the scheduling outcome and map the comparison key exactly once. Revalidate before collecting text."
     },
     "contained_task_post_admission_ocr_outcome_invalid": {
       "category": "error",
@@ -3545,12 +3545,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR page lacks its page gate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "OCR gate validation found no page document. Current loading requires that document to build the detector first, so this guard should not fire normally.",
+      "common_causes": "The loaded package would have to expose a detector without its underlying page reference or bytes.",
+      "handling": "Preserve the bundle identity, page metadata and admission diagnostic and report an inconsistent loaded bundle. Do not proceed with ungated collection."
     },
     "contained_task_post_admission_ocr_page_gate_invalid": {
       "category": "error",
@@ -3605,13 +3605,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.0",
-      "description": "Retired (Workflow #396 REC-6). A post-admission OCR target was also part of a page gate. A page that collects or reads OCR may now gate on any recognition backend and name the targets it collects; the gate's observation of such a target is the collection's, so the target is still read once per frame.",
-      "common_causes": "TBD",
-      "handling": "None in 0.12.0 and later: the code is no longer emitted."
+      "description": "Earlier builds rejected a post-admission OCR target that was also evaluated by a page gate.",
+      "common_causes": "A page condition referenced the collected target directly or through another target.",
+      "handling": "Current builds no longer emit this code. Shared targets can reuse the gate observation; check current gate and target validation results instead."
     },
     "contained_task_post_admission_ocr_target_out_of_bounds": {
       "category": "error",
@@ -3666,12 +3666,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR truth set is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reference set for OCR comparison is malformed or internally inconsistent.",
+      "common_causes": "Items may become blank or duplicate after normalization, or an alias may conflict with a canonical entry or reference an unknown one.",
+      "handling": "Check the reference schema, item and alias limits and normalized uniqueness. Rebuild verified comparison data before using a result."
     },
     "contained_task_post_admission_ocr_truth_mismatch": {
       "category": "error",
@@ -3706,12 +3706,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Post-admission OCR passed one of its declared limits.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR collector could not retain the next observation within its item or text limits.",
+      "common_causes": "Many blocks or a long normalized string may exceed the allowance, or accumulated evidence may overflow a counter.",
+      "handling": "Review block sizes and cumulative evidence counts against the declared limits. Treat collection as incomplete and verify any earlier task effects before another run."
     },
     "contained_task_post_admission_ocr_candidate_work_exceeded": {
       "category": "error",
@@ -3726,12 +3726,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Post-admission OCR tolerant matching passed its candidate work bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Tolerant OCR matching exceeded its bounded comparison work before it could finish classifying the observed text.",
+      "common_causes": "Many truth candidates or long equal-length strings may consume the work allowance.",
+      "handling": "Check the reference count and string lengths against the comparison budget. Preserve prior observations and verify any earlier task effects before repeating work; do not use a partial candidate list."
     },
     "contained_task_post_admission_ocr_observation_missing": {
       "category": "error",
@@ -3746,12 +3746,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR comparison has no observation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task reached OCR comparison without a collected frame and stream binding sufficient to build the report.",
+      "common_causes": "The run may never have observed a collection page or established an OCR stream for it.",
+      "handling": "Check which pages were reached and whether qualifying target evidence was retained. Reconcile prior task effects before collecting again; do not report zero matches."
     },
     "contained_task_post_admission_ocr_evidence_mismatch": {
       "category": "error",
@@ -3786,12 +3786,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline simulation ran out of fixture frames before its first decision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline run requested another observation after exhausting the supplied frame sequence.",
+      "common_causes": "The fixture may end before the plan's next capture or confirmation.",
+      "handling": "Compare the capture sequence with the task's observation and timing needs. Supply the missing recorded frames before drawing conclusions about the run."
     },
     "offline_decision_fingerprint_failed": {
       "category": "error",
@@ -3806,12 +3806,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline simulation's first decision could not be fingerprinted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline simulator could not encode the first decision for its fingerprint.",
+      "common_causes": "The decision or supporting recognition data may not be representable by the encoder.",
+      "handling": "Inspect the decision projection and encoder error. Correct the encoding problem and regenerate the simulation receipt before comparing fingerprints."
     },
     "offline_simulation_executed_step_invariant": {
       "category": "error",
@@ -3846,12 +3846,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline simulation intercepted an input without its effect intent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline execution guards against an input or interception without a matching intent. The current kernel records the intent before passing the action to input.",
+      "common_causes": "An intent may have been omitted or already consumed by a prior step.",
+      "handling": "Preserve the ordered trace and report an internal intent-pairing defect. Do not rely on the simulated decision or replay until the sequence is verified."
     },
     "offline_simulation_confirmation_frame_missing": {
       "category": "error",
@@ -3906,12 +3906,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline simulation input differs from its planned effect.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline input differed from the action saved with its intent. The kernel normally records a clone of the same action immediately before input.",
+      "common_causes": "Action construction may have changed a gesture or its coordinates between tracing and input.",
+      "handling": "Preserve the intent and submitted action, including coordinates and sampling evidence. Report an internal pairing defect and withhold the simulated result until reconciled."
     },
     "offline_simulation_multiple_effects": {
       "category": "error",
@@ -3926,12 +3926,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline simulation planned more than one effect.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline execution guards against a second pending effect intent. The normal path stops at the first simulated input or consumes the pending action in replay.",
+      "common_causes": "The trace may contain overlapping intents without an intervening matching input.",
+      "handling": "Preserve the trace and report overlapping intents as an internal sequencing error. Verify the intent and input pairs before using the offline result."
     },
     "observation_containment_failed": {
       "category": "error",
@@ -3946,12 +3946,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained page observation package was not admitted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The observation request could not admit its resource bundle through containment checks.",
+      "common_causes": "The resource reference or archive may be unreadable or violate bundle validation rules.",
+      "handling": "Inspect the containment cause and correct the referenced bundle. Repeat admission before interpreting any page evidence."
     },
     "observation_resources_invalid": {
       "category": "error",
@@ -4146,12 +4146,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recovery graph node's detection did not match. Workflow #469 V0: only the Lab runs a recovery graph; no run of the Runtime ends with this code. A node that fails takes its on_error or ends the graph Failed with a text reason, and save_on_error saves the code: detect_failed and action_failed are treated alike, whatever their classes.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery graph API skipped a node's actions after its detector returned no match. The current host has no direct call to this graph executor.",
+      "common_causes": "The runtime returned a negative match for the node's declared detection rule.",
+      "handling": "For a graph execution, inspect the detection evidence and the next error edge or terminal report. Confirm the actual page before deciding on any further recovery."
     },
     "action_failed": {
       "category": "error",
@@ -4166,12 +4166,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Every action of a recovery graph node failed. Workflow #469 V0: only the Lab runs a recovery graph; no run of the Runtime ends with this code. A node that fails takes its on_error or ends the graph Failed with a text reason, and save_on_error saves the code: detect_failed and action_failed are treated alike, whatever their classes.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery graph API exhausted a node's actions without success. The current host has no direct call to this graph executor.",
+      "common_causes": "The action backend or a stability wait reported failure for every available alternative.",
+      "handling": "For a graph execution, inspect earlier attempts, their possible device effects and the next error edge. Do not repeat a tap or restart solely because the node failed."
     },
     "png_invalid": {
       "category": "error",
@@ -4186,12 +4186,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A failure frame could not be decoded or measured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not compute a requested comparison of the failure images. This need not mean the PNG bytes are corrupt.",
+      "common_causes": "A frame may not decode, or the decoded images may be unusable for the requested metric.",
+      "handling": "Check the retained images, dimensions and failed metric. Keep that comparison unavailable and use any independently valid evidence; do not repeat input to recreate the frames."
     },
     "size_changed": {
       "category": "info",
@@ -4206,12 +4206,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Two failure frames differ because their sizes differ.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The failure-frame comparison classified the images as different because their dimensions changed.",
+      "common_causes": "The captures have different widths or heights.",
+      "handling": "Compare the capture dimensions and display context before attributing the difference to screen content. No digest score is needed for this verdict."
     },
     "digest_cells_changed": {
       "category": "info",
@@ -4226,12 +4226,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Two failure frames differ because too many digest cells changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The comparison classified equally sized failure frames as different because more than 250 thousandths of the digest cells changed after rounding down.",
+      "common_causes": "Enough corresponding cells exceeded the summed channel difference threshold of 6.",
+      "handling": "Check the changed-cell fraction and both retained frames. Use this as comparison evidence only; it does not identify the cause of the visual change."
     },
     "schema_mismatch": {
       "category": "error",
@@ -4306,12 +4306,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An environment detection result's resource digest changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The environment data is not bound to the expected resource pack or bundle digest.",
+      "common_causes": "The pack reference may have changed, or the source was generated against different resource contents.",
+      "handling": "Compare pack identity and the expected digest with the detection source. Regenerate the affected data from the active resources before substitution."
     },
     "missing_key": {
       "category": "error",
@@ -4346,12 +4346,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An environment detection value is not safe to use.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The environment value failed the safety check for substitution as a single component.",
+      "common_causes": "The supplied text may contain path delimiters or traversal syntax, or be empty.",
+      "handling": "Check the source and regenerate a safe declared value. Do not strip characters or bypass validation to force substitution."
     },
     "unallowed_value": {
       "category": "error",
@@ -4516,12 +4516,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation declares unguarded_trusted_coordinate, so no guard target was evaluated before its input.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task explicitly uses a trusted coordinate and skipped guard target evaluation for this step.",
+      "common_causes": "The operation declared trusted coordinate input without a recognition guard.",
+      "handling": "Check that the trusted coordinate is intended. Use the subsequent input and confirmation records to determine what happened; no missing guard result needs to be recreated."
     },
     "contained_task_guard_page_mismatch": {
       "category": "warning",
@@ -4536,12 +4536,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's guard target was not evaluated because the observed page is not the guard's page.",
-      "common_causes": "The page recognised on the step's frame is not the page the operation's guard names (its page_id), so the guard target was not evaluated and the operation was refused with contained_task_guard_refused.",
-      "handling": "Read that refusal (its page_id is the observed page) and the step's task diagnostic records: if the screen showed another page, the flow differs from the pack there; if it showed the guard's page, its recognition missed it. Either is the pack author's to fix."
+      "description": "The task skipped its guard target evaluation because the observed page did not match the guard's page.",
+      "common_causes": "The page may have changed or the declared page anchor may not match this screen.",
+      "handling": "Check the observed and required pages and the associated guard refusal. Reestablish the correct page and evaluate the guard before input."
     },
     "environment_value_low_confidence": {
       "category": "error",
@@ -4601,12 +4601,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.106",
-      "description": "Workflow #506 S1: a linear_steps task's loop ended because, on the frame its round opened on, the loop's continue was read and does not hold, or the select that opens the round (pack_operation_id, the loop's first) found nothing to choose, every slot or every frame of its scan read. No input of that round was sent; the run goes on at the operation after the loop's last. page_id is the page that frame showed, count the rounds made before it and limit_count the rounds in effect, as rounds_source gave them. Written as a recognition error row of the task diagnostic, phase loop, without a target; no ledger record, and the run's result is that of the operations after the loop.",
-      "common_causes": "What the rounds were for is done on the screen: nothing left to buy, the control the condition reads gone, the list empty.",
-      "handling": "Nothing is needed. A count of 0 on a screen that did show something to do means the condition's target or the select's slots read the screen wrongly: read the row's frame with the Lab's recognize."
+      "description": "The linear loop ended because its opening condition was false or its opening selection found no choice for another round.",
+      "common_causes": "The frame may show that the continue condition no longer holds, or the selection may accept an empty set.",
+      "handling": "Review page_id, pack_operation_id and count against limit_count and rounds_source. Follow the steps after the loop for the task result; no extra round is required."
     },
     "contained_task_loop_rounds_reached": {
       "category": "info",
@@ -4653,12 +4653,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.106",
-      "description": "Workflow #506 S1: before a round of a linear_steps task's loop after the first, the task's time left (remaining_ms) was below the loop's round_ms (required_ms), so the loop ended there with count rounds made of limit_count in effect and the run went on at the operation after the loop's last, which then has that time for itself. pack_operation_id is the loop's first, page_id the loop page (its first's page, on which its last arrived). Written as a recognition error row of the task diagnostic, phase loop, without a target, on the frame the run captured last; no ledger record. The first round is never cut this way.",
-      "common_causes": "Slow rounds or a round_ms close to the task timeout; host load lengthened the run.",
-      "handling": "Nothing for one occurrence. Repeated ones with count well below limit_count mean the task timeout is too tight for the rounds asked, or round_ms is larger than a round takes."
+      "description": "The linear loop ended before another round because the remaining time was shorter than one declared round. Execution continues after the block.",
+      "common_causes": "Earlier work may have reduced either the task budget or the available run window.",
+      "handling": "Compare remaining_ms with required_ms and count with limit_count. Check the following steps for the final result; do not force an extra round."
     },
     "contained_task_loop_condition_unresolved": {
       "category": "error",
@@ -4679,12 +4679,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.106",
-      "description": "Workflow #506 S1: a round of a linear_steps task's loop could not judge its continue on the frame it opened on: its target's evaluation gave neither present nor definitely absent (a recognition that failed, failure_code when one is known, or a value that could not be read), so the run failed before any input of that round, with count rounds made of limit_count in effect. pack_operation_id is the loop's first and page_id the page of that frame. A round is never sent on a condition the frame did not decide.",
-      "common_causes": "The condition's target reads a region the frame did not show clearly (a transition, an overlay), its OCR provider failed, or the target does not fit the screen it is read on.",
-      "handling": "Read the run's guard evaluation of the frame (kind when) and the frame itself: fix the target in the package if the screen showed what it reads. Its class is none, so it starts no recovery ladder, and it does not accumulate toward a pause (contracts/policy-suspension.md, \"Which failures accumulate\"): a scheduled run that ends with it is rerun only, paced as every such failure."
+      "description": "The linear task could not determine whether the next round should run and stopped before sending that round's input.",
+      "common_causes": "The target evaluation may have failed or returned evidence too weak to establish presence or absence.",
+      "handling": "Check page_id, the condition for pack_operation_id and any failure_code. Verify prior rounds and obtain a conclusive observation before continuing."
     },
     "contained_task_loop_round_read": {
       "category": "info",
@@ -4704,12 +4704,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.108",
-      "description": "Workflow #506 S2: the result: a round of a linear_steps task's loop that declares reads judged the marks reads names on a frame; the operation: the select that opens the round (pack_operation_id, the loop's first) judging them on the frame its layout is projected on, before it decides. count is the round's number (the first round is 1), page_id the page that frame showed, observed_at_unix_ms its capture time, and round_readings one record per key a mark of reads publishes: the mark, the key, and the value the selects of the round are given with its confidence, or why the key is unknown that round. Written as a recognition error row of the task diagnostic, phase loop, without a target, on that frame, before the round's first input, so it stands whether the round then selects, ends the loop or fails the run; a judgement on a later frame of the same attempt (a fresh observation) writes a row of its own. No ledger record; the readings are not stored or published, the marks' own readings are published at the run's end as before.",
-      "common_causes": "A loop with reads ran a round: one row per round, more where the select observed again.",
-      "handling": "Nothing is needed. To see what a purchase of the loop was decided by, read this row of its round; a reading that differs from the screen in the row's frame means the mark's target reads the region wrongly, which is the package's to fix."
+      "description": "The loop recorded the readings available to its opening selection on this frame, including any values it could not establish.",
+      "common_causes": "The first selection of a round requested fresh readings; a fresh attempt can produce another row for the same round.",
+      "handling": "Review round_readings with count and any observed_at_unix_ms. Use each value only for its round and check the subsequent selection result separately."
     },
     "contained_task_spend_unbounded_refused": {
       "category": "error",
@@ -4726,12 +4726,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.108",
-      "description": "Workflow #506 S4: the result: a run of a linear_steps package whose press step presses a dialog's maximum (presses {\"maximum\": true}; pack_operation_id, the package's first such step) ended after its start was recorded and before any capture, input or effect intent, nothing of the package run, the steps before the press included; the operation: the run's judgement of what it was told of the bound of its spending, the rounds' source of a loop (rounds_source, the source found), which lets the maximum be pressed only where it is unbounded (a policy dispatch told spend_bounded false) or requested (a run without a dispatch: the Lab's run start, a standard pack's trial). It is run_cap for a dispatch told run_cap, and one_run for one told spend_bounded true or neither (a task that does not opt in to the schedule values of its dispatch is never told spend_bounded). The Runtime asks it before anything touches the device, before a handset's start gate and before an entry gate's first capture; the kernel asks it again before its own first capture. No record of the run calls an effect indeterminate. A scheduled run that ends with this code is rerun only: it does not accumulate toward a pause and starts no recovery ladder (contracts/policy-suspension.md, \"Which failures accumulate\"), so the task is dispatched and refused again, paced as every failure that repeats, until the package or its rule changes; only a task whose own failure policy pauses at a first failure (a task marked sensitive) is paused, as for any failure.",
-      "common_causes": "A package that presses a dialog's maximum is scheduled by a rule that does not opt in to the schedule values of its dispatch (dispatch_parameters), or something the evaluation knows bounds what the task may spend (a reserve, a valued pool's lines, a goal, a spend line): the maximum would spend through that bound. actinglab standard-pack check warns of the first case (standard_pack_rule_maximum_not_opted_in).",
-      "handling": "Where nothing should bound the spending, let the rule opt in (dispatch_parameters true) and remove what bounds it; where something does, record the quantity as presses that read run_cap (\"Pressing on one page\" in contracts/linear-steps.md) instead of the maximum. A person may still run the package directly, which presses the maximum."
+      "description": "The task requested a maximum press under a bounded dispatch and was refused before its steps ran.",
+      "common_causes": "A run cap was supplied, or the dispatch did not explicitly allow unbounded spending and supplied no cap.",
+      "handling": "Check pack_operation_id and rounds_source. Reconcile the maximum press with the intended spending limit before dispatching again; preserve the configured bound."
     },
     "contained_task_again_round_not_taken": {
       "category": "info",
@@ -4750,12 +4750,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.154",
-      "description": "LINEAR-AGAIN: the result: a round of a linear_steps task's again block did not take, the screen being back on the block's page (page_id, the page its first step leaves) after the step pack_operation_id, round count of limit_count (the block's at_most); the operation: the run waits the block's settle_ms, then awaits that page within the step timeout as the entry page is awaited (contained_task_page_unknown when it does not come), and goes through the block again from its first step, whose guard judges the frame the page passed on. The round confirmed no resource adjustment. Written as a recognition error row of the task diagnostic, phase again, without a target, on the frame the page passed on; no ledger record.",
-      "common_causes": "The step's tap was swallowed on the block's page, or the game sent the screen back to that page after a later step of the block (an entry that expired since the list was drawn).",
-      "handling": "Nothing for one occurrence: the block goes again by itself. Rows on most runs mean the block's first step needs something before it (a refresh of the page) or a longer settle_ms."
+      "description": "The task saw the repeat block's starting page again and recorded an unsuccessful round with another attempt available.",
+      "common_causes": "A watched arrival or the step's decision check showed the block's original page again.",
+      "handling": "Compare count with limit_count and check page_id after pack_operation_id. Follow the built-in settling and entry check; do not issue a duplicate action."
     },
     "contained_task_again_rounds_exhausted": {
       "category": "warning",
@@ -4774,12 +4774,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.154",
-      "description": "LINEAR-AGAIN: the result: every round of a linear_steps task's again block came back to the block's page (page_id), the last after the step pack_operation_id, count rounds of limit_count (the block's at_most), so the run failed there; nothing the block does took effect, so nothing was spent; the operation: the failure starts no recovery ladder (class none) and does not accumulate toward a pause; a scheduled run that ends with it is paced as every failure that repeats and is never rerun at once (contracts/policy-suspension.md, \"Immediate rerun (R22)\"), its pair dispatched again by its own trigger and cooldown; only a task whose own failure policy pauses at a first failure (a task marked sensitive, a rule whose escalation_threshold is 1, or one whose retry_limit is 0 with action pause) is paused at the first one, as for every failure that is rerun only.",
-      "common_causes": "The entry the block opens is not available for now (every round's tap swallowed, or every round sent back to the list).",
-      "handling": "Nothing for an occasional run: the next one tries again, unless the task's own failure policy pauses at a first failure (sensitive, escalation_threshold 1, or retry_limit 0 with pause), which pauses it at once. A pair that keeps ending so waits longer between its runs, as the pacing of failures says, and is set aside for its window when other runs succeed on its instance meanwhile; read the rows of its rounds (phase again) to see after which step the page came back. Every run ending so may also mean the block's page passes on a page of the block: check it against the frames recorded after each press of the block (contracts/linear-steps.md, \"Going again\")."
+      "description": "The repeat block returned to its starting page on the last allowed round. The run stopped without another attempt.",
+      "common_causes": "The page observed after the block's step continued to lead back to its starting state.",
+      "handling": "Review pack_operation_id, page_id and count against limit_count. Verify what earlier input changed before allowing another run; do not force an immediate replay."
     }
   },
   "locations": {
@@ -4794,10 +4794,10 @@
     "observation_before_input": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #386 SR-1: the observation before a step's input (the guard's frame, a selection's frames) whose sampling timed out."
+      "description": "Refresh the page, target or candidate evidence needed to authorize the next input before sending it."
     },
     "observation_after_input": {
       "owner": "execution-kernel",
@@ -4818,18 +4818,18 @@
     "select_scan_start": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session confirming the start of its list (the start check and the rewind)."
+      "description": "Establish the scan's starting viewport, including any rewind or seek needed before recording forward coverage."
     },
     "select_scan_settle": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session waiting for a frame to settle."
+      "description": "Check successive captures for stable viewport anchors before aligning or reading the view."
     },
     "select_scan_align": {
       "owner": "execution-kernel",
@@ -4850,10 +4850,10 @@
     "select_scan_end": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session testing the end of its list and advancing."
+      "description": "Decide whether the scan has reached its end or can advance again, checking final coverage before accepting the endpoint."
     },
     "select_scan_decide": {
       "owner": "execution-kernel",
@@ -4866,26 +4866,26 @@
     "select_decide": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a select step deciding over its members and its unknown instances."
+      "description": "Check whether unresolved candidates could change the policy result before accepting a choice or an empty ending."
     },
     "select_return": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a scan select moving back to its chosen member."
+      "description": "Return to the selected member's viewport and align it with the recorded content before final confirmation."
     },
     "select_confirm": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a scan select confirming its chosen member on a fresh frame."
+      "description": "Confirm the selected member's position and identity on a fresh aligned viewport before using its click region."
     },
     "select_expect_identity": {
       "owner": "execution-kernel",
@@ -4898,26 +4898,26 @@
     "read_list": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.50",
-      "description": "Workflow #428 S168-4: a read_list step's scan; a scan failure that ends a list reading's run carries it as its stage."
+      "description": "Read list positions into resource rows for the declared operation and check whether the required list was retained."
     },
     "load_observation_resources": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Loading a contained page observation package's resources."
+      "description": "Load and validate the observation catalog, recognition pack, pages, navigation and sampling plan before evaluating supplied frames."
     },
     "decode_observation_frame": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Decoding a contained page observation frame."
+      "description": "Decode the observation images and check the frame sequence and geometry before evaluating page or candidate evidence."
     },
     "encode_observation_fact": {
       "owner": "execution-kernel",
@@ -4930,50 +4930,50 @@
     "project_observation": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Projecting a contained page observation."
+      "description": "Map declared geometry and assemble page, element and field evidence into the final observation projection."
     },
     "evaluate_pages": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating all pages of a contained page observation."
+      "description": "Evaluate the page batch in the shared observation context and account for pages left unexecuted after a batch failure."
     },
     "evaluate_page": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating one page of a contained page observation."
+      "description": "Summarize one page's evaluation and target count within the observation batch before projecting individual target results."
     },
     "evaluate_page_target": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating one target of a page in a contained page observation."
+      "description": "Account for individual targets within a page evaluation, distinguishing completed checks from targets not reached after an earlier error."
     },
     "evaluate_requested_target": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating an explicitly requested target of a contained page observation."
+      "description": "Evaluate an explicitly requested target after checking whether the page batch already supplied its result or failure."
     },
     "emulator_control_support": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Stage of an emulator control, state read or endpoint rebind refusal: the execution backend provider has no instance control."
+      "description": "Check provider support for emulator control, instance state reads or endpoint rebinding before attempting the requested backend operation."
     }
   }
 }

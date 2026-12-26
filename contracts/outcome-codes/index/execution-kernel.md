@@ -6,132 +6,132 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `action_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | Every action of a recovery graph node failed. |
-| `application_adb_baseline_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The ADB baseline probe of a bound instance failed before its deadline. |
-| `application_frame_invalidation_failed` | error | none | 0.12.0 | active | pending | TBD | The paired session could not invalidate its display frames before an application lifecycle action. |
+| `action_failed` | error | environment_fault | 0.12.0 | active | settled | written | The recovery graph API exhausted a node's actions without success. |
+| `application_adb_baseline_failed` | error | environment_fault | 0.12.0 | active | settled | written | The provider could not establish the ADB readiness required for application access within the probe's constraints. |
+| `application_frame_invalidation_failed` | error | none | 0.12.0 | active | settled | written | The session cleared its input frames but could not invalidate the Nemu display before application control. |
 | `application_resource_close_required` | error | none | 0.12.0 | active | pending | TBD | Independent device backends must be closed before an application lifecycle action. |
-| `bundle_maintenance_invalid` | error | none | 0.12.0 | active | pending | TBD | A bundle's maintenance index does not match its admitted packages or their chains. |
+| `bundle_maintenance_invalid` | error | none | 0.12.0 | active | settled | written | The bundle's maintenance index is invalid or inconsistent with the admitted packages and their permitted uses. |
 | `candidate_sample_budget_insufficient` | error | budget_or_permission | 0.12.0 | active | pending | written | A running selection step had less time left (remaining_ms) than its candidate sampling needs (required_ms). |
 | `candidate_sample_deadline_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | written | A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. |
 | `candidate_sample_page_or_geometry_changed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | The page or frame geometry changed between candidate samples. |
 | `candidate_sampling_runtime_unsupported` | error | none | 0.12.0 | active | pending | TBD | The runtime cannot take the candidate samples a select step needs. |
 | `capture_backend_close_failed` | error | stability_warning | 0.12.0 | active | pending | TBD | The execution session's capture backend failed to close. |
-| `capture_backend_missing` | error | none | 0.12.0 | active | pending | TBD | The execution session has no capture backend for a capture command. |
-| `capture_geometry_deadline_elapsed` | error | environment_fault | 0.12.0 | active | pending | TBD | The task deadline elapsed before a capture geometry read completed. |
-| `capture_geometry_kernel_busy` | error | none | 0.12.0 | active | pending | TBD | The kernel's session registry was busy when a capture geometry read was requested. |
+| `capture_backend_missing` | error | none | 0.12.0 | active | settled | written | The session guards against a missing capture backend before acquisition. |
+| `capture_geometry_deadline_elapsed` | error | environment_fault | 0.12.0 | active | settled | written | The capture geometry check could not complete within the original task deadline. |
+| `capture_geometry_kernel_busy` | error | none | 0.12.0 | active | settled | written | The frame geometry check could not immediately lock the kernel's session registry. |
 | `capture_geometry_kernel_closed` | error | none | 0.12.0 | active | pending | TBD | The kernel was closed when a capture geometry read was requested. |
 | `capture_geometry_queue_full` | error | none | 0.12.0 | active | pending | TBD | The execution session's command queue was full for a capture geometry read. |
-| `capture_geometry_read_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The capture backend failed to read the capture geometry. |
-| `capture_geometry_session_busy` | error | none | 0.12.0 | active | pending | TBD | The execution session's state was busy for a capture geometry read. |
-| `capture_geometry_session_changed` | error | none | 0.12.0 | active | pending | TBD | The execution session changed between capture geometry checks. |
-| `capture_geometry_session_closed` | error | none | 0.12.0 | active | pending | TBD | The producing execution session closed before a capture geometry read. |
-| `capture_geometry_session_missing` | error | none | 0.12.0 | active | pending | TBD | No execution session exists for a capture geometry read. |
+| `capture_geometry_read_failed` | error | environment_fault | 0.12.0 | active | settled | written | The frame producer's capture backend failed while reading current geometry. |
+| `capture_geometry_session_busy` | error | none | 0.12.0 | active | settled | written | The geometry check found the producing session's state lock busy. |
+| `capture_geometry_session_changed` | error | none | 0.12.0 | active | settled | written | The current session for the instance is not the one that produced the frame. |
+| `capture_geometry_session_closed` | error | none | 0.12.0 | active | settled | written | The frame producer was found but its session could no longer accept a geometry check. |
+| `capture_geometry_session_missing` | error | none | 0.12.0 | active | settled | written | The kernel could not find the frame's producing session for geometry validation. |
 | `contained_task_admission_failed` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package was not admitted for a containment reason without a specific code. |
-| `contained_task_again_round_not_taken` | info | none | 0.12.154 | active | pending | written | LINEAR-AGAIN: the result: a round of a linear_steps task's again block did not take, the screen being back on the block's page (page_id, the page its first step… |
-| `contained_task_again_rounds_exhausted` | warning | none | 0.12.154 | active | pending | written | LINEAR-AGAIN: the result: every round of a linear_steps task's again block came back to the block's page (page_id), the last after the step pack_operation_id,… |
+| `contained_task_again_round_not_taken` | info | none | 0.12.154 | active | settled | written | The task saw the repeat block's starting page again and recorded an unsuccessful round with another attempt available. |
+| `contained_task_again_rounds_exhausted` | warning | none | 0.12.154 | active | settled | written | The repeat block returned to its starting page on the last allowed round. |
 | `contained_task_control_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's control document breaks a rule. |
-| `contained_task_control_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package has no control document. |
-| `contained_task_declared_operation_page_mismatch` | error | pack_logic_mismatch | 0.12.10 | active | pending | written | #412 Lab B-3: a Lab operation ran the declared operation pack_operation_id, which runs from the page page_ids (its declared from), and the first page the kernel… |
-| `contained_task_declared_operation_unknown` | error | none | 0.12.10 | active | pending | written | #412 Lab B-3: a Lab operation named pack_operation_id as the declared operation to run, and the package's entry task declares no operation of that id. |
-| `contained_task_declared_operation_unsupported` | error | none | 0.12.10 | active | pending | written | #412 Lab B-3: a Lab operation named pack_operation_id as the declared operation to run, and the Lab does not run it as the kernel runs a step (page-graph clicks… |
+| `contained_task_control_missing` | error | declaration_error | 0.12.0 | active | settled | written | The loaded package has no task control declaration for preparation or metadata inspection. |
+| `contained_task_declared_operation_page_mismatch` | error | pack_logic_mismatch | 0.12.10 | active | settled | written | The recognized page is not a valid starting page for the requested Lab operation. |
+| `contained_task_declared_operation_unknown` | error | none | 0.12.10 | active | settled | written | The Lab requested a declared operation that the loaded task does not contain. |
+| `contained_task_declared_operation_unsupported` | error | none | 0.12.10 | active | settled | written | The requested operation exists but cannot run in isolation through the Lab's declared-operation path. |
 | `contained_task_designated_effect_cap_unresolved` | error | declaration_error | 0.12.0 | active | pending | TBD | Workflow #390 OUT-2: a member of a task's designated effect set (pack_operation_id) takes its repeat cap from the instance fact fact_key, and before the run's… |
-| `contained_task_destination_conflict` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation declares conflicting destination pages. |
-| `contained_task_entry_pages_invalid` | error | declaration_error | 0.12.0 | active | pending | written | Admission refuses a contained task's entry page set (Workflow #373 NAV-3b): it is empty, names more than 16 pages, names a page twice, names any, names a page… |
-| `contained_task_error_page_reached` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A page-graph step reached a declared error page and its operation decided to fail; or (#411 A45) a page-graph run observed a page it declares as an error page… |
+| `contained_task_destination_conflict` | error | declaration_error | 0.12.0 | active | settled | written | The operation declares a destination that disagrees with its expected postcondition pages. |
+| `contained_task_entry_pages_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's entry pages do not form a valid set of starting points for its detector and phases. |
+| `contained_task_error_page_reached` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The task encountered a declared error page and could not continue through the current route or confirmation check. |
 | `contained_task_feature_locked` | warning | planned_stop | 0.12.0 | active | pending | written | A run recognised a page (page_id) that its task's feature_locks declaration names as the sign of a locked feature, and stopped there with no input. |
-| `contained_task_frame_invalid` | error | environment_fault | 0.12.0 | active | pending | TBD | A captured frame could not be converted for contained task recognition. |
-| `contained_task_frame_resolution_mismatch` | error | declaration_error | 0.12.0 | retired, replaced by `display_map_unresolved` | pending | written | Retired (Workflow #392 DA-2a, model 392 v1.2 §0.2 C10). |
-| `contained_task_guard_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation's guard is invalid. |
-| `contained_task_guard_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation that needs a guard declares none. |
-| `contained_task_guard_page_mismatch` | warning | none | 0.12.0 | active | pending | written | A contained task operation's guard target was not evaluated because the observed page is not the guard's page. |
-| `contained_task_guard_refused` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A contained task operation's guard did not pass before its input. |
-| `contained_task_guard_skipped` | info | none | 0.12.0 | active | pending | TBD | A contained task operation declares unguarded_trusted_coordinate, so no guard target was evaluated before its input. |
-| `contained_task_guard_target_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation's guard target is not usable. |
-| `contained_task_guard_target_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation's guard names no target. |
-| `contained_task_home_entry_not_required` | error | none | 0.12.0 | active | pending | TBD | A contained task was asked for a home entry it does not require. |
+| `contained_task_frame_invalid` | error | environment_fault | 0.12.0 | active | settled | written | The captured frame or its geometry could not be used for task observation or stability comparison. |
+| `contained_task_frame_resolution_mismatch` | error | declaration_error | 0.12.0 | retired, replaced by `display_map_unresolved` | settled | written | Earlier kernels rejected a captured frame whose width or height differed from the task's declared resolution. |
+| `contained_task_guard_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's guard does not define a valid verification for the operation's source page and target. |
+| `contained_task_guard_missing` | error | declaration_error | 0.12.0 | active | settled | written | The task did not supply the required guard for an operation or combined it with an incompatible trusted coordinate declaration. |
+| `contained_task_guard_page_mismatch` | warning | none | 0.12.0 | active | settled | written | The task skipped its guard target evaluation because the observed page did not match the guard's page. |
+| `contained_task_guard_refused` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The current page or target evidence did not authorize input for this attempt. |
+| `contained_task_guard_skipped` | info | none | 0.12.0 | active | settled | written | The task explicitly uses a trusted coordinate and skipped guard target evaluation for this step. |
+| `contained_task_guard_target_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The guard target was present but supplied no usable box for a target-relative click. |
+| `contained_task_guard_target_missing` | error | declaration_error | 0.12.0 | active | settled | written | The click builder rejects a target-relative click without an evaluated target. |
+| `contained_task_home_entry_not_required` | error | none | 0.12.0 | active | settled | written | The kernel guards against checking a required entry on a task with none. |
 | `contained_task_input_out_of_bounds` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task input lies outside the frame. |
-| `contained_task_input_stability_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A click declared input_recheck stable_frames, and its fresh frames did not show the step's page with its guard passing on that many consecutive frames before… |
-| `contained_task_input_still_unconfirmed` | error | pack_logic_mismatch | 0.12.9 | active | pending | written | A click declared input_recheck still_frames, and its fresh frames did not show the step's page with its guard passing on that many consecutive frames, each… |
-| `contained_task_linear_application_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A linear application step's next page did not pass. |
-| `contained_task_linear_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A linear task's entry page was not recognized. |
-| `contained_task_linear_external_unconfirmed` | error | pack_logic_mismatch | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: a linear_steps external step's process exited by itself with 0 (its effect… |
-| `contained_task_linear_external_unsupported` | error | declaration_error | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: a linear_steps step whose effect is an external step ("external": {"runner", "args",… |
-| `contained_task_linear_intermediate_unobserved` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A linear step's declared intermediate page was not observed. |
+| `contained_task_input_stability_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The pre-input check could not establish enough consecutive guard-passing frames within its stability window. |
+| `contained_task_input_still_unconfirmed` | error | pack_logic_mismatch | 0.12.9 | active | settled | written | The pre-input check could not confirm both the guard and a sufficiently still image within the required window. |
+| `contained_task_linear_application_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The application control step returned, but the linear task could not confirm the expected transition. |
+| `contained_task_linear_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The linear task could not confirm the first step's required page within the entry wait. |
+| `contained_task_linear_external_unconfirmed` | error | pack_logic_mismatch | 0.12.165 | active | settled | written | The external runner exited successfully, but the task could not confirm the expected page transition. |
+| `contained_task_linear_external_unsupported` | error | declaration_error | 0.12.165 | active | settled | written | This execution path cannot run the linear task's external step. |
+| `contained_task_linear_intermediate_unobserved` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The linear step did not observe its required intermediate page before the transition wait ended. |
 | `contained_task_linear_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A linear-steps task program breaks a rule. |
-| `contained_task_linear_key_unsupported` | error | declaration_error | 0.12.69 | active | pending | written | Workflow #463 KP-1: a linear_steps package declares a key step (its operation's effect "key": {"key": "back"}), and the input of the instance it runs on does… |
-| `contained_task_linear_unrecorded_screen` | error | pack_logic_mismatch | 0.12.60 | active | pending | written | Workflow #463 U1: after the input of a linear_steps click or select step (pack_operation_id, after attempts attempts) the step's closing decision found a screen… |
-| `contained_task_list_reading_unresolved` | error | pack_logic_mismatch | 0.12.112 | active | pending | written | Workflow #482 6b and READ-LOUD: the result: the run failed at a list that gave no reading and does not declare on_unresolved warn: a read_list step (reading_id… |
-| `contained_task_loop_condition_not_met` | info | none | 0.12.106 | active | pending | written | Workflow #506 S1: a linear_steps task's loop ended because, on the frame its round opened on, the loop's continue was read and does not hold, or the select that… |
-| `contained_task_loop_condition_unresolved` | error | none | 0.12.106 | active | pending | written | Workflow #506 S1: a round of a linear_steps task's loop could not judge its continue on the frame it opened on: its target's evaluation gave neither present nor… |
-| `contained_task_loop_round_read` | info | none | 0.12.108 | active | pending | written | Workflow #506 S2: the result: a round of a linear_steps task's loop that declares reads judged the marks reads names on a frame; the operation: the select that… |
+| `contained_task_linear_key_unsupported` | error | declaration_error | 0.12.69 | active | settled | written | The linear task stopped at preflight because the capability check explicitly reported no support for its first required key. |
+| `contained_task_linear_unrecorded_screen` | error | pack_logic_mismatch | 0.12.60 | active | settled | written | The linear step ended on a still screen that matched no checked page. |
+| `contained_task_list_reading_unresolved` | error | pack_logic_mismatch | 0.12.112 | active | settled | written | The task could not supply a required list reading and the declaration does not allow continuing with a warning alone. |
+| `contained_task_loop_condition_not_met` | info | none | 0.12.106 | active | settled | written | The linear loop ended because its opening condition was false or its opening selection found no choice for another round. |
+| `contained_task_loop_condition_unresolved` | error | none | 0.12.106 | active | settled | written | The linear task could not determine whether the next round should run and stopped before sending that round's input. |
+| `contained_task_loop_round_read` | info | none | 0.12.108 | active | settled | written | The loop recorded the readings available to its opening selection on this frame, including any values it could not establish. |
 | `contained_task_loop_rounds_reached` | info | none | 0.12.106 | active | pending | written | Workflow #506 S1: a linear_steps task's loop ended because it had made the rounds in effect (count equals limit_count): at_most for a run without a policy… |
-| `contained_task_loop_time_short` | info | none | 0.12.106 | active | pending | written | Workflow #506 S1: before a round of a linear_steps task's loop after the first, the task's time left (remaining_ms) was below the loop's round_ms (required_ms),… |
-| `contained_task_observation_stability_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A page-graph operation declared a stable observation window, and no destination of the operation passed on that many consecutive frames before the window… |
-| `contained_task_operation_candidates_exhausted` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | Workflow #390 EXEC-1: on a frame of the page page_id, every candidate operation of a page-graph task was passed over, count of them: its when did not hold, or… |
-| `contained_task_operation_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation breaks a rule. |
-| `contained_task_operation_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package names an operation that it does not declare. |
-| `contained_task_operation_runs_capped` | info | none | 0.12.10 | active | pending | written | Workflow #411 B16 part 1: the page-graph operation pack_operation_id declares max_runs (limit_count) and on_max_runs with an outcome_key; the run had dispatched… |
-| `contained_task_outcome_declaration_incomplete` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's scheduling outcome declaration does not cover a reachable terminal. |
+| `contained_task_loop_time_short` | info | none | 0.12.106 | active | settled | written | The linear loop ended before another round because the remaining time was shorter than one declared round. |
+| `contained_task_observation_stability_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The task saw a destination but could not confirm that the same page remained visible for the required sequence. |
+| `contained_task_operation_candidates_exhausted` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | No eligible operation remained on the current page after the run passed over candidates. |
+| `contained_task_operation_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task could not validate an operation or construct its requested action from the declared parameters. |
+| `contained_task_operation_missing` | error | declaration_error | 0.12.0 | active | settled | written | The kernel could not find the referenced operation in the task's available operations or candidates. |
+| `contained_task_operation_runs_capped` | info | none | 0.12.10 | active | settled | written | The run reached the operation's limit and took its declared outcome branch without executing the operation again. |
+| `contained_task_outcome_declaration_incomplete` | error | declaration_error | 0.12.0 | active | settled | written | The schedule declaration does not cover every reachable route and effect state with a valid, unambiguous outcome. |
 | `contained_task_outcome_declaration_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's scheduling outcome declaration is invalid. |
-| `contained_task_page_set_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's page set or page references are invalid. |
-| `contained_task_page_set_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package has no page set. |
+| `contained_task_page_set_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's page declarations do not resolve to a unique, consistent set of detector pages. |
+| `contained_task_page_set_missing` | error | declaration_error | 0.12.0 | active | settled | written | The task has recognition resources but no page set for classifying frames. |
 | `contained_task_phases_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's phases do not match between control and program. |
-| `contained_task_post_admission_ocr_candidate_work_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | TBD | Post-admission OCR tolerant matching passed its candidate work bound. |
+| `contained_task_post_admission_ocr_candidate_work_exceeded` | error | budget_or_permission | 0.12.0 | active | settled | written | Tolerant OCR matching exceeded its bounded comparison work before it could finish classifying the observed text. |
 | `contained_task_post_admission_ocr_evidence_mismatch` | error | none | 0.12.0 | active | pending | TBD | Post-admission OCR evidence does not match its observation. |
 | `contained_task_post_admission_ocr_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task's post-admission OCR declaration is invalid. |
-| `contained_task_post_admission_ocr_limit_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | TBD | Post-admission OCR passed one of its declared limits. |
-| `contained_task_post_admission_ocr_observation_missing` | error | none | 0.12.0 | active | pending | TBD | A post-admission OCR comparison has no observation. |
+| `contained_task_post_admission_ocr_limit_exceeded` | error | budget_or_permission | 0.12.0 | active | settled | written | The OCR collector could not retain the next observation within its item or text limits. |
+| `contained_task_post_admission_ocr_observation_missing` | error | none | 0.12.0 | active | settled | written | The task reached OCR comparison without a collected frame and stream binding sufficient to build the report. |
 | `contained_task_post_admission_ocr_outcome_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR declaration's scheduling outcome is invalid. |
-| `contained_task_post_admission_ocr_outcome_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR declaration lacks its scheduling outcome. |
+| `contained_task_post_admission_ocr_outcome_missing` | error | declaration_error | 0.12.0 | active | settled | written | Post-admission OCR comparison requires a scheduling outcome declaration that this task does not provide. |
 | `contained_task_post_admission_ocr_page_gate_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR page gate is invalid. |
-| `contained_task_post_admission_ocr_page_gate_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR page lacks its page gate. |
-| `contained_task_post_admission_ocr_target_in_page_gate` | error | declaration_error | 0.12.0 | retired | pending | TBD | Retired (Workflow #396 REC-6). |
+| `contained_task_post_admission_ocr_page_gate_missing` | error | declaration_error | 0.12.0 | active | settled | written | OCR gate validation found no page document. |
+| `contained_task_post_admission_ocr_target_in_page_gate` | error | declaration_error | 0.12.0 | retired | settled | written | Earlier builds rejected a post-admission OCR target that was also evaluated by a page gate. |
 | `contained_task_post_admission_ocr_target_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR target is unknown or not an OCR target. |
 | `contained_task_post_admission_ocr_target_out_of_bounds` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR target lies outside its page bounds. |
-| `contained_task_post_admission_ocr_truth_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR truth set is invalid. |
+| `contained_task_post_admission_ocr_truth_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The reference set for OCR comparison is malformed or internally inconsistent. |
 | `contained_task_post_admission_ocr_truth_mismatch` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR truth set is larger than its declared max_total_bytes; its declared SHA-256 is not compared (Workflow #336 PKG-S1). |
 | `contained_task_post_admission_ocr_truth_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR truth set is missing. |
-| `contained_task_prerequisite_cycle` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task's prerequisite chain repeats a package. |
-| `contained_task_prerequisite_depth_exceeded` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task's prerequisite chain is deeper than allowed. |
+| `contained_task_prerequisite_cycle` | error | declaration_error | 0.12.0 | active | settled | written | The prerequisite chain revisited a package already on the path and was rejected as cyclic. |
+| `contained_task_prerequisite_depth_exceeded` | error | declaration_error | 0.12.0 | active | settled | written | The chain would exceed the limit of three declared prerequisite layers. |
 | `contained_task_prerequisite_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A package's entry (a linear_steps package's first page, a navigable_route package's entry page or entry page set) was not seen within its step timeout after its… |
-| `contained_task_prerequisite_mismatch` | error | declaration_error | 0.12.0 | active | pending | TBD | A loaded prerequisite package declares another package ID than its link. |
+| `contained_task_prerequisite_mismatch` | error | declaration_error | 0.12.0 | active | settled | written | The loaded package declares a different identity from the requested prerequisite or configured package. |
 | `contained_task_prerequisite_unbound` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task's prerequisite package is not bound. |
 | `contained_task_primitive_unsupported` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation uses an input primitive the kernel does not support. |
-| `contained_task_program_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's task program breaks a rule. |
-| `contained_task_recognition_conflict` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | More than one page matched a contained task frame. |
-| `contained_task_recognition_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's recognition pack is invalid. |
+| `contained_task_program_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The operation program could not be parsed or does not form a valid task with the declared controls and resources. |
+| `contained_task_recognition_conflict` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The same observation supports conflicting page matches where the task needs a single page decision. |
+| `contained_task_recognition_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task's recognition resources could not support the required page validation or calibration. |
 | `contained_task_recognition_pack_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package has no recognition pack. |
 | `contained_task_recognition_target_region_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A recognition target's region does not fit the task resolution. |
 | `contained_task_recognition_targets_unavailable` | error | none | 0.12.0 | active | pending | TBD | A contained task package's recognition targets could not be listed. |
-| `contained_task_record_boundary` | error | none | 0.12.0 | active | pending | TBD | The runtime refused a contained task record at a boundary. |
-| `contained_task_recovery_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's recovery declaration is invalid. |
-| `contained_task_recovery_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package names a recovery task that it does not provide. |
+| `contained_task_record_boundary` | error | none | 0.12.0 | active | settled | written | An OCR evaluation could not be recorded. |
+| `contained_task_recovery_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The declared recovery route or the referenced task definition is invalid for this package. |
+| `contained_task_recovery_missing` | error | declaration_error | 0.12.0 | active | settled | written | The bundle lacks a readable task definition for the requested recovery route. |
 | `contained_task_requires_scheduler` | error | none | 0.12.0 | active | pending | TBD | A contained task reached a step that only a scheduler-backed runtime can run. |
-| `contained_task_resolution_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's declared resolution is invalid. |
+| `contained_task_resolution_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The task does not define a usable base resolution for its coordinate space. |
 | `contained_task_resource_reading_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package's resource reading declaration or value is invalid. |
 | `contained_task_resource_reading_passed_over` | info | none | 0.12.90 | active | pending | written | Workflow #503 LIST-A: a read_list step that declares others pass_over read its list, whole or not, and passed over count positions (0 included): each a card… |
-| `contained_task_resource_reading_unresolved` | warning | none | 0.12.0 | active | pending | written | Workflow #384 D2-S2: a reading mark gave no reading on a frame the run handed to recognition (its text did not parse, its confidence was missing or below the… |
-| `contained_task_return_home_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A linear task's first page was not seen within its budget after its return-home package ran. |
+| `contained_task_resource_reading_unresolved` | warning | none | 0.12.0 | active | settled | written | The task could not establish a usable reading or adjustment amount. |
+| `contained_task_return_home_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | After the return-home fallback, the dependent task's required entry page was not confirmed in time. |
 | `contained_task_sampling_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation's input sampling declaration is invalid. |
 | `contained_task_select_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A select step's declaration or candidate layout is invalid. |
 | `contained_task_select_policy_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A select step's selection policy document is invalid. |
 | `contained_task_select_policy_mismatch` | error | declaration_error | 0.12.0 | active | pending | TBD | A select step's selection policy document does not fit its candidate layout. |
 | `contained_task_select_policy_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A select step's selection policy document is missing from the package. |
-| `contained_task_spend_unbounded_refused` | error | declaration_error | 0.12.108 | active | pending | written | Workflow #506 S4: the result: a run of a linear_steps package whose press step presses a dialog's maximum (presses {"maximum": true}; pack_operation_id, the… |
-| `contained_task_stability_comparison_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | Two stability samples could not be compared. |
-| `contained_task_stability_counter_invalid` | error | none | 0.12.0 | active | pending | TBD | A stability termination counter is invalid. |
-| `contained_task_stability_counter_overflow` | error | none | 0.12.0 | active | pending | TBD | A stability termination counter overflowed. |
-| `contained_task_step_budget_exhausted` | error | budget_or_permission | 0.12.9 | active | pending | written | A contained task run used up its step budget before it ended: it completed as many steps as its max_steps allows (the default 100 when the control declares… |
-| `contained_task_step_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A page-graph step's postcondition was not confirmed within its wait and its operation decided to fail. |
-| `contained_task_timeout` | error | budget_or_permission | 0.12.0 | active | pending | TBD | A contained task or step passed its time budget. |
+| `contained_task_spend_unbounded_refused` | error | declaration_error | 0.12.108 | active | settled | written | The task requested a maximum press under a bounded dispatch and was refused before its steps ran. |
+| `contained_task_stability_comparison_failed` | error | environment_fault | 0.12.0 | active | settled | written | The task could not compare consecutive stability samples because their dimensions or pixel formats differed. |
+| `contained_task_stability_counter_invalid` | error | none | 0.12.0 | active | settled | written | The stability tracker rejects a count above its stop threshold. |
+| `contained_task_stability_counter_overflow` | error | none | 0.12.0 | active | settled | written | The stability tracker guards against overflow when incrementing the streak or step index. |
+| `contained_task_step_budget_exhausted` | error | budget_or_permission | 0.12.9 | active | settled | written | The contained task reached its step limit without a normal endpoint. |
+| `contained_task_step_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The step ended without confirming its expected page condition. |
+| `contained_task_timeout` | error | budget_or_permission | 0.12.0 | active | settled | written | The task ran out of time for the current stage or could not fit a required delay within its remaining budget. |
 | `contained_task_variable_value_missing` | error | declaration_error | 0.12.89 | active | pending | written | Workflow #455 TK-1 (register section 1.532; contracts/package-variables.md, "A variable a rule gives"): the package package_id declares the variable… |
-| `contained_task_vision_provider_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | The vision provider failed or answered invalidly while a contained task package was admitted, or while a run evaluated its pages (home preflight, page… |
-| `contained_task_vision_provider_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task package needs a vision provider that is not configured. |
+| `contained_task_vision_provider_failed` | error | environment_fault | 0.12.0 | active | settled | written | The vision provider failed or returned an unusable answer during recognition. |
+| `contained_task_vision_provider_missing` | error | declaration_error | 0.12.0 | active | settled | written | Task admission has a guard for a missing vision provider. |
 | `cost_commit_declaration_invalid` | error | declaration_error | 0.12.0 | active | pending | written | A task package's cost_commit declaration breaks a rule (field points at the member): step_id is not a step of the task, after_ms is 0 or longer than the task… |
 | `cost_commit_time_insufficient` | warning | budget_or_permission | 0.12.0 | active | pending | written | Before the input of the step its cost_commit declaration names (step_id), the run had less task budget or wall-clock time left (remaining_ms) than the declared… |
-| `detect_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A recovery graph node's detection did not match. |
+| `detect_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The recovery graph API skipped a node's actions after its detector returned no match. |
 | `detector_mismatch` | error | none | 0.12.0 | active | pending | TBD | An environment detection result has another detector identity. |
-| `digest_cells_changed` | info | none | 0.12.0 | active | pending | TBD | Two failure frames differ because too many digest cells changed. |
+| `digest_cells_changed` | info | none | 0.12.0 | active | settled | written | The comparison classified equally sized failure frames as different because more than 250 thousandths of the digest cells changed after rounding down. |
 | `drive_package_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A semantic drive package's navigation geometry is invalid. |
 | `drive_plan_invalid` | error | none | 0.12.0 | active | pending | TBD | A semantic drive plan input is invalid. |
 | `earlier_target_failed` | info | none | 0.12.0 | active | pending | TBD | A page target was not evaluated because an earlier target of its page failed. |
@@ -140,67 +140,67 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `execution_endpoint_rebind_failed` | error | none | 0.12.0 | active | pending | TBD | The provider failed to rebind a discovered instance endpoint. |
 | `execution_endpoint_rebind_session_open` | error | none | 0.12.0 | active | pending | TBD | A discovered endpoint cannot be rebound while the instance's execution session is open. |
 | `execution_instance_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | A registered execution session belongs to another instance identity than the alias now resolves to. |
-| `execution_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The execution kernel's provider resolves no instance for the requested alias. |
+| `execution_instance_unknown` | error | none | 0.12.0 | active | settled | written | The execution provider could not resolve the requested instance alias. |
 | `execution_kernel_closed` | error | none | 0.12.0 | active | pending | TBD | The execution kernel is closed and accepts no further session work. |
 | `execution_kernel_state_poisoned` | error | none | 0.12.0 | active | pending | TBD | The execution kernel's session registry lock was poisoned by a panic. |
 | `execution_resource_close_incomplete` | error | none | 0.12.0 | active | pending | TBD | An execution session was retained at kernel close because resource-close authority or completion was not established. |
 | `execution_session_close_in_progress` | error | none | 0.12.0 | active | pending | TBD | An instance's execution session close was still in progress when the request or the kernel close arrived. |
-| `execution_session_close_pending` | error | none | 0.12.0 | active | pending | TBD | The execution session refuses a command because its owner is closing it. |
-| `execution_session_closed` | error | none | 0.12.0 | active | pending | TBD | The execution session is closed and accepts no further commands. |
+| `execution_session_close_pending` | error | none | 0.12.0 | active | settled | written | The session is holding resources for its owner's cleanup after a failure and cannot serve this frame or geometry request. |
+| `execution_session_closed` | error | none | 0.12.0 | active | settled | written | The selected execution session was closed or had no command sender for this operation. |
 | `execution_session_generation_exhausted` | error | none | 0.12.0 | active | pending | TBD | The kernel's execution session generation counter overflowed. |
-| `execution_session_panicked` | error | none | 0.12.0 | active | pending | TBD | The execution session's worker thread panicked. |
+| `execution_session_panicked` | error | none | 0.12.0 | active | settled | written | An execution session worker panicked. |
 | `execution_session_response_lost` | error | none | 0.12.0 | active | pending | TBD | The execution session's reply channel closed before the reply arrived. |
 | `execution_session_spawn_failed` | error | none | 0.12.0 | active | pending | TBD | The execution session's worker thread could not be spawned. |
-| `execution_session_state_poisoned` | error | none | 0.12.0 | active | pending | TBD | An execution session's state lock was poisoned by a panic. |
-| `execution_session_unavailable` | error | none | 0.12.0 | active | pending | TBD | The execution session's command channel is disconnected. |
-| `external_run_argument_refused` | error | declaration_error | 0.12.165 | active | pending | written | Workflow #501 S4 (contracts/linear-steps.md, "External steps"): the result: an argument of a linear_steps external step, once the runtime filled it, holds ://… |
-| `external_run_exit_nonzero` | error | pack_logic_mismatch | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"; E4): the result: the process of a linear_steps external step exited by itself with another code… |
-| `external_run_handshake_failed` | error | environment_fault | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: the process of a linear_steps external step started and did not answer the Runtime's… |
-| `external_run_spawn_failed` | error | environment_fault | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: the runtime could not start the process of a linear_steps external step; nothing ran… |
+| `execution_session_state_poisoned` | error | none | 0.12.0 | active | settled | written | The execution session's state lock was poisoned, preventing safe command or cleanup handling. |
+| `execution_session_unavailable` | error | none | 0.12.0 | active | settled | written | The execution session could not deliver a command to its worker because the command channel was disconnected. |
+| `external_run_argument_refused` | error | declaration_error | 0.12.165 | active | settled | written | The host refused one of the external step's arguments before launching the runner. |
+| `external_run_exit_nonzero` | error | pack_logic_mismatch | 0.12.165 | active | settled | written | The external runner finished with a nonzero exit code. |
+| `external_run_handshake_failed` | error | environment_fault | 0.12.165 | active | settled | written | The external runner did not complete the opening exchange needed to begin the step. |
+| `external_run_spawn_failed` | error | environment_fault | 0.12.165 | active | settled | written | The host could not complete setup or startup of the external runner. |
 | `external_run_timed_out` | error | environment_fault | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: the process of a linear_steps external step did not exit by itself within the step's… |
-| `external_run_unsupported_backend` | error | declaration_error | 0.12.165 | active | pending | written | Workflow #501 S3 (contracts/linear-steps.md, "External steps"): the result: an argument of a linear_steps external step names {adb_path} or {device_address},… |
+| `external_run_unsupported_backend` | error | declaration_error | 0.12.165 | active | settled | written | The backend cannot supply a device argument required by the external step. |
 | `external_run_wait_failed` | error | environment_fault | 0.12.165 | active | pending | written | Workflow #501 S4 (contracts/linear-steps.md, "External steps"): the result: while the process of a linear_steps external step ran, the system's wait for its… |
-| `input_backend_close_failed` | error | stability_warning | 0.12.0 | active | pending | TBD | The execution session's input backend failed to close. |
-| `input_backend_missing` | error | none | 0.12.0 | active | pending | TBD | The execution session has no input backend for an input command. |
-| `input_frame_capture_mismatch` | error | none | 0.12.0 | active | pending | TBD | The frame named for an input commit is not the session's pending captured frame. |
-| `input_frame_not_committed` | error | none | 0.12.0 | active | pending | TBD | The frame named for an input is not the session's committed input frame. |
-| `input_frame_session_missing` | error | none | 0.12.0 | active | pending | TBD | No execution session holds the frame an input names. |
+| `input_backend_close_failed` | error | stability_warning | 0.12.0 | active | settled | written | The independent input backend reported a failure or panicked during closure. |
+| `input_backend_missing` | error | none | 0.12.0 | active | settled | written | The session guards against a missing input backend before dispatch. |
+| `input_frame_capture_mismatch` | error | none | 0.12.0 | active | settled | written | The session refused to commit a frame because its reference did not match that owner's pending capture. |
+| `input_frame_not_committed` | error | none | 0.12.0 | active | settled | written | The session could not find a committed frame matching the reference needed for lookup or input. |
+| `input_frame_session_missing` | error | none | 0.12.0 | active | settled | written | The kernel could not find an existing session for the requested input frame commit or lookup. |
 | `input_plan_preparation_failed` | error | none | 0.12.0 | active | pending | TBD | An input action that passed validation could not be prepared into an executable input plan: a Runtime-internal defect; the work ends before any device input. |
 | `invalid_pointer` | error | none | 0.12.0 | active | pending | TBD | An environment detection pointer is invalid. |
 | `missing_key` | error | none | 0.12.0 | active | pending | TBD | An environment detection result lacks a declared key. |
 | `monitor_observation_invalid` | error | none | 0.12.0 | active | pending | TBD | A provider's monitor observation is invalid or names another expected page. |
-| `monitor_observation_unavailable` | error | none | 0.12.0 | active | pending | TBD | The execution provider has no monitor observation surface. |
+| `monitor_observation_unavailable` | error | none | 0.12.0 | active | settled | written | The execution provider does not supply monitor observations for the captured frame. |
 | `nemu_input_fencing_required` | error | none | 0.12.0 | active | pending | TBD | An input on a paired Nemu session lacks its fencing check. |
 | `nemu_input_frame_source_missing` | error | none | 0.12.0 | active | pending | TBD | A committed input frame of a paired Nemu session lacks its capture geometry source. |
 | `nemu_session_close_failed` | error | stability_warning | 0.12.0 | active | pending | TBD | The paired Nemu session failed to close. |
-| `observation_containment_failed` | error | none | 0.12.0 | active | pending | TBD | A contained page observation package was not admitted. |
+| `observation_containment_failed` | error | none | 0.12.0 | active | settled | written | The observation request could not admit its resource bundle through containment checks. |
 | `observation_fact_failed` | error | none | 0.12.0 | active | pending | TBD | A contained page observation fact could not be encoded within its budget. |
 | `observation_frame_invalid` | error | none | 0.12.0 | active | pending | TBD | A contained page observation frame could not be decoded. |
 | `observation_projection_failed` | error | none | 0.12.0 | active | pending | TBD | A contained page observation could not be projected. |
 | `observation_resources_invalid` | error | none | 0.12.0 | active | pending | TBD | A contained page observation package's resources are invalid. |
 | `ocr_fields_dictionary_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR field's dictionary is invalid. |
 | `ocr_fields_dictionary_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR field's dictionary is missing from the package. |
-| `ocr_fields_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR observation was requested without prepared OCR fields. |
-| `offline_decision_fingerprint_failed` | error | none | 0.12.0 | active | pending | TBD | An offline simulation's first decision could not be fingerprinted. |
-| `offline_fixture_exhausted` | error | none | 0.12.0 | active | pending | TBD | An offline simulation ran out of fixture frames before its first decision. |
-| `offline_simulation_action_mismatch` | error | none | 0.12.0 | active | pending | TBD | An offline simulation input differs from its planned effect. |
+| `ocr_fields_missing` | error | declaration_error | 0.12.0 | active | settled | written | The OCR field collector found no prepared fields. |
+| `offline_decision_fingerprint_failed` | error | none | 0.12.0 | active | settled | written | The offline simulator could not encode the first decision for its fingerprint. |
+| `offline_fixture_exhausted` | error | none | 0.12.0 | active | settled | written | The offline run requested another observation after exhausting the supplied frame sequence. |
+| `offline_simulation_action_mismatch` | error | none | 0.12.0 | active | settled | written | Offline input differed from the action saved with its intent. |
 | `offline_simulation_confirmation_frame_missing` | error | none | 0.12.0 | active | pending | TBD | An offline select step's confirmation frame is missing. |
-| `offline_simulation_effect_intent_missing` | error | none | 0.12.0 | active | pending | TBD | An offline simulation intercepted an input without its effect intent. |
+| `offline_simulation_effect_intent_missing` | error | none | 0.12.0 | active | settled | written | Offline execution guards against an input or interception without a matching intent. |
 | `offline_simulation_executed_step_invariant` | error | none | 0.12.0 | active | pending | TBD | An offline simulation reported an executed step, which it never performs. |
 | `offline_simulation_frame_copy_failed` | error | none | 0.12.0 | active | pending | TBD | An offline simulation fixture frame could not be copied. |
-| `offline_simulation_multiple_effects` | error | none | 0.12.0 | active | pending | TBD | An offline simulation planned more than one effect. |
-| `page_confirmation_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A step's expected page was not confirmed after its input. |
-| `png_invalid` | error | none | 0.12.0 | active | pending | TBD | A failure frame could not be decoded or measured. |
+| `offline_simulation_multiple_effects` | error | none | 0.12.0 | active | settled | written | Offline execution guards against a second pending effect intent. |
+| `page_confirmation_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The task could not confirm the required page after a step. |
+| `png_invalid` | error | none | 0.12.0 | active | settled | written | The host could not compute a requested comparison of the failure images. |
 | `preparation_deadline_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | TBD | A session preparation step passed its deadline. |
-| `recognition_sample_budget_insufficient` | error | budget_or_permission | 0.12.0 | active | pending | written | A running task had less time left (remaining_ms) than the next page recognition needs (required_ms), so it ended before sampling. |
+| `recognition_sample_budget_insufficient` | error | budget_or_permission | 0.12.0 | active | settled | written | The kernel could not fit the required recognition sampling work into the remaining observation window. |
 | `recognition_sample_budget_invalid` | error | declaration_error | 0.12.0 | active | pending | written | Admission refused a task package whose declared sampling needs more time (required_ms) than the smaller of its step and task timeouts (limit_ms);… |
 | `recognition_sample_deadline_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | written | A recognition observation (capture, multi-frame sampling and recognition) did not finish within its window, and every observe-only retry (attempts: the… |
 | `recognition_sample_deadline_or_permission_lost` | error | budget_or_permission | 0.12.0 | retired, replaced by `recognition_sample_deadline_exceeded` | pending | written | Retired (Workflow #386 SR-1). |
-| `recognition_sample_geometry_changed` | error | environment_fault | 0.12.0 | active | pending | TBD | The frame geometry changed between recognition samples. |
+| `recognition_sample_geometry_changed` | error | environment_fault | 0.12.0 | active | settled | written | The recognition samples do not share a consistent frame geometry or display mapping. |
 | `recognition_samples_unavailable` | error | none | 0.12.0 | active | pending | TBD | The recognition samples a target's consensus needs are unavailable. |
 | `recognition_sampling_runtime_unsupported` | error | none | 0.12.0 | active | pending | TBD | The runtime cannot take the recognition samples a target's consensus needs. |
-| `resource_declaration_diagnostic_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource declaration refusal carried a diagnostic that could not be read. |
-| `resource_hash_changed` | error | none | 0.12.0 | active | pending | TBD | An environment detection result's resource digest changed. |
+| `resource_declaration_diagnostic_invalid` | error | none | 0.12.0 | active | settled | written | The kernel guards against unreadable details on a resource declaration refusal. |
+| `resource_hash_changed` | error | none | 0.12.0 | active | settled | written | The environment data is not bound to the expected resource pack or bundle digest. |
 | `run_decision_invalid` | error | none | 0.12.0 | active | pending | TBD | A run decision input breaks a rule. |
 | `run_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | A run state transition is not allowed in the current state. |
 | `schema_mismatch` | error | none | 0.12.0 | active | pending | TBD | An environment detection result has another schema version. |
@@ -210,26 +210,26 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `selection_decision_mismatch` | error | pack_logic_mismatch | 0.12.10 | active | pending | written | The confirmation frame of a select step that confirms by its decision (select.confirm decision) led to a different decision than the frame it was chosen on: the… |
 | `selection_evaluation_failed` | error | none | 0.12.0 | active | pending | TBD | A select step's selection policy evaluation failed. |
 | `selection_fact_context_mismatch` | error | none | 0.12.0 | active | pending | TBD | A select step's fact snapshot names another game or server than the package. |
-| `selection_identity_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | An expect_identity did not read the business ID its choice_of select step chose in this run on the destination page (stage select_expect_identity), through its… |
-| `selection_identity_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A scan select's fresh confirmation frame did not show the chosen business ID at the chosen member's content position (stage select_confirm): no actionable… |
-| `selection_not_selected` | error | none | 0.12.0 | active | pending | written | A select step's selection policy selected no candidate. |
+| `selection_identity_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The task could not verify that the destination corresponds to the earlier selection. |
+| `selection_identity_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan could not verify the chosen item's identity in the final frame before tapping. |
+| `selection_not_selected` | error | none | 0.12.0 | active | settled | written | The selection policy returned no choice the step could act on or accept as a declared ending. |
 | `selection_page_changed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's confirmation frame shows another page: a selected candidate's confirmation frame, or (EMPTY-CONFIRM) the frame that confirms the end a… |
 | `selection_passed_over` | info | none | 0.12.111 | active | pending | written | Workflow #482 K1-S1: the result: a select step that declares others pass_over (pack_operation_id) recorded its decision; the operation: judging which of its… |
-| `selection_projection_mismatch` | error | none | 0.12.0 | active | pending | written | A select step's confirmation candidate set differs from the evaluated one. |
-| `selection_result_blocked` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A select step's decision did not stand because positions it could not read might change it (rules 2 and 3 of the frozen selector model S0 §3.2, stage… |
-| `selection_scan_alignment_rejected` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A select step's scan session found no single shift for a frame: not exactly one consistent cluster of anchor pairs lay inside the window its motion admits… |
-| `selection_scan_bounds_exceeded` | error | budget_or_permission | 0.12.0 | active | pending | TBD | A select step's scan session ran out of a declared bound (scan_bound): its coverage viewports or its rewind and return viewports (limit_count), or its time… |
-| `selection_scan_early_stop_unreached` | error | pack_logic_mismatch | 0.12.70 | active | pending | written | Workflow #463 K-c: a select step's scan that declares no end (it declares early_stop) advanced twice without the list moving (two consecutive forward viewports… |
-| `selection_scan_end_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session advanced twice without the list moving (two consecutive forward viewports repeated the one before them) and without the declared… |
-| `selection_scan_gap_detected` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session left a gap in its coverage: after the one corrective reverse advance of that gap, a coverage band still started gap_px later than… |
-| `selection_scan_identity_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session read a position with another Known identity (observed_identity) than the one it had read there before (expected_identity);… |
-| `selection_scan_instance_missing` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session found a missed anchor through a declared spacing check (scan_spacing_failure: a row gap, a short row, a leading, trailing or cross… |
-| `selection_scan_position_unread` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session tracked a position that never entered the readable band of any coverage viewport, so the coverage cannot be complete;… |
+| `selection_projection_mismatch` | error | none | 0.12.0 | active | settled | written | The candidate set changed between selection and confirmation, so the original choice was withheld. |
+| `selection_result_blocked` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | Unresolved candidates prevent the kernel from accepting a choice or concluding that too few candidates qualify. |
+| `selection_scan_alignment_rejected` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan could not align the viewport to a single allowed position using overlapping anchors or page checks. |
+| `selection_scan_bounds_exceeded` | error | budget_or_permission | 0.12.0 | active | settled | written | The scan exhausted its time, coverage viewport or repositioning allowance before completing the current stage. |
+| `selection_scan_early_stop_unreached` | error | pack_logic_mismatch | 0.12.70 | active | settled | written | The scan stopped making progress before reaching its early-stop condition and had no declared end to accept instead. |
+| `selection_scan_end_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan could not confirm its declared end or establish that every required member on the sought page was read. |
+| `selection_scan_gap_detected` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The aligned scan still leaves a gap in full candidate coverage after a corrective movement. |
+| `selection_scan_identity_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan read two different identities at the same tracked position. |
+| `selection_scan_instance_missing` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The observed scan layout violates a spacing or row count rule, so the list cannot be treated as complete. |
+| `selection_scan_position_unread` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan reached its coverage decision with a required position still unread. |
 | `selection_scan_replay_frame_missing` | error | none | 0.12.0 | active | pending | TBD | A scan dry run over a saved frame sequence needed a frame the sequence does not hold: a corrective or rewind move (stage), or a capture after its last frame. |
-| `selection_scan_settle_incomplete` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select step's scan session captured frames at the declared settle interval, and no two consecutive captures gave the same core anchor set before the settle… |
-| `selection_scan_start_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A select step's scan session could not prove the start of its list: the declared start check failed on the settled first frame and the scan declares no rewind,… |
-| `selection_state_unavailable` | error | none | 0.12.0 | active | pending | TBD | The runtime has no instance fact snapshot or instant for a select step. |
-| `size_changed` | info | none | 0.12.0 | active | pending | TBD | Two failure frames differ because their sizes differ. |
+| `selection_scan_settle_incomplete` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan could not establish a stable viewport from consecutive anchor observations before the settling timeout. |
+| `selection_scan_start_unconfirmed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The scan could not establish its required starting position before proceeding. |
+| `selection_state_unavailable` | error | none | 0.12.0 | active | settled | written | Selection could not obtain a valid fact snapshot and evaluation time. |
+| `size_changed` | info | none | 0.12.0 | active | settled | written | The failure-frame comparison classified the images as different because their dimensions changed. |
 | `unallowed_value` | error | none | 0.12.0 | active | pending | TBD | An environment detection value is not one of its allowed values. |
 | `undeclared_key` | error | none | 0.12.0 | active | pending | TBD | An environment detection result carries an undeclared key. |
-| `unsafe_value` | error | none | 0.12.0 | active | pending | TBD | An environment detection value is not safe to use. |
+| `unsafe_value` | error | none | 0.12.0 | active | settled | written | The environment value failed the safety check for substitution as a single component. |

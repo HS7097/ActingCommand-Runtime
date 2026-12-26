@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact event not found.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not locate the event required for artifact resolution or confirmation coverage.",
+      "common_causes": "The selected sequence or event identity did not match, or the confirmation sequence supplied no record time.",
+      "handling": "Check the ledger, sequence and event identity against the original selection or confirmation. Do not infer that the file is absent."
     },
     "artifact_eviction_close_conflict": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger recorded a failed guarded removal and stopped its writer. During recovery this aborts Runtime startup.",
+      "common_causes": "The artifact store reported an I/O error while removing material under a durable eviction intent.",
+      "handling": "Preserve the intent, terminal record and I/O cause. After restoring service, verify the failed proof and actual material state before reuse. Do not repeat removal or append another terminal."
     },
     "artifact_eviction_failed_run_basis_conflict": {
       "category": "error",
@@ -134,13 +134,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.0",
-      "description": "Retired (Workflow #382 L-5b). Replay refused a sealed failed-run (K/T) eviction intent whose evaluation time was not its own ledger time. The failed_run evidence is no member of an eviction intent any more: a stored intent that still carries it does not decode, and replay refuses it as corrupt_ledger_record.",
-      "common_causes": "A ledger written before the K/T policy was retired.",
-      "handling": "None in 0.12.0 and later: the code is no longer emitted."
+      "description": "Replay rejected a sealed failed-run eviction intent whose evaluation time differed from its ledger timestamp.",
+      "common_causes": "The former failed-run policy had recorded a different evaluation time for that intent.",
+      "handling": "Current builds no longer emit this code. Preserve the original ledger for compatible review. A record with the removed field now fails decoding as corrupt_ledger_record."
     },
     "artifact_eviction_guard_required": {
       "category": "error",
@@ -175,12 +175,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction intent invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A pending eviction proof resolved to a non-intent event. Normal indexing creates the proof from the intent itself, so this indicates an internal inconsistency.",
+      "common_causes": "The referenced event resolved, but its payload did not carry the required intent.",
+      "handling": "Preserve the ledger, proof and original event and report the inconsistency. This stops the writer and can abort startup recovery. Verify the source after service restoration; do not remove the material manually."
     },
     "artifact_eviction_intent_missing": {
       "category": "error",
@@ -275,12 +275,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction outcome guard conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The eviction result conflicts with its permit. Normal permit construction binds the object and only recovery of absent material can report that absence.",
+      "common_causes": "The guard covered a different root or reference, or absence was claimed outside recovery or with material present.",
+      "handling": "Preserve and report the conflicting permit and intent. The writer stops and recovery can abort startup. Verify the guarded object after restoration; do not repeat a removal that may already have run."
     },
     "artifact_eviction_root_conflict": {
       "category": "error",
@@ -395,12 +395,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction summary missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run eviction intent reached admission without a capture summary. Current candidate selection normally defers such runs before building the intent.",
+      "common_causes": "The summary reference would have to be lost between eligibility checking and validation, or an internal caller would have to bypass that check.",
+      "handling": "Keep the material, preserve the candidate and intent and report the invariant breach. Verify the summary and proof after restoring the writer; do not fabricate evidence."
     },
     "artifact_eviction_task_not_successful": {
       "category": "error",
@@ -415,12 +415,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction task not successful.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Run eviction requires a committed successful task terminal. The closure index normally excludes other task results before this defensive check.",
+      "common_causes": "The referenced event lacks the required task terminal payload or carries a different task result.",
+      "handling": "Preserve the terminal and intent and report inconsistent success evidence. After restoring the stopped writer, verify the source; do not rerun the task to generate proof."
     },
     "artifact_eviction_terminal_missing": {
       "category": "error",
@@ -435,12 +435,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An eviction intent lacks its success reference. Current construction supplies it and earlier fact validation rejects its absence, so this guard normally stays silent.",
+      "common_causes": "The internal intent or its validation path would have to violate the required success-reference invariant.",
+      "handling": "Keep the material, preserve the intent and validation record and report an internal inconsistency. Recheck the proof after any writer recovery; never add a substitute terminal."
     },
     "artifact_identity_conflict": {
       "category": "error",
@@ -455,12 +455,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger encountered conflicting artifact references for the same identifier.",
+      "common_causes": "A stored object, eviction proof or second material reference disagreed with the reference under review.",
+      "handling": "Compare complete references and proof history. Withhold use and deletion. A terminal writer conflict can halt the host; after restart verify the original identity and writer health before proceeding."
     },
     "artifact_lab_pin_release_request_conflict": {
       "category": "error",
@@ -535,12 +535,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact pin reason conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected a pin whose trigger did not establish the claimed warning or Lab reason.",
+      "common_causes": "The trigger severity was below warning, or the ledger could not link it to Lab activity in the checked history.",
+      "handling": "Compare trigger severity and Lab links at the recorded prefix. Preserve existing protection. If the host halts on writer failure, verify the pins and trigger history after restart."
     },
     "artifact_pin_release_not_closed": {
       "category": "error",
@@ -595,12 +595,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact pin trigger conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected a pin because its trigger did not match the owner, scope or required material link.",
+      "common_causes": "The event came from another owner or scope, or a pin requiring a direct link matched neither artifact nor frame.",
+      "handling": "Verify the trigger position, owner, scope and material references. Preserve existing pins. If writer failure halts the host, verify the trigger chain after restart before relying on protection."
     },
     "artifact_reference_mismatch": {
       "category": "error",
@@ -615,12 +615,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact reference mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The artifact identifier matched the event, but the selected digest or byte count differed from its recorded reference.",
+      "common_causes": "The selection supplied a different SHA-256 digest or length for that identifier.",
+      "handling": "Rebuild the selection from the original event and compare both values. Do not diagnose file corruption from this comparison alone."
     },
     "artifact_reference_not_found": {
       "category": "error",
@@ -635,12 +635,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact reference not found.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found the selected event but not the requested artifact identifier among its references.",
+      "common_causes": "The artifact selection paired an event with an identifier that event did not reference.",
+      "handling": "Inspect the event's recorded references and select the correct pair. Do not treat this result as proof that material was deleted."
     },
     "artifact_retention_clock_failed": {
       "category": "error",
@@ -675,12 +675,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A retention fact named a known artifact but did not match the reference or identity already associated with it.",
+      "common_causes": "Its projected reference differed from the indexed or requested reference, or its identity changed from an earlier fact.",
+      "handling": "Compare the full reference and original ownership and scope. Block release or eviction. If writer validation halts the host, recheck identity and active protections after restart."
     },
     "artifact_retention_links_conflict": {
       "category": "error",
@@ -795,12 +795,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not find the object to which a retention fact referred in its current index.",
+      "common_causes": "The artifact had no matching object entry at the point where the fact was validated.",
+      "handling": "Check the earlier material reference and index coverage. If the writer failure halts the host, verify the original history and active protections after restart before release or eviction."
     },
     "artifact_snapshot_position_invalid": {
       "category": "error",
@@ -815,12 +815,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact snapshot position invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The artifact selection names a snapshot beyond the ledger prefix available to this read.",
+      "common_causes": "The selection came from a later snapshot or another ledger history.",
+      "handling": "Verify the source and snapshot boundary. Use a complete read covering the original position or make a fresh selection from the available prefix."
     },
     "artifact_store_verification_failed": {
       "category": "error",
@@ -935,12 +935,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports clock before epoch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not obtain a usable Unix timestamp for writer metadata, recovery or dump processing.",
+      "common_causes": "The system clock preceded the epoch, or dump processing could not obtain a positive millisecond value in range.",
+      "handling": "Correct the clock before reopening. Startup can fail and a global clock failure can halt the host. After restart verify owner metadata, the imported prefix and any remaining dump before resuming; do not assume rollback."
     },
     "corrupt_ledger_record": {
       "category": "error",
@@ -955,12 +955,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports corrupt ledger record.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not read or decode a required event record in its stored representation.",
+      "common_causes": "A required blob was missing, or JSON parsing or conversion to the stored event type failed.",
+      "handling": "Preserve the source and identify the record and reader format. If startup is blocked or the host halts, verify the stored prefix with a compatible reader before resuming after restart. Do not edit stored rows."
     },
     "corrupt_repair_journal": {
       "category": "error",
@@ -1135,12 +1135,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical event not durable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The durable appender refused a payload assigned less than full synchronization. Current critical plans normally use only fully synchronized events.",
+      "common_causes": "The caller supplied an event classified for normal synchronization to the durable append path.",
+      "handling": "Preserve the event type and report a durability mismatch. On a critical host path this halts service. After restart verify whether the intent or outcome was refused and reconcile prior effects before further work."
     },
     "critical_missing_action_id": {
       "category": "error",
@@ -1255,12 +1255,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical unsupported intent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A critical intent has the wrong event type for its operation. Current host planning reports a plan error before this ledger code can be emitted.",
+      "common_causes": "Plan construction received an event for a different operation or role.",
+      "handling": "Check the operation and intent builder. Preserve the plan and report an invariant defect if this code surfaces. After a host halt verify prior ledger state before resuming."
     },
     "deferred_append_unconfirmed": {
       "category": "error",
@@ -1295,12 +1295,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports deferred replies poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not access deferred append replies because their mutex was poisoned.",
+      "common_causes": "A thread may have unwound while holding the deferred reply lock.",
+      "handling": "Check the original panic. This can halt the host or fail shutdown. After restart compare accepted event identities with committed history before resuming; do not repeat pending work blindly."
     },
     "duplicate_event_id": {
       "category": "error",
@@ -1375,12 +1375,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid artifact record.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The SQLite projection found no artifact array. The current encoder always supplies a slice, so normal event projection should not reach this check.",
+      "common_causes": "The index field encoder or its serialized shape would have to change or become inconsistent with the projector.",
+      "handling": "Preserve the event and encoder versions and report an internal schema defect. Verify the committed prefix after any host restart before resuming writes; do not edit index rows."
     },
     "invalid_artifact_retention_fact": {
       "category": "error",
@@ -1515,12 +1515,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid event query value.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A query key encoded as a non-string value. Current typed identifiers serialize as text, so normal identifier lookups should not reach this check.",
+      "common_causes": "The supplied identifier or key type encoded as a non-string JSON value.",
+      "handling": "Preserve the typed key and encoder information and report a representation defect. Verify the expected text form before repeating the read."
     },
     "invalid_evidence_prefix": {
       "category": "error",
@@ -1575,12 +1575,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid page limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The SQLite query row limit did not fit a signed 64-bit integer. Validated history pages are normally bounded well below this limit.",
+      "common_causes": "The row count exceeded the signed 64-bit range during query construction.",
+      "handling": "Check the requested count and internal page arithmetic. Preserve the query context and report an out-of-range limit from a bounded caller. Resume only from the last confirmed cursor."
     },
     "invalid_query_page": {
       "category": "error",
@@ -1635,12 +1635,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid repair record.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not validate a decoded tail repair record or derive its identifiers.",
+      "common_causes": "The segment or lengths were inconsistent, or the digest, repair identity or quarantine reference failed validation.",
+      "handling": "Preserve the journal, original segment and quarantine data. Compare their recorded lengths and identities before continuing supported recovery."
     },
     "invalid_replay_page_size": {
       "category": "error",
@@ -1755,12 +1755,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release artifact sealed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger denied a Lab pin release because the artifact already had an eviction proof.",
+      "common_causes": "An eviction intent had sealed the object, with or without a terminal result.",
+      "handling": "Check the recorded request, intent and terminal evidence. Do not repeat release or infer that the material was removed."
     },
     "lab_pin_release_artifact_unknown": {
       "category": "error",
@@ -1775,12 +1775,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release artifact unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not find the artifact targeted by a Lab pin release in the retention index.",
+      "common_causes": "The supplied artifact identifier had no indexed object even after the ledger checked its history.",
+      "handling": "Verify the original pin and artifact against the correct ledger and recorded request. Do not infer that the file is missing or release another pin."
     },
     "lab_pin_release_identity_missing": {
       "category": "error",
@@ -1795,12 +1795,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A Lab pin had no retention identity. Normal indexing sets that identity before adding the pin, so this guard should not fire on a consistent index.",
+      "common_causes": "The indexed object had a matching Lab pin but no established retention identity.",
+      "handling": "Preserve the request, pin and ownership records and report an inconsistent retention index. Confirm the pin remains protected before any further release request."
     },
     "lab_pin_release_pin_conflict": {
       "category": "error",
@@ -1815,12 +1815,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release pin conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prior Lab release used this pin identifier with a different event position, so the ledger refused the request.",
+      "common_causes": "The requested sequence differs from the one attached to the recorded release for that pin.",
+      "handling": "Compare the original pin event and its recorded release. Reconcile the existing request and use only the exact pin reference; do not repeat a completed release."
     },
     "lab_pin_release_pin_not_lab": {
       "category": "error",
@@ -1835,12 +1835,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release pin not lab.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found an active pin but could not match it to the exact Lab pin requested for release.",
+      "common_causes": "The sequence differed or the active pin was held for a reason other than Lab activity.",
+      "handling": "Check both the original pin position and its reason. Preserve other protections and correct the target before considering another request."
     },
     "lab_pin_release_pin_unknown": {
       "category": "error",
@@ -1855,12 +1855,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release pin unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found neither an active pin nor a prior Lab release for that pin identifier on the artifact.",
+      "common_causes": "The identifier did not belong to the indexed pins or remembered Lab releases of the selected object.",
+      "handling": "Check the exact artifact and original pin event against release history. Do not treat the denial as proof of a successful release."
     },
     "lab_pin_release_request_conflict": {
       "category": "error",
@@ -1939,12 +1939,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture queue's memory segment crossed watermark tier 1 (segment_edge started) or fell back below its release line (ended, with the duration); the flush thread uses larger batches meanwhile (Workflow #383 AO-2).",
-      "common_causes": "A burst of records or a slow disk.",
-      "handling": "None while it ends soon."
+      "description": "The ledger capture queue crossed the lower pressure threshold. The segment_edge value distinguishes entry into pressure from recovery below it.",
+      "common_causes": "Buffered records or bytes raised the queue to at least tier one, or both measures fell far enough to clear it.",
+      "handling": "Compare count and buffer_bytes with the configured limits. Follow the ending edge and elapsed_ms when present; check flush progress if pressure persists."
     },
     "ledger_capture_buffer_overloaded": {
       "category": "warning",
@@ -1963,12 +1963,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture queue crossed watermark tier 3: spilling does not keep up and everything but the batch in flight is spilled; business is not paused (Workflow #383 AO-2).",
-      "common_causes": "The disk is too slow for the record rate, or it is failing.",
-      "handling": "Look at the disk now; if it fails, the Runtime stops with ledger_write_failed."
+      "description": "The ledger capture queue entered or left its highest memory pressure tier.",
+      "common_causes": "The record or byte threshold reached tier three, or pressure receded enough to leave it.",
+      "handling": "Use segment_edge, count and buffer_bytes to track pressure. Check spill capacity and writer progress until pressure clears; an ending edge does not prove a flush."
     },
     "ledger_capture_spilled": {
       "category": "warning",
@@ -1987,12 +1987,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The capture queue crossed watermark tier 2: the oldest records are being spilled to the dump file (started) or spilling stopped (ended, with records and bytes spilled); nothing is dropped (Workflow #383 AO-2).",
-      "common_causes": "The flush thread cannot keep up, usually because the disk is slow or busy.",
-      "handling": "Check the disk that holds the state root if it recurs."
+      "description": "The ledger reported the first successful spill of queued records or the end of a drained spill after file cleanup.",
+      "common_causes": "Memory pressure moved eligible records to disk, or the drained spill file was removed.",
+      "handling": "Read segment_edge with count and buffer_bytes; ending values cover the stretch. Check ledger commits separately and leave spill files to the writer."
     },
     "ledger_close_timeout": {
       "category": "error",
@@ -2010,12 +2010,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "The close of the ledger waited ledger_observer.close_timeout_ms (timeout_ms) for the writer to answer its shutdown and end, and the writer was still busy: stage is the operation of the writer command in progress and elapsed_ms how long it had run. The writer is left behind, so the Runtime's close ends and the process exits, which releases the owner lock (#411 A51).",
-      "common_causes": "A writer command that does not end: a read or a flush much slower than usual, or a hung storage device.",
-      "handling": "None: the watchdog starts the Runtime again. When it recurs, report the stage with the daemon log."
+      "description": "Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit.",
+      "common_causes": "The command queue, shutdown reply or writer termination remained pending within the shared close budget.",
+      "handling": "Check timeout_ms and any stage and elapsed_ms. Verify writer exit and ownership before reopening. After restart reconcile pending event IDs and any dump; do not replay unconfirmed writes."
     },
     "ledger_database_root_mismatch": {
       "category": "error",
@@ -2053,12 +2053,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "After a failed ledger write the dump could be written neither in the state root nor in the fallback folder (paths: both places tried); the unflushed records are lost and the next start writes a tail gap (Workflow #383 AO-1).",
-      "common_causes": "Both the state root's disk and the system disk are full or unwritable.",
-      "handling": "Free space or repair the disks, then start the Runtime again."
+      "description": "The ledger stopped accepting writes and could not finish its recovery dump. The daemon reports the failure and exits; partial files may remain.",
+      "common_causes": "Dump creation failed or an existing or newly created file could not be appended, synchronized or sealed.",
+      "handling": "Inspect paths and any io_op and io_kind. Preserve all dump files, correct the storage fault and verify ownership before restart. After startup verify the imported prefix and gaps before any new work; never replay actions from the dump."
     },
     "ledger_dump_imported": {
       "category": "info",
@@ -2077,12 +2077,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start the ledger imported a dump file left by an earlier run: count records appended, duplicate_count skipped because their event id was already in the ledger; dump_sealed tells whether the dump ended with its trailer. The dump file is deleted after this record is committed (Workflow #383 AO-1).",
-      "common_causes": "The previous run stopped after a failed ledger write, or crashed while records were spilled to the dump.",
-      "handling": "None; look for the cause of the previous stop."
+      "description": "The ledger recorded a dump import with count newly appended events and duplicate_count existing identifiers skipped.",
+      "common_causes": "Recovery processed the usable records and any required gap record, including when no new events were appended.",
+      "handling": "Check dump_sealed and any gap and cleanup results. Do not reapply skipped events or infer file removal from the import record."
     },
     "ledger_dump_incomplete": {
       "category": "warning",
@@ -2100,12 +2100,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A dump file without its trailer ended in a truncated line: its verified part was imported and a gap record covers the rest, from the last verified record to the dump's last modification; the number of lost records is unknown (Workflow #383 AO-1).",
-      "common_causes": "The process ended while it was spilling records to the dump.",
-      "handling": "None for the ledger; the gap record marks the time range whose records are missing."
+      "description": "Dump recovery marked a gap because the file ended without a complete, verified ending.",
+      "common_causes": "The file lacked a complete header or trailer, or its last line was unterminated.",
+      "handling": "Treat gap_start_unix_ms through gap_end_unix_ms as a coverage gap. Check the verified prefix and import summary; do not infer a loss count or replay actions."
     },
     "ledger_dump_invalid": {
       "category": "error",
@@ -2273,12 +2273,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger insert incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger insert completed with a row count other than the single row required.",
+      "common_causes": "An event, relation or derived index statement did not change exactly one row.",
+      "handling": "Check the table, transaction result and committed head. A terminal writer failure can stop the daemon. After restart verify the accepted prefix and any recovery dump before further writes; do not replay the batch blindly."
     },
     "ledger_io": {
       "category": "error",
@@ -2313,12 +2313,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger joint transaction unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The backend cannot serve the requested joint write or tagged state read. Current SQLite provides both and the writer sends joint work with one event, so this guard should not fire normally.",
+      "common_causes": "A backend may lack the required method, or joint work may have been combined with several events.",
+      "handling": "Preserve the operation, backend and batch shape and report the broken storage invariant. Verify committed state before continuing; do not split a joint transaction or replay dependent work."
     },
     "ledger_meta_mismatch": {
       "category": "error",
@@ -2413,12 +2413,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger prefix beyond head.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence request extended beyond the authenticated head of the ledger.",
+      "common_causes": "The requested prefix came from a later position or a different ledger history.",
+      "handling": "Verify the source and observed head. Use the original prefix only when covered or obtain a fresh selection; do not silently shorten the requested evidence."
     },
     "ledger_prefix_incomplete": {
       "category": "error",
@@ -2433,12 +2433,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger prefix incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The verified SQLite records did not end at the effective prefix boundary, which can extend to the migration cutover.",
+      "common_causes": "The last verified sequence differed from the effective upper bound, or the snapshot was empty despite a nonzero bound.",
+      "handling": "Compare the requested prefix, any migration cutover and the last verified event. Withhold conclusions about missing history until the effective prefix is verified."
     },
     "ledger_prefix_unsupported": {
       "category": "error",
@@ -2514,12 +2514,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger record mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not match a stored event row, sequence or hash to the record being verified.",
+      "common_causes": "A stored row differed from the expected projection or a required sequence or hash was missing or malformed.",
+      "handling": "Preserve the database and check the original event and neighboring hashes. A failed integrity check can block startup or halt the host. Verify a consistent store before restart and the accepted prefix afterward; do not rewrite rows."
     },
     "ledger_record_missing": {
       "category": "error",
@@ -2638,12 +2638,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger snapshot overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not represent a snapshot size, count or boundary within the reader's numeric limits.",
+      "common_causes": "Adding byte totals overflowed, or a segment count or head position could not fit the required integer type.",
+      "handling": "Check the reported source extent and reader limits. Use a supported smaller range where possible and do not trust a truncated total."
     },
     "ledger_source_incomplete": {
       "category": "error",
@@ -2658,12 +2658,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger source incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to resolve an artifact from an incomplete source read.",
+      "common_causes": "The segment scan did not read the full observed extent or stopped at a corrupt tail.",
+      "handling": "Review the source boundary and tail evidence. Obtain a verified complete read before resolving the artifact; do not infer file absence from this refusal."
     },
     "ledger_sql_selection_mismatch": {
       "category": "error",
@@ -2678,12 +2678,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger sql selection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A supplied SQL sequence list was inconsistent with the requested event page. The current projection path scans the index without such a list, so it normally bypasses this check.",
+      "common_causes": "The list would have to exceed the lookahead bound or contain missing, unordered, out-of-range or nonmatching events.",
+      "handling": "Preserve the query, cursor, snapshot and sequence list and report the unexpected projection path. Do not use the rejected page or advance its cursor."
     },
     "ledger_sqlite_failed": {
       "category": "error",
@@ -2718,12 +2718,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger statistics identity failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not assign an identity to its commit statistics, so writer initialization failed.",
+      "common_causes": "Identifier issuer initialization failed or the issuer could not mint a correlation identifier.",
+      "handling": "Check the clock and identifier issuer. Verify ownership before restarting and establish a fresh statistics baseline afterward. No commit count can be inferred from the failed start."
     },
     "ledger_statistics_poisoned": {
       "category": "error",
@@ -2738,12 +2738,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger statistics poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A poisoned statistics lock prevented a commit count update or sample. This can stop the writer or cause the Runtime to halt while sampling.",
+      "common_causes": "A prior panic may have interrupted work while holding the totals lock.",
+      "handling": "Investigate the panic and restore a healthy writer. After restart verify committed event IDs and establish a new statistics baseline. Do not resubmit a write because its statistics update failed."
     },
     "ledger_store_mismatch": {
       "category": "error",
@@ -2833,12 +2833,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A workbench key matched neither ledger_observer.tag.workbench_patterns nor tag.reobserve_prefixes, so it is not tagged and will not survive a restart; reported once per prefix (Workflow #383 AO-5).",
-      "common_causes": "A new workbench key was added without classifying it.",
-      "handling": "Add the key to one of the two configuration lists."
+      "description": "Configuration checking found a start pause whose application fact was not covered by the workbench tag patterns.",
+      "common_causes": "The entry enables a start pause but its effective patterns omit the key identified by fact_key.",
+      "handling": "Check the effective tag patterns and include the start-pause fact where required for indexed synchronous storage. The note alone does not establish state loss."
     },
     "ledger_tagged_entries_dropped": {
       "category": "info",
@@ -2899,12 +2899,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The first start of a build with tagged loading on a ledger with history replayed the history once and wrote count value records for the tagged keys (Workflow #383 AO-5).",
-      "common_causes": "Upgrading to the build that brings tagged loading.",
-      "handling": "None."
+      "description": "Startup recorded the tagged-state enablement marker after seeding policy and monitor values for a ledger with prior startup history.",
+      "common_causes": "The ledger lacked the enablement marker and had an earlier start. The count combines recorded policy values and monitor seeding.",
+      "handling": "No reseeding is needed from this report. Check the marker and count when tracing startup, then verify the separate startup result."
     },
     "ledger_tail_unconfirmed": {
       "category": "warning",
@@ -2922,12 +2922,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The previous run ended without a close record and without a complete dump: a gap record covers the time from its last committed record to this start; the number of lost records is unknown (Workflow #383 AO-2).",
-      "common_causes": "The process was killed, crashed or lost power.",
-      "handling": "None for the ledger; effects done just before the end may have no record."
+      "description": "Startup marked an unconfirmed interval after a stale writer owner because dump recovery did not establish a complete ending.",
+      "common_causes": "No imported dump was both sealed and ended with the Runtime failure record.",
+      "handling": "Review gap_start_unix_ms and gap_end_unix_ms against the last committed records and any imports. Reconcile affected actions; do not infer how many records were lost."
     },
     "ledger_transaction_owner_mismatch": {
       "category": "error",
@@ -3010,12 +3010,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Writing a batch of captured records failed and was retried after reading the ledger back; the batch was committed in the end. Reported once per stretch of retries with the number of attempts (Workflow #383 AO-1).",
-      "common_causes": "A short I/O error, a busy database or a slow disk.",
-      "handling": "No action while it stays rare; frequent reports point at the disk that holds the state root."
+      "description": "The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write.",
+      "common_causes": "A retryable failure led to readback or another write. The attempts value counts preceding failed iterations, not the successful one.",
+      "handling": "Do not resubmit the batch. Check elapsed_ms and any io_kind for recurring storage pressure, and verify subsequent writer progress."
     },
     "malformed_owner_metadata": {
       "category": "error",
@@ -3110,12 +3110,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not encode the source, backup and state binding used to derive the migration identifier.",
+      "common_causes": "The JSON encoder rejected the combined migration identity material.",
+      "handling": "Check the frozen identity representation and supplied digests against the encoder. Regenerate the migration record from verified inputs before import."
     },
     "migration_identity_mismatch": {
       "category": "error",
@@ -3150,12 +3150,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration prefix invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The declared source event count cannot fit the reader index type. On a 64-bit build this conversion from an unsigned 64-bit count cannot normally fail.",
+      "common_causes": "The recorded event count exceeded the reader's addressable length range.",
+      "handling": "Preserve the source count, reader architecture and diagnostic. Verify the count against the original source and report an invariant violation if it fits the reader. Never truncate the count."
     },
     "migration_prefix_mismatch": {
       "category": "error",
@@ -3210,12 +3210,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration projection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The staged migration and source produced different default query results despite equal events. The current deterministic projection should make this impossible.",
+      "common_causes": "An index construction or selection defect would have to produce inconsistent projections of equal records.",
+      "handling": "Stop cutover. Preserve both event sets, projections and rollback evidence and report the inconsistency. Verify destination status before any further import."
     },
     "migration_record_invalid": {
       "category": "error",
@@ -3230,12 +3230,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration record invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not serialize a source event for the migration prefix digest.",
+      "common_causes": "The stored event representation failed JSON encoding while the source prefix was being prepared or checked.",
+      "handling": "Identify the affected event and verify the stored format and serializer. Recompute the full digest from the unchanged source before proceeding."
     },
     "migration_requires_import_transaction": {
       "category": "error",
@@ -3270,12 +3270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration source changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger detected a change in source files during freezing or between freezing and import.",
+      "common_causes": "The maintenance inventory differed from the earlier listing or the frozen source identity.",
+      "handling": "Verify exclusive ownership and destination status. Reestablish a stable source, then regenerate and verify the snapshot and binding before import."
     },
     "migration_source_incomplete": {
       "category": "error",
@@ -3290,12 +3290,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration source incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not freeze a complete, verified segment history for migration.",
+      "common_causes": "The read did not cover every observed byte, the scan found a corrupt tail or a repair remained incomplete.",
+      "handling": "Preserve the segments, repair journal and quarantine evidence. Verify the entire source and completed repairs before freezing a new import snapshot."
     },
     "migration_source_invalid": {
       "category": "error",
@@ -3310,12 +3310,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration source invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not encode the segment file inventory used to identify a migration source.",
+      "common_causes": "The source listing could not be serialized for its inventory digest after stability checks.",
+      "handling": "Verify the file inventory and its representation. Freeze the same stable source again only after correcting the encoding issue."
     },
     "outcome_projection_admission_invalid": {
       "category": "error",
@@ -3370,12 +3370,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The matched records could not form a valid scheduling outcome. The host and ledger normally validate the identity, disposition and timestamp first.",
+      "common_causes": "The outcome constructor rejected identity or disposition data, or the terminal timestamp was invalid.",
+      "handling": "Preserve the matched records and report any rejection of previously validated inputs. Host settlement may halt service. After restart reconcile the original run and outcome before any further dispatch."
     },
     "outcome_projection_identity_mismatch": {
       "category": "error",
@@ -3410,12 +3410,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The projection boundary did not cover a positive terminal position. Earlier boundary and identity checks normally prevent this inconsistency.",
+      "common_causes": "The validated outcome and the ledger position would have to become inconsistent between checks.",
+      "handling": "Preserve the snapshot, terminal and expected identity and report a projection defect. If this halts the Runtime, verify the recovered boundary after restart. Do not repeat the task."
     },
     "outcome_projection_lease_not_unique": {
       "category": "error",
@@ -3530,12 +3530,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner compaction incomplete tail.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Owner compaction found an incomplete last line and stopped before preparing a replacement. A failed live owner update can halt the Runtime.",
+      "common_causes": "The nonempty journal lacked its final newline at the compaction check.",
+      "handling": "Preserve the journal and verify the last complete record and lock state. If the host halts, check the recovered tail, owner and active leases after restart. Do not repeat a pending change blindly."
     },
     "owner_compaction_mismatch": {
       "category": "error",
@@ -3570,12 +3570,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner compaction repair failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Repair of an interrupted owner compaction failed while using the sealed side file. This blocks startup or retained-owner release.",
+      "common_causes": "A truncate or rewrite operation failed, or the repaired journal could not be synchronized.",
+      "handling": "Preserve both files. Verify storage access, the sealed image and the actual journal prefix under exclusive ownership. After restart check the resulting owner revision before resuming; do not replay the append."
     },
     "owner_journal_too_large": {
       "category": "error",
@@ -3630,12 +3630,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner metadata serialization failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not encode the writer ownership record for opening or closing the writer.",
+      "common_causes": "The JSON encoder rejected the writer metadata before it could be appended.",
+      "handling": "Preserve the encoder diagnostic and last persisted owner record. The error can block startup or fail shutdown. Verify writer and lock state before starting another writer and check its ownership history afterward."
     },
     "owner_read_failed": {
       "category": "error",
@@ -3690,12 +3690,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner tail sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Owner recovery shortened the journal to the last complete line but could not confirm that change on disk.",
+      "common_causes": "The synchronization call failed after the file length had been changed.",
+      "handling": "Check storage health. Startup or owner release stops here. Verify the durable length and last complete record under exclusive ownership after recovery; do not repeat truncation or assume that the old tail remains."
     },
     "owner_tail_truncate_failed": {
       "category": "error",
@@ -3710,12 +3710,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner tail truncate failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Owner recovery could not truncate an incomplete suffix following the journal's last complete line.",
+      "common_causes": "The file length change failed while the owner journal was locked.",
+      "handling": "Preserve the file and verify access, length and last complete record. Startup or owner release cannot proceed here. After locked recovery verify the active owner and resource state before further work."
     },
     "payload_schema_mismatch": {
       "category": "error",
@@ -3810,12 +3810,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports planning recovery sequence overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The planning page check could not increment its expected sequence. The preceding length and upper-bound checks normally exclude overflow.",
+      "common_causes": "The interval or page contents would have to violate the already checked relationship between the bounds and the event count.",
+      "handling": "Preserve the page, verified upper event and committed checkpoint. Report an internal sequence defect. Recovery cannot proceed past this page; verify the checkpoint after restart without skipping or renumbering events."
     },
     "planning_recovery_upper_missing": {
       "category": "error",
@@ -3870,12 +3870,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch close deadline.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Prior-owner reconciliation reached its deadline before the operation could finish.",
+      "common_causes": "The shared time allowance expired while preparing, processing or finishing a page of closure evidence.",
+      "handling": "Startup stops at this deadline. Verify writer shutdown, committed imports and closures before another start. After restart recheck the recovered boundary; do not replay the page or assume that no evidence was written."
     },
     "prior_epoch_close_invalid": {
       "category": "error",
@@ -3890,12 +3890,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch close invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prior-owner closure fact failed validation against its writer. The same check normally rejects it during event validation before retention indexing.",
+      "common_causes": "The indexed fact or writer would have to differ from the validated lifecycle data, or validation would have to be bypassed.",
+      "handling": "Preserve the lifecycle event, writer identity and journal and report the invariant breach. If startup is blocked, verify the last committed import and closure records after recovery before using them."
     },
     "prior_epoch_cursor_conflict": {
       "category": "error",
@@ -3910,12 +3910,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch cursor conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Prior-owner recovery received a cursor that did not advance. The current ordered scan excludes the previous scope, so normal pages cannot repeat it.",
+      "common_causes": "The continuation or scope ordering would have to disagree with the ordered page just returned.",
+      "handling": "Preserve both cursors and the returned scope order and report a paging defect. Startup stops here. Verify earlier committed imports and closures after restart; do not replay the page."
     },
     "prior_epoch_identifier_failed": {
       "category": "error",
@@ -3930,12 +3930,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch identifier failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not obtain identifiers for a prior-owner import or scope closure event.",
+      "common_causes": "The identifier issuer could not be created or failed to mint an event or audit link identifier.",
+      "handling": "Startup stops here. Check the issuer, clock and active owner. After restart verify the original owner and any earlier committed closure facts; do not recreate the entire page."
     },
     "prior_epoch_import_missing": {
       "category": "error",
@@ -3990,12 +3990,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch import source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The cited proof event differed from the indexed owner import. Normal indexing stores the event and its import together, so disagreement indicates inconsistent history.",
+      "common_causes": "The event carried a different import or was not an owner import at all.",
+      "handling": "Preserve the referenced event and indexed import and report a source inconsistency. Startup can stop here. After recovery recheck the proof and owner before relying on a closure; do not append substitute evidence."
     },
     "prior_epoch_native_proof_conflict": {
       "category": "error",
@@ -4010,12 +4010,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch native proof conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not reconcile a sealed prior-owner import with the journal evidence or scope boundary.",
+      "common_causes": "The journal no longer supported the recorded proof or observation, or a scope extended beyond the sealed interval.",
+      "handling": "Startup stops on this conflict. Preserve the journal and ledger. Verify the sealed evidence, owner revisions and scope limits before another start and reconcile prior closures afterward; do not replace the import."
     },
     "prior_epoch_native_proof_missing": {
       "category": "error",
@@ -4030,12 +4030,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch native proof missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger had a proven prior-owner import but the owner journal supplied no corresponding closure proof.",
+      "common_causes": "The journal's proof set lacked the owner epoch named by the sealed import.",
+      "handling": "Startup stops for the affected prior owner. Preserve the journal and checkpoint, verify their original proof and recheck the import after recovery. Do not downgrade a proven claim or infer release from process exit."
     },
     "prior_epoch_sanitize_failed": {
       "category": "error",
@@ -4090,12 +4090,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch scope range conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Prior-owner reconciliation found a scope beyond its closure boundary and stopped startup. The owner index normally constrains activity to that boundary.",
+      "common_causes": "The last event in the scope exceeded the upper sequence established for the prior owner.",
+      "handling": "Preserve the owner history, last scope event and imports and report the inconsistent range. After recovery verify the actual imported prefix and closure status; do not submit a duplicate close."
     },
     "prior_epoch_scope_source_conflict": {
       "category": "error",
@@ -4110,12 +4110,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch scope source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The cited event did not reproduce the owner and scope recorded for a prior closure. Normal indexing derives the scope from that same event.",
+      "common_causes": "The recorded owner at that position differed or the event links described another scope.",
+      "handling": "Preserve the source event, indexed links and owner boundary and report any inconsistency. This can block startup; recheck earlier imports and closures after recovery before relying on them."
     },
     "prior_epoch_startup_barrier_conflict": {
       "category": "error",
@@ -4150,12 +4150,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch unproven unclassified.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prior owner without closure proof had an unclassifiable activity and disposition pair. Ordinary record validation normally rules out that combination.",
+      "common_causes": "A nonlegacy owner block had an unsupported combination of activity and resource disposition.",
+      "handling": "Preserve the journal block and checkpoint and report the inconsistent combination. Startup stops here. After recovery verify the original owner evidence; process exit alone does not establish resource closure."
     },
     "prior_epoch_writer_missing": {
       "category": "error",
@@ -4170,12 +4170,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch writer missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prior-owner close fact had no identifiable writer. The only accepted lifecycle event already supplies an owner epoch, so normal records cannot reach this guard.",
+      "common_causes": "Writer extraction would have to disagree with lifecycle fact extraction for the same event.",
+      "handling": "Preserve the event and its owner history and report an internal inconsistency. If startup stops, verify the recorded writer and preceding imports after recovery before relying on the closure."
     },
     "recovery_event_failed": {
       "category": "error",
@@ -4190,12 +4190,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports recovery event failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not prepare the identifiers or sanitized record needed for capture or recovery reporting.",
+      "common_causes": "Identifier creation failed, or the recovery event could not be prepared or sanitized.",
+      "handling": "Check the reporting stage and primary failure. This can block startup or accompany a writer stop. After restart reconcile recovery events, committed imports and any dump before resuming. Do not repeat the original action."
     },
     "release_baseline_source_conflict": {
       "category": "fatal",
@@ -4310,12 +4310,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports repair recovery event mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recorded recovery event did not substantiate the completed segment tail repair.",
+      "common_causes": "Its origin or audit information was inconsistent, or the truncation reason, segment or affected length differed from the journal.",
+      "handling": "Compare the recovery event, journal and retained tail. Resolve the mismatch before migration; do not append another recovery event manually."
     },
     "repair_recovery_event_missing": {
       "category": "error",
@@ -4330,12 +4330,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports repair recovery event missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not find the recovery event required by a completed tail repair.",
+      "common_causes": "The source history contained no event with the identifier derived from the journal entry.",
+      "handling": "Preserve the source inventory, repair journal and quarantine evidence. Reconcile the original event before migration; never fabricate a replacement event."
     },
     "repair_state_inconsistent": {
       "category": "error",
@@ -4370,12 +4370,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports repair tail mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The quarantined tail did not match the byte count or digest recorded for its repair.",
+      "common_causes": "The retained bytes differed from the recorded removed length or SHA-256 digest.",
+      "handling": "Preserve the journal and quarantined bytes. Verify that they belong to the same source and repair before allowing migration."
     },
     "runtime_event_query_cursor_invalid": {
       "category": "error",
@@ -4390,12 +4390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports runtime event query cursor invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected a page cursor that did not belong to the current event query and projection profile.",
+      "common_causes": "The caller reused a cursor after changing the query or projection profile.",
+      "handling": "Use the cursor only with the original query and profile. For a different view start a fresh read and track its own snapshot."
     },
     "scheduled_execution_recovery_admission_not_unique": {
       "category": "error",
@@ -4450,12 +4450,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found an existing scheduled execution but could not reuse it for the proposed settlement.",
+      "common_causes": "Its payload or links differed, or the recorded terminal and lease history did not support the settlement.",
+      "handling": "Compare the recorded execution with the dispatch, lease end and terminal. A live reconciliation failure can halt the host. Check the original settlement and any startup hold after restart; do not append a second execution or rerun the task."
     },
     "scheduled_execution_recovery_draft_invalid": {
       "category": "error",
@@ -4470,12 +4470,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery draft invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery draft had the wrong type, origin, links or attachments. Current construction fixes these fields before validation, so this guard normally stays silent.",
+      "common_causes": "An internal producer would have to alter the prescribed scheduler origin or supply a prelinked or otherwise incompatible draft.",
+      "handling": "Preserve the sanitized draft and decision history and report the broken builder invariant. If online recovery halts the host, check the unsettled dispatch after restart; do not manufacture another execution."
     },
     "scheduled_execution_recovery_draft_type_invalid": {
       "category": "error",
@@ -4490,12 +4490,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery draft type invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery draft claimed to record execution but lacked its execution payload. The current sanitizer derives both together, so this should not occur.",
+      "common_causes": "The sanitized envelope would have to contradict its own payload after the event type check passed.",
+      "handling": "Preserve the draft type and payload and report the inconsistency. If online reconciliation stops the host, verify the original settlement after restart. Do not rerun the task or construct a replacement event."
     },
     "scheduled_execution_recovery_fact_type_invalid": {
       "category": "error",
@@ -4530,12 +4530,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery failure conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not reconcile the proposed settlement with the failed task's links, ordering, runtime or failure evidence.",
+      "common_causes": "The failure or duration differed without an allowed budget rewrite or cancellation stop, or the request and lease history did not fit.",
+      "handling": "Compare the recorded failure and request timestamps, lease end and original admission budget. A live conflict can halt the host. After restart check any unsettled dispatch before further work; do not repeat prior effects."
     },
     "scheduled_execution_recovery_failure_invalid": {
       "category": "error",
@@ -4630,12 +4630,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery lease not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not identify one lease grant matching the scheduled dispatch chain.",
+      "common_causes": "No grant satisfied the required links and lease identifier, or multiple grants did.",
+      "handling": "Compare the original grant, dispatch and run links, including the lease and causation. If the host halts, verify the unsettled dispatch after restart. Do not obtain a new lease to settle past work."
     },
     "scheduled_execution_recovery_links_invalid": {
       "category": "error",
@@ -4650,12 +4650,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery links invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not build settlement links from the dispatch and grant. The current grant filter normally rejects inconsistent links first.",
+      "common_causes": "The continuation builder would have to reject a link combination already accepted by the matching grant check.",
+      "handling": "Preserve the dispatch, grant and link comparison and report an internal inconsistency. If online reconciliation halts the host, check the unsettled run after restart. Never issue another grant or repeat the task."
     },
     "scheduled_execution_recovery_not_unique": {
       "category": "error",
@@ -4670,12 +4670,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found multiple recorded executions for one decision and refused to recover its settlement.",
+      "common_causes": "More than one execution record carried the decision identifier even if their contents agreed.",
+      "handling": "Compare the execution and completion records for the same decision. If online recovery halts the host, verify the unresolved dispatch after restart. Do not choose one duplicate, replay work or append another execution."
     },
     "scheduled_execution_recovery_order_invalid": {
       "category": "error",
@@ -4690,12 +4690,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused settlement because the dispatch intent, grant, admission and selected source were not in strict sequence order.",
+      "common_causes": "The lease grant did not fall between intent and admission, or the selected terminal or lease end did not follow admission.",
+      "handling": "Compare event sequences for the same dispatch chain. A live ordering refusal can halt the Runtime. After restart verify the original order and any hold; never reorder history, reissue a grant or rerun the task."
     },
     "scheduled_execution_recovery_outcome_conflict": {
       "category": "error",
@@ -4730,12 +4730,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery payload conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not match the dispatch intent, admission and proposed scheduled execution to one decision definition.",
+      "common_causes": "The admission data or dispatch definitions disagreed, or task, instance or required links did not match.",
+      "handling": "Compare the intent and admission, including catalog, reasons, input snapshot and lease-free links, with the proposed execution. If the Runtime halts, verify the quarantined decision after restart. Do not redispatch."
     },
     "scheduled_execution_recovery_refused_for_test": {
       "category": "error",
@@ -4770,12 +4770,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery release invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused the run's lease release as settlement evidence because its recorded form or effect was invalid.",
+      "common_causes": "The release had the wrong action, payload or severity, or did not state a definite performed or not-performed result.",
+      "handling": "Check the original release against its grant, severity and effect report. A live refusal can halt the host. After restart verify the lease end and unsettled decision; do not release the lease again from this refusal."
     },
     "scheduled_execution_recovery_release_not_unique": {
       "category": "error",
@@ -4870,12 +4870,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery terminal not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found conflicting task terminals for the scheduled run and refused to select a settlement source.",
+      "common_causes": "More than one completion, failure or cancellation matched the same task and run.",
+      "handling": "Compare all terminal identities, lease history and prior settlement. If the Runtime halts, check the isolated dispatch after restart. Never rerun the task or select a terminal by recency alone."
     },
     "scheduled_execution_recovery_time_conflict": {
       "category": "error",
@@ -5972,42 +5972,42 @@
     "acquire_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: acquire writer lock."
+      "description": "Try to lock the candidate writer file before reading its ownership history. The Runtime instead takes the maintenance lock during startup."
     },
     "admit_artifact_eviction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: admit artifact eviction."
+      "description": "Submit and check a guarded eviction for deferral, a new intent or recovery of a pending intent before any removal attempt."
     },
     "append_deferred": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append deferred."
+      "description": "Check the writer and pending replies, then queue a sanitized draft for later confirmation without waiting for commit."
     },
     "append_durable": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append durable."
+      "description": "Check full commit synchronization before appending a critical intent ahead of its action or an outcome after the action."
     },
     "append_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append event."
+      "description": "Check and submit event appends and await their replies. Retention checks also use this location when replaying references to sealed material."
     },
     "append_sqlite_event": {
       "owner": "ledger",
@@ -6020,26 +6020,26 @@
     "append_transaction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append transaction."
+      "description": "Check writer readiness, submit an event with its database work and await the joint result. The writer checks eligibility before applying that work."
     },
     "apply_repair_completed": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: apply repair completed."
+      "description": "Match a completed repair journal entry to its pending preparation before marking the repair complete in memory."
     },
     "apply_repair_prepared": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: apply repair prepared."
+      "description": "Register a prepared repair in the replayed journal before processing its completion."
     },
     "artifact_retention": {
       "owner": "ledger",
@@ -6052,26 +6052,26 @@
     "begin_ledger_classification": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger classification."
+      "description": "Start a deferred transaction to classify ledger readiness from authenticated metadata without scanning event history."
     },
     "begin_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger schema."
+      "description": "Start an immediate transaction to inspect or initialize tables for the public SQLite candidate writer, outside normal Runtime startup."
     },
     "begin_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger view snapshot."
+      "description": "Begin the deferred read for a ledger view page after checking its query, cursor and snapshot bounds and acquiring the connection."
     },
     "begin_ledger_view_upgrade": {
       "owner": "ledger",
@@ -6084,122 +6084,122 @@
     "begin_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin runtime ledger."
+      "description": "Begin the transaction that checks an empty database and initializes a formal Runtime ledger."
     },
     "begin_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin segment import."
+      "description": "Start the import transaction after source and destination preflight, before rechecking the empty destination and loading segment records."
     },
     "begin_sqlite_append": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin sqlite append."
+      "description": "Begin the immediate transaction for a prepared SQLite append batch before comparing the stored head and inserting rows."
     },
     "begin_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin sqlite snapshot."
+      "description": "Open a deferred SQLite transaction to hold one consistent ledger snapshot across related reads and checks."
     },
     "bound_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only segment."
+      "description": "Convert one segment's observed byte length to a buffer capacity before the bounded read."
     },
     "bound_read_only_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only snapshot."
+      "description": "Add the next segment's measured size to the observed total before checking the snapshot read budget."
     },
     "bound_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only writer metadata."
+      "description": "Convert the measured writer file length to a buffer capacity before reading ownership metadata without taking the writer lock."
     },
     "bound_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound sqlite snapshot."
+      "description": "Convert the authenticated ledger head into the event ceiling for a full SQLite maintenance verification before reading all rows."
     },
     "build_policy_completion_recovery": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: build policy completion recovery."
+      "description": "Collect the decision's intent, admission and execution for a completion draft after execution recovery has reused or appended the execution."
     },
     "build_scheduled_policy_recovery": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: build scheduled policy recovery."
+      "description": "Create and sanitize an unlinked execution or completion draft before deciding whether to reuse an existing record or append a linked continuation."
     },
     "canonicalize_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: canonicalize read only root."
+      "description": "Resolve the requested read-only ledger root to a canonical path before checking that it is a directory."
     },
     "close_joint_readback": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close joint readback."
+      "description": "End the readback snapshot after comparing the joint event, metadata and state work following a commit error."
     },
     "close_ledger_classification": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close ledger classification."
+      "description": "Close the metadata read transaction before returning the ledger's formal readiness classification."
     },
     "close_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close ledger view snapshot."
+      "description": "Close the ledger view read transaction after a page has been read and before returning it."
     },
     "close_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close sqlite snapshot."
+      "description": "Close a SQLite read transaction after its ledger query, verification or index work, by commit or by an explicit error cleanup path."
     },
     "close_writer": {
       "owner": "ledger",
@@ -6212,82 +6212,82 @@
     "commit_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit ledger schema."
+      "description": "Commit the public candidate writer's schema transaction after its table checks and any first-use setup."
     },
     "commit_ledger_view_upgrade": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit ledger view upgrade."
+      "description": "Commit the ledger view upgrade transaction after checking or installing the required schema objects."
     },
     "commit_legacy_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit legacy writer metadata."
+      "description": "Write a separator before appending to a nonempty writer history whose last record lacks a newline."
     },
     "commit_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit runtime ledger."
+      "description": "Commit initialization of the formal Runtime ledger after preparing its schema and metadata in an empty database."
     },
     "commit_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit segment import."
+      "description": "Commit the prepared segment import after verification when the caller requested a real cutover."
     },
     "commit_sqlite_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit sqlite event."
+      "description": "Commit a prepared SQLite event batch with its index and head changes and any joint database work."
     },
     "configure_fingerprinter": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure fingerprinter."
+      "description": "Create the fingerprinter for the stale-owner recovery draft before sanitizing it during SQLite writer opening."
     },
     "configure_redactor": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure redactor."
+      "description": "Check and retain the private salt when configuring the ledger's secret fingerprinter."
     },
     "configure_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure subscription."
+      "description": "Validate a custom replay page count in the public subscription options constructor before it can be used to subscribe."
     },
     "confirm_deferred": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: confirm deferred."
+      "description": "Collect replies for deferred appends at a confirmation boundary or during writer shutdown before asking the writer to stop."
     },
     "convert_read_only_corrupt_length": {
       "owner": "ledger",
@@ -6300,42 +6300,42 @@
     "convert_read_only_corrupt_offset": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: convert read only corrupt offset."
+      "description": "Convert the first suspect byte position to the offset reported for a damaged segment tail."
     },
     "count_observed_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count observed bytes."
+      "description": "Accumulate measured segment file lengths in the read-only snapshot after each bounded read."
     },
     "count_read_only_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count read only bytes."
+      "description": "Count the bytes actually returned by each segment read and add them to the snapshot's read total."
     },
     "count_read_only_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count read only segments."
+      "description": "Record the number of listed segments when initializing read-only snapshot statistics."
     },
     "count_sqlite_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count sqlite bytes."
+      "description": "Accumulate SQLite column sizes before applying any read budget and converting each value to its owned representation."
     },
     "count_verified_prefix_bytes": {
       "owner": "ledger",
@@ -6348,186 +6348,186 @@
     "create_identifier_issuer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create identifier issuer."
+      "description": "Create the identifier issuer for the stale-owner recovery event before minting its draft identity during SQLite opening."
     },
     "create_import_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create import schema."
+      "description": "Create the destination ledger tables inside the segment import transaction before deploying views and loading events."
     },
     "create_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create ledger views."
+      "description": "Create the ledger views and their query indexes when missing, or ensure the separate history and frame time indexes during writer opening."
     },
     "create_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create runtime ledger."
+      "description": "Create the formal Runtime ledger tables in an empty database before deploying views and marking the format."
     },
     "create_runtime_ledger_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create runtime ledger root."
+      "description": "Prepare the ledger subdirectory under the canonical root when opening fresh Runtime storage, before taking its writer lock."
     },
     "create_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create writer lock."
+      "description": "Try exclusive creation of the direct candidate writer's lock file before opening an existing file on a name collision."
     },
     "decode_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode cutover marker."
+      "description": "Decode the parsed cutover marker into a migration record before validating its contents."
     },
     "decode_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode read only segment."
+      "description": "Decode a parsed segment line into its stored envelope after the event schema check and before checking the line type."
     },
     "decode_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode repair journal."
+      "description": "Decode a parsed journal line into a typed tail repair record before applying it to repair history."
     },
     "decode_sqlite_column": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode sqlite column."
+      "description": "Read a SQLite column by index and convert its borrowed value to the ledger's owned row representation."
     },
     "decode_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode sqlite record."
+      "description": "Decode a SQLite event's parsed JSON into a stored record after checking the schema and before authenticating the event."
     },
     "decode_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode writer metadata."
+      "description": "Decode a parsed ownership record into writer metadata before checking its schema and lifecycle."
     },
     "deliver_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: deliver subscription."
+      "description": "Queue a live event for a subscriber or check the next replayed or live event before advancing the delivery cursor."
     },
     "derive_quarantine_key": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: derive quarantine key."
+      "description": "Derive the quarantine storage key from the repair digest before checking the journal's recorded key."
     },
     "derive_recovery_event_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: derive recovery event id."
+      "description": "Derive the expected recovery event ID from the repair ID during journal validation and when matching a completed repair to an import source event."
     },
     "encode_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode cutover marker."
+      "description": "Serialize the migration record into cutover marker text before writing formal ledger metadata."
     },
     "encode_import_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode import record."
+      "description": "Serialize a persisted event into canonical stored bytes before computing the import prefix identity."
     },
     "encode_ledger_query": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode ledger query."
+      "description": "Encode typed keys, identifier lists and row limits for SQLite queries, view definitions and ledger index rows."
     },
     "encode_migration_identity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode migration identity."
+      "description": "Serialize the frozen source identity and the backup and state digests before deriving the migration identifier."
     },
     "encode_source_material": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode source material."
+      "description": "Encode the verified inventory of source files before computing the frozen migration source digest."
     },
     "finish_artifact_eviction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: finish artifact eviction."
+      "description": "Submit the disposition of a guarded eviction after the caller's material attempt, then record and publish that outcome through the writer."
     },
     "frame_retention_live_objects": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.17",
-      "description": "At each frame cleaner pass start, the writer keeps of the capture frame objects only those present in the live frame store and the eviction proof set; a dropped object is loaded again when a record names it (#422 LN-7c Q)."
+      "description": "Ask the writer to trim one chunk of resident frame metadata against the cleaner's live listing, retaining proofs and references newer than the pass."
     },
     "frame_retention_view": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: frame retention view."
+      "description": "Classify retained capture frames at the evidence index head using local time, Lab protection and the retention switches."
     },
     "freeze_segment_import_source": {
       "owner": "ledger",
@@ -6540,10 +6540,10 @@
     "increment_read_only_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: increment read only sequence."
+      "description": "Advance the expected event sequence during a read-only segment scan before accepting the next record."
     },
     "increment_sequence": {
       "owner": "ledger",
@@ -6556,98 +6556,98 @@
     "initialize_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize ledger schema."
+      "description": "Execute the candidate ledger schema on first use before installing views and initial metadata."
     },
     "initialize_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize runtime ledger."
+      "description": "Check that the maintenance root and database can receive a new formal Runtime ledger before creating its tables."
     },
     "initialize_sqlite_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize sqlite ledger."
+      "description": "Open the candidate SQLite initialization path and decide whether its existing ledger tables can be used."
     },
     "insert_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: insert sqlite record."
+      "description": "Insert one prepared SQLite ledger row and check its affected row count before continuing the transaction."
     },
     "inspect_candidate_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect candidate format."
+      "description": "Read the database format before admitting a candidate SQLite writer and taking ownership."
     },
     "inspect_candidate_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect candidate writer lock."
+      "description": "Check for a compatibility writer lock at the maintenance root before opening the ledger subdirectory lock."
     },
     "inspect_evidence_database": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect evidence database."
+      "description": "Check whether the Runtime database file exists before selecting a source for ledger evidence."
     },
     "inspect_evidence_key": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect evidence key."
+      "description": "Check for the integrity key file alongside the Runtime database before choosing the evidence reader."
     },
     "inspect_ledger_marker_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger marker schema."
+      "description": "Inspect the ledger metadata columns to determine whether the migration record column is present."
     },
     "inspect_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger schema."
+      "description": "Count the four core ledger tables in the SQLite schema before classifying or initializing the database."
     },
     "inspect_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger views."
+      "description": "Prepare the SQLite schema query for installed ledger view names and definitions before comparing them with the expected set."
     },
     "inspect_locked_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect locked writer metadata."
+      "description": "Read the locked writer file's length before checking the maintenance metadata size limit."
     },
     "inspect_runtime_ledger": {
       "owner": "ledger",
@@ -6660,18 +6660,18 @@
     "inspect_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect writer lock."
+      "description": "Inspect the writer lock path without following links before deciding whether maintenance can open or create it."
     },
     "issue_recovery_event_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: issue recovery event id."
+      "description": "Mint an event identity for the system ledger recovery draft after creating its identifier issuer."
     },
     "join_cancelled_writer": {
       "owner": "ledger",
@@ -6684,34 +6684,34 @@
     "join_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: join writer."
+      "description": "Join the ledger writer thread during shutdown or cleanup after a later startup step has failed."
     },
     "latest_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: latest sequence."
+      "description": "Read the published or writer-reported ledger head, or look up a captured event's committed sequence after the flush barrier."
     },
     "list_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: list segments."
+      "description": "Enumerate and sort numbered segment files and check consecutive numbering before opening segment snapshots."
     },
     "locate_read_only_corrupt_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: locate read only corrupt tail."
+      "description": "Locate the suspect suffix within a segment snapshot before recording its offset, length and digest."
     },
     "lock_writer_without_metadata_write": {
       "owner": "ledger",
@@ -6724,26 +6724,26 @@
     "maintain_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: maintain ledger."
+      "description": "Compare the database's canonical root with the held maintenance root before operating on the ledger."
     },
     "mark_database_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: mark database format."
+      "description": "Set SQLite's database format version to the formal ledger version during initialization or segment import."
     },
     "open_ledger_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open ledger metadata."
+      "description": "Check the offline read settings and open a bounded ledger metadata view before serving page or material requests."
     },
     "open_maintenance_writer_lock": {
       "owner": "ledger",
@@ -6756,18 +6756,18 @@
     "open_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open read only segment."
+      "description": "Open each listed segment for a read-only snapshot before measuring and reading its bytes."
     },
     "open_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open read only writer metadata."
+      "description": "Open the writer file for observation while assembling a read-only snapshot, before measuring the ownership history."
     },
     "open_runtime_evidence": {
       "owner": "ledger",
@@ -6788,10 +6788,10 @@
     "open_sqlite_candidate": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open sqlite candidate."
+      "description": "Distinguish candidate SQLite storage from a formal ledger before and after taking writer ownership."
     },
     "open_sqlite_ledger": {
       "owner": "ledger",
@@ -6804,90 +6804,90 @@
     "open_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open writer lock."
+      "description": "Reopen an existing direct writer lock file for reading and writing after exclusive creation reports that it exists."
     },
     "parse_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only segment."
+      "description": "Parse a read-only segment line as JSON with unique keys before checking its embedded event schema."
     },
     "parse_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata."
+      "description": "Check that the read-only writer metadata buffer contains data before splitting it into records."
     },
     "parse_read_only_writer_metadata_blank": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata blank."
+      "description": "Check each writer metadata line for an empty record before parsing its ownership data."
     },
     "parse_read_only_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata tail."
+      "description": "Check for bytes after the last complete writer metadata line before parsing the read-only history."
     },
     "parse_repair_hash": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair hash."
+      "description": "Decode the recorded tail digest into 32 bytes before deriving the expected repair identity."
     },
     "parse_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal."
+      "description": "Parse each nonempty repair journal line as JSON with unique keys before decoding the repair record."
     },
     "parse_repair_journal_blank": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal blank."
+      "description": "Check each line of a terminated repair journal for an empty record before parsing JSON."
     },
     "parse_repair_journal_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal tail."
+      "description": "Check that a nonempty repair journal ends with a newline before replaying its records."
     },
     "parse_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse sqlite record."
+      "description": "Parse the canonical event JSON from a SQLite row before checking the schema and decoding the stored event."
     },
     "parse_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse writer metadata."
+      "description": "Separate writer history records and parse their JSON with unique keys before decoding ownership metadata."
     },
     "prepare_ledger_view_query": {
       "owner": "ledger",
@@ -6900,34 +6900,34 @@
     "prepare_migration": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: prepare migration."
+      "description": "Compute the cutover sequence immediately after the frozen source head while building the migration record."
     },
     "prepare_sqlite_read": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: prepare sqlite read."
+      "description": "Prepare the SQLite read statement before inspecting its columns and binding the query values."
     },
     "project_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project event page."
+      "description": "Read and project a bounded page of ledger events using the requested profile and upper sequence."
     },
     "project_events": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project events."
+      "description": "Read matching ledger events and apply the requested projection profile before returning the unpaged result."
     },
     "project_ledger_view_page": {
       "owner": "ledger",
@@ -6940,26 +6940,26 @@
     "project_scheduling_outcomes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project scheduling outcomes."
+      "description": "Reconstruct scheduling outcomes from the task terminal, admission and lease facts at the requested ledger position."
     },
     "project_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project sqlite record."
+      "description": "Project stored event data and its canonical bytes into SQLite event, link and artifact rows for writing or comparison."
     },
     "query_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query event page."
+      "description": "Read a bounded page of persisted events after the supplied sequence and through the requested upper position."
     },
     "query_events": {
       "owner": "ledger",
@@ -6996,42 +6996,42 @@
     "query_read_only_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query read only event page."
+      "description": "Check page size and sequence bounds before querying the indexes of a read-only ledger snapshot."
     },
     "query_sqlite_rows": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query sqlite rows."
+      "description": "Bind query parameters to the prepared SQLite read statement before iterating its rows."
     },
     "read_canonical_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read canonical record."
+      "description": "Extract the canonical event bytes from a SQLite row before parsing their JSON representation."
     },
     "read_clock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read clock."
+      "description": "Read system time in Unix milliseconds for ledger recovery events and writer lifecycle records."
     },
     "read_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read cutover marker."
+      "description": "Read the cutover state and optional migration JSON from the metadata row and check the stored migration identity."
     },
     "read_database_format": {
       "owner": "ledger",
@@ -7044,10 +7044,10 @@
     "read_joint_commit": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read joint commit."
+      "description": "Open a separate read snapshot after a joint commit error to compare the event, metadata and associated state work."
     },
     "read_ledger_view": {
       "owner": "ledger",
@@ -7076,18 +7076,18 @@
     "read_only_event_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read only event schema."
+      "description": "Check the embedded event schema in a parsed segment line before decoding the stored envelope."
     },
     "read_only_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read only snapshot."
+      "description": "Check available byte, event and time budgets during ledger reads, verification, migration and readback after a failed joint commit."
     },
     "read_owner_file": {
       "owner": "ledger",
@@ -7100,170 +7100,170 @@
     "read_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read read only segment."
+      "description": "Read each segment into its snapshot buffer up to the length observed when the file was opened."
     },
     "read_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read read only writer metadata."
+      "description": "Read the writer ownership file up to its measured length for a segment snapshot or a SQLite evidence or metadata read."
     },
     "read_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read repair journal."
+      "description": "Read the segment repair journal for a read-only snapshot or migration verification before parsing its framed entries."
     },
     "read_segment_entry": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read segment entry."
+      "description": "Read an individual directory entry before extracting the numeric segment index from its filename."
     },
     "read_sqlite_meta": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite meta."
+      "description": "Obtain the ledger metadata row or authenticated head for a SQLite read, write, commit readback or integrity check."
     },
     "read_sqlite_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite prefix."
+      "description": "Check the requested SQLite prefix against the authenticated production head before reading through the effective boundary."
     },
     "read_sqlite_row": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite row."
+      "description": "Step through SQLite query results and check the row shapes needed for ledger time and position lookups."
     },
     "read_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite snapshot."
+      "description": "Obtain a SQLite connection or guard a ledger read for a snapshot, history page, verification pass or individual lookup."
     },
     "read_writer_health": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer health."
+      "description": "Check that the ledger writer thread is present and running before relying on the writer or reporting host health."
     },
     "read_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer metadata."
+      "description": "Read ownership metadata from the locked file when the candidate writer acquires its own lock, before separating complete records from the tail."
     },
     "read_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer metadata tail."
+      "description": "Read the last byte of nonempty writer metadata before deciding whether the next record needs a separator."
     },
     "receive_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: receive subscription."
+      "description": "Receive a live subscription event after replay, using the remaining request wait or a zero-time poll when assembling a batch."
     },
     "receive_subscription_terminal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: receive subscription terminal."
+      "description": "Check the subscription's terminal channel before accepting another replayed or live event."
     },
     "reconcile_prior_epoch_closes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: reconcile prior epoch closes."
+      "description": "Request and process pages of prior-owner reconciliation during startup, checking the owner journal and recording outstanding imports and scope closures."
     },
     "reconcile_scheduled_policy_settlement": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: reconcile scheduled policy settlement."
+      "description": "Request and reconcile a scheduled execution and its dispatch completion during startup or online policy recovery."
     },
     "record_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: record commit statistics."
+      "description": "Update the writer's commit counts and synchronization timings after persistence, before returning the record or replying to a pending append."
     },
     "recover_event_ids": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover event ids."
+      "description": "Check event identity uniqueness when reconstructing SQLite records or finding the committed sequence of an event."
     },
     "recover_event_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover event schema."
+      "description": "Check the schema in parsed SQLite event JSON before deserializing the stored event record."
     },
     "recover_owner_file": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover owner file."
+      "description": "Locate the last complete owner journal entry and truncate and sync any partial tail under the original lock before parsing."
     },
     "recover_planning_signal_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover planning signal page."
+      "description": "Read and validate a contiguous recovery page against the planning checkpoint and fixed upper event before applying planning signals."
     },
     "recover_policy_completion": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover policy completion."
+      "description": "Validate a recovered dispatch completion against the recorded decision, execution and lease end before reusing it or appending a linked completion."
     },
     "recover_sequence": {
       "owner": "ledger",
@@ -7276,98 +7276,98 @@
     "recover_sqlite_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover sqlite sequence."
+      "description": "Decode the SQLite sequence column and compare it with the event's own sequence when a record is present."
     },
     "release_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: release writer lock."
+      "description": "Release the writer's exclusive file lock after writing the inactive owner record and before releasing any compatibility lock."
     },
     "replay_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: replay subscription."
+      "description": "Request the next bounded page of prior events through the subscription's frozen replay position before live delivery."
     },
     "resolve_candidate_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve candidate root."
+      "description": "Resolve the candidate ledger root before checking for segment files or comparing it with the database directory on a read or write open."
     },
     "resolve_database_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve database root."
+      "description": "Resolve the Runtime database's root to a canonical path before comparing it with the candidate or maintenance root."
     },
     "resolve_ledger_artifact": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve ledger artifact."
+      "description": "Validate an artifact selection and resolve its event reference and retention evidence through a snapshot, reader pool or writer before checking the material."
     },
     "resolve_maintenance_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve maintenance root."
+      "description": "Resolve the state root before acquiring ledger maintenance locks for startup, owner unlock, verification, backup, migration or restore."
     },
     "retention_candidates": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: retention candidates."
+      "description": "Request a bounded page of retention candidates and check for pending recovery before trying to acquire deletion guards."
     },
     "rollback_import_dry_run": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback import dry run."
+      "description": "Attempt to roll back a successfully verified trial import before returning its simulated status to the maintenance caller."
     },
     "rollback_joint_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback joint event."
+      "description": "Attempt to roll back a SQLite append transaction after batch preparation or associated state work fails and before any commit attempt."
     },
     "rollback_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback ledger schema."
+      "description": "Attempt to roll back schema setup when the SQLite candidate writer's initialization transaction fails before commit."
     },
     "rollback_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback ledger view snapshot."
+      "description": "Attempt to roll back a SQLite view snapshot after the page read or its statement guard fails, before returning the original error."
     },
     "rollback_ledger_view_upgrade": {
       "owner": "ledger",
@@ -7380,82 +7380,82 @@
     "rollback_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback runtime ledger."
+      "description": "Attempt to roll back first-use ledger initialization when the empty-store check or setup fails before commit."
     },
     "rollback_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback segment import."
+      "description": "Attempt to roll back staged segment import work when preparation fails before either commit or the successful dry-run rollback."
     },
     "sample_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sample commit statistics."
+      "description": "Sample the writer's commit counters and elapsed time without waiting for the statistics lock."
     },
     "sanitize_recovery_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sanitize recovery event."
+      "description": "Sanitize the system recovery event for a stale ledger writer before appending it during writer startup."
     },
     "seek_locked_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek locked writer metadata."
+      "description": "Rewind a held ledger or compatibility writer file before copying its bounded metadata into backup material."
     },
     "seek_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata."
+      "description": "Position the ownership file at the start for a history read or at the end to prepare a metadata append."
     },
     "seek_writer_metadata_append": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata append."
+      "description": "Return the ownership file cursor to the append position after inspecting the last byte."
     },
     "seek_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata tail."
+      "description": "Seek to the last byte of a nonempty ownership file before checking for a terminating newline."
     },
     "serialize_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: serialize event."
+      "description": "Serialize a stored event for SQLite row projection during append, import or reconstruction of a write for commit readback."
     },
     "serialize_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: serialize writer metadata."
+      "description": "Serialize the active or closed writer metadata into a new record before adding the newline and appending it."
     },
     "shutdown_writer": {
       "owner": "ledger",
@@ -7468,50 +7468,50 @@
     "spawn_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: spawn writer."
+      "description": "Start the ledger command thread or a worker for the associated reader pool during ledger opening."
     },
     "start_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: start commit statistics."
+      "description": "Issue a writer identity and initialize commit statistics from the opening sequence and monotonic start time."
     },
     "start_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: start writer."
+      "description": "Hand the opened store to the new writer thread before it enters the command loop."
     },
     "stat_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only root."
+      "description": "Read metadata for the resolved ledger root before requiring a directory for a read-only snapshot."
     },
     "stat_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only segment."
+      "description": "Measure an opened segment file before calculating the read-only snapshot's cumulative size."
     },
     "stat_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only writer metadata."
+      "description": "Measure the writer metadata file before allocating the read-only observation buffer."
     },
     "subscribe_events": {
       "owner": "ledger",
@@ -7524,58 +7524,58 @@
     "sync_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sync writer metadata."
+      "description": "Synchronize the writer file after appending a complete ownership record."
     },
     "sync_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sync writer metadata tail."
+      "description": "Synchronize the directly acquired candidate writer file after trimming incomplete metadata and before returning the previous owner."
     },
     "truncate_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: truncate writer metadata tail."
+      "description": "Trim an incomplete suffix from directly acquired candidate writer metadata after checking the complete lines and before syncing the file."
     },
     "unlock_maintenance_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: unlock maintenance writer."
+      "description": "Release the exclusive maintenance lock when closing a held ledger or compatibility writer file."
     },
     "update_sqlite_head": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: update sqlite head."
+      "description": "Update the singleton SQLite metadata row with the new batch head, successor and integrity data before commit."
     },
     "upgrade_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: upgrade ledger views."
+      "description": "Open the database for a ledger view upgrade, verify the snapshot before deploying absent views and prepare supporting history indexes."
     },
     "validate_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate cutover marker."
+      "description": "Validate the migration record before encoding a cutover marker or after decoding one from metadata."
     },
     "validate_import_repairs": {
       "owner": "ledger",
@@ -7588,10 +7588,10 @@
     "validate_ingress_capacity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate ingress capacity."
+      "description": "Check the writer command queue capacity before opening the ledger and starting its worker."
     },
     "validate_maintenance_writer": {
       "owner": "ledger",
@@ -7604,186 +7604,186 @@
     "validate_migration_completion": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate migration completion."
+      "description": "Validate the sanitized migration completion draft as an event at the cutover position before starting the SQLite import transaction."
     },
     "validate_migration_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate migration record."
+      "description": "Validate the assembled migration record after deriving its identity and cutover position from the frozen source."
     },
     "validate_owner_checkpoint": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner checkpoint."
+      "description": "Check the owner journal checkpoint's position, structure and saved epoch evidence before seeding recovered ownership history."
     },
     "validate_owner_file": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner file."
+      "description": "Validate each physical owner record and its revision against the checkpoint and preceding journal entries."
     },
     "validate_owner_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner id."
+      "description": "Check the configured ledger owner identifier before creating the writer and its queues."
     },
     "validate_persisted_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate persisted event."
+      "description": "Check decoded ledger records as they become event metadata or persisted events with the selected artifact availability policy."
     },
     "validate_read_only_line_type": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only line type."
+      "description": "Check the record type of a decoded segment line before accepting its event in a read-only scan."
     },
     "validate_read_only_persisted_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only persisted event."
+      "description": "Validate stored segment events as metadata during the first read-only pass before retention annotation or material restoration."
     },
     "validate_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only root."
+      "description": "Check the requested read-only ledger path and resolved directory before listing segment files."
     },
     "validate_recovered_scheduled_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate recovered scheduled event."
+      "description": "Bind a verified recovery continuation to a scheduled settlement draft before creating the persisted event."
     },
     "validate_repair_identity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair identity."
+      "description": "Recompute the repair identifier and quarantine key from the segment, lengths and tail digest before accepting journal identity."
     },
     "validate_repair_lengths": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair lengths."
+      "description": "Check the segment number and before-and-after byte lengths of a repair before parsing its tail digest."
     },
     "validate_repair_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair record."
+      "description": "Check the decoded repair record's schema before inspecting its segment, lengths and identity."
     },
     "validate_repair_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair segments."
+      "description": "Check for overlapping unfinished repairs on the same segment after replaying the journal."
     },
     "validate_replay_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate replay page."
+      "description": "Check replay page size, sequence continuity and upper bound before buffering subscription events."
     },
     "validate_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate root."
+      "description": "Check that a ledger root was supplied before validating writer identity and queue settings."
     },
     "validate_sanitized_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate sanitized event."
+      "description": "Convert a sanitized draft at the assigned ledger sequence into a validated event before persistence."
     },
     "validate_segment_import_source": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate segment import source."
+      "description": "Check the segment snapshot for complete verified coverage and finished repairs before freezing the migration source."
     },
     "validate_subscription_capacity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate subscription capacity."
+      "description": "Check the live subscription queue capacity before configuring the writer's subscriber channels."
     },
     "validate_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate writer metadata."
+      "description": "Validate the decoded writer record's schema, owner identity and lifecycle before accepting it as ownership history."
     },
     "verify_cutover_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify cutover prefix."
+      "description": "Compare the migrated prefix and following completion event with the cutover marker during import or snapshot verification."
     },
     "verify_database_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify database format."
+      "description": "Check the SQLite ledger version against supported storage formats and the state in the metadata marker."
     },
     "verify_empty_ledger_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify empty ledger format."
+      "description": "Check for an empty, unversioned ledger before creating a first-use candidate schema."
     },
     "verify_import_quarantine": {
       "owner": "ledger",
@@ -7796,10 +7796,10 @@
     "verify_import_transaction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify import transaction."
+      "description": "Read back the staged import in its transaction and compare records and indexed query results before commit or dry-run rollback."
     },
     "verify_ledger_prefix": {
       "owner": "ledger",
@@ -7828,10 +7828,10 @@
     "verify_release_ledger_source": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify release ledger source."
+      "description": "Authenticate a release source event or baseline against the ledger and its native indexes within the caller's transaction."
     },
     "verify_repair_tail": {
       "owner": "ledger",
@@ -7860,34 +7860,34 @@
     "verify_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite record."
+      "description": "Compare a stored SQLite event row with the projection reconstructed from its record bytes and predecessor evidence."
     },
     "verify_sqlite_relations": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite relations."
+      "description": "Compare native link and artifact rows with those derived from authenticated events before using the records or their indexes."
     },
     "verify_transaction_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify transaction event."
+      "description": "Verify a supplied ledger event against its stored row and indexes inside a transaction owned by the same database."
     },
     "write_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: write writer metadata."
+      "description": "Append the serialized and newline-terminated ownership record before synchronizing the writer file."
     },
     "configure_ledger_write_policy": {
       "owner": "ledger",
@@ -7900,18 +7900,18 @@
     "import_ledger_dump": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Importing the dump file an earlier run left, at the start, after the ledger is opened and verified and before any new record (Workflow #383 AO-1, ledger observer §9.4)."
+      "description": "Inspect and replay prior ledger dumps at startup and handle each source after commit. This location also covers clock reads for ledger dump and gap records."
     },
     "read_back_ledger_write": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the ledger head and the record's event id back after a failed write, before the write is tried again (Workflow #383 AO-1, ledger observer §9.1)."
+      "description": "Read ledger metadata and look for the failed batch's final event to decide whether the batch was already committed before another write attempt."
     },
     "ledger_write_retry": {
       "owner": "ledger",
@@ -7932,18 +7932,18 @@
     "build_lab_relations": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "The reader pool's background build of its Lab relations at its start, on a read-only connection of its own within the open's deadline; a failure is a warning and the pages read the whole history's Lab relations (#422 RB-1, ledger observer §15)."
+      "description": "Build the reader pool's Lab relation index from a published ledger point before using it to narrow view queries."
     },
     "build_ledger_frame_refs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.16",
-      "description": "The writer open's fill of the frame index ledger_frame_refs: the gap after its extent and, for a root without the extent, the backfill of every record, in pages of pointer records within the open's deadline (#422 LN-7c R, ledger observer §11.7)."
+      "description": "Create or fill the frame reference index in pages against the verified ledger head during opening."
     },
     "verify_ledger_frame_refs": {
       "owner": "ledger",
@@ -7956,10 +7956,10 @@
     "verify_frame_query": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.17",
-      "description": "ledger-maintenance verify --frame-query's check (opt-in) of the frame cleaner's statements W, L and K against the full frame view over the same root, listings and clock; a difference that the design neither rules nor calls safe is a finding (#422 LN-7c V, ledger store \"Frame cleaner\")."
+      "description": "Compare frame retention query answers with a full evidence view and the live and kept listings during maintenance."
     },
     "write_ledger_frame_refs": {
       "owner": "ledger",
@@ -7972,18 +7972,18 @@
     "build_ledger_run_facts": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "The writer open's step of the run index ledger_run_facts, which reads no record: the tables a root lacks are created, an extent that fits is kept also when it ends before the head (the background fill fills the gap), and one that is missing on an existing table, past the head or malformed is reset to start after the head with every row removed; the open never fails for it (Workflow #468 S1, S2a, ledger observer §11.9)."
+      "description": "Prepare the run facts index at writer open by creating missing tables and retaining or resetting the recorded extent."
     },
     "verify_ledger_run_facts": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "The check of the run index's extent ledger_run_facts_extent: one row whose sequences are 1 <= from <= through + 1 and end at or before the head (Workflow #468 S1, ledger observer §11.9)."
+      "description": "Verify run index coverage and compare stored fact rows with facts derived from authenticated ledger records."
     },
     "write_ledger_run_facts": {
       "owner": "ledger",
@@ -8004,10 +8004,10 @@
     "ledger_attempt_watch": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The probe that watches the start of the write attempt in progress and stops a stalled one (Workflow #383 AO-1, ledger observer §14 T8)."
+      "description": "Start and stop the probe that monitors active ledger write attempts for stalls."
     },
     "write_ledger_dump": {
       "owner": "ledger",
@@ -8020,26 +8020,26 @@
     "configure_ledger_capture": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the capture queue policy (budget, tiers, spill batch, flush batches, request ring, tagged workbench keys) the ledger writer is opened with (Workflow #383 AO-2, ledger observer §7, §15)."
+      "description": "Validate capture queue budgets, tier thresholds, spill and flush sizes and indexing settings before allocation."
     },
     "ledger_capture_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Taking one record into the capture queue: its capture number, its place and the watermark check (Workflow #383 AO-2, ledger observer §7)."
+      "description": "Prepare capture identities and admit records to the ledger capture queue before writer flush."
     },
     "ledger_spill_records": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The spill thread appending the oldest memory records of the capture queue to the dump file (Workflow #383 AO-2, ledger observer §7)."
+      "description": "Run the spill worker that prepares queued records and moves batches to the dump segment under pressure."
     },
     "ledger_flush_captured": {
       "owner": "ledger",
@@ -8052,26 +8052,26 @@
     "ledger_index_rows": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Maintaining the rows of the index table ledger_index in the transaction of a batch (Workflow #383 AO-2, ledger observer §11.1, §11.4)."
+      "description": "Maintain and read ledger index rows for named records and tagged state, checking their links to source events."
     },
     "ledger_tail_gap": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recording at the start the unconfirmed tail of a previous run that ended without its close and without a complete dump (Workflow #383 AO-2, ledger observer §10)."
+      "description": "Record an unconfirmed tail interval at startup after an unclosed writer epoch without a complete imported dump."
     },
     "ledger_read_spilled": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The flush thread reading the spilled records of the capture queue back from the dump file (Workflow #383 AO-2, ledger observer §7, §8.1)."
+      "description": "Read a spilled capture back from its dump offset and verify the line and capture sequence before flushing it."
     }
   }
 }

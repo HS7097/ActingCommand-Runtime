@@ -1588,18 +1588,18 @@
     "allocate_screenshot_name": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: allocate screenshot name."
+      "description": "Reserve an unused PNG name for a screenshot after formatting its timestamp, testing numbered suffixes on collision."
     },
     "append_artifact_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append artifact event."
+      "description": "Mint the event identity and submit a creation, verification or persistence failure record to the artifact event sink."
     },
     "append_capture_pipeline_event": {
       "owner": "artifact-store",
@@ -1612,10 +1612,10 @@
     "append_evidence_export_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append evidence export event."
+      "description": "Submit an evidence export completion or failure event, attaching the stored archive only to the completion record."
     },
     "artifact_material_use": {
       "owner": "artifact-store",
@@ -1628,18 +1628,18 @@
     "begin_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: begin artifact stream."
+      "description": "Check the creation time and open an artifact staging stream before issuing its reference or publishing an event."
     },
     "build_capture_summary": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build capture summary."
+      "description": "Order frames and pins and reconcile capture counts to derive evidence completeness before validating the summary."
     },
     "build_capture_summary_record": {
       "owner": "artifact-store",
@@ -1652,114 +1652,114 @@
     "build_evidence_entries": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build evidence entries."
+      "description": "Assemble the evidence documents and verified screenshots, checking frame retention before adding each image to the archive entries."
     },
     "build_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build evidence manifest."
+      "description": "Build the evidence manifest from the projected ledger range, task terminal, entry digests, screenshots and pin accounting before ZIP creation."
     },
     "canonicalize_artifact_root": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: canonicalize artifact root."
+      "description": "Resolve the artifact root to its canonical path after directory creation and before initializing the store's issuers."
     },
     "canonicalize_evidence_output_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: canonicalize evidence output directory."
+      "description": "Resolve the created evidence output directory to a canonical path before reattaching the requested filename."
     },
     "cleanup_artifact_quarantine": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.123",
-      "description": "#503 SEAL-KEEP: the removal of the oldest staging files the store's seal quarantine keeps beyond its 8."
+      "description": "Prune the oldest recognized quarantine files beyond the retention limit after moving a mismatched stream into quarantine."
     },
     "cleanup_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup artifact temp."
+      "description": "Remove an abandoned staging file on abort or failure, including the temporary file obtained by rolling back a published artifact."
     },
     "cleanup_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup evidence temp."
+      "description": "Remove the temporary evidence ZIP after a write, inspection or manifest comparison fails before publication."
     },
     "cleanup_frame_spills": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: cleanup frame spills."
+      "description": "Check that all retained frames are persisted before releasing resident spill memory at pipeline cleanup."
     },
     "complete_evidence_export": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: complete evidence export."
+      "description": "Include the stored ZIP in the final artifact count before submitting the evidence export completion event."
     },
     "count_evidence_artifacts": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: count evidence artifacts."
+      "description": "Count the persisted frame references for the evidence manifest or export event before adding any archive object."
     },
     "create_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create artifact temp."
+      "description": "Create a new staging file exclusively for an artifact stream or a prepared write before writing object bytes."
     },
     "create_artifact_temp_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create artifact temp path."
+      "description": "Derive a temporary pathname from the target filename, process ID and a counter before creating or renaming a file."
     },
     "create_evidence_documents": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence documents."
+      "description": "Validate the summary text and combine it with result and diagnostics JSON documents before preparing the evidence export."
     },
     "create_evidence_output_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence output directory."
+      "description": "Create the evidence destination's parent directories after initial capacity admission and before resolving their canonical path."
     },
     "create_evidence_package": {
       "owner": "artifact-store",
@@ -1772,10 +1772,10 @@
     "create_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence temp."
+      "description": "Create a unique temporary ZIP beside the requested evidence output before writing any archive members."
     },
     "create_screenshot_directory": {
       "owner": "artifact-store",
@@ -1788,18 +1788,18 @@
     "emit_capture_dedup_window": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: emit capture dedup window."
+      "description": "Account for a deduplication window and locate its representative frame's event links before emitting the capture record."
     },
     "emit_capture_similarity": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: emit capture similarity."
+      "description": "Locate the preserved original frame's links for a similarity event after resolving the representative frame."
     },
     "flush_evidence_archive": {
       "owner": "artifact-store",
@@ -1812,106 +1812,106 @@
     "format_screenshot_name": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: format screenshot name."
+      "description": "Convert a positive Unix timestamp in milliseconds into the UTC date and time stem for a PNG name before collision checks."
     },
     "frame_store": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: frame store."
+      "description": "Manage the capture frame store's memory budget, retained material and frame operations, including reporting entry into the memory floor."
     },
     "hash_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: hash evidence entry."
+      "description": "Record a validated archive member path, byte count and SHA-256 before assembling the evidence entry list."
     },
     "hash_evidence_entry_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: hash evidence entry manifest."
+      "description": "Serialize and hash the ordered list of entry digests to compute the evidence manifest's content hash before ZIP generation."
     },
     "install_capacity_admission": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: install capacity admission."
+      "description": "Bind the store to its capacity admission owner during setup, before checking new writes."
     },
     "mark_capture_frame_persisted": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: mark capture frame persisted."
+      "description": "Compare the published reference with the retained frame's original PNG identity before marking it persisted and releasing memory."
     },
     "normalize_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: normalize evidence output."
+      "description": "Check the evidence destination's filename, parent and text representation for use as the output path and in the manifest."
     },
     "normalize_sha256": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: normalize sha256."
+      "description": "Normalize the expected whole-ZIP SHA-256 and check its 64 lowercase hexadecimal digits before reading the evidence archive."
     },
     "open_artifact_for_verification": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open artifact for verification."
+      "description": "Open the staged, published or restored object for a full read against its issued artifact reference."
     },
     "open_artifact_store": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open artifact store."
+      "description": "Prepare the artifact root and initialize the artifact and event identifier issuers before returning a store handle."
     },
     "open_evidence_exporter": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: open evidence exporter."
+      "description": "Initialize the evidence exporter's event identifier issuer after opening its artifact store and before submitting any export."
     },
     "parse_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: parse evidence events."
+      "description": "Decode the evidence archive's newline-terminated UTF-8 event records into projected events before checking order and links."
     },
     "parse_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: parse evidence manifest."
+      "description": "Decode the manifest member's JSON into an evidence manifest after extracting it from the ZIP and before checking its contents."
     },
     "persist_capture_frame": {
       "owner": "artifact-store",
@@ -1924,10 +1924,10 @@
     "pin_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: pin frame."
+      "description": "Check that a frame belongs to the capture and still has original material before setting its pin reason and marking it as a key frame."
     },
     "publish_artifact": {
       "owner": "artifact-store",
@@ -1940,50 +1940,50 @@
     "publish_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: publish evidence archive."
+      "description": "Link the verified temporary ZIP at the final evidence path and remove its staging name before syncing the output."
     },
     "read_artifact_for_verification": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read artifact for verification."
+      "description": "Read staged or stored artifact bytes to compute length and SHA-256 for verification before comparing with the expected material."
     },
     "read_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read evidence archive."
+      "description": "Read the evidence ZIP and open its archive structure and indexed members before inspecting their contents."
     },
     "read_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read evidence entry."
+      "description": "Read one opened ZIP member into memory after validating its path and before adding it to the evidence member map."
     },
     "read_frame_thumbnail": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read frame thumbnail."
+      "description": "Look up a retained frame's thumbnail by capture index for comparison without reading the full original image."
     },
     "read_original_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read original frame."
+      "description": "Materialize the original PNG from a resident frame or stored artifact and check it against the recorded frame identity before reuse."
     },
     "read_projected_artifact": {
       "owner": "artifact-store",
@@ -1996,34 +1996,34 @@
     "read_projected_artifact_complete": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read projected artifact complete."
+      "description": "Accumulate a complete projected artifact within the caller's memory bound and check its length after verified end of file."
     },
     "read_published_evidence": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read published evidence."
+      "description": "Reread the verified output ZIP from its published path to obtain the bytes for artifact storage."
     },
     "record_capture_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record capture frame."
+      "description": "Check the frame index and pause state, then register the frame context and update the captured count before frame store admission."
     },
     "record_pinned_persistence_failure": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record pinned persistence failure."
+      "description": "Resolve the original frame's event context and report a missing pin after a pinned publication attempt fails."
     },
     "record_pressure_skip": {
       "owner": "artifact-store",
@@ -2036,66 +2036,66 @@
     "recover_frame_capacity": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: recover frame capacity."
+      "description": "Recover the original refused frame's context and recheck byte admission during pressure polling before resuming persistence."
     },
     "release_persisted_frame_memory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: release persisted frame memory."
+      "description": "Replace a resident frame with its persisted material reference and release the resident payload and workspace from memory accounting."
     },
     "resolve_artifact_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: resolve artifact path."
+      "description": "Validate a relative artifact path and join it to the store root before using the resulting child path."
     },
     "resolve_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: resolve evidence output."
+      "description": "Resolve a relative evidence destination against the current directory before checking and creating its parent."
     },
     "restore_recovery_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: restore recovery artifact."
+      "description": "Restore a ledger-referenced artifact under byte and time limits, verifying the source and any existing or newly copied target."
     },
     "rewind_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: rewind artifact temp."
+      "description": "Seek the synced staging stream back to the start before rereading the bytes for seal verification."
     },
     "rollback_evidence_output": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: rollback evidence output."
+      "description": "Attempt to remove a linked evidence output after a later export step fails, separately from any stored archive or ledger references."
     },
     "seal_artifact_quarantine": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.123",
-      "description": "#503 SEAL-KEEP: the move of a stream's staging file, whose seal read back other bytes than it wrote, into the store's seal-quarantine folder."
+      "description": "Move a staged stream that failed seal comparison into the store's quarantine before pruning excess files."
     },
     "seal_artifact_stream": {
       "owner": "artifact-store",
@@ -2108,34 +2108,34 @@
     "seek_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: seek evidence archive."
+      "description": "Reposition the underlying temporary file while the ZIP writer assembles the evidence archive."
     },
     "serialize_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence events."
+      "description": "Encode each projected event as one newline-terminated JSON record for the evidence archive's event stream."
     },
     "serialize_evidence_json": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence json."
+      "description": "Convert a result or diagnostics value into a JSON object and encode its document bytes before assembling the evidence documents."
     },
     "serialize_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: serialize evidence manifest."
+      "description": "Encode the assembled evidence manifest as formatted JSON before computing its digest and opening the temporary ZIP."
     },
     "store_artifact": {
       "owner": "artifact-store",
@@ -2148,114 +2148,114 @@
     "store_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: store evidence archive."
+      "description": "Store the reread evidence ZIP as an archive artifact and compare its issued size and digest with the published ZIP before completion."
     },
     "sync_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync artifact temp."
+      "description": "Sync artifact staging data before rereading a stream or verifying a temporary file for publication."
     },
     "sync_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync evidence temp."
+      "description": "Sync the finished temporary evidence ZIP to storage before reopening it for internal inspection."
     },
     "sync_published_evidence": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: sync published evidence."
+      "description": "Reopen and sync the linked evidence output after removing the temporary name and before verifying the published ZIP."
     },
     "validate_evidence_capture_summary": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence capture summary."
+      "description": "Check that one committed capture summary precedes the terminal receipt and matches the export identity, origin and pipeline record."
     },
     "validate_evidence_entry_path": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence entry path."
+      "description": "Check that a ZIP entry name is a relative path under evidence/ or screenshots/ before hashing, writing or accepting it."
     },
     "validate_evidence_events": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: validate evidence events."
+      "description": "Check the projected event order and links and require the exact task terminal receipt for the specified outcome."
     },
     "verify_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify artifact."
+      "description": "Compare supplied or reread artifact bytes with the issued byte count and SHA-256 before accepting the material."
     },
     "verify_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence archive."
+      "description": "Check ZIP structure, member uniqueness and manifest presence, then compare the whole ZIP with the expected digest when supplied to the verifier."
     },
     "verify_evidence_content_hash": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence content hash."
+      "description": "Serialize the checked manifest entries and recompute their aggregate SHA-256 for comparison with the declared content hash."
     },
     "verify_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence manifest."
+      "description": "Validate the manifest against archived events, capture facts, member bytes, screenshot references and pin accounting before accepting the ZIP."
     },
     "verify_evidence_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify evidence temp."
+      "description": "Compare the inspected temporary ZIP's manifest and manifest digest with the generated originals before publishing the archive."
     },
     "verify_projected_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify projected artifact."
+      "description": "Check streamed material against the projected reference's length and SHA-256 before granting verified access."
     },
     "verify_projected_read_only": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify projected read only."
+      "description": "Construct the verified reference from a matching projected object at end of file without modifying the stored material."
     },
     "verify_recovery_artifact": {
       "owner": "artifact-store",
@@ -2268,42 +2268,42 @@
     "write_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write artifact stream."
+      "description": "Append admitted bytes to the staging stream and update the running material identity for the bytes actually written."
     },
     "write_artifact_temp": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write artifact temp."
+      "description": "Write the complete prepared artifact buffer to the newly created staging file before syncing it."
     },
     "write_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence archive."
+      "description": "Write ZIP data to the temporary evidence file under capacity admission, including opening members and finishing the archive."
     },
     "write_evidence_entry": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence entry."
+      "description": "Write the bytes of a named document or screenshot into its opened ZIP member before adding the manifest."
     },
     "write_evidence_manifest": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: write evidence manifest."
+      "description": "Write the serialized evidence manifest into its own ZIP member after the other entries and before finishing the archive."
     }
   }
 }
