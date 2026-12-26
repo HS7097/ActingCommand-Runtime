@@ -3182,6 +3182,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a-3"]
 
+# Workflow #522 BOOK-B4a-3 (contracts/instance-fact-store.md, "What a row cannot be trusted for"): the stop of a book outside a run, at a client's pause and at an input no run sent, whose write the store refused leaves the row in force and the key unknown until it is read again, the other instance as before; it is noted against the row before the fact write gate is released
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e10_a_stop_outside_a_run_that_could_not_be_written_counts_as_a_stop",
+]
+incident = ["#522 BOOK-B4a-3"]
+
 # Workflow #522 BOOK-B4a-3 (contracts/scheduling/README.md, "Held records"): a pair the pools' lines hold past the threshold leaves its held record for each word that waits for something to come: the order's head, a fact that gives no value, and the reading of a goal's pool whose resource book row stopped
 [[gate]]
 coverage = "Y"
@@ -4140,6 +4148,14 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_sched_c1d::sched_c1d_h4_a_runtime_that_never_has_an_episode_records_no_fact",
 ]
 incident = ["#428 SCHED-C1d"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/runtime-fact-store.md, host.capped_episodes): a capped round whose only member its reserve refuses at every evaluation is recorded once, though each evaluation begins the next round; the next start goes on from the round recorded, and the round that is not refused is recorded
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_sched_c1d::sched_c1d_h5_a_round_refused_again_and_again_is_recorded_once",
+]
+incident = ["#522 BOOK-B4a-3"]
 
 # #428 SCHED-C1e (0.12.54; register §1.299 SC1-12; brief rd-1111/brief-sched-c1e.md; contracts/scheduling/README.md, "Lines for one instance"; contracts/runtime-config.md, "Pool lines for one instance"): instance.<instance id>.scheduling.pool_lines is an object row in the instances[] entry's scheduling member, no default, settable, read by SCHED-C1e; the file names it for one instance (explicit, read back as its pools' lines) and an instruction sets it over no base and clears it; the section check refuses, config_value_invalid for the instance's key with the JSON pointer of what breaks the rule, a value of another shape, a pool's or a line's or a reference's member of another shape (wrong_type), a 33rd pool, a member that is no pool identifier, a constant, an offset or a fact key out of range (out_of_range), a set without both lines and H < S <= T broken between two constants or two references to one fact (section_check), at start and check-config too, and passes lines the values cannot order; with the active generation's valued pools in the context an instruction naming a pool the generation does not give the instance (or gives without a valuation) is refused section_check, a context without pools asks nothing and another key's change does not ask again; the restore at start keeps a value whose pool it cannot check; a configuration without the key has no row of it; through ConfigureSettings on a connection bound to cli the instruction records the instance's config.parameters.instance row (instruction) and its host.config_overrides row with channel cli, a pool of no valuation and a pool the catalog does not have are Denied config_value_invalid section_check with nothing changed, a later generation that no longer values the pool leaves the value in effect while a new instruction naming it is refused, and a restart restores the value
 [[gate]]

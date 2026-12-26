@@ -18,6 +18,9 @@
 //! - H3: a record the fact store refuses is the warning with `operation` `store_capped_episodes`
 //!   and the refusal as its cause; the start goes on with the episodes in memory.
 //! - H4: a Runtime that never has an episode records no such fact.
+//! - H5 (Workflow #522 BOOK-B4a-3): a round every member of which is refused again, evaluation after
+//!   evaluation, is recorded once; a start goes on from it, and the round that is not refused is
+//!   recorded.
 
 use super::*;
 use crate::codes::{CappedStateCode, CappedStateLocation};
@@ -549,5 +552,191 @@ fn sched_c1d_h4_a_runtime_that_never_has_an_episode_records_no_fact() {
             .is_empty()
     );
     assert!(capped_warnings(&host).is_empty());
+    host.close().expect("close the restart");
+}
+
+/// The pool H5's consumer must leave 10 of, which no run changes.
+const KEPT: &str = "pool.kept";
+
+/// [`capped_sources`] with [`KEPT`], its consumer due at every evaluation, stopped by nothing, and
+/// holding [`KEPT`] to 10: while that pool was not read, the reserve gate refuses it.
+fn reserved_sources() -> CatalogSources {
+    let mut sources = capped_sources();
+    let mut tasks: Value = serde_json::from_slice(&sources.tasks.bytes).expect("the tasks");
+    let task = &mut tasks["tasks"][0];
+    task["trigger"] = json!({
+        "kind": "clock",
+        "schedule": {
+            "kind": "interval",
+            "clock_source": {"kind": "local"},
+            "every_ms": 1,
+            "anchor_ms": 0
+        }
+    });
+    task["feedback_stop"] = json!({
+        "kind": "clock",
+        "schedule": {
+            "kind": "at",
+            "clock_source": {
+                "kind": "server",
+                "timezone_id": "etc/utc",
+                "utc_offset_minutes": 0,
+                "dst_offset_minutes": 0,
+                "maintenance_drift_ms": 0
+            },
+            "at_ms": 4_102_444_800_000_u64
+        }
+    });
+    task["reserves"] = json!([{"pool_id": KEPT, "at_least": 10}]);
+    sources.tasks.bytes = serde_json::to_vec(&tasks).expect("the tasks' bytes");
+    let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("the pools");
+    pools["pools"]
+        .as_array_mut()
+        .expect("the pool list")
+        .push(valued(KEPT, 1_000));
+    sources.pools.bytes = serde_json::to_vec(&pools).expect("the pools' bytes");
+    sources
+}
+
+/// A reading of `pool` of instance A of `value`, as a package publishes it, now: valid for a minute.
+fn read(host: &RuntimeHost, clock: &ManualRuntimeClock, pool: &str, value: i64) {
+    let now = clock.sample().expect("the manual clock").unix_ms;
+    let name = &pool["pool.".len()..];
+    let mut record = stored_fact(
+        FactScope::Instance {
+            instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+        },
+        &format!("resource.{name}"),
+        ContractFactValue::Integer(value),
+        &format!("run:fixture/frame:sched-c1d/{name}"),
+        Vec::new(),
+    );
+    record.observed_at_unix_ms = now;
+    record.expires_at_unix_ms = Some(now + 60_000);
+    record.source_detector = format!(
+        "{}task/{name}",
+        actingcommand_contract::RESOURCE_READING_DETECTOR_PREFIX
+    );
+    host.publish_fact(record).expect("the reading is published");
+}
+
+/// One evaluated cycle a second on, the host's capacity sampled, over the fixture's instance: the
+/// number and the round of the capped pool's episode after it.
+fn evaluated(host: &RuntimeHost, clock: &ManualRuntimeClock) -> Option<(u64, u64)> {
+    clock.advance(1_000);
+    let unix_ms = clock.sample().expect("the manual clock").unix_ms;
+    host.capacity_sampler_for_test().expect("capacity owner")().expect("capacity sample");
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    let mut resources = policy_resources();
+    resources.pools.clear();
+    let cycle = host
+        .evaluate_policy_cycle_with_test_inputs(
+            &facts,
+            &resources,
+            EvaluationTime {
+                unix_ms,
+                monotonic_ms: unix_ms,
+            },
+            7,
+            PolicyTrigger::Recovery,
+        )
+        .expect("a policy cycle");
+    assert!(cycle.evaluation.is_some(), "an evaluated cycle");
+    host.capped_episodes_for_test()
+        .expect("the capped episodes")
+        .episode(POLICY_INSTANCE_ALIAS, POOL)
+}
+
+/// H5: the capped pool read at its capacity, its one consumer refused by its reserve of a pool no
+/// one read. Each evaluation ends the round the one before began, whose only member it passed, and
+/// begins the next, refused the same way. The first is recorded, its member passed by the reserve gate;
+/// the second and the third are no change and the fact keeps the first's rows. The next start holds
+/// the round recorded and goes on from it: the next evaluation begins round 2. Once the reserved
+/// pool is read the round is not refused: a change, recorded with the number the host holds.
+#[test]
+fn sched_c1d_h5_a_round_refused_again_and_again_is_recorded_once() {
+    let root = TempDir::new().expect("tempdir");
+    let instance = instance_id();
+    let clock = Arc::new(ManualRuntimeClock::new(FIRST_START_UNIX_MS, 0));
+    let start = || {
+        RuntimeHost::start(
+            config(&root).with_runtime_clock(clock.clone()),
+            Arc::new(FakeProvider::one(
+                POLICY_INSTANCE_ALIAS,
+                instance,
+                Arc::new(FakeState::default()),
+            )),
+        )
+        .expect("the runtime host")
+    };
+    let host = start();
+    host.activate_policy_catalog(&reserved_sources())
+        .expect("activate the fixture catalog");
+    clock.advance(1_000);
+    read(&host, &clock, POOL, 180);
+    assert_eq!(evaluated(&host, &clock), Some((1, 1)));
+    let refused = vec![
+        row(&[
+            ("instance_alias", text(POLICY_INSTANCE_ALIAS)),
+            ("pool_id", text(POOL)),
+            ("capped_episode", FactScalar::Integer(1)),
+            ("capped_round", FactScalar::Integer(1)),
+            (
+                "round_started_at_unix_ms",
+                FactScalar::TimestampMs(FIRST_START_UNIX_MS + 2_000),
+            ),
+            ("pool_reading", FactScalar::Integer(180)),
+        ]),
+        row(&[
+            ("consumer_task_id", text(TASK)),
+            ("consumed", FactScalar::Integer(30)),
+            ("limited", FactScalar::Boolean(false)),
+        ]),
+        row(&[
+            ("member_task_id", text(TASK)),
+            ("consumed", FactScalar::Integer(30)),
+            ("passed", FactScalar::Boolean(true)),
+            ("gate_code", text("resource_reserve_insufficient")),
+        ]),
+    ];
+    let recorded = Some(with_writer(anchor_of(&host), refused.clone()));
+    assert_eq!(kept_rows(&host), recorded, "the first round");
+    for round in [2, 3] {
+        assert_eq!(evaluated(&host, &clock), Some((1, round)));
+        assert_eq!(kept_rows(&host), recorded, "round {round} is no change");
+    }
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the first start");
+
+    clock.advance(1_000);
+    let host = start();
+    assert_eq!(
+        host.capped_episodes_for_test()
+            .expect("the capped episodes")
+            .episode(POLICY_INSTANCE_ALIAS, POOL),
+        Some((1, 1)),
+        "the round recorded"
+    );
+    assert_eq!(
+        kept_rows(&host),
+        Some(with_writer(anchor_of(&host), refused))
+    );
+    assert!(capped_warnings(&host).is_empty(), "nothing is reported");
+    assert_eq!(evaluated(&host, &clock), Some((1, 2)));
+
+    read(&host, &clock, KEPT, 50);
+    let (_, round) = evaluated(&host, &clock).expect("the episode goes on");
+    let rows = kept_rows(&host).expect("the fact");
+    assert_eq!(
+        rows[1].get("capped_round"),
+        Some(&FactScalar::Integer(
+            i64::try_from(round).expect("a round's number")
+        ))
+    );
+    let member = rows.last().expect("the member's row");
+    assert_eq!(member.get("member_task_id"), Some(&text(TASK)));
+    assert_eq!(member.get("passed"), None, "not refused: {rows:?}");
+    assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the restart");
 }

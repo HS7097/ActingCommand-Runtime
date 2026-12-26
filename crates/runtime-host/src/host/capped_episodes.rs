@@ -18,7 +18,9 @@
 //!   `gate_code` when it has one for a member the round passed). A record row holds scalars only,
 //!   so an episode's lists are rows of their own after it.
 //! - **When.** After every evaluated cycle whose episodes changed, and once by a start that found
-//!   the fact, under its own anchor. A Runtime that never has an episode records none.
+//!   the fact, under its own anchor. A Runtime that never has an episode records none. Workflow #522
+//!   BOOK-B4a-3: a round refused again whole, as the recorded one was, is no change
+//!   (`PolicyHost::unrecorded_capped_episodes`).
 //! - **The anchor rule** (#405 N-2, as `host.idle_state`'s): a start keeps the fact only when its
 //!   writer is the last start that completed its settlement (the anchor `host.contained_settlement`
 //!   named before this start). A fact another start recorded (a start that kept none ran in

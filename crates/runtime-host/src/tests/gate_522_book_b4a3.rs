@@ -28,7 +28,8 @@ use crate::resource_booking::{BookBase, awaits_reading, row_state};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, ResourceBookEndReason,
-    ResourceBookRow, ResourceBookState, RuntimeConfigManifest,
+    ResourceBookRow, ResourceBookState, RuntimeConfigManifest, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_policy::{
     EligibilityState, FACT_REFRESH_TASK_ID, GivenBookState, PolicyEvaluation, TaskDecision,
@@ -567,6 +568,46 @@ impl Bench {
         });
     }
 
+    // A client's pause of A, and its resume.
+    fn pause_and_resume(&self) {
+        let scope = || SchedulingPauseScope::Instance {
+            instance_alias: A.to_owned(),
+        };
+        self.send(RuntimeOperation::PauseScheduling {
+            scope: scope(),
+            pause_reason: SchedulingPauseReason::new("book_b4a3_takeover").expect("pause reason"),
+            drain_timeout_ms: 1_000,
+            pause_mode: SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
+        });
+        self.send(RuntimeOperation::ResumeScheduling {
+            scope: scope(),
+            expected: None,
+            person_dealt_with: false,
+        });
+    }
+
+    // An input on A that no run sent, under a client's lease, released after it.
+    fn input(&self) {
+        let mut client = TestClient::connect(&self.host);
+        client.set_receipt_read_timeout();
+        let (_, token) = client.acquire(A);
+        for operation in [
+            RuntimeOperation::Input {
+                frame: None,
+                token: token.clone(),
+                action: InputAction::Tap { x: 10, y: 20 },
+            },
+            RuntimeOperation::ReleaseLease { token },
+        ] {
+            let request = client.request(operation);
+            assert_eq!(
+                client.send(&request).state(),
+                RuntimeReceiptState::Completed
+            );
+        }
+    }
+
     // A's pool view and its targetable pools, as JSON.
     fn views(&self) -> (Value, Value) {
         let pools = self.send(RuntimeOperation::PoolView {
@@ -970,6 +1011,57 @@ fn book_b4a3_e6_a_stop_that_could_not_be_written_counts_as_a_stop() {
     bench.read(A, KEY_A, 90);
     evaluated(EligibilityState::True, "read since");
     bench.close();
+}
+
+// The stop of A's book outside a run, at a client's pause and at an input no run sent, whose write is
+// refused: the stored row still says 70 in force, one `resource_book_unwritten`. No evaluation takes it:
+// A's key is unknown until it is read again, and B's is as before. What could not be written is noted
+// against the row in the hold of the gate the write was refused in (an evaluation projects its facts
+// in the same gate), so none reads the row between the two: noted only as the warning is recorded, the
+// gate would be free by then.
+#[test]
+fn book_b4a3_e10_a_stop_outside_a_run_that_could_not_be_written_counts_as_a_stop() {
+    for case in ["a pause", "an input"] {
+        let bench = Bench::new(&sources(KEY_A, "greater_than_or_equal"), &[A, B]);
+        let at = bench.advance(1_000);
+        let event = bench.read(A, KEY_A, 100);
+        bench.read(B, KEY_A, 100);
+        bench.book(A, KEY_A, &booked(&event, at, 30));
+        bench.advance(1_000);
+        bench
+            .host
+            .refuse_book_write_for_test()
+            .expect("refuse the next write");
+        if case == "a pause" {
+            bench.pause_and_resume();
+        } else {
+            bench.input();
+        }
+        let left = bench.row(A, KEY_A);
+        assert_eq!(
+            (left.state, left.value),
+            (ResourceBookState::InForce, 70),
+            "{case}: the stop was not written"
+        );
+        assert_eq!(warnings_of(&bench.host, UNWRITTEN).len(), 1, "{case}");
+        assert_eq!(
+            bench
+                .host
+                .late_book_doubts_for_test()
+                .expect("the late notes"),
+            0,
+            "{case}: noted before the gate was released"
+        );
+
+        bench.advance(1_000);
+        let evaluation = bench.evaluate();
+        assert_due(&evaluation, TASK_A, EligibilityState::Unknown, case);
+        assert_due(&evaluation, TASK_B, EligibilityState::True, case);
+        bench.read(A, KEY_A, 90);
+        bench.advance(1_000);
+        assert_due(&bench.evaluate(), TASK_A, EligibilityState::True, case);
+        bench.close();
+    }
 }
 
 // 60 of the 100 read is booked when the switch is turned off: the record alone would let the task spend

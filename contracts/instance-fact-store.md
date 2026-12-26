@@ -1571,10 +1571,13 @@ one.
   - *the switch turned off* by an instruction ([runtime-config.md](runtime-config.md), "Resource
     books").
 
-  A start forgets all three. It ends every row in force, so of the first only a key an adjustment
-  wrote after the failed write is taken as its record says before it is read; so is, of the other two,
-  every key not read when the Runtime stopped. Each says too much until its record expires at the
-  latest.
+  A start forgets all three. It ends every row in force where it rests, so of the first only a key
+  whose row was left behind on an earlier record is taken as its record says before it is read. A
+  run's adjustments are published before its book is written, so that is a key the very run whose
+  write failed had adjusted, and stays one whatever later runs adjust of it. (A later adjustment of a
+  key whose row still rests on the key's record moves the row with it once that run's own book is
+  written.) So is, of the other two, every key not read when the Runtime stopped. Each says too much
+  until its record expires at the latest.
 - **Writers** (Workflow #522 BOOK-B2, since 0.12.182). A run's end by its package's
   `resource_bookings` and its adjustments (`resource_book:booked:<run>`, or the reason of the row
   it stopped), the start (`restart`, every book the store holds), a client's pause of the instance

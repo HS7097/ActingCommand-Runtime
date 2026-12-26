@@ -3720,7 +3720,9 @@ without a valuation is untouched.
     coordinator corrected it on 11-11 (register §1.299, answer 2). The host records the fact
     through the Runtime's fact store, so the ledger records it as every program fact, after each
     evaluated cycle that changed an episode, and once by a start that found it, under its own
-    anchor; a Runtime that never has an episode records none. A start reads it before the first
+    anchor; a Runtime that never has an episode records none. Workflow #522 BOOK-B4a-3 (since
+    0.12.191): a round refused again whole, as the recorded one was, is no change, so after a start
+    the round numbers count on from the recorded one. A start reads it before the first
     evaluation and keeps it by the rule of `host.idle_state` (#405 N-2): only when the start that
     recorded it, which the fact's writer row names by its start anchor, is the last start that
     completed its settlement (the anchor `host.contained_settlement` named before this start). A

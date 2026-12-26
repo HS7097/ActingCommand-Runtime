@@ -818,7 +818,12 @@ the backend self-check facts (source `device-proxy` or `capture`).
   only, so an episode's lists are rows of their own after it. Recorded after
   every evaluated cycle that changed an episode and once by a start that found
   the fact, under its own anchor; a Runtime that never has an episode records
-  none. A start keeps it by the anchor rule of `host.idle_state` (only when its
+  none. Workflow #522 BOOK-B4a-3 (since 0.12.191): a round whose every member
+  the round passed, in the order and by the gates of the recorded one, is no
+  change: while a gate refuses them all, each evaluation begins such a round and
+  the next one ends it, and only the first is recorded. The rows then name that
+  round's number, start and reading, and a start counts its rounds on from it.
+  A start keeps it by the anchor rule of `host.idle_state` (only when its
   writer is the last start that completed its settlement); what it cannot keep
   (a value of another shape or against its rules, a stale one, an episode whose
   instance is not registered or whose pool the active catalog does not give a

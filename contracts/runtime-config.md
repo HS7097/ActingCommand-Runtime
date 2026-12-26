@@ -742,12 +742,18 @@ also per instance, `instance.<instance id>.scheduling.resource_book.enabled`, in
 `scheduling.resource_book` member, default `section:scheduling.resource_book.enabled`; both are
 settable. `EffectiveConfig::resource_book_enabled(instance_id)` returns the value in effect, the
 instance's own or the section's, read for every instance of the snapshot at every evaluated policy
-cycle and every policy admission. The book is written the same either way. With `false` no book is
-read, and every evaluation, admission, record and identity is the one before the key.
+cycle and every policy admission. The book is written the same either way. With `false`, never turned
+on, no book is read, and every evaluation, admission and identity is the one before the key, and so is
+every record but the book and its warnings: whatever the switch, since the same version, a run books
+nothing on a reading a timeline reset has cleared ([resource-readings.md](resource-readings.md),
+"Bookings", *Stopping*).
 
 *Turned on*, the rows in force count from the next evaluation, and each key whose row had stopped on
-its current record is read once first. What to check before turning it on for an instance:
-[scheduling/README.md](scheduling/README.md), "Before an instance's books are put in use".
+its current record is read once first. Turning the switch, on or off, wakes no evaluation: it counts
+from the next one, which another record or the scheduler's own time brings, and an intent refused at
+its admission because the switch was turned since waits for that one too. What to check before turning
+it on for an instance: [scheduling/README.md](scheduling/README.md), "Before an instance's books are
+put in use".
 
 *Turned off by an instruction* (`ConfigureSettings`, the Lab's `config set`), the record of a key says
 nothing of what was booked on it since, and may say more than there is: each key a run had booked on
@@ -757,6 +763,10 @@ file while the Runtime is stopped**: a start that finds the switch off does not 
 booked, and takes each record as it stands. The same holds for a key not yet read when the Runtime
 stops after the instruction. A pool's line or reserve may then let that key be spent twice, until its
 reading expires at the latest.
+
+*Going back to a version that does not know the switch* (`actingd-config` below 65), from an instance
+it is on for, is the same case, since that version reads no book: turn it off by an instruction, wait
+until every key a run had booked on was read once, and only then take the member out of the file.
 
 **Held records (Workflow #438 HELD-1, since 0.12.56; `actingd-config` revision 29,
 [component-interfaces.md](component-interfaces.md); [v012-register.md](v012-register.md) §1.327).**
