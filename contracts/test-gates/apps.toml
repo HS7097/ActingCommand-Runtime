@@ -1154,6 +1154,14 @@ tests = [
 ]
 incident = ["#453 S2"]
 
+# gate_live_view_s6 (check-config; since 0.12.190; contracts/live-view.md, "The managed stream"; contracts/actingd-check-config.md): check-config of a configuration of an emulator addressed by its port, a simulation and a bound iOS handset whose live_view.display_stream.instances names an alias no entry has and the three passes with exit status 0, and notes one live_view_stream_instance_unusable warning for each but the emulator, in the list's order (config_key, alias, config_value_problem: instance_unknown for the alias, emulator_required for the simulation and the handset); without the list it notes none. Before 0.12.190 it notes nothing.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_live_view_s6::live_view_s6_check_config_notes_each_list_entry_that_never_gets_a_stream_and_passes",
+]
+incident = ["live view S6"]
+
 # Workflow #434 LAB-5G5a (0.12.57; register §1.287, "Slice LAB-5G5a"; briefs rd-1112/brief-lab5g5a.md and rd-1112/brief-lab5g-common.md; contracts/install-cli.md, "The MCP entry"): the MCP entry's second generation is a program of its own, actingcommand-mcp-entry-g2, copied from the first (apps/mcp-entry, unchanged), whose copied tests E-1 to E-25 hold for it with its child, plan, codes and generation (E-11: the status file says generation 2 and entry_protocol 2); it starts actinglab-mcp.exe, looked for under runtime\ then tools\ again at each fresh start, with the words after -- unchanged (mcp_entry_g2_child, the register's named test); --client stays the entry's, in its status file and given to no child, every word after -- reaches the server unchanged, and none is allowed; the stamp watches runtime\BUILD-MANIFEST.json and the server program it would start now, not runtime\actingctl.exe; the plan is actinglab.exe --json mcp plan --entry-protocol 2 [--current-build <commit>], found as the server is, with no --root and no server words; an answer of another entry_protocol is a refusal (no build taken, no candidate), and of protocol 2 its switch, build, child[0] (the rest unread), tunables and outcome are read; the real binary prints generation 2, gives the fake server the words after -- and not --client, writes a status file of generation 2 and switches once (process)
 [[gate]]
 coverage = "Y"

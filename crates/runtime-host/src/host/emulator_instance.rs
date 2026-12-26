@@ -1111,6 +1111,8 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         let instance_guard = self.instance_guard(resolved.instance_id())?;
         let admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
+        // The console's live view, S6 (since 0.12.190), as in `drive_control_phase`.
+        let _withheld = self.withhold_display(resolved.instance_id(), action);
         let readied = self.ready_control_phase(
             resolved,
             links.clone(),
@@ -1418,6 +1420,10 @@ impl HostShared {
         admission: &MutexGuard<'_, ()>,
         mode: &mut ControlMode<'_>,
     ) -> Result<EmulatorControlDriven, ControlFailure> {
+        // The console's live view, S6 (since 0.12.190): a Stop first takes down the stream the
+        // Runtime keeps of the device for its views, before the retained session and the emulator,
+        // and none is opened until the action is over.
+        let _withheld = self.withhold_display(resolved.instance_id(), action);
         self.ready_control_phase(resolved, links.clone(), action, admission, mode)?;
         self.perform_control_phase(resolved, links, action, control_request_id, admission, mode)
     }

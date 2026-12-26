@@ -43,6 +43,18 @@
 //   more.
 // - s6_h19: the shutdown tries what closes left once, every application's at the same time, and says
 //   what is still left.
+// The three fixes of 0.12.190 (what the managed stream did wrong on a running emulator):
+// - s6_h20: a stop and a start of the emulator the Runtime drives: the stream is closed before the
+//   Stop reaches the emulator, none is opened until the Start is over, then one is; nothing failed.
+// - s6_h21: an open under way is given up for the Runtime's own Stop, and none is tried while the
+//   emulator is read as off; no line.
+// - s6_h22: a device whose emulator a later reading of another of its applications says is off has
+//   none opened, until a reading says it is on.
+// - s6_h23: a failure is said once while the tries fail for the same cause at the same step, again
+//   for another cause and after a stream opened; none is tried while the emulator is off.
+// - s6_h24: what a close left is not said again while the next opens fail for it alone.
+// - s6_h25: a list entry no application has, and one on a handset: one warning each, at the start and
+//   when an instruction sets the list, not for another key; the other entries work.
 // No test reads the wall clock or sleeps: a wait for a stream blocks on the condition its keeper
 // signals (`display_stream_becomes_for_test`), one for a step on the fake emulator's.
 
@@ -56,11 +68,11 @@ use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of, defer_dispatc
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use crate::host::DisplayStreamForTest;
-use actingcommand_contract::outcome::{Category, Outcome};
+use actingcommand_contract::outcome::{Category, Location, Outcome};
 use actingcommand_contract::{
-    ConfigSettingChange, EmulatorRunningState, InstanceChangeKind, LiveViewEdge, LiveViewEnd,
-    LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource, LiveViewState,
-    LiveViewStatusEntry, RuntimeConfigManifest,
+    ConfigSettingChange, EmulatorInstanceAction, EmulatorRunningState, InstanceChangeKind,
+    LiveViewEdge, LiveViewEnd, LiveViewOpened, LiveViewPause, LiveViewRequest, LiveViewSource,
+    LiveViewState, LiveViewStatusEntry, RuntimeConfigManifest,
 };
 use actingcommand_device::codes::DeviceStage;
 use actingcommand_device::{
@@ -81,6 +93,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 /// The configured `retry_ms`, shorter than a view's longest lease.
 const RETRY_MS: u64 = 10_000;
+/// The shortest `retry_ms`, for many tries within one lease.
+const SHORT_RETRY_MS: u64 = 1_000;
 /// The shipped `linger_ms`.
 const LINGER_MS: u64 = 5_000;
 /// Another application, on `ALIAS`'s device or on one of its own.
@@ -117,6 +131,8 @@ struct Script {
     failing: usize,
     declining: usize,
     panicking: usize,
+    /// The step the opens that fail fail at, when it is not the push of the server.
+    failing_at: Option<Location>,
     /// Whether an open goes on until it is given up.
     held: bool,
     /// The size of the pictures of each stream opened, [`FRAME`] when not set, and the display they
@@ -190,11 +206,11 @@ impl FakeDisplays {
     }
 }
 
-fn start_failed() -> DisplayStreamOpenFailure {
+fn start_failed(at: Option<Location>) -> DisplayStreamOpenFailure {
     DisplayStreamOpenFailure {
         fault: DisplayStreamFault {
             code: StreamCaptureCode::ScrcpyServerStartFailed,
-            step: Some(DeviceStage::CaptureScrcpyServerPush.location()),
+            step: Some(at.unwrap_or(DeviceStage::CaptureScrcpyServerPush.location())),
         },
         remaining: 0,
         left: None,
@@ -207,7 +223,7 @@ impl FakeDisplayStreams for FakeDisplays {
         settings: &DisplayStreamSettings,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<OpenedDisplayStream>, DisplayStreamOpenFailure> {
-        let (held, instead, cropped) = {
+        let (held, instead, cropped, failing_at) = {
             let mut script = self.script();
             let script = &mut *script;
             let instead = [
@@ -221,21 +237,21 @@ impl FakeDisplayStreams for FakeDisplays {
                 *left -= 1;
                 step
             });
-            (script.held, instead, script.cropped)
+            (script.held, instead, script.cropped, script.failing_at)
         };
         if held {
             self.step(Step::Held);
             while !stopped() {
                 thread::yield_now();
             }
-            return Err(start_failed());
+            return Err(start_failed(failing_at));
         }
         if let Some(instead) = instead {
             self.step(instead);
             return match instead {
                 Step::Declined => Ok(None),
                 Step::Panicked => panic!("injected panic of an open for the views"),
-                _ => Err(start_failed()),
+                _ => Err(start_failed(failing_at)),
             };
         }
         let number = u8::try_from(self.script().streams.len() + 1).expect("a small number");
@@ -664,6 +680,87 @@ impl Managed {
             .frame_tap_subscribed_for_test(ALIAS)
             .expect("the application's tap point")
     }
+
+    /// `alias` on an emulator the configuration addresses itself, last read as `state`.
+    fn read_as(&self, alias: &str, state: EmulatorRunningState) {
+        self.host
+            .set_emulator_for_test(
+                alias,
+                Some(ResolvedInstanceEndpoint::Bound(endpoint())),
+                state,
+            )
+            .expect("the application's emulator");
+    }
+
+    /// `ALIAS` on a running emulator the Runtime discovered, which it can stop and start; the
+    /// device's session opens then as a Start's preparation asks.
+    fn on_controlled_emulator(&self) {
+        self.state.emulator_control.store(true, Ordering::Release);
+        self.state.observed_open.store(true, Ordering::Release);
+        let discovered = fake_discovered_instance(instance_id(), Some(FAKE_EMULATOR_ADB_PORT));
+        self.host
+            .set_emulator_for_test(ALIAS, discovered.adb_endpoint().cloned(), ON)
+            .expect("the application's emulator");
+    }
+
+    /// `action` of `ALIAS`'s emulator, asked for on a connection of its own.
+    fn control(&self, action: EmulatorInstanceAction, number: u64) -> RuntimeReceipt {
+        send(
+            &self.host,
+            &self.ids,
+            connection(number),
+            RuntimeOperation::ControlEmulatorInstance {
+                instance_alias: ALIAS.to_owned(),
+                action,
+            },
+        )
+    }
+
+    /// `live_view.display_stream.<key>` set to `value` by an instruction.
+    fn set(&self, key: &str, value: Value) {
+        let set = send(
+            &self.host,
+            &self.ids,
+            self.console,
+            RuntimeOperation::ConfigureSettings {
+                expected_version: None,
+                changes: vec![ConfigSettingChange {
+                    key: format!("live_view.display_stream.{key}"),
+                    value: Some(value),
+                }],
+            },
+        );
+        assert_eq!(set.state(), RuntimeReceiptState::Completed, "{set:?}");
+    }
+}
+
+/// The fake emulator's Stop waits until this is dropped, however the test ends.
+struct HeldStop<'a>(&'a FakeState);
+
+impl<'a> HeldStop<'a> {
+    fn of(state: &'a FakeState) -> Self {
+        state.block_emulator_stop.store(true, Ordering::Release);
+        Self(state)
+    }
+}
+
+impl Drop for HeldStop<'_> {
+    fn drop(&mut self) {
+        self.0.block_emulator_stop.store(false, Ordering::Release);
+    }
+}
+
+/// `status` shows the words of an emulator that is off, its view not ended.
+fn assert_off(status: &LiveViewStatusEntry) {
+    assert_eq!(
+        (status.state, status.pause, status.until_unix_ms, status.end),
+        (
+            LiveViewState::Paused,
+            Some(LiveViewPause::BackendNotStreaming),
+            None,
+            None
+        )
+    );
 }
 
 /// `status` waits for a managed stream's next try at `until_unix_ms`, its view not ended.
@@ -1578,4 +1675,313 @@ fn s6_h19_the_shutdown_tries_what_closes_left_once_and_every_application_at_once
         (2, 2, 4),
         "each application's is said again at the shutdown"
     );
+}
+
+#[test]
+fn s6_h20_the_runtimes_own_stop_and_start_close_the_stream_first_and_open_it_once_they_are_over() {
+    let managed = Managed::start(4_640, named());
+    managed.on_controlled_emulator();
+    let view = managed.open();
+    managed.live(&view);
+    let closed_and_none_opened = || {
+        // The view, which wants a stream, is served; none is opened for it.
+        managed.status(&view);
+        managed.becomes(DisplayStreamForTest::Closed);
+        assert!(matches!(
+            managed.displays.steps().as_slice(),
+            [Step::Opened(_), Step::Closed]
+        ));
+    };
+    let stopped = thread::scope(|scope| {
+        let (reaches, reached) = mpsc::channel();
+        *managed
+            .state
+            .emulator_stop_held
+            .lock()
+            .expect("fake emulator stop held") = Some(reaches);
+        let held = HeldStop::of(&managed.state);
+        let control = scope.spawn(|| managed.control(EmulatorInstanceAction::Stop, 4_641));
+        reached
+            .recv_timeout(LONG)
+            .expect("the Stop reaches the emulator");
+        // Closed before the Stop was sent, the emulator still read as running.
+        closed_and_none_opened();
+        drop(held);
+        control.join().expect("the control's thread")
+    });
+    assert_eq!(
+        stopped.state(),
+        RuntimeReceiptState::Completed,
+        "{stopped:?}"
+    );
+    managed.clock.advance(RETRY_MS);
+    assert_off(&managed.status(&view));
+    closed_and_none_opened();
+
+    let started = thread::scope(|scope| {
+        let (prepares, preparing) = mpsc::channel();
+        let (go_on, goes_on) = mpsc::channel();
+        *managed.state.open_hold.lock().expect("fake open hold") = Some((prepares, goes_on));
+        let control = scope.spawn(|| managed.control(EmulatorInstanceAction::Start, 4_642));
+        preparing
+            .recv_timeout(LONG)
+            .expect("the Start prepares the device");
+        // Read as running again, its Start not over.
+        closed_and_none_opened();
+        go_on.send(()).expect("the device's open goes on");
+        control.join().expect("the control's thread")
+    });
+    assert_eq!(
+        started.state(),
+        RuntimeReceiptState::Completed,
+        "{started:?}"
+    );
+    managed.status(&view);
+    managed.live(&view);
+    assert!(matches!(
+        managed.displays.steps().as_slice(),
+        [Step::Opened(_), Step::Closed, Step::Opened(_)]
+    ));
+    assert_eq!(
+        managed.log.codes(),
+        [
+            "live_view_stream_opened",
+            "live_view_stream_closed",
+            "live_view_stream_opened"
+        ],
+        "nothing failed"
+    );
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h21_the_runtimes_own_stop_has_an_open_give_up_and_none_is_tried_while_it_is_off() {
+    let managed = Managed::start(4_643, named());
+    managed.on_controlled_emulator();
+    managed.displays.script().held = true;
+    let view = managed.open();
+    managed
+        .displays
+        .wait_steps(|steps| steps.contains(&Step::Held));
+    let stopped = managed.control(EmulatorInstanceAction::Stop, 4_653);
+    assert_eq!(
+        stopped.state(),
+        RuntimeReceiptState::Completed,
+        "{stopped:?}"
+    );
+    managed.becomes(DisplayStreamForTest::Closed);
+    for _ in 0..2 {
+        assert_off(&managed.status(&view));
+        managed.clock.advance(RETRY_MS);
+    }
+    assert_off(&managed.status(&view));
+    managed.becomes(DisplayStreamForTest::Closed);
+    assert_eq!(managed.displays.steps(), [Step::Held]);
+    assert!(managed.log.lines().is_empty(), "{:?}", managed.log.codes());
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h22_the_latest_reading_of_any_application_of_the_device_says_whether_its_emulator_is_on() {
+    let managed = Managed::start_two(4_644, true);
+    managed.read_as(ALIAS, ON);
+    managed.read_as(
+        OTHER,
+        EmulatorRunningState::observed(false, POLICY_NOW_UNIX_MS + 1),
+    );
+    let view = managed.open();
+    for _ in 0..2 {
+        assert_off(&managed.status(&view));
+        managed.becomes(DisplayStreamForTest::Closed);
+        managed.clock.advance(RETRY_MS);
+    }
+    assert!(managed.displays.steps().is_empty());
+
+    managed.read_as(
+        ALIAS,
+        EmulatorRunningState::observed(true, POLICY_NOW_UNIX_MS + 2),
+    );
+    managed.status(&view);
+    managed.live(&view);
+    assert_eq!(managed.displays.opens(), 1);
+    assert_eq!(managed.log.codes(), ["live_view_stream_opened"]);
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h23_a_failure_is_said_once_until_its_cause_changes_or_a_stream_opened() {
+    let managed = Managed::start(
+        4_645,
+        json!({"instances": [ALIAS], "retry_ms": SHORT_RETRY_MS}),
+    );
+    let fail = |times: usize, at: DeviceStage| {
+        let mut script = managed.displays.script();
+        script.failing = times;
+        script.failing_at = Some(at.location());
+    };
+    let told = || {
+        managed
+            .log
+            .lines()
+            .iter()
+            .map(|line| {
+                let cause = ["failure_code", "stage"].map(|key| {
+                    line.value(key)
+                        .and_then(Value::as_str)
+                        .unwrap_or("-")
+                        .to_owned()
+                });
+                (line.code().as_str().to_owned(), cause.join(" "))
+            })
+            .collect::<Vec<_>>()
+    };
+    let failed = |cause: &str| ("live_view_stream_failed".to_owned(), cause.to_owned());
+    let opened = || ("live_view_stream_opened".to_owned(), "- -".to_owned());
+    let unreached = "scrcpy_server_start_failed adb_ensure_device_get_state";
+    let not_pushed = "scrcpy_server_start_failed capture_scrcpy_server_push";
+    let ended = "scrcpy_stream_ended -";
+
+    fail(3, DeviceStage::AdbEnsureDeviceGetState);
+    let view = managed.open();
+    managed.becomes(DisplayStreamForTest::Failed);
+    let mut expected = vec![failed(unreached)];
+    assert_eq!(told(), expected);
+    // Each try is made at its time, and the views are told the next one; the log says nothing new.
+    let next_try = |failures: usize| {
+        managed.clock.advance(SHORT_RETRY_MS);
+        managed.status(&view);
+        managed.becomes(DisplayStreamForTest::Failed);
+        assert_eq!(managed.displays.steps(), vec![Step::Refused; failures]);
+    };
+    for tries in 1..3_u64 {
+        next_try(tries as usize + 1);
+        assert_waits(
+            &managed.status(&view),
+            POLICY_NOW_UNIX_MS + (tries + 1) * SHORT_RETRY_MS,
+        );
+        assert_eq!(told(), expected);
+    }
+
+    // Read as off, nothing is tried, however often one would be due.
+    managed.read_as(ALIAS, OFF);
+    fail(1, DeviceStage::CaptureScrcpyServerPush);
+    for _ in 0..3 {
+        managed.clock.advance(SHORT_RETRY_MS);
+        assert_off(&managed.status(&view));
+    }
+    managed.becomes(DisplayStreamForTest::Failed);
+    assert_eq!(managed.displays.steps(), [Step::Refused; 3]);
+    assert_eq!(told(), expected);
+
+    // On again: tried at once, and failing at another step, said; back at the first, said again.
+    managed.read_as(ALIAS, ON);
+    managed.status(&view);
+    managed.becomes(DisplayStreamForTest::Failed);
+    assert_eq!(managed.displays.steps(), [Step::Refused; 4]);
+    expected.push(failed(not_pushed));
+    assert_eq!(told(), expected);
+    fail(1, DeviceStage::AdbEnsureDeviceGetState);
+    next_try(5);
+    expected.push(failed(unreached));
+    assert_eq!(told(), expected);
+
+    // The same failure twice, a stream opened in between: said twice.
+    for _ in 0..2 {
+        managed.clock.advance(SHORT_RETRY_MS);
+        managed.status(&view);
+        managed.live(&view);
+        managed.displays.stream().end();
+        managed.becomes(DisplayStreamForTest::Failed);
+        expected.extend([opened(), failed(ended)]);
+        assert_eq!(told(), expected);
+    }
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h24_what_a_close_left_is_not_said_again_while_the_next_opens_fail_for_it_alone() {
+    let managed = Managed::start(
+        4_646,
+        json!({"instances": [ALIAS], "retry_ms": SHORT_RETRY_MS, "linger_ms": 0}),
+    );
+    // The close leaves one resource, and so do the first two opens' tries of it.
+    managed.displays.script().left = VecDeque::from([1, 1, 1, 0]);
+    let view = managed.open();
+    managed.live(&view);
+    managed.close(&view);
+    managed.becomes(DisplayStreamForTest::Closed);
+    let again = managed.open();
+    managed.becomes(DisplayStreamForTest::Failed);
+    let said = [
+        "live_view_stream_opened",
+        "live_view_stream_closed",
+        "live_view_stream_unconfirmed",
+        "live_view_stream_failed",
+        "live_view_stream_unconfirmed",
+    ];
+    assert_eq!(managed.log.codes(), said);
+    managed.clock.advance(SHORT_RETRY_MS);
+    managed.status(&again);
+    managed.becomes(DisplayStreamForTest::Failed);
+    assert_eq!(managed.displays.closes(), 3, "tried again");
+    assert_eq!(managed.log.codes(), said, "and not said again");
+    managed.clock.advance(SHORT_RETRY_MS);
+    managed.status(&again);
+    managed.live(&again);
+    assert_eq!(
+        managed.log.codes()[said.len()..],
+        ["live_view_stream_opened"]
+    );
+    managed.host.close().expect("close host");
+}
+
+#[test]
+fn s6_h25_a_list_entry_that_does_nothing_is_a_warning_at_the_start_and_when_the_list_is_set() {
+    const GONE: &str = "node.gone";
+    let managed = Managed::start(4_647, json!({"instances": [GONE, ALIAS]}));
+    let warning = |alias: &str, problem: &str| {
+        json!({
+            "config_key": "live_view.display_stream.instances",
+            "alias": alias,
+            "config_value_problem": problem,
+        })
+    };
+    let told = || {
+        let lines = managed.log.lines();
+        for line in &lines {
+            assert_eq!(line.code().as_str(), "live_view_stream_instance_unusable");
+            assert_eq!(line.category(), Category::Warning);
+        }
+        lines.iter().map(values).collect::<Vec<_>>()
+    };
+    let mut expected = vec![warning(GONE, "instance_unknown")];
+    assert_eq!(told(), expected, "the start says the entry no one has");
+
+    // The application moved to a handset: an instruction that sets the list says both, in order.
+    managed
+        .host
+        .set_emulator_for_test(
+            ALIAS,
+            Some(ResolvedInstanceEndpoint::Bound(
+                endpoint().with_handset(HandsetEndpoint::Unbound),
+            )),
+            ON,
+        )
+        .expect("the application on a handset");
+    managed.set("retry_ms", json!(RETRY_MS));
+    assert_eq!(told(), expected, "another key says nothing");
+    managed.set("instances", json!([ALIAS, GONE]));
+    expected.extend([
+        warning(ALIAS, "emulator_required"),
+        warning(GONE, "instance_unknown"),
+    ]);
+    assert_eq!(told(), expected);
+
+    // Back on its emulator: the list says nothing, and the application has its stream.
+    managed.read_as(ALIAS, ON);
+    managed.set("instances", json!([ALIAS]));
+    assert_eq!(told(), expected);
+    let view = managed.open();
+    managed.live(&view);
+    managed.host.close().expect("close host");
 }

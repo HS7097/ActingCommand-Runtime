@@ -9522,7 +9522,7 @@
           "description": "An agent_wake rule's kind outside the section's closed list."
         },
         "instance_unknown": {
-          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases."
+          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases. A note, never a refusal: an entry of live_view.display_stream.instances no application has."
         },
         "caps_exceed": {
           "description": "An agent_wake daily cap above the budget, or the budget above the rows host.agent_wake keeps."
@@ -9574,6 +9574,9 @@
         },
         "probe_level_unknown": {
           "description": "An external runner's probe.level that is not off, events or frames (Workflow #501 S2)."
+        },
+        "emulator_required": {
+          "description": "A note, never a refusal: an entry of live_view.display_stream.instances whose application is on a handset or is a simulation, which has no emulator."
         }
       }
     },

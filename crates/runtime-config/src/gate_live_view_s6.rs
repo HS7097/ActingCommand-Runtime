@@ -4,13 +4,15 @@
 // `actingd-config` revision 63; the coordinator's rulings of 12-20 on S6, items 3 and 4): the five
 // keys of the stream the Runtime manages for the views, `live_view.display_stream.*`: their
 // defaults in the shipped defaults file, their bounds, the refusals of the list of applications,
-// and each set by an instruction while the Runtime runs. The aliases are made up.
+// and each set by an instruction while the Runtime runs. Since 0.12.190 an entry that never gets a
+// stream is named by a warning, and refused by nothing. The aliases are made up.
 
 use super::*;
 use crate::live_view::{
     DISPLAY_STREAM_INSTANCES, DISPLAY_STREAM_LINGER_MS, DISPLAY_STREAM_MAX_FPS,
     DISPLAY_STREAM_RETRY_MS, DISPLAY_STREAM_VIDEO_BIT_RATE, MAX_DISPLAY_STREAM_INSTANCES,
 };
+use actingcommand_contract::outcome::Category;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, RuntimeConfigManifest,
 };
@@ -248,4 +250,54 @@ fn s6_c3_an_instruction_sets_the_five_keys_and_is_held_to_the_same_checks() {
             .expect_err(case);
         assert_refused(&refused, key, problem, case);
     }
+}
+
+#[test]
+fn s6_c4_an_entry_that_never_gets_a_stream_is_a_warning_with_why_and_the_list_passes() {
+    let stream = |written: Value| {
+        let config = effective(written);
+        config.check(&context()).expect("nothing is refused");
+        config
+            .live_view()
+            .expect("the section in effect")
+            .display_stream
+    };
+    let on_emulator = |alias: &str| match alias {
+        "node.a" => Some(true),
+        "node.phone" => Some(false),
+        _ => None,
+    };
+    let warnings = stream(json!({"instances": ["node.phone", "node.a", "node.gone"]}))
+        .unusable_instances(&on_emulator);
+    for warning in &warnings {
+        assert_eq!(
+            warning.code().as_str(),
+            "live_view_stream_instance_unusable"
+        );
+        assert_eq!(warning.category(), Category::Warning);
+    }
+    let named = warnings
+        .iter()
+        .map(|warning| Value::Object(warning.values().clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [
+            json!({
+                "config_key": DISPLAY_STREAM_INSTANCES,
+                "alias": "node.phone",
+                "config_value_problem": "emulator_required",
+            }),
+            json!({
+                "config_key": DISPLAY_STREAM_INSTANCES,
+                "alias": "node.gone",
+                "config_value_problem": "instance_unknown",
+            }),
+        ]
+    );
+    assert!(
+        stream(json!({}))
+            .unusable_instances(&on_emulator)
+            .is_empty()
+    );
 }
