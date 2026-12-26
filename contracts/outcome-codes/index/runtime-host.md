@@ -131,7 +131,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `catalog_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest invalid. |
 | `catalog_migration_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration missing. |
 | `catalog_migration_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source conflict. |
-| `catalog_migration_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
+| `catalog_migration_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
 | `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome identity missing. |
 | `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome intent missing. |
 | `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome source conflict. |
@@ -345,7 +345,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `duplicate_instance_alias` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance alias. |
 | `duplicate_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance id. |
 | `duplicate_runtime_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate runtime instance id. |
-| `eligible_since_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
+| `eligible_since_unknown` | info | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
 | `empty_execution_backend_registry` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports empty execution backend registry. |
 | `emulator_autostart_commit_ready` | info | none | 0.12.102 | active | pending | written | The host's available commit is back at or above the reserve and a held automatic emulator start goes on (#503 MEM): the short episode… |
 | `emulator_autostart_commit_short` | warning | none | 0.12.102 | active | pending | written | Automatic emulator starts are being held (#503 MEM): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the… |
@@ -581,7 +581,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `lab_arrival_clock_regressed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival clock regressed. |
 | `lab_arrival_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival deadline overflow. |
 | `lab_arrival_observation_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival observation failed. |
-| `lab_arrival_page_absent` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
+| `lab_arrival_page_absent` | error | none | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
 | `lab_arrival_shutdown` | error | planned_stop | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival shutdown. |
 | `lab_frame_hash_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame hash invalid. |
 | `lab_frame_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame id issue failed. |
@@ -654,10 +654,10 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `monitor_file_open_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file open failed. |
 | `monitor_file_read_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file read failed. |
 | `monitor_frame_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor frame identity missing. |
-| `monitor_import_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
-| `monitor_import_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
+| `monitor_import_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
+| `monitor_import_source_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
 | `monitor_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor instance unknown. |
-| `monitor_journal_too_large` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
+| `monitor_journal_too_large` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
 | `monitor_ledger_failure` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor ledger failure. |
 | `monitor_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor metadata failed. |
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor policy invalid. |
@@ -980,63 +980,63 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `procedure_manifest_empty` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest empty. |
 | `procedure_manifest_token_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest token invalid. |
 | `procedure_manifest_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest unconfigured. |
-| `procedure_operation_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure operation mismatch. |
+| `procedure_operation_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch intent names an operation different from the one bound to its procedure. |
 | `procedure_reason_chain_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure reason chain identity mismatch. |
 | `procedure_reason_chain_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure reason chain missing. |
-| `procedure_yield_points_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure yield points mismatch. |
+| `procedure_yield_points_mismatch` | error | none | 0.12.0 | active | settled | written | The intent's operation matches its procedure, but its ordered yield points differ from the trusted binding. |
 | `project_decision_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project decision count overflow. |
 | `project_decision_page_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project decision page missing. |
 | `project_interface_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project interface count overflow. |
-| `project_interface_v1_requires_v3` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project interface v1 requires v3. |
-| `project_interface_v2_requires_v3` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project interface v2 requires v3. |
+| `project_interface_v1_requires_v3` | error | none | 0.12.0 | active | settled | written | The host denied a V1 project read because older decisions remain or several decisions made the reply too large for V1. |
+| `project_interface_v2_requires_v3` | error | none | 0.12.0 | active | settled | written | The host denied a V2 project read that needs V3 pagination, supplied a cursor or exceeded the reply limit with multiple decisions. |
 | `project_snapshot_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports project snapshot position mismatch. |
 | `proposal_activation_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal activation mismatch. |
-| `proposal_active_catalog_changed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal active catalog changed. |
-| `proposal_active_catalog_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal active catalog unavailable. |
+| `proposal_active_catalog_changed` | error | none | 0.12.0 | active | settled | written | Promotion found an active catalog matching neither the proposal base nor the prepared target. |
+| `proposal_active_catalog_unavailable` | error | none | 0.12.0 | active | settled | written | Promotion prepared a target but found no active generation to compare with the base and target. |
 | `proposal_approval_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal approval missing. |
 | `proposal_authorization_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal authorization invalid. |
-| `proposal_base_catalog_changed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal base catalog changed. |
-| `proposal_base_catalog_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal base catalog unavailable. |
+| `proposal_base_catalog_changed` | error | none | 0.12.0 | active | settled | written | Proposal preparation found a hash or version mismatch with the catalog supplied as its base. |
+| `proposal_base_catalog_unavailable` | error | none | 0.12.0 | active | settled | written | The host could not obtain a usable catalog base for preview or promotion. |
 | `proposal_base_document_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal base document invalid. |
-| `proposal_base_sources_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal base sources unavailable. |
-| `proposal_catalog_compile_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal catalog compile failed. |
-| `proposal_catalog_shape_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal catalog shape invalid. |
+| `proposal_base_sources_unavailable` | error | none | 0.12.0 | active | settled | written | Proposal compilation halted the host because the active generation lacked standalone catalog sources. |
+| `proposal_catalog_compile_failed` | error | none | 0.12.0 | active | settled | written | The policy compiler rejected the catalog produced by a template or declaration diff. |
+| `proposal_catalog_shape_invalid` | error | none | 0.12.0 | active | settled | written | The host halted while versioning a template because a base document lacked a usable catalog object. |
 | `proposal_document_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal document encode failed. |
-| `proposal_patch_index_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch index invalid. |
-| `proposal_patch_parent_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch parent invalid. |
-| `proposal_patch_parent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch parent missing. |
+| `proposal_patch_index_invalid` | error | none | 0.12.0 | active | settled | written | A proposal patch uses an invalid array index while locating a parent or editing the final element. |
+| `proposal_patch_parent_invalid` | error | none | 0.12.0 | active | settled | written | The patch found the final parent, but that value cannot contain an object member or array element. |
+| `proposal_patch_parent_missing` | error | none | 0.12.0 | active | settled | written | The patch could not traverse an intermediate path component to reach the target's parent. |
 | `proposal_patch_path_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch path invalid. |
-| `proposal_patch_target_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch target conflict. |
+| `proposal_patch_target_conflict` | error | none | 0.12.0 | active | settled | written | A patch operation conflicts with the selected member's presence or the array's current length. |
 | `proposal_patch_value_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch value invalid. |
 | `proposal_patch_value_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal patch value missing. |
 | `proposal_preview_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal preview invalid. |
-| `proposal_promotion_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal promotion invalid. |
+| `proposal_promotion_invalid` | error | none | 0.12.0 | active | settled | written | The host refused direct promotion under a composed schedule or halted while validating the assembled promotion. |
 | `proposal_report_unavailable` | error | none | 0.11.5 | active | pending | written | A proposal or strategic report request was refused because a verified report artifact could not be read back: a proposal's cited report, or the stored report… |
-| `proposal_report_unverified` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal report unverified. |
-| `proposal_requires_human_specification` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal requires human specification. |
+| `proposal_report_unverified` | error | none | 0.12.0 | active | settled | written | Preview or promotion found no matching verification event for a referenced report in the ledger view. |
+| `proposal_requires_human_specification` | error | none | 0.12.0 | active | settled | written | Promotion stopped because a language extension needs a human specification. |
 | `proposal_target_hash_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal target hash missing. |
-| `proposal_target_version_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal target version mismatch. |
+| `proposal_target_version_mismatch` | error | none | 0.12.0 | active | settled | written | The candidate compiled, but its catalog version differs from the target version in the proposal. |
 | `proposal_task_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal task identity conflict. |
 | `proposal_tasks_shape_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal tasks shape invalid. |
-| `proposal_template_approval_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal template approval missing. |
+| `proposal_template_approval_missing` | error | none | 0.12.0 | active | settled | written | A class A promotion has plan approval but lacks an active grant for the exact base catalog. |
 | `proposal_template_shape_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal template shape invalid. |
-| `proposal_template_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports proposal template unknown. |
-| `queue_grant_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queue grant terminal missing. |
-| `queued_request_collision` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request collision. |
-| `queued_request_connection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request connection mismatch. |
+| `proposal_template_unknown` | error | none | 0.12.0 | active | settled | written | No task in the base matches the template identifier requested for instantiation. |
+| `queue_grant_terminal_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a queued lease grant had a token but no matching transfer or grant record. |
+| `queued_request_collision` | error | none | 0.12.0 | active | settled | written | The host halted when registering a queued request replaced another context under the same identity. |
+| `queued_request_connection_mismatch` | error | none | 0.12.0 | active | settled | written | The host halted because a queued request context belonged to a different connection. |
 | `queued_request_context_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request context invalid. |
-| `queued_request_context_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request context missing. |
-| `queued_request_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request identity mismatch. |
-| `queued_request_instance_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports queued request instance mismatch. |
-| `readonly_capability_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports readonly capability issue failed. |
-| `readonly_observation_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports readonly observation invalid. |
+| `queued_request_context_missing` | error | none | 0.12.0 | active | settled | written | The host could not find an expected queued request context and raised a global failure. |
+| `queued_request_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The host halted because a repeated queue request did not match the existing context for its identity. |
+| `queued_request_instance_mismatch` | error | none | 0.12.0 | active | settled | written | The host halted because a queued lease and its request context named different instances. |
+| `readonly_capability_issue_failed` | error | none | 0.12.0 | active | settled | written | The host halted because it could not issue a read-only capture capability. |
+| `readonly_observation_invalid` | error | none | 0.12.0 | active | settled | written | The host persisted a frame but could not form a valid read-only observation from it. |
 | `realtime_declaration_absent` | error | declaration_error | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 5): a takeover of the application (alias) was declared realtime and its game root… |
 | `realtime_declaration_invalid` | error | declaration_error | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33; the coordinator's rulings of 12-20, item 9): a takeover of the application (alias) was declared realtime and its game root's… |
 | `realtime_hold_missing` | error | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the application (alias) is not held by the hold the request names: no pause of… |
 | `realtime_not_pressed` | error | none | 0.12.182 | active | pending | written | Realtime S3 (runtime-client 35; the coordinator's rulings of 12-20, items 1, 7 and 9, and on S3, items 2 to 5; contracts/runtime-interface.md, RealtimeControl):… |
 | `realtime_unconfirmed` | error | none | 0.12.182 | active | pending | written | Realtime S3 (runtime-client 35; the coordinator's rulings of 12-20, item 1, and on S3, items 1, 3, 4 and 5; contracts/runtime-interface.md, RealtimeControl): a… |
 | `recovery_admission_denied` | error | none | 0.12.0 | active | pending | TBD | A stuck-recovery rung ended because a scheduling pause or a capacity refusal closed the ladder's admission. |
-| `recovery_android_not_booted` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery android not booted. |
+| `recovery_android_not_booted` | error | environment_fault | 0.12.0 | active | settled | written | After emulator Start reported running, recovery ran out of readiness time without confirming a resumed Android activity. |
 | `recovery_application_stop_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery application stop request invalid. |
 | `recovery_capture_unavailable` | error | environment_fault | 0.12.0 | active | pending | TBD | A recovery rung package's capture channel failed its backend self-check, so the rung is skipped or fails. |
 | `recovery_emulator_start_behind_another` | info | none | 0.12.108 | active | pending | written | The result (#503 MEM-3): the start gate held the Start of the recovery ladder's emulator_restart rung because another emulator start is under way: an automatic… |
@@ -1045,7 +1045,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_emulator_start_stop_credited` | info | none | 0.12.139 | active | pending | written | EMU-HANG H3 (the coordinator's rulings of 12-06): the recovery ladder's emulator_restart rung of an instance its idle wake cannot bring back (a resource fence's… |
 | `recovery_environment_not_ready` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery environment not ready. |
 | `recovery_input_unavailable` | error | environment_fault | 0.12.0 | active | pending | TBD | A recovery rung package's input channel failed its backend self-check, so the rung is skipped or fails. |
-| `recovery_ladder_adb_not_ready` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery ladder adb not ready. |
+| `recovery_ladder_adb_not_ready` | error | environment_fault | 0.12.0 | active | settled | written | An ADB entry check failed before recovery could proceed with an application stop or return-home package. |
 | `recovery_ladder_claim_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery ladder claim request invalid. |
 | `recovery_ladder_continuation_granted_early` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery ladder continuation granted early. |
 | `recovery_ladder_drain_requested` | error | planned_stop | 0.12.0 | active | pending | TBD | A stuck-recovery rung ended because the Runtime's admission was stopping at the ladder's holding check while the ladder held its instance: a Runtime shutdown… |
@@ -1056,7 +1056,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_ladder_drill_unsupported` | error | none | 0.12.74 | active | pending | written | A drill of an instance's recovery ladder (DrillRecoveryLadder, plan or device) was refused at its entry: this build has no backend for the instance's device… |
 | `recovery_ladder_exhausted` | error | environment_fault | 0.12.0 | active | pending | TBD | A stuck-recovery ladder ran out of rungs after the rungs that ran failed on their own (or every rung was skipped); the recovery_ladder_finished record's… |
 | `recovery_ladder_hold_exhausted` | warning | planned_stop | 0.12.9 | active | pending | written | A stuck-recovery ladder's hold reached its limit, and its on_exhausted is stop, so the ladder ended without restarting the application or the emulator. |
-| `recovery_ladder_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery ladder instance missing. |
+| `recovery_ladder_instance_missing` | error | none | 0.12.0 | active | settled | written | Recovery could not find a required registered instance and raised a global host failure. |
 | `recovery_ladder_interrupted` | warning | planned_stop | 0.12.0 | active | pending | written | A holding interruption (shutdown, a lost key, an install drain, a closed admission, a pause drain or a key renewal refusal) ended a stuck-recovery ladder's… |
 | `recovery_ladder_key_lost` | warning | none | 0.11.6 | active | pending | written | A stuck-recovery ladder found, at a holding check, that it no longer holds its instance's key. |
 | `recovery_ladder_package_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | The Runtime host reports recovery ladder package missing. |
@@ -1084,26 +1084,26 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_start_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery start missing. |
 | `recovery_stop_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery stop missing. |
 | `recovery_stop_unconfirmed` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery stop unconfirmed. |
-| `release_fact_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
+| `release_fact_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
 | `release_failure_fact_undurable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure fact undurable. |
-| `release_failure_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
-| `release_intent_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
-| `release_intent_outcome_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
-| `release_intent_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
-| `release_outcome_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
-| `release_outcome_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
+| `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
+| `release_intent_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
+| `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
+| `release_intent_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
+| `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
+| `release_outcome_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
 | `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery cursor invalid. |
 | `release_recovery_member_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery member invalid. |
 | `release_timeout` | error | none | 0.11.6 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path… |
-| `release_transition_effect_unresolved` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
-| `request_terminal_event_duplicated` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event duplicated. |
-| `request_terminal_event_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports request terminal event missing. |
+| `release_transition_effect_unresolved` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
+| `request_terminal_event_duplicated` | error | none | 0.12.0 | active | settled | written | The host halted because more than one terminal matched a request lookup. |
+| `request_terminal_event_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a repeated queue request matched a stored context but had no matching queue record. |
 | `resource_book_drift` | warning | none | 0.12.182 | active | pending | written | Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24; contracts/resource-readings.md, Reconciliation): a real reading a successful… |
 | `resource_book_key_reserved` | error | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (contracts/instance-fact-store.md, Resource book facts): a publication named session.book (fact_key), an instance's resource book, which… |
 | `resource_book_record_unreadable` | warning | none | 0.12.181 | active | pending | written | Workflow #522 BOOK-B1 (Fail Loud; contracts/instance-fact-store.md, Resource book facts): the Runtime's write of an instance's resource book (operation… |
 | `resource_book_underflow` | warning | none | 0.12.182 | active | pending | written | Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 4; contracts/resource-readings.md, Bookings): booking a run's changes of fact_key on the… |
 | `resource_book_unwritten` | warning | none | 0.12.182 | active | pending | written | Workflow #522 BOOK-B2 (Fail Loud; the coordinator's rulings of 12-20, rulings 5 and 8; contracts/resource-readings.md, Bookings): an instance's resource book… |
-| `resource_close_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource close instance missing. |
+| `resource_close_instance_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the registered instance needed for an internal lease. |
 | `resource_target_view_instance_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view instance unconfigured. |
 | `resource_target_view_internal` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view internal. |
 | `resource_target_view_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view invalid. |
@@ -1230,7 +1230,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `scheduling_pause_epoch_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause epoch encode failed. |
 | `scheduling_pause_expired` | info | none | 0.12.169 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason)… |
 | `scheduling_pause_fact_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact clock overflow. |
-| `scheduling_pause_fact_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
+| `scheduling_pause_fact_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
 | `scheduling_pause_kept_at_shutdown` | info | none | 0.12.72 | active | pending | written | A person's instance pause (PauseScheduling of one instance, pause_mode stand) had not reached stage released when the Runtime was asked to stop within its… |
 | `scheduling_pause_lifted_by_resume` | info | none | 0.12.73 | active | pending | written | A person's instance pause (pause_mode stand) was still running its stages within its caller's time when a resume of the instance lifted it, which a stand pause… |
 | `scheduling_pause_lifted_not_quiet` | warning | none | 0.12.74 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) was lifted, all or nothing, without its instance… |

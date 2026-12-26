@@ -36,6 +36,7 @@ use super::goals::{
 };
 use super::planning::planning_request_failure;
 use super::record_needs::HostSources;
+use super::request_timing::lock_for_read;
 use super::standard_pack_schedule::records_root;
 use super::*;
 use crate::codes::{GoalPageCode, HostCode, HostLocation};
@@ -120,7 +121,7 @@ impl HostShared {
         // policy keeps it: fix round 1, no table is copied) and the copy of what the last
         // evaluation handed out for the part, under the policy's lock alone.
         let (catalog, table_kept, kept) = {
-            let policy = lock(self.policy()?, OPERATION)?;
+            let policy = lock_for_read(self.policy()?, OPERATION)?;
             let catalog = policy.active_loaded();
             let table_kept = policy.remedy_table().is_some_and(|table| {
                 remedy_table_kept(table, catalog.as_ref(), manifest_digest.as_deref())
@@ -134,7 +135,7 @@ impl HostShared {
         };
         // The two goal records, under the fact store's lock alone.
         let (record, records, records_set_at_unix_ms) = {
-            let store = lock(&self.facts, OPERATION)?;
+            let store = lock_for_read(&self.facts, OPERATION)?;
             (
                 StoredRecord::of(&store, &scope, RESOURCE_TARGETS_FACT_KEY),
                 StoredRecord::of(&store, &scope, GOAL_RECORDS_FACT_KEY),
@@ -259,10 +260,10 @@ impl HostShared {
         };
         // The gates the evaluation computes the needs under (lock order: policy_outcome_gate ->
         // policy -> fact_write_gate -> the fact store).
-        let _outcome_gate = lock(&self.policy_outcome_gate, OPERATION)?;
-        let mut policy = lock(self.policy()?, OPERATION)?;
+        let _outcome_gate = lock_for_read(&self.policy_outcome_gate, OPERATION)?;
+        let mut policy = lock_for_read(self.policy()?, OPERATION)?;
         let outcome_keys = policy.outcome_key_snapshot()?;
-        let _fact_gate = lock(&self.fact_write_gate, OPERATION)?;
+        let _fact_gate = lock_for_read(&self.fact_write_gate, OPERATION)?;
         let (facts, _, readings) = self.project_authoritative_policy_inputs_under_gate(
             &mut policy,
             OPERATION,

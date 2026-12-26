@@ -199,7 +199,7 @@ climbs by the section it was admitted with (§4.7).
 | `recovery_ladder.rules.start_beyond_profile` | `exhaust` \| `last_rung` \| `refuse` (Workflow #398 RD-4) | `exhaust` |
 | `recovery_ladder.rungs` | list of `{action, <bounds>}`, one to three, no action twice | return home (`configured_package_deadline_ms` 1 800 000), application restart (`adb_probe_ms` 30 000, `entry_hold_ms` 90 000), emulator restart (`stop_bound_ms` 210 000, `start_bound_ms` 220 000, `readiness_window_ms` 120 000, `readiness_backoff_ms` [5 000, 10 000, 20 000], `readiness_poll_ms` 500) |
 | `recovery_ladder.hold.claim_ttl_ms` | milliseconds | `120000` |
-| `recovery_ladder.hold.margin_ms` | milliseconds | `5000` |
+| `recovery_ladder.hold.margin_ms` | milliseconds; a due renewal that comes out no longer than the scheduler's heartbeat bound, as this margin alone does at its default, is made a millisecond longer than that bound ([emulator-control.md](emulator-control.md), "Rungs") | `5000` |
 | `recovery_ladder.profiles` | object, profile name to `{rungs}` (Workflow #398 RD-4) | `handset`: return home, application restart (each rung's bounds the defaults file's of its action) |
 | `recovery_ladder.kind_profiles` | object, device kind (`emulator`, `handset`) to profile name (Workflow #398 RD-4) | `handset` → `handset` |
 | `recovery_ladder.fence_recheck.interval_ms` | milliseconds 10000..=86400000 (#411 A38) | `300000` |

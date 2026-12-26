@@ -1150,3 +1150,68 @@ fn fg_lost_t3_the_foreground_code_goes_to_foreground_lost_by_code_before_stabili
         other => panic!("{OPEN_FAILED} reaches no burst item: {other:?}"),
     }
 }
+
+// LADDER-RENEW (`contracts/runtime-outcomes.md`, "Failure scope"): what a failed renewal of a
+// ladder's key is to its climb (`ladder_renewal_refusal`). Each refusal the scheduler counts among
+// its failures of the whole keeps its code, operation, state and record, and is neither fatal nor
+// the Runtime's any more. The renewal's failures that are not the scheduler's, the ledger's, a
+// clock's and a shared lock's, come out as they went in: fatal, poisoning and `Global`.
+#[test]
+fn ladder_renew_5_only_the_schedulers_refusals_concern_the_climb_alone() {
+    let recorded = TerminalEvent {
+        sequence: 1,
+        event_id: event_id(),
+    };
+    for refusal in [
+        SchedulerError::InvalidConfig,
+        SchedulerError::InvalidConnection,
+        SchedulerError::IdentifierIssuance,
+        SchedulerError::ExpiryOverflow,
+        SchedulerError::QueueSequenceOverflow,
+        SchedulerError::StepSequenceOverflow,
+    ] {
+        let met = RuntimeHostError::scheduler(HostLocation::RenewHeldLease, &refusal);
+        assert!(met.halts_runtime(), "{refusal:?} is Global as it is met");
+        let refused = ladder_renewal_refusal(RequestFailure::poison(met, Some(recorded)));
+        assert_eq!(
+            (
+                refused.error.code(),
+                refused.error.operation(),
+                refused.state,
+                refused.terminal,
+            ),
+            (
+                refusal.code().as_str(),
+                HostLocation::RenewHeldLease.as_str(),
+                RuntimeReceiptState::Failed,
+                Some(recorded),
+            )
+        );
+        assert!(!refused.poison_runtime, "{refusal:?}");
+        assert!(!refused.error.is_fatal(), "{refusal:?}");
+        assert!(!refused.error.halts_runtime(), "{refusal:?}");
+    }
+    let clock = RuntimeHostError::fatal(
+        HostCode::MonotonicClockRegressed,
+        HostLocation::ReadRuntimeClock,
+        RuntimeErrorCode::RuntimeHalted,
+    );
+    for (met, terminal) in [
+        (ledger_error(HostLocation::AppendCriticalOutcome), None),
+        (clock, Some(recorded)),
+        (
+            lock_poison_error(HostLocation::RenewHeldLease),
+            Some(recorded),
+        ),
+    ] {
+        let (code, operation) = (met.code(), met.operation());
+        let kept = ladder_renewal_refusal(RequestFailure::poison(met, terminal));
+        assert_eq!(
+            (kept.error.code(), kept.error.operation(), kept.terminal),
+            (code, operation, terminal)
+        );
+        assert!(kept.poison_runtime, "{code}");
+        assert!(kept.error.is_fatal(), "{code}");
+        assert!(kept.error.halts_runtime(), "{code}");
+    }
+}

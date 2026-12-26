@@ -124,6 +124,9 @@ mod gate_0122_pk1b;
 // A scheduled success its settlement rewrites as over its runtime budget leaves its pair no
 // outcome while the Runtime runs, as a restart does, so the next policy cycle is not fatal.
 mod gate_budget_rewrite;
+// LAT-A: a completed run is confirmed from the ledger once, with its outcome; no projection reads
+// the ledger for it again until the pair's run or its outcome in memory changes, or a restart.
+mod gate_lat_a;
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the settled path and the gap a step is handed.
 mod gate_act1;
 // LOAD-3 (Workflow #407, register §1.260): a run's loading page rows under
@@ -650,6 +653,8 @@ mod gate_382_h4;
 mod gate_382_h5;
 // Workflow #378 A6a: the latch rule, `ledger_opened` and `owner_released`.
 mod gate_378_a6a;
+// A start that meets stored release or state records at odds with each other refuses fatally.
+mod gate_stored_state_fatal;
 // Workflow #383 AO-7, test row AO7-b.
 mod gate_383;
 // Workflow #383 AO-1, the acceptance row of additions §8.3: a forced write failure's dump is
@@ -912,6 +917,9 @@ mod gate_526_rest_withheld;
 // itself, keep the device from resting; the record of a withheld rest names the code the work waits
 // with.
 mod gate_526_rest_undispatchable;
+// The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
+// the reads that wait behind a policy cycle how much was waiting for a lock.
+mod gate_request_timing;
 // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
 // or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
 mod gate_idle_cool_plan;
@@ -1064,6 +1072,9 @@ mod gate_sched_c1e;
 // #411 A35 (A35-S2, host keys 156 to 161), register §1.168: after a listed return-home failure
 // the ladder probes the screen; while it still changes, the ladder holds instead of restarting.
 mod gate_411_a35;
+// LADDER-RENEW: a renewal of a ladder's key is never shorter than the scheduler takes, and one it
+// refuses ends at most that climb: the Runtime does not latch and every other instance goes on.
+mod gate_ladder_renewal;
 // #411 A48: a self-check reads the emulator status first: a running emulator the Runtime holds
 // stopped is recognized again, a stopped one is `instance_not_running`, an unrecognized device
 // says why.

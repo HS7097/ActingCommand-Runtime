@@ -166,7 +166,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -726,7 +726,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -982,7 +982,7 @@
       "handling": "TBD"
     },
     "release_active_history_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1242,7 +1242,7 @@
       "handling": "TBD"
     },
     "release_baseline_active_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1282,7 +1282,7 @@
       "handling": "TBD"
     },
     "release_baseline_digest_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1302,7 +1302,7 @@
       "handling": "TBD"
     },
     "release_baseline_member_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1322,7 +1322,7 @@
       "handling": "TBD"
     },
     "release_baseline_member_limit": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1342,7 +1342,7 @@
       "handling": "TBD"
     },
     "release_baseline_member_size_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1362,7 +1362,7 @@
       "handling": "TBD"
     },
     "release_baseline_members_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1402,7 +1402,7 @@
       "handling": "TBD"
     },
     "release_boundary_already_present": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1422,7 +1422,7 @@
       "handling": "TBD"
     },
     "release_boundary_fact_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1442,7 +1442,7 @@
       "handling": "TBD"
     },
     "release_boundary_history_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1462,7 +1462,7 @@
       "handling": "TBD"
     },
     "release_boundary_migration_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1562,7 +1562,7 @@
       "handling": "TBD"
     },
     "release_boundary_source_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1582,7 +1582,7 @@
       "handling": "TBD"
     },
     "release_boundary_source_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1602,7 +1602,7 @@
       "handling": "TBD"
     },
     "release_boundary_state_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1662,7 +1662,7 @@
       "handling": "TBD"
     },
     "release_generation_integrity_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1682,7 +1682,7 @@
       "handling": "TBD"
     },
     "release_generation_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1822,7 +1822,7 @@
       "handling": "TBD"
     },
     "release_history_transition_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1962,7 +1962,7 @@
       "handling": "TBD"
     },
     "release_pointer_history_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -1982,7 +1982,7 @@
       "handling": "TBD"
     },
     "release_pointer_history_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2022,7 +2022,7 @@
       "handling": "TBD"
     },
     "release_pointer_integrity_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2182,7 +2182,7 @@
       "handling": "TBD"
     },
     "release_projection_size_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2282,7 +2282,7 @@
       "handling": "TBD"
     },
     "release_source_effect_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2302,7 +2302,7 @@
       "handling": "TBD"
     },
     "release_source_fact_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2322,7 +2322,7 @@
       "handling": "TBD"
     },
     "release_source_fact_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2342,7 +2342,7 @@
       "handling": "TBD"
     },
     "release_source_identity_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2362,7 +2362,7 @@
       "handling": "TBD"
     },
     "release_source_origin_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2382,7 +2382,7 @@
       "handling": "TBD"
     },
     "release_source_payload_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2422,7 +2422,7 @@
       "handling": "TBD"
     },
     "release_source_set_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2442,7 +2442,7 @@
       "handling": "TBD"
     },
     "release_source_unclosed": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2502,7 +2502,7 @@
       "handling": "TBD"
     },
     "release_state_decode_failed": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2602,7 +2602,7 @@
       "handling": "TBD"
     },
     "release_transition_history_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2642,7 +2642,7 @@
       "handling": "TBD"
     },
     "release_transition_integrity_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2702,7 +2702,7 @@
       "handling": "TBD"
     },
     "release_transition_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2722,7 +2722,7 @@
       "handling": "TBD"
     },
     "release_transition_pointer_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -2802,7 +2802,7 @@
       "handling": "TBD"
     },
     "state_document_history_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -3466,7 +3466,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",

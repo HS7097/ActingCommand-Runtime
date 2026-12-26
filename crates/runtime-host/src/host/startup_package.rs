@@ -68,7 +68,7 @@ use super::contained_task::BusyEnd;
 use super::failure_scope::Contained;
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::HostClaim;
-use super::recovery_ladder::PendingRecoveryLadder;
+use super::recovery_ladder::{PendingRecoveryLadder, ladder_renewal_refusal};
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 
@@ -438,6 +438,11 @@ impl HostShared {
             .and_then(|lease_ttl_ms| self.renew_host_key(key, lease_ttl_ms));
         if let Err(failure) = renewed {
             drop(run);
+            // LADDER-RENEW: a renewal of the ladder's key that the scheduler refuses fails the rung.
+            let failure = match ladder {
+                Some(_) => ladder_renewal_refusal(failure),
+                None => failure,
+            };
             return self.host_package_failure(pending, failure).map(Err);
         }
         let continuation = match ladder {

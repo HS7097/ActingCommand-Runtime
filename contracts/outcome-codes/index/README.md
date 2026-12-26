@@ -30,20 +30,20 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 274 |
+| info | 275 |
 | warning | 256 |
-| error | 3435 |
-| fatal | 15 |
+| error | 3381 |
+| fatal | 68 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2256 |
+| `common_causes` and `handling` both written | 2355 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 1847 |
-| `settled` | 1575 |
-| `pending` | 2532 |
+| neither written (`TBD` or empty) | 1748 |
+| `settled` | 1686 |
+| `pending` | 2421 |
 | all active codes | 4107 |
 
 ## By owner
@@ -55,15 +55,15 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
 | [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
-| [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 20 | 18 |
 | [contract](contract.md) | 965 | 925 | 925 | 923 |
-| [device](device.md) | 40 | 40 | 34 | 23 |
+| [device](device.md) | 40 | 40 | 39 | 37 |
 | [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 15 | 15 |
 | [lab](lab.md) | 37 | 37 | 35 | 0 |
-| [ledger](ledger.md) | 294 | 293 | 27 | 0 |
-| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 0 | 0 |
+| [ledger](ledger.md) | 294 | 293 | 40 | 14 |
+| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 14 | 14 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 1 |
@@ -73,10 +73,10 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [resource-tooling](resource-tooling.md) | 119 | 117 | 41 | 0 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
-| [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
-| [runtime-host](runtime-host.md) | 1305 | 1219 | 394 | 12 |
+| [runtime-database](runtime-database.md) | 51 | 51 | 17 | 16 |
+| [runtime-host](runtime-host.md) | 1305 | 1219 | 429 | 47 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4275 | 4107 | 2256 | 1575 |
+| all | 4275 | 4107 | 2355 | 1686 |

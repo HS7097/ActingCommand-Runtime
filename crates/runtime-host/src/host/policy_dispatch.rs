@@ -32,7 +32,7 @@ const DISPATCH_CONTENDED_RETRY_AFTER_MS: u64 = 1_000;
 /// #503 CYC-1 (register §1.526, ruling 1): `lock` for one of the gates a policy cycle reads its
 /// inputs under, adding the microseconds the cycle waited for it to `waited` (on the cycle's lap
 /// clock). Tests: the delay planned for the gates' wait is taken while the first one is waited for.
-fn lock_waited<'a, T>(
+pub(super) fn lock_waited<'a, T>(
     mutex: &'a std::sync::Mutex<T>,
     operation: HostLocation,
     waited: &mut u64,
@@ -2329,6 +2329,7 @@ impl HostShared {
             entry_blocked,
             failure_paced,
             projection_micros,
+            outcome_reads,
         ) = {
             let _outcome_gate = lock_waited(
                 &self.policy_outcome_gate,
@@ -2385,6 +2386,9 @@ impl HostShared {
             };
             // #486 ASLEEP-5 (ruling 4): the projection of the cycle's inputs, the finished runs'
             // outcomes among them, timed for the daemon's line of the cycle.
+            // LAT-A: with the completed runs the projection reads from the ledger, counted by the
+            // policy host where they are read, under the lock held here.
+            let confirmed_before = policy.confirmed_run_reads();
             let projection_started = crate::policy_host::lap_instant();
             let (
                 facts,
@@ -2403,6 +2407,7 @@ impl HostShared {
                 Some(time.unix_ms),
             )?;
             let projection_micros = crate::policy_host::micros_since(projection_started);
+            let outcome_reads = policy.confirmed_run_reads().since(confirmed_before);
             // #477 LF-1 (register §1.509): the pairs whose latest dispatch at the inputs' position
             // carried a `run_cap`, with when that run ended; #455 RR3c (register §1.543) and RR3d
             // (register §1.548): and every dispatch that carried `gaps_remaining`, a run that failed
@@ -2445,6 +2450,7 @@ impl HostShared {
                 entry_blocked,
                 failure_paced,
                 projection_micros,
+                outcome_reads,
             )
         };
         // #503 CYC-1 (ruling 1): the gates above are released; the cycle's other inputs follow,
@@ -2722,6 +2728,8 @@ impl HostShared {
             stretches.gates_held_micros = micros_between(gates_reached, inputs_started)
                 .saturating_sub(gates_wait_micros)
                 .saturating_sub(projection_micros);
+            stretches.projection_outcome_reads = outcome_reads.runs;
+            stretches.projection_outcome_reads_micros = outcome_reads.micros;
             stretches.cycle_inputs_micros = micros_between(inputs_started, lock_waiting);
             stretches.policy_lock_wait_micros = micros_between(lock_waiting, locked);
             stretches.evaluation_setup_micros = stretches
@@ -3200,42 +3208,46 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 ));
             }
-            let projected = self
-                .ledger
-                .project_scheduling_outcomes(identity.clone(), ledger_position)
-                .map_err(|error| {
-                    if error.code() == SharedCode::OutcomeProjectionNotReady.as_str()
-                        || error.code()
-                            == actingcommand_ledger::LedgerCode::OutcomeProjectionPositionInvalid
-                                .as_str()
-                    {
-                        RuntimeHostError::request(
-                            SharedCode::OutcomeProjectionNotReady,
+            // The ledger is append-only, so a run it confirmed (the outcome it projects for the
+            // run, and the run's admission request through its terminal) stays confirmed while
+            // the outcome held in memory is the one confirmed: a repeated projection does not
+            // read it again (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too). The run is
+            // recorded only once both reads agreed: a confirmation either of them fails is not
+            // kept.
+            if !policy.completed_run_confirmed(expected_run, outcome) {
+                policy.count_completed_run_read(|| -> RuntimeHostResult<()> {
+                    let projected = self
+                        .ledger
+                        .project_scheduling_outcomes(identity.clone(), ledger_position)
+                        .map_err(|error| {
+                            if error.code() == SharedCode::OutcomeProjectionNotReady.as_str()
+                                || error.code()
+                                    == actingcommand_ledger::LedgerCode::OutcomeProjectionPositionInvalid
+                                        .as_str()
+                            {
+                                RuntimeHostError::request(
+                                    SharedCode::OutcomeProjectionNotReady,
+                                    operation,
+                                    RuntimeErrorCode::RuntimeUnavailable,
+                                )
+                            } else {
+                                ledger_error(HostLocation::ProjectPolicySchedulingOutcome)
+                            }
+                        })?;
+                    if projected.scheduling_result() != outcome {
+                        return Err(RuntimeHostError::fatal(
+                            HostCode::PolicyOutcomeProjectionMismatch,
                             operation,
-                            RuntimeErrorCode::RuntimeUnavailable,
-                        )
-                    } else {
-                        ledger_error(HostLocation::ProjectPolicySchedulingOutcome)
+                            RuntimeErrorCode::RuntimeHalted,
+                        ));
                     }
+                    validate_completed_run_admission_request(
+                        &self.ledger,
+                        expected_run,
+                        identity.terminal_sequence(),
+                    )
                 })?;
-            if projected.scheduling_result() != outcome {
-                return Err(RuntimeHostError::fatal(
-                    HostCode::PolicyOutcomeProjectionMismatch,
-                    operation,
-                    RuntimeErrorCode::RuntimeHalted,
-                ));
-            }
-            // The ledger is append-only, so a run's admission request confirmed through its
-            // terminal stays confirmed: a repeated cycle does not re-read it (Workflow #313
-            // goal 5, #317 item F).
-            let through_sequence = identity.terminal_sequence();
-            if !policy.completed_run_admission_confirmed(expected_run, through_sequence) {
-                validate_completed_run_admission_request(
-                    &self.ledger,
-                    expected_run,
-                    through_sequence,
-                )?;
-                policy.record_completed_run_admission_confirmed(expected_run, through_sequence);
+                policy.record_completed_run_confirmed(expected_run, outcome);
             }
             // A failed run was skipped above, so the settled duration is the success's
             // `runtime_ms`, the value slice 5b records as `last_duration_ms`.
