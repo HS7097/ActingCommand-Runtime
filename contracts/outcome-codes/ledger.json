@@ -4890,12 +4890,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery time conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The proposed execution time differed from its source event. The host normally copies that timestamp. Live reconciliation halts on a mismatch.",
+      "common_causes": "The recovered time does not match the selected task terminal or lease end in Unix milliseconds.",
+      "handling": "Preserve the decision and terminal or lease end timestamps. Report inconsistent time selection. After a halt, verify the recorded execution and completion on restart; never rerun the task."
     },
     "scheduled_recovery_action_id_failed": {
       "category": "error",
@@ -4910,12 +4910,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery action id failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not issue an action ID for the missing execution or completion. The writer stops, blocking startup or halting the running host.",
+      "common_causes": "Issuer creation can fail on a clock before the Unix epoch or exhaustion of issuer identities. The fresh issuer's first action sequence normally fits.",
+      "handling": "Check the host clock and identifier issuer. After restart, verify which execution and completion records are durable before resuming settlement. Do not replay the task."
     },
     "scheduled_recovery_admission_not_unique": {
       "category": "error",
@@ -4930,12 +4930,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery admission not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Completion recovery found no unique admission. Execution recovery checks the same records first, so this guard does not normally fire.",
+      "common_causes": "The completion builder or validator would have to see zero or multiple admissions after the earlier check accepted one.",
+      "handling": "Keep the decision's facts and report inconsistent admission selection. If online reconciliation halted the host, verify the execution and admission after restart; do not redispatch."
     },
     "scheduled_recovery_completion_conflict": {
       "category": "error",
@@ -4970,12 +4970,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery completion not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Completion recovery rejects multiple completions for one decision. The execution stage normally rejects that count first.",
+      "common_causes": "The completion scan would have to see multiple records for the decision despite the preceding check of the same history.",
+      "handling": "Preserve the decision's records and report inconsistent completion counts. After a live reconciliation halt, verify the full execution and completion history on restart; do not append a duplicate."
     },
     "scheduled_recovery_draft_type_invalid": {
       "category": "error",
@@ -4990,12 +4990,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery draft type invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A completion draft would have the expected event type but the wrong payload. This build derives the type from that payload, so the guard normally stays silent.",
+      "common_causes": "The typed completion payload would have to disagree with the type derived during sanitization.",
+      "handling": "Keep the draft and its construction trace and report the internal type defect. If live recovery halted the host, verify the execution after restart; do not repeat it."
     },
     "scheduled_recovery_event_id_failed": {
       "category": "error",
@@ -5090,12 +5090,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery intent not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Completion recovery requires one dispatch intent. This check normally stays silent because the execution stage already checked the same decision's intents.",
+      "common_causes": "A later scan would have to find no matching intent or several after the initial scan accepted just one.",
+      "handling": "Preserve the intent and execution and report inconsistent selection. If live recovery halted the host, verify the decision history after restart; do not repeat the dispatch."
     },
     "scheduled_recovery_lease_not_unique": {
       "category": "error",
@@ -5130,12 +5130,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery links invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The completion continuation could not combine dispatch and grant links. The preceding grant filter normally excludes every link conflict checked here.",
+      "common_causes": "The cloned source links would have to lack a required identity or disagree despite passing the same requirements during grant selection.",
+      "handling": "Keep the original intent, grant and execution links and report inconsistent validation. If online reconciliation halted the host, verify these links after restart. Do not fabricate links or repeat the dispatch."
     },
     "scheduled_recovery_payload_conflict": {
       "category": "error",
@@ -5150,12 +5150,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery payload conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The proposed completion failed a payload, link or order check. Normal host recovery validates the lifecycle first and derives completion from the same facts.",
+      "common_causes": "An inconsistent history could place execution before admission. A missing admission body or differing dispatch details would normally fail the earlier execution checks.",
+      "handling": "Preserve the intent, admission, execution and proposed completion in sequence order. Report a recovery invariant failure. If live recovery halted the host, verify the chain after restart without rerunning the task."
     },
     "scheduled_recovery_release_not_unique": {
       "category": "error",
@@ -5170,12 +5170,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery release not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Completion recovery did not find one eligible lease end. Execution recovery normally excludes this case on the same history before completion is checked.",
+      "common_causes": "The repeated lookup may return multiple run-linked releases, or none with no unique substitute among transfers, expiries and unlinked releases.",
+      "handling": "Preserve both lookups and report inconsistent end selection on unchanged history. If live reconciliation halted the host, verify the lease end after restart. Do not release the lease again."
     },
     "scheduled_recovery_release_order_invalid": {
       "category": "error",
@@ -5190,12 +5190,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery release order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The lease end was not strictly after admission and before execution. Startup isolates the dispatch; live reconciliation halts the host.",
+      "common_causes": "The release or substitute end is at or before admission, or at or after execution.",
+      "handling": "Check the original sequence order, taking the earlier event for paired transfer and expiry. Verify the same history after any restart; do not repeat lease changes."
     },
     "scheduled_recovery_sanitize_failed": {
       "category": "error",
@@ -5210,12 +5210,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery sanitize failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not sanitize a recovery draft before append. The writer stops, blocking startup or halting the running host.",
+      "common_causes": "The recovery payload may fail sanitization. The shared constructor also checks its built-in fingerprinting salt, which is nonempty in this build.",
+      "handling": "Preserve the draft failure and check the producer and sanitizer. Verify execution and completion records after restart. Do not bypass sanitization or repeat the run."
     },
     "scheduled_settlement_continuation_required": {
       "category": "error",
@@ -5230,12 +5230,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled settlement continuation required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The writer stopped on an unlinked settlement draft in an ordinary append. The host normally supplies links or uses a recovery continuation.",
+      "common_causes": "An execution or dispatch completion from the scheduler reached ordinary append without the run or system links that the host supplies.",
+      "handling": "Preserve the draft identity and report the missing link construction. If host_halted is true, verify durable executions and completions after restart. Do not resend the draft or rerun the task."
     },
     "segment_discontinuity": {
       "category": "error",
@@ -5250,12 +5250,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports segment discontinuity.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The sorted segment file numbers do not form a consecutive series starting at one. The ledger stopped before reading segment contents.",
+      "common_causes": "A recognized segment number is missing, repeated or out of range for its position.",
+      "handling": "Verify the source listing against a known complete snapshot. Preserve the files and obtain a consistent set before reopening; do not renumber them."
     },
     "sequence_discontinuity": {
       "category": "error",
@@ -5270,12 +5270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports sequence discontinuity.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not establish the required event sequence or its supporting rows. A segment scan may retain a prefix; a live scrub finding halts the host.",
+      "common_causes": "An event falls outside its expected position or range, or a required head, predecessor, projection or coverage check fails.",
+      "handling": "Preserve the first failure and compare the verified prefix, sequence order and head. If host_halted is true, resolve the inconsistency and verify committed records after restart. Do not fill gaps or repeat writes blindly."
     },
     "sequence_exhausted": {
       "category": "error",
@@ -5310,12 +5310,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature catalog byte limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The registration and retirement events for the signature catalog exceeded the byte budget for its identity.",
+      "common_causes": "The sum of JSON event sizes plus one newline byte per event exceeds 32 MiB or overflows the counter.",
+      "handling": "Check catalog history through the requested bound. Use a smaller frozen bound only for a deliberately earlier view; never truncate the catalog for a live change."
     },
     "signature_catalog_event_limit": {
       "category": "error",
@@ -5330,12 +5330,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature catalog event limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "More than 16,384 registration and retirement events fall within the observed signature catalog range.",
+      "common_causes": "The cumulative catalog history through the lesser of the requested and latest sequence exceeds the event limit.",
+      "handling": "Check the frozen catalog range and its change history. Use an earlier range only for a separate historical replay; do not omit retirements."
     },
     "signature_catalog_incomplete": {
       "category": "error",
@@ -5410,12 +5410,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature definition invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected an invalid signature definition before registration. Runtime request validation normally rejects the same definition first.",
+      "common_causes": "A direct or unchecked call may supply an invalid signature identifier, version zero or an empty or invalid lifecycle predicate.",
+      "handling": "Check the original definition and use a positive version and valid predicates. If a validated Runtime request reached this guard, preserve the request and report the validation discrepancy before resubmitting."
     },
     "signature_input_scope_invalid": {
       "category": "error",
@@ -5470,12 +5470,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature prefix byte limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The full event prefix for signature replay exceeded its byte budget before the next event could be included.",
+      "common_causes": "The sum of encoded JSON sizes plus one newline per event exceeds 32 MiB or cannot be represented.",
+      "handling": "Check the input range and record sizes. If an earlier prefix is useful, freeze that range and start a new replay; reducing page size alone does not reduce prefix size."
     },
     "signature_prefix_encoding_failed": {
       "category": "error",
@@ -5530,12 +5530,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature registration conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The proposed signature cannot be registered in the current catalog position or version sequence.",
+      "common_causes": "A new identifier needs version one and a free slot. An existing one requires a retired predecessor and exactly its next version.",
+      "handling": "Read the current catalog and verify capacity and retirement history. Submit only a valid next definition; do not replace an active registration."
     },
     "signature_registration_not_active": {
       "category": "error",
@@ -5590,12 +5590,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature through zero.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The signature prefix builder rejected a zero upper position. Replay requests require positive bounds, and live changes normally use a nonempty ledger.",
+      "common_causes": "A direct caller may supply zero. An unexpected zero head during a live catalog change would also fail this check; the Runtime normally records startup before accepting requests.",
+      "handling": "Verify both requested bounds and the current ledger head. If a validated request or a started Runtime reached this guard, preserve the evidence and report the inconsistent position. Do not invent a sequence or repeat a catalog write."
     },
     "source_writer_not_closed": {
       "category": "error",
@@ -5732,12 +5732,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports unsupported event schema.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger event did not declare the supported global schema. A live scrub finding halts the host; an offline segment scan can preserve a verified prefix.",
+      "common_causes": "The version differs, or a parsed record lacks a string version where the event schema is expected.",
+      "handling": "Check reader and producer compatibility. If host_halted is true, recover a compatible ledger and verify it after restart. Limit offline conclusions to verified records; do not rewrite version tags."
     },
     "unsupported_repair_schema": {
       "category": "error",
@@ -5772,12 +5772,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports unsupported writer schema.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A decoded writer metadata record declares a schema version the ledger does not support.",
+      "common_causes": "The ownership history contains a record from an incompatible writer format.",
+      "handling": "Check the writer and reader versions against the original ownership history. Use a compatible recovery path; do not edit the lock record."
     },
     "writer_conflict": {
       "category": "error",
@@ -5792,12 +5792,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operating system could not grant the ledger's exclusive writer lock immediately because it was already held.",
+      "common_causes": "A writer or maintenance session may already hold the lock for this root.",
+      "handling": "Confirm which session holds the root and let it close normally. Retry acquisition only after release; do not remove or replace the lock file."
     },
     "writer_lock_unsafe": {
       "category": "error",
@@ -5952,12 +5952,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger service or communication path was unavailable. Host health halts the Runtime if the main writer is absent or has exited. Other failures may affect only one request.",
+      "common_causes": "A writer, reader, snapshot or sender may be absent or closing, or a command or reply channel may be unable to carry the request or result.",
+      "handling": "Check the operation and service health. If host_halted is true, verify the owner and ledger after restart. Resume reads only with the required service available. Reconcile writes, capture tickets and artifact effects before any replay."
     }
   },
   "locations": {

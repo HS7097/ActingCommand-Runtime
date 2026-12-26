@@ -246,52 +246,52 @@ means. 294 codes.
 | `scheduled_execution_recovery_success_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery success conflict. |
 | `scheduled_execution_recovery_task_request_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery task request not unique. |
 | `scheduled_execution_recovery_terminal_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery terminal not unique. |
-| `scheduled_execution_recovery_time_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery time conflict. |
-| `scheduled_recovery_action_id_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery action id failed. |
-| `scheduled_recovery_admission_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery admission not unique. |
+| `scheduled_execution_recovery_time_conflict` | error | none | 0.12.0 | active | settled | written | The proposed execution time differed from its source event. |
+| `scheduled_recovery_action_id_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not issue an action ID for the missing execution or completion. |
+| `scheduled_recovery_admission_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery found no unique admission. |
 | `scheduled_recovery_completion_conflict` | error | none | 0.12.0 | active | settled | written | A recorded completion failed its payload, link or order checks. |
-| `scheduled_recovery_completion_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery completion not unique. |
-| `scheduled_recovery_draft_type_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery draft type invalid. |
+| `scheduled_recovery_completion_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery rejects multiple completions for one decision. |
+| `scheduled_recovery_draft_type_invalid` | error | none | 0.12.0 | active | settled | written | A completion draft would have the expected event type but the wrong payload. |
 | `scheduled_recovery_event_id_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not issue an event ID for the recovery draft. |
 | `scheduled_recovery_execution_links_conflict` | error | none | 0.12.0 | active | settled | written | Completion recovery rejected execution links inconsistent with the selected grant. |
 | `scheduled_recovery_execution_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery requires exactly one execution. |
 | `scheduled_recovery_fact_type_invalid` | error | none | 0.12.0 | active | settled | written | A selected execution or completion would fail to unpack as its selected type. |
-| `scheduled_recovery_intent_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery intent not unique. |
+| `scheduled_recovery_intent_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery requires one dispatch intent. |
 | `scheduled_recovery_lease_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery lease not unique. |
-| `scheduled_recovery_links_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery links invalid. |
-| `scheduled_recovery_payload_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery payload conflict. |
-| `scheduled_recovery_release_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery release not unique. |
-| `scheduled_recovery_release_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery release order invalid. |
-| `scheduled_recovery_sanitize_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery sanitize failed. |
-| `scheduled_settlement_continuation_required` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled settlement continuation required. |
-| `segment_discontinuity` | error | none | 0.12.0 | active | pending | TBD | The ledger reports segment discontinuity. |
-| `sequence_discontinuity` | error | none | 0.12.0 | active | pending | TBD | The ledger reports sequence discontinuity. |
+| `scheduled_recovery_links_invalid` | error | none | 0.12.0 | active | settled | written | The completion continuation could not combine dispatch and grant links. |
+| `scheduled_recovery_payload_conflict` | error | none | 0.12.0 | active | settled | written | The proposed completion failed a payload, link or order check. |
+| `scheduled_recovery_release_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery did not find one eligible lease end. |
+| `scheduled_recovery_release_order_invalid` | error | none | 0.12.0 | active | settled | written | The lease end was not strictly after admission and before execution. |
+| `scheduled_recovery_sanitize_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not sanitize a recovery draft before append. |
+| `scheduled_settlement_continuation_required` | error | none | 0.12.0 | active | settled | written | The writer stopped on an unlinked settlement draft in an ordinary append. |
+| `segment_discontinuity` | error | none | 0.12.0 | active | settled | written | The sorted segment file numbers do not form a consecutive series starting at one. |
+| `sequence_discontinuity` | error | none | 0.12.0 | active | settled | written | The ledger could not establish the required event sequence or its supporting rows. |
 | `sequence_exhausted` | error | none | 0.12.0 | active | pending | TBD | The ledger reports sequence exhausted. |
-| `signature_catalog_byte_limit` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature catalog byte limit. |
-| `signature_catalog_event_limit` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature catalog event limit. |
+| `signature_catalog_byte_limit` | error | none | 0.12.0 | active | settled | written | The registration and retirement events for the signature catalog exceeded the byte budget for its identity. |
+| `signature_catalog_event_limit` | error | none | 0.12.0 | active | settled | written | More than 16,384 registration and retirement events fall within the observed signature catalog range. |
 | `signature_catalog_incomplete` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature catalog incomplete. |
 | `signature_cursor_out_of_range` | error | none | 0.12.0 | active | settled | written | The signature replay cursor starts beyond the total number of match and missing-field rows for these snapshots. |
 | `signature_cursor_snapshot_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature cursor snapshot mismatch. |
-| `signature_definition_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature definition invalid. |
+| `signature_definition_invalid` | error | none | 0.12.0 | active | settled | written | The ledger rejected an invalid signature definition before registration. |
 | `signature_input_scope_invalid` | error | none | 0.12.0 | active | settled | written | Signature replay rejects a catalog-only prefix as event input. |
 | `signature_page_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature page invalid. |
-| `signature_prefix_byte_limit` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature prefix byte limit. |
+| `signature_prefix_byte_limit` | error | none | 0.12.0 | active | settled | written | The full event prefix for signature replay exceeded its byte budget before the next event could be included. |
 | `signature_prefix_encoding_failed` | error | none | 0.12.0 | active | settled | written | An event could not be encoded as JSON for a signature input or catalog identity. |
 | `signature_prefix_event_limit` | error | none | 0.12.0 | active | settled | written | Building the full signature replay input required more than 16,384 ledger events. |
-| `signature_registration_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature registration conflict. |
+| `signature_registration_conflict` | error | none | 0.12.0 | active | settled | written | The proposed signature cannot be registered in the current catalog position or version sequence. |
 | `signature_registration_not_active` | error | none | 0.12.0 | active | settled | written | The retirement request does not identify the exact active signature registration. |
 | `signature_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature result invalid. |
-| `signature_through_zero` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature through zero. |
+| `signature_through_zero` | error | none | 0.12.0 | active | settled | written | The signature prefix builder rejected a zero upper position. |
 | `source_writer_not_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports source writer not closed. |
 | `subscription_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription closed. |
 | `subscription_lagged` | error | none | 0.12.0 | active | settled | written | The live queue was full, so delivery failed for this subscription only. |
 | `subscription_replay_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription replay invalid. |
 | `subscription_sequence_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription sequence invalid. |
 | `subscription_timeout` | error | none | 0.12.0 | active | settled | written | The live subscription wait expired without returning another event. |
-| `unsupported_event_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported event schema. |
+| `unsupported_event_schema` | error | none | 0.12.0 | active | settled | written | A ledger event did not declare the supported global schema. |
 | `unsupported_repair_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported repair schema. |
-| `unsupported_writer_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported writer schema. |
-| `writer_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer conflict. |
+| `unsupported_writer_schema` | error | none | 0.12.0 | active | settled | written | A decoded writer metadata record declares a schema version the ledger does not support. |
+| `writer_conflict` | error | none | 0.12.0 | active | settled | written | The operating system could not grant the ledger's exclusive writer lock immediately because it was already held. |
 | `writer_lock_unsafe` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer lock unsafe. |
 | `writer_metadata_changed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer metadata changed. |
 | `writer_metadata_too_large` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer metadata too large. |
@@ -299,4 +299,4 @@ means. 294 codes.
 | `writer_response_timeout` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer response timeout. |
 | `writer_spawn_failed` | error | none | 0.12.0 | active | settled | written | The operating system could not start a ledger thread. |
 | `writer_start_cancelled` | error | none | 0.12.0 | active | settled | written | The new ledger writer lost its store handoff before entering the command loop. |
-| `writer_unavailable` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer unavailable. |
+| `writer_unavailable` | error | none | 0.12.0 | active | settled | written | The ledger service or communication path was unavailable. |
