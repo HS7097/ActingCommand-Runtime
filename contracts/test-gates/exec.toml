@@ -4078,24 +4078,31 @@ tests = [
 ]
 incident = ["#463 S2-10"]
 
-# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening; contracts/runtime-interface.md, The keys an input sends): on HS-4's fake Nemu device, which records the key calls and says whether the library has them, the back key (back, 4, KEYCODE_BACK) is InFrame and exactly one key down and one key up with the vendor's code 158 (Linux KEY_BACK, as the vendor's header external_renderer_ipc.h names the code space), on the frame's display, the contact untouched (1); without a frame, on a frame of an earlier display generation, or with a deadline no longer than the final up's reserve nothing is called, one millisecond more and both calls are made (2); every other key (home, 3, KEYCODE_HOME, BACK, Back, menu) is Unsupported and refused before any call with the error every key had before, and text is Unsupported (3); a library without the two key calls refuses the back key so, before any call (4); adb_shell_input hands the back key by each spelling to its shell child as one KEYCODE_BACK once connected, nothing before, and refuses another key with the error every key had before, no child (5)
+# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening; contracts/runtime-interface.md, The keys an input sends): adb_shell_input hands the back key by each spelling to its shell child as one KEYCODE_BACK once connected, nothing before, and refuses another key with the error every key had before, no child. The four tests of the Nemu input's own key calls are retired: since 0.12.190 its keys go out through adb (the next row)
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_back_is_one_key_down_and_one_key_up_with_the_vendors_code_on_the_frame",
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_back_is_refused_before_any_call_off_its_frame_or_its_deadline",
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_another_key_and_text_are_refused_before_any_call",
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_a_library_without_the_key_calls_answers_as_before",
     "actingcommand-device::lib::touch::tests::kb1_adb_shell_input_sends_the_back_key_as_one_keyevent",
 ]
 incident = ["#463 KB-1"]
 
-# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R1, R2 and R5 after review-1790): on HS-4's fake Nemu device, whose key calls answer the code a test gives them, a key down answering 7 fails the key with its code and the key up is still called once with 158, the key released and the next long tap admitted (1); a check with no time left at the final up fails the key unconfirmed after its key down alone, the key recorded MayBeDown, a long tap and another back key on a current frame refused by the fence with nothing called, the next reset without a frame sends one key up and releases it, the finger untouched, and the next long tap is admitted (2); the kernel's execute_action hands the back key with a step's context to the input's key_in_frame with that context (its check's answer comes back) and without one to its key (3). Changed, not added (the row "#463 KB-1"): kb1_a_library_without_the_key_calls_answers_as_before also asserts the refusal is the capability's (input_unsupported), nothing unconfirmed, no key recorded (R2)
+# The keys and the texts of the Nemu input (0.12.190; contracts/runtime-interface.md, The keys an input sends), on the paired session's own input view, its session closed, with an adb that records what it is asked: the back key (back, 4, KEYCODE_BACK) is one input keyevent KEYCODE_BACK, another key one keyevent of its code, a text one input text quoted for the device's shell with its spaces as %s, each one command to the instance's target once its device answered (1); a tap, a long tap, a swipe and the reset fail in the closed session and ask nothing of adb, the back key still InFrame, a key by its code WithoutFrame (2); a name, a word, 0, a signed number, a number with more after it, and an empty text, one with a character that is not printable ASCII or with %s are Unsupported and answered input_unsupported, adb asked nothing (3); a check that stops the input before the device is asked asks nothing, one that stops it after sends no command, the failure the stop's own (4); a failed command's error does not hold the key or the text (5). The kernel's execute_action hands a text with a step's context to text_with_check with that context and one without to text, and a text and a key by its code need no frame on the Nemu pair, the back key and a tap do (6)
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_fix1_a_failed_key_down_still_sends_the_key_up",
-    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_fix1_a_key_left_down_is_lifted_by_the_next_reset_and_fences_input_until_then",
+    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_key_and_a_text_are_one_adb_shell_input_command_each",
+    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_touch_asks_nothing_of_adb",
+    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_what_adb_cannot_send_as_it_is_given_is_refused_before_anything_is_sent",
+    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_step_that_ended_sends_nothing",
+    "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_failed_command_does_not_name_what_was_typed",
+    "actingcommand-execution-kernel::lib::session::gate_463_kb1::nemu_typing_the_kernel_hands_a_text_with_its_steps_context_to_the_input",
+]
+incident = []
+
+# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R1, R2 and R5 after review-1790): the kernel's execute_action hands the back key with a step's context to the input's key_in_frame with that context (its check's answer comes back) and without one to its key. The two tests of a key left down in the emulator library are retired with its key calls (0.12.190)
+[[gate]]
+coverage = "Y"
+tests = [
     "actingcommand-execution-kernel::lib::session::gate_463_kb1::kb1_fix1_the_kernel_hands_a_key_with_its_steps_context_to_the_input_on_its_frame",
 ]
 incident = ["#463 KB-1"]

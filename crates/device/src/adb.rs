@@ -388,7 +388,7 @@ impl Adb {
         serial: &str,
         key: &str,
     ) -> DeviceResult<CommandOutput> {
-        self.run_write(witness, &["-s", serial, "shell", "input", "keyevent", key])
+        self.run_write(witness, &input_keyevent_args(serial, key))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -607,6 +607,18 @@ impl Adb {
         }
         Ok(output)
     }
+}
+
+/// The arguments of one key event through `adb shell input` (`key`, Android's name or code of it),
+/// the same for every backend that sends a key so.
+pub(crate) fn input_keyevent_args<'a>(serial: &'a str, key: &'a str) -> [&'a str; 6] {
+    ["-s", serial, "shell", "input", "keyevent", key]
+}
+
+/// Since 0.12.190: the arguments of one text through the same `adb shell input` path, `text` already
+/// in the form the device's shell and `input text` read it.
+pub(crate) fn input_text_args<'a>(serial: &'a str, text: &'a str) -> [&'a str; 6] {
+    ["-s", serial, "shell", "input", "text", text]
 }
 
 /// One reading of `adb shell wm size` (Workflow #355 D5).

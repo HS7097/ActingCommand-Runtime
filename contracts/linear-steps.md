@@ -656,9 +656,9 @@ frame's context to the runtime's `input`; the host's run (`RuntimeContainedTask:
 frame in its input (`input_frame`; the input record's `before_frame_id`), and `HostShared::input`
 resolves it and sends the input on the instance's session
 (`input_prepared_in_frame`). On the emulator's own input (`nemu_ipc`) the session hands the key
-with the step's committed frame to the input (`key_in_frame`, through the registry's diagnostic
-wrapper), whose worker presses it only on that frame (`press_key`: the frame's fence, the deadline,
-one key down and one key up with the vendor's code), and the host refuses a key without a frame
+with its step's context to the input (`key_in_frame`, through the registry's diagnostic
+wrapper), which since 0.12.190 sends it through the instance's adb (`input keyevent KEYCODE_BACK`,
+as `adb_shell_input` does), and the host refuses the back key without a frame
 there (`nemu_input_frame_required`). The key a step sends, `4`, is the device layer's own code of
 the back key in decimal digits (`DeviceKey::android_code`, the number 4, whose digits
 `DeviceKey::named` takes), so no input that sends the back key refuses a step's key for its
@@ -687,18 +687,10 @@ run uses that do not fit, decided before any frame, the same on every run).
 
 **Which instances such a run starts on** (the key train). The host's capability table
 (`capability_profile`, `crates/runtime-host/src/provider.rs`) declares `input.key` for `maatouch`
-(every key), for `nemu_ipc` and `adb_shell_input` (the back key alone, the one word of the
+and `nemu_ipc` (every key), for `adb_shell_input` (the back key alone, the one word of the
 vocabulary), and not for `minitouch`. So a run with a key step starts on an instance whose touch
 backend is `maatouch`, `nemu_ipc` or `adb_shell_input`, and on `minitouch` it is refused at its
-start with `contained_task_linear_key_unsupported`, nothing captured and nothing sent. The table is
-built without opening the emulator's library, so on an installation whose library lacks the two key
-calls the run starts: the key step's guard passes, its effect intent is written, and the key is
-refused when it is sent, before any call of the library, as the input capability's denial. The
-run then ends failed with `nemu_input_capability_unsupported`, the input's own record saying its
-effect `not_performed`; nothing is recorded as indeterminate and the step is not tried again. On
-such an installation every attempt of the run (each run of the package there, each dispatch of a
-scheduled task) really performs the steps before the key step, their inputs sent to the device,
-before its key is refused.
+start with `contained_task_linear_key_unsupported`, nothing captured and nothing sent.
 
 **A scheduled task whose package has a key step, on such an instance** (fix round 1; the
 coordinator's ruling: this behaviour stays as it is in this slice, since changing what accumulates

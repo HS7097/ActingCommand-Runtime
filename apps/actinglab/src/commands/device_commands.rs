@@ -1836,7 +1836,9 @@ pub(crate) fn run_direct_input(
 /// still says `input.text` unsupported there, and `input.key` on `minitouch`. Fix round 1 (the
 /// coordinator's ruling R3 of 11-16): a refused key outside the key vocabulary (`DeviceKey`) on
 /// an input that sends that vocabulary alone (`DeviceKey::sent_alone_by`, the input the table
-/// names) carries the hint that this input sends only `back`, and what presses instead.
+/// names) carries the hint that this input sends only `back`, and what presses instead. Since
+/// 0.12.190 the table says both supported on `nemu_ipc`: a key or a text it refuses there
+/// (`NemuInputSupport::Unsupported`) carries the hint of what that input takes.
 fn with_unsendable_hint(
     mut error: CliError,
     instance: &str,
@@ -1863,6 +1865,14 @@ fn with_unsendable_hint(
              screen's own control instead, with tap x y or do --capture with the package's \
              element",
             back = DeviceKey::Back.word()
+        )
+    } else if input == TouchBackendChoice::NemuIpc.as_str()
+        && NemuInputSupport::of(&command.action()) == NemuInputSupport::Unsupported
+    {
+        format!(
+            "this instance's input ({input}) sends a key given by Android's key code (66 is \
+             enter) or by back, home, menu, enter or escape, and a text of printable ASCII \
+             characters without the two characters %s: nothing was sent"
         )
     } else {
         return error;
