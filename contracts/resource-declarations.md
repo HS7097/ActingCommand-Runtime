@@ -1033,17 +1033,24 @@ The recognition pack's reader holds a `color_share` target to the same rules
 
 **The rule of one pixel.** A frame resampled to the base lies up to a pixel off, so a share that the
 thing moved by one pixel across and down would lose is refused when the package is read: with 700 a
-region of 3 x 12 or 6 x 6 is refused and one of 7 x 7 is taken. The rule says nothing of the mixed
-pixels of an edge: draw the region in from the thing's edges by 2 pixels. A thin strip (the line
-two or three pixels high under a selected tab, a scroll bar) holds little of its share a pixel off
-(3 x 12: 611): compare two areas instead, once a probe can, or ask a lower `min_milli`; never draw
-the region past the strip.
+region of 3 x 12 or 6 x 6 is refused and one of 7 x 7 is taken. A region one pixel wide or high is
+refused whatever it asks. The rule says nothing of the mixed pixels of an edge: draw the region in
+from the thing's edges by 2 pixels. A thin strip (the line two or three pixels high under a selected
+tab, a scroll bar) holds little of its share a pixel off (3 x 12: 611): compare two areas instead,
+once a probe can, or ask a lower `min_milli`; never draw the region past the strip.
 
 **Where it may stand.** A page rule's `required`, `any_of`, `optional` and `forbidden`; a member of a
-check; `guard.color_probe`; an operation's `when`; `expect_after.target_present` and `target_gone`; a
-field list's `start` and `end`; a `fixed_slots` slot's `targets`. Not a feature a layout reads at an
-offset, not a target consensus or a feature's `consensus`, not a loading page, not a template's
-`color_check`, and never a click: each refuses it as it refuses a kind it does not take.
+check; `guard.color_probe`; an operation's `when`; a linear loop's `continue`
+([linear-steps.md](linear-steps.md), "A bounded loop"), held to the rule of a `when`: not passed,
+`present` does not hold and `absent` does, and an evaluation that fails ends the run with
+`contained_task_loop_condition_unresolved`; `expect_after.target_present` and `target_gone`; a field
+list's `start` and `end`; a `fixed_slots` slot's `targets`; a scan's `start.check`, `end.check` and
+`advance.page_order.checks` ([selection-graph.md](selection-graph.md), "Select over a scan"), whose
+admission asks only that the pack has the target: not passed, the list is not at that end or does not
+show that page, and an evaluation that fails ends the run with `contained_task_recognition_failed`.
+Not a feature a layout reads at an offset, not a target consensus or a feature's `consensus`, not a
+loading page, not a template's `color_check`, and never a click: each refuses it as it refuses a kind
+it does not take.
 
 **What it does not tell.**
 
@@ -1057,11 +1064,33 @@ offset, not a target consensus or a feature's `consensus`, not a loading page, n
   every channel, more than the largest tolerance, so its share falls to 0. A tolerance wide enough to
   pass would take in other colors, which is why 32 is the most.
 - **Not a shape.** Another thing of the color passes as well.
+- **Not that the thing is gone.** A share that does not pass says that the color is not there, not why:
+  a screen dimmed by a dialog, or a translucent layer over it, can take the share of a thing that is
+  still there to 0. `target_gone`, an `absent` (of a `when` or a loop's `continue`), a page's `forbidden`
+  and a keyed `on_guard_refused` all take that for the thing not being there. Where a layer may lie
+  over it, let something seen on the same frame say so as well: the page it ends on, a
+  `target_present`.
 
 **A color's region.** Since the same revision a `color_probes[]` entry with `expected`, and a `color`
 target of a recognition pack, whose region is not wholly inside `coordinate_space` is refused when the
 package is read, `InvalidValue` at `/color_probes/<i>/region/rect` (a negative origin or a size below
-1 at its member), as a digest's always was; before, only its evaluation failed, on every frame.
+1 at its member), as a digest's always was. Before, a region past the right or the lower edge was
+admitted, and what became of it depended on the display:
+
+- on a frame of the base's size, and on one brought to the base as a pure scale, every evaluation of
+  it failed;
+- on a translated frame ([display-adapter.md](display-adapter.md), sections 3 and 4: a wider or a
+  taller display, and under a declared display rule any other whose map is not the base scaled,
+  1334x750 on a 1280x720 base too) it was read. Without `display_anchor` it moved with the zone of
+  its centre, was cut to the frame, and the mean of what was left was judged (nothing left:
+  `outside_frame`); with one it was read where the whole of it lay in the frame.
+
+So a package with such a region that worked because it ran on translated frames alone is refused from
+this revision on. That is meant: the region has no whole place in the picture the package is written
+against, and what it read changed with the display. Write the region wholly inside the base picture,
+where the thing lies there, and beside it the `display_anchor` the thing moves with where the zone of
+the region's centre is not the one it moves with ("A box's display anchor"). The anchor alone does not
+admit a region past the base.
 
 ### Task schema `0.9` brightness and contrast floors
 

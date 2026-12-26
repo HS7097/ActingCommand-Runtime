@@ -318,7 +318,9 @@ fn color_share_d1_the_gate_refuses_each_row_of_the_table_at_its_pointer() {
 
 #[test]
 fn color_share_d2_a_loading_page_takes_none() {
-    let copy = |probe: Value| {
+    let copy = |mut probe: Value| {
+        // A copy's target ids are `loading/<name>`.
+        probe["id"] = json!("loading/on");
         let copy = json!({
             "schema_version": "actingcommand.pack-loading.v1",
             "coordinate_space": {"width": 64, "height": 24},
@@ -326,15 +328,13 @@ fn color_share_d2_a_loading_page_takes_none() {
             "anchors": [{"id": "loading/spinner", "template": "loading/spinner.png",
                          "region": rect(0, 8, 8, 8), "threshold": 0.8}],
             "color_probes": [probe],
-            "pages": [{"id": "transition", "required": ["loading/spinner", "tab/on"]}]
+            "pages": [{"id": "transition", "required": ["loading/spinner", "loading/on"]}]
         });
         let bytes = serde_json::to_vec(&copy).expect("the copy's JSON");
         let copy = actingcommand_contract::parse_pack_loading(&bytes).expect("a loading copy");
         declarations::validate_pack_loading_declarations(&copy, [64, 24], None)
     };
-    let mut colored = mean();
-    colored["id"] = json!("tab/on");
-    copy(colored).unwrap_or_else(|error| panic!("a mean color is taken: {}", error.message));
+    copy(mean()).unwrap_or_else(|error| panic!("a mean color is taken: {}", error.message));
     assert_eq!(refused(copy(probe())), at("/share", "unconsumed_field"));
 }
 

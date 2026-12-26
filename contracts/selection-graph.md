@@ -54,7 +54,9 @@ target ([resource-declarations.md](resource-declarations.md), "a share of an are
 per-target color `max_distance` or (Workflow #411 B3) color `alternatives` (on a `color`
 target or a template's `color_check`), or a candidate layout (section Candidate layouts). Every
 other derived document, including the page set, stays at `0.6`. Packs of schema `0.1` and
-`0.3` through `0.6` load and judge exactly as before. A reader that accepts only `0.1`
+`0.3` through `0.6` load and judge exactly as before, but for a `color` target whose region is not
+wholly inside `coordinate_space`, refused since `package` 58
+([resource-declarations.md](resource-declarations.md), "A color's region"). A reader that accepts only `0.1`
 through `0.6` rejects a `0.7` pack explicitly, and a `0.7` construct in an older pack is
 rejected with the pointer of the offending field.
 
@@ -88,6 +90,8 @@ threshold that was applied.
 |---|---|---|
 | Page rules `required`, `any_of`, `optional`, `forbidden` | Yes | Yes |
 | Operation guard | Yes, with `guard.check` | Yes, with `guard.color_probe` |
+| A linear loop's `continue` | Yes | Yes |
+| A scan's `start.check`, `end.check` and `advance.page_order.checks` | Yes | Yes |
 | `target`, `target_center` and `offset` clicks | No | No |
 | Page gating post-admission OCR | Yes (Workflow #396 REC-6: any backend) | Yes |
 | OCR field `target_id`, OCR relative anchor, navigation `target_center` | No | No |

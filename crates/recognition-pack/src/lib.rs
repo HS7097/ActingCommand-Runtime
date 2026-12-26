@@ -737,8 +737,10 @@ pub struct ColorShareTarget {
 }
 
 impl ColorShareTarget {
-    /// The one rule of a declared share over this target's region, whose size a placement never
-    /// changes; a region without a positive size holds no share.
+    /// The one rule of a declared share over this target's region; a region without a positive size
+    /// holds no share. On a translated scene a region without an anchor may be cut to the frame, and
+    /// the rule is then asked of what is left of it: what it refuses there is an error of the
+    /// evaluation, never a verdict.
     fn rule(&self) -> Result<ShareRule, ShareRuleError> {
         let side = |length: i32| u32::try_from(length).unwrap_or(0);
         ShareRule::new(
@@ -4613,8 +4615,9 @@ fn validate_pack(
             RecognitionTarget::Color(target) => {
                 let label = format!("target[{index}].region");
                 validate_rect_shape(target.region, &label, errors);
-                // A region past the coordinate space was refused only where it was read, on every
-                // frame; it is refused here, as every other target's.
+                // A region past the coordinate space is refused here, as a digest's is. Before
+                // `package` 58 it was admitted: its evaluation failed on a frame of base pixels,
+                // and on a translated one it was read, cut to the frame.
                 validate_region_within_coordinate_space(
                     &PackRegion::Rect(target.region),
                     pack.coordinate_space,

@@ -3394,7 +3394,8 @@ impl Declaration<'_> {
             .collect::<Vec<_>>();
         let Some((member, value)) = judged.last().copied() else {
             self.required(object, pointer, "expected")?;
-            // A region past the coordinate space was refused only where it was read, on every
+            // Before `package` 58 a region past the coordinate space was admitted: its evaluation
+            // failed on a frame of base pixels, and on a translated one it was read, cut to the
             // frame.
             self.digest_region(region, &region_pointer, frame)?;
             return Ok(());

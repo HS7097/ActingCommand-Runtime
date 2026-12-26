@@ -4,6 +4,8 @@
 // "a share of an area's pixels") as a run and the offline readers take it.
 // - A 1334x750 frame brought to the 1280x720 base by the frame gate gives each picture the verdict
 //   the base's own frame gives it, though not the same share.
+// - On a 1560x720 frame, a translation, it is read where the frame moves its thing, by the zone of
+//   its centre or by the anchor it declares, with the numbers and the verdict of the base's frame.
 // - One run holds it in every place a page graph takes it: a page's `required`, `any_of`, `optional`
 //   and `forbidden`, a check's member, a guard's `color_probe`, an operation's `when`, and
 //   `target_present` and `target_gone`. A share that does not pass is a definite non-match, so a
@@ -99,6 +101,110 @@ fn color_share_k1_a_1334x750_frame_gives_the_verdict_of_the_bases_own() {
                 evaluation.passed, passed,
                 "{case} on {size}: {:?}",
                 evaluation.color_share
+            );
+        }
+    }
+}
+
+/// The base's height and 280 columns more. Under a declaration by height it is its own scale frame, a
+/// translation: what the base shows in the middle third lies 140 columns further there, what it shows
+/// in the last third 280, and so does a box with the anchor `top_right`.
+const WIDE: (u32, u32) = (1560, 720);
+
+/// A frame of `width` x `height` with blocks of 24 rows on a dark ground, each from its left and top
+/// edge on, so many columns wide and of one color.
+fn blocks((width, height): (u32, u32), shown: &[((u32, u32), u32, [u8; 3])]) -> Scene {
+    let mut pixels = vec![DARK; (width * height) as usize];
+    for ((left, top), columns, color) in shown {
+        for y in *top..top + 24 {
+            let start = (y * width + left) as usize;
+            pixels[start..start + *columns as usize].fill(*color);
+        }
+    }
+    Scene::from_rgb8(width, height, &pixels.concat()).expect("a frame")
+}
+
+#[test]
+fn color_share_k6_on_a_translated_frame_it_is_read_where_the_frame_moves_its_thing() {
+    // Each region of 40 x 20 by its base place, the anchor it declares and how far it moves.
+    let regions = [
+        ("tab/middle", (604, 96), None, 140),
+        ("tab/end", (1104, 96), None, 280),
+        ("tab/anchored", (604, 196), Some("top_right"), 280),
+    ];
+    let evaluator = evaluator(
+        BASE,
+        regions
+            .iter()
+            .map(|(id, (x, y), anchor, _)| {
+                let region = json!({"x": x, "y": y, "width": 40, "height": 20});
+                let mut target = share(id, region, YELLOW);
+                if let Some(anchor) = anchor {
+                    target["display_anchor"] = json!(anchor);
+                }
+                target
+            })
+            .collect(),
+    );
+    let by_height: StandardPackDisplayLayout = serde_json::from_value(json!({
+        "schema_version": "actingcommand.display-layout.v1", "game": "neutral",
+        "scale": {"by": "height", "area": "screen"}, "anchor_area": "screen",
+        "correction": {"radius_px": 16}
+    }))
+    .expect("display declaration");
+    for (case, columns, color, passed) in [
+        ("drawn out by two pixels", 44, YELLOW, true),
+        // 24 of the 40 columns: 600 thousandths.
+        ("three fifths of it", 26, YELLOW, false),
+        ("another color", 44, GREY, false),
+    ] {
+        // At the two places a region is not moved to, its base place among them, stands what would
+        // turn its verdict.
+        let decoy = if passed { GREY } else { YELLOW };
+        let mut own = Vec::new();
+        let mut moved = Vec::new();
+        for (_, (x, y), _, by) in regions {
+            own.push(((x - 2, y - 2), columns, color));
+            for place in [0, 140, 280] {
+                let (columns, color) = if place == by {
+                    (columns, color)
+                } else {
+                    (44, decoy)
+                };
+                moved.push(((x + place - 2, y - 2), columns, color));
+            }
+        }
+        let base = blocks(BASE, &own);
+        let wide = lab_scene_under(BASE, &blocks(WIDE, &moved), Some(&by_height), None)
+            .expect("the gate takes the frame")
+            .expect("a frame under a declaration");
+        assert_eq!(
+            wide.map.kind(),
+            actingcommand_contract::DisplayMapKind::Translate
+        );
+        for (id, (x, y), _, by) in regions {
+            let numbers = |scene: &Scene| {
+                let evaluation = evaluator
+                    .evaluate_target(scene, id)
+                    .unwrap_or_else(|error| panic!("{case}, {id}: {error}"));
+                let share = *evaluation.color_share.expect("the share's numbers");
+                assert_eq!(evaluation.passed, passed, "{case}, {id}: {share:?}");
+                share
+            };
+            let on_base = numbers(&base);
+            let on_wide = numbers(&wide.scene);
+            assert_eq!(
+                json!(on_wide.region),
+                json!({"x": x + by, "y": y, "width": 40, "height": 20}),
+                "{case}, {id}"
+            );
+            assert_eq!(
+                on_wide,
+                actingcommand_contract::TaskDiagnosticColorShareData {
+                    region: on_wide.region,
+                    ..on_base
+                },
+                "{case}, {id}"
             );
         }
     }
@@ -223,8 +329,9 @@ fn color_share_k2_one_run_holds_it_in_every_place_and_waits_until_it_is_gone() {
     let outcome = task().run(&mut runtime).expect("the run succeeds");
     assert!(matches!(outcome.outcome, TaskOutcome::Success));
     assert_eq!(runtime.inputs().len(), 2);
-    // Two frames after the first tap still show the popup on the page the step ends on.
-    assert!(runtime.captures_after(1) >= 3);
+    // Two frames after the first tap still show the popup on the page the step ends on, the third
+    // ends the step, and the next step is decided on it.
+    assert_eq!(runtime.captures_after(1), 3);
     let guards = runtime
         .traces()
         .iter()
