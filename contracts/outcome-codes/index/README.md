@@ -39,11 +39,11 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 3230 |
-| one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 877 |
-| `settled` | 2783 |
-| `pending` | 1328 |
+| `common_causes` and `handling` both written | 3640 |
+| one of the two written, the other `TBD` or empty | 3 |
+| neither written (`TBD` or empty) | 468 |
+| `settled` | 3443 |
+| `pending` | 668 |
 | all active codes | 4111 |
 
 ## By owner
@@ -74,9 +74,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 13 | 13 | 13 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
-| [runtime-host](runtime-host.md) | 1308 | 1222 | 507 | 130 |
+| [runtime-host](runtime-host.md) | 1308 | 1222 | 917 | 790 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 160 | 160 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 23 | 23 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4279 | 4111 | 3230 | 2783 |
+| all | 4279 | 4111 | 3640 | 3443 |
