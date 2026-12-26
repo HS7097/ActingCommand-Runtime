@@ -1371,6 +1371,9 @@ pub(super) struct FakeRuntime {
     /// run found in a window read whole), and every such read, in order: the runners asked about.
     pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
     pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
+    /// Workflow #513 B1-4 fix round 1: the instruction keys the next [`FakeChange::Changed`] applied no
+    /// longer holds (the file drops or supersedes them; none by default).
+    pub(super) drops_at_apply: RefCell<Vec<String>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1415,8 +1418,14 @@ pub(super) enum FakeChange {
     RefusedNaming(&'static str, &'static [&'static str]),
     /// Workflow #513 B1-4: the file the request names (which must hold the request's hash, else
     /// Denied `config_changed`) is a change of this instance's entry in these members; an apply
-    /// records the file as `config.selection`.
+    /// records the file as `config.selection`, the instructions of `drops_at_apply` gone.
     Changed(&'static str, &'static [&'static str]),
+    /// Workflow #513 B1-4 fix round 1: Denied `instance_not_quiet` naming this instance and, as its
+    /// `hold_reason`, this hold of the realtime takeover in the way.
+    HeldBy(&'static str, &'static str),
+    /// Workflow #513 B1-4 fix round 1: answered as a change of this kind other than of an entry:
+    /// `external_runners` of no instance, any other of the first instance registered.
+    Answered(InstanceChangeKind),
     /// The apply takes effect as judged, then the answer is Denied with this problem (a Runtime that
     /// came up on the new file answers an apply of no change so).
     AppliedThenRefused(&'static str),
@@ -1449,6 +1458,11 @@ fn change_refused_naming(problem: &str, keys: &[&str]) -> Outcome {
     if !keys.is_empty() {
         values["keys"] = json!(keys);
     }
+    change_refused_with(values)
+}
+
+/// Workflow #513 B1-4 fix round 1: `instance_change_refused` with `values`.
+fn change_refused_with(values: Value) -> Outcome {
     serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
         "schema_version": "actingcommand.outcome.v1",
         "code": "instance_change_refused",
@@ -1524,6 +1538,7 @@ impl FakeRuntime {
             config_reads: RefCell::new(Vec::new()),
             external_runs: RefCell::new(None),
             external_runs_asked: RefCell::new(Vec::new()),
+            drops_at_apply: RefCell::new(Vec::new()),
         }
     }
 
@@ -2420,6 +2435,10 @@ impl RuntimeLink for FakeRuntime {
                 }
                 if !dry_run {
                     *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+                    let dropped = std::mem::take(&mut *self.drops_at_apply.borrow_mut());
+                    self.instructions
+                        .borrow_mut()
+                        .retain(|(key, _)| !dropped.contains(key));
                 }
                 Ok(InstanceChange {
                     dry_run,
@@ -2432,6 +2451,40 @@ impl RuntimeLink for FakeRuntime {
                         .get(alias)
                         .and_then(|id| serde_json::from_value(json!(id)).ok()),
                     changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
+                })
+            }
+            FakeChange::HeldBy(alias, hold) => Err(ChangeFailed::of(
+                true,
+                change_refused_with(json!({
+                    "instance_change_problem": "instance_not_quiet",
+                    "alias": alias,
+                    "hold_reason": hold,
+                })),
+                dry_run,
+            )),
+            FakeChange::Answered(kind) => {
+                let runners = kind == InstanceChangeKind::ExternalRunners;
+                let alias = self
+                    .instances
+                    .borrow()
+                    .first()
+                    .filter(|_| !runners)
+                    .map(|instance| instance.alias.clone());
+                let instance_id = alias
+                    .as_ref()
+                    .and_then(|alias| self.instance_ids.borrow().get(alias).cloned())
+                    .and_then(|id| serde_json::from_value(json!(id)).ok());
+                Ok(InstanceChange {
+                    dry_run,
+                    config_sha256: config_sha256.to_owned(),
+                    kind,
+                    instance_alias: alias,
+                    instance_id,
+                    changed_members: if runners {
+                        vec!["external_runners.neutral-runner".to_owned()]
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
             FakeChange::AppliedThenRefused(problem) => {

@@ -274,9 +274,10 @@ fn b1_3a_b_the_door_takes_out_the_routine_entries_and_waits_for_no_one() {
 }
 
 // Workflow #513 B1-4 (an instance's entry changed while the Runtime runs): an instance is quiet when
-// it holds no lease and nothing of it waits in its device's queue, a routine claim its pause holds
-// back too (a removal takes such a claim out, a change does not); another member's lease or claim on
-// the same device does not count. Asking changes nothing.
+// it holds no lease and nothing of it waits in its device's queue but the routine claims its pause
+// holds back (fix round 1: as a removal judges it; a change leaves them in their places): a request
+// of anyone else waiting there keeps it not quiet, beside a routine claim too. Another member's lease
+// or claim on the same device does not count. Asking changes nothing.
 #[test]
 fn b1_4_an_instance_is_quiet_without_a_lease_or_a_claim_of_its_own() {
     let issuer = ids();
@@ -291,8 +292,12 @@ fn b1_4_an_instance_is_quiet_without_a_lease_or_a_claim_of_its_own() {
 
     let quiet = instance(&issuer);
     assert!(scheduler.instance_is_quiet(quiet), "never seen");
-    for kind in [ClaimKind::StartupPackage, ClaimKind::SelfCheck] {
+    for kind in [ClaimKind::SelfCheck, ClaimKind::ClientLease] {
         let waiting = instance(&issuer);
+        queue(&issuer, &mut scheduler, waiting, ClaimKind::Ladder);
+        queue(&issuer, &mut scheduler, waiting, ClaimKind::StartupPackage);
+        assert!(scheduler.instance_is_quiet(waiting), "held back alone");
+        assert_eq!(scheduler.queued_count(waiting), 2, "left in their places");
         queue(&issuer, &mut scheduler, waiting, kind);
         assert!(!scheduler.instance_is_quiet(waiting), "{kind:?} waits");
         assert!(!scheduler.instance_is_quiet(waiting), "asked again");

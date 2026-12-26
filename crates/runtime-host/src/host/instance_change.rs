@@ -78,7 +78,7 @@
 
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
-use actingcommand_contract::{InstanceChange, InstanceChangeKind};
+use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_runtime_config::{
     EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
 };
@@ -171,8 +171,9 @@ pub trait DeferredInstanceRegistration: Send {
 
 /// Why the daemon's reader, or the host, refused a change (module documentation): the problem,
 /// the instance it is about, the key paths or configuration keys it names, the other instances it
-/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from, and
-/// the refusal behind it.
+/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from,
+/// (Workflow #513 B1-4 fix round 1) the hold of the realtime takeover in the way, and the refusal
+/// behind it.
 #[derive(Debug, Clone)]
 pub struct InstanceChangeRefusal {
     problem: InstanceChangeProblem,
@@ -180,6 +181,7 @@ pub struct InstanceChangeRefusal {
     keys: Vec<String>,
     aliases: Vec<String>,
     generation: Option<u64>,
+    hold_reason: Option<SchedulingPauseReason>,
     cause: Option<Outcome>,
 }
 
@@ -191,6 +193,7 @@ impl InstanceChangeRefusal {
             keys: Vec::new(),
             aliases: Vec::new(),
             generation: None,
+            hold_reason: None,
             cause: None,
         }
     }
@@ -251,6 +254,13 @@ impl InstanceChangeRefusal {
         self
     }
 
+    /// Workflow #513 B1-4 fix round 1: the refusal of a change the instance's realtime takeover
+    /// stands in the way of, naming the reason of its hold (`instance_not_quiet`).
+    pub(super) fn held_by(mut self, hold_reason: SchedulingPauseReason) -> Self {
+        self.hold_reason = Some(hold_reason);
+        self
+    }
+
     /// The refusal with the refusal behind it.
     pub fn caused_by(mut self, cause: Outcome) -> Self {
         self.cause = Some(cause);
@@ -265,6 +275,7 @@ impl InstanceChangeRefusal {
             keys,
             aliases,
             generation,
+            hold_reason,
             cause,
         } = self;
         let error = RuntimeHostError::request(
@@ -285,6 +296,10 @@ impl InstanceChangeRefusal {
             };
             let outcome = match generation {
                 Some(generation) => outcome.generation(generation),
+                None => outcome,
+            };
+            let outcome = match &hold_reason {
+                Some(hold_reason) => outcome.hold_reason(hold_reason.as_str()),
                 None => outcome,
             };
             if aliases.is_empty() {

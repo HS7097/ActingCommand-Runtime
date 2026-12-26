@@ -22,19 +22,39 @@
 //! - **Quiet** (`HostShared::instance_quiet`). A change of `application_id`, `recognition_package` or
 //!   `startup_package` is applied only on a quiet instance: paused at `released`, no client's reset
 //!   owed, no contained run, no policy run registered, and nothing of it holding its device or
-//!   waiting for it, an entry its pause holds back too (a queued startup package runs the package it
-//!   was queued for). Otherwise `instance_not_quiet`, nothing waited for and nothing changed. A dry
-//!   run never judges it; its answer's members say it (`InstanceChange::needs_quiet`). Every other
-//!   member is taken whatever the instance does: a run reads it at its next use of it, as after an
-//!   instruction.
+//!   waiting for it but the Runtime's own routine entries its pause holds back (a ladder, a startup
+//!   package). Fix round 1 (the coordinator's ruling): a removal's quiet, one definition: such an
+//!   entry is granted only once the pause ends, so an instance paused with one waiting would
+//!   otherwise never be quiet. A removal ends those entries; a change leaves them in their places,
+//!   and what they do after the pause they do by the changed entry: a waiting startup claim runs the
+//!   startup package the configuration names then (`HostShared::run_startup_claim`; an entry that
+//!   names none any more has its waiting claims cancelled), and a waiting ladder reads the startup
+//!   package and the application at each rung. Otherwise `instance_not_quiet`, nothing waited for and
+//!   nothing changed. A dry run never judges it; its answer's members say it
+//!   (`InstanceChange::needs_quiet`). Every other member is taken whatever the instance does: a run
+//!   reads it at its next use of it, as after an instruction. What the value of before settled
+//!   stays settled, as after an instruction, where a restart would settle it anew: a random delay
+//!   already drawn for a due time (unless the change turns the delay off), a stuck-recovery
+//!   cool-down already running, the settings and the profile of a ladder already admitted.
+//! - **A realtime takeover** (fix round 1; [`REALTIME_MEMBERS`]). A takeover declared realtime loads
+//!   its package once, with the template settings and the display rule of that moment, and judges by
+//!   it until it ends (`realtime.rs`, "The package in memory"), so a change of `execution`,
+//!   `display_layout` or `display_safe_area` meanwhile would not reach it. While the instance's
+//!   takeover is realtime ([`HostShared::realtime_takeover`]) such a change is `instance_not_quiet`,
+//!   `keys` those members and `hold_reason` the takeover's hold, nothing changed and the package it
+//!   judges by left alone; under a normal takeover, and once it was handed back or ended, they are
+//!   taken in place as ever.
 //! - **The application.** Its change takes the instance's admission guard, without waiting
 //!   (`instance_not_quiet` when it is held), and keeps it to the end, so nothing opens a session of
 //!   the instance meanwhile. After every other refusal the session it still holds is closed by the
-//!   close a pause's hand-back takes, on a dedicated lease; this is the one step that reaches the
-//!   device. A close lease refused, and a close that leaves its resources unconfirmed (recorded, and
-//!   the instance fenced, as the current rules say), refuse the change `instance_not_quiet` with
-//!   that failure as its cause; a close that failed with its resources confirmed released is
-//!   recorded and the change goes on. The backend table's entry then takes the new application
+//!   close a pause's hand-back takes, on a dedicated lease, which passes the instance's own entries
+//!   that pause holds back; this is the one step that reaches the device. A close lease refused
+//!   (nothing closed, no fence), and a close that leaves its resources unconfirmed (recorded, and
+//!   the instance fenced, as the current rules say: the fence ends as any does, `resource_fence.rs`,
+//!   by a preparation whose self-check passes, a resume's reconnect or its own periodic recheck
+//!   among them, or with the process), refuse the change `instance_not_quiet` with that failure as
+//!   its cause; a close that failed with its resources confirmed released is recorded and the change
+//!   goes on. The backend table's entry then takes the new application
 //!   (`InstanceRegistry::set_application`), and the next session, a person's resume's reconnect
 //!   first, opens with it. The application itself is neither stopped nor started.
 //! - **The records**, those a start of the file writes: for a changed application the instance's
@@ -42,9 +62,11 @@
 //!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
 //!   its rows changed, each `config.parameters.<fact section>` that changed). No record kind is new.
 //!   Then memory, each by its own lock: the configuration over the file in effect, the instance
-//!   table's record, the first-start rule's wait for it when the entry no longer declares
-//!   `start_paused`, its recognition binding, its application; then the daemon's reader takes the
-//!   file as the configuration in use. From the first record on a failure is the Runtime's own
+//!   table's record, the startup claims still queued cancelled when the entry names no startup
+//!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
+//!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
+//!   recognition binding, its application; then the daemon's reader takes the file as the
+//!   configuration in use. From the first record on a failure is the Runtime's own
 //!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
 //!   was asked, and reaches the state the apply would have left.
 //! - **Lock order**: `instance_change_gate` -> (for an application, the instance's admission guard)
@@ -65,6 +87,13 @@ use actingcommand_contract::{
 use actingcommand_runtime_config::{
     CAPTURE_BACKEND, RECOGNITION_PACKAGE, START_PAUSED, TOUCH_BACKEND, instance_key,
 };
+
+/// Module documentation ("A realtime takeover"): the members a takeover declared realtime reads once,
+/// as it loads its package, each taken in place otherwise.
+const REALTIME_MEMBERS: [&str; 3] = ["display_layout", "display_safe_area", "execution"];
+
+/// The member of an entry that names its startup package.
+const STARTUP_PACKAGE_MEMBER: &str = "startup_package";
 
 /// What a change does to the instance's recognition binding.
 enum RecognitionEdit {
@@ -422,6 +451,9 @@ impl HostShared {
             .with_alias(&plan.alias)
             .caused_by(cause)));
         }
+        if let Some(refused) = self.realtime_refusal(plan)? {
+            return Ok(Err(refused));
+        }
         if plan.quiet && !self.instance_quiet(&plan.alias, plan.instance_id)? {
             return Ok(Err(not_quiet(&plan.alias)));
         }
@@ -433,9 +465,32 @@ impl HostShared {
         Ok(Ok((checked, facts)))
     }
 
+    /// Module documentation ("A realtime takeover"): the refusal of a change of [`REALTIME_MEMBERS`]
+    /// while the instance's takeover is realtime; `None` for any other change and any other
+    /// instance.
+    fn realtime_refusal(
+        &self,
+        plan: &EditPlan,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let kept = plan
+            .candidate
+            .changed_members
+            .iter()
+            .filter(|member| REALTIME_MEMBERS.contains(&member.as_str()))
+            .map(|member| member_path(&plan.alias, member))
+            .collect::<Vec<_>>();
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .realtime_takeover(&plan.alias)?
+            .map(|hold| not_quiet(&plan.alias).with_keys(kept).held_by(hold)))
+    }
+
     /// Module documentation ("Quiet"): whether nothing of `instance_id` (`alias`) runs, holds its
-    /// device or waits for it, judged in one step under the queue-order lock of its device, which
-    /// every request takes as it queues or is granted there. Nothing is waited for or changed.
+    /// device or waits for it but what its pause holds back, judged in one step under the
+    /// queue-order lock of its device, which every request takes as it queues or is granted there.
+    /// Nothing is waited for or changed.
     fn instance_quiet(&self, alias: &str, instance_id: InstanceId) -> Result<bool, RequestFailure> {
         let order_lock = self.queue_order_lock(instance_id)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
@@ -445,8 +500,10 @@ impl HostShared {
     }
 
     /// Module documentation ("The application"): the session the quiet instance of `plan` still holds
-    /// closed under its admission guard (`admission`), nothing when it holds none. `Some`: the
-    /// refusal of the change, nothing of it recorded.
+    /// closed under its admission guard (`admission`), nothing when it holds none. Fix round 1: as a
+    /// pause's hand-back closes it, so the entries of the instance its pause holds back, which its
+    /// quiet lets wait, are not ahead of the close lease. `Some`: the refusal of the change, nothing
+    /// of it recorded.
     fn close_before_application(
         &self,
         plan: &EditPlan,
@@ -458,7 +515,7 @@ impl HostShared {
             links.clone(),
             false,
             LeaseReleaseReason::InstancePaused,
-            false,
+            true,
             admission,
         )?;
         let close_error = match closed {
@@ -491,6 +548,8 @@ impl HostShared {
         plan: EditPlan,
         checked: CheckedCandidate,
     ) -> RuntimeHostResult<()> {
+        let startup_taken_away =
+            plan.candidate.changes(STARTUP_PACKAGE_MEMBER) && plan.record.startup_package.is_none();
         let EditPlan {
             host,
             alias,
@@ -503,6 +562,13 @@ impl HostShared {
         } = plan;
         self.take_applied_config_of_change(checked.over)?;
         self.replace_instance_record_live(instance_id, record)?;
+        // Fix round 1: a claim that waited behind the pause has nothing to run any more; one the
+        // entry still names a package for runs that package when it is granted
+        // (`run_startup_claim`).
+        if startup_taken_away {
+            self.cancel_queued_startup_claims(instance_id)
+                .map_err(|failure| *failure.error)?;
+        }
         // A start of an entry that does not declare the member leaves nothing to apply at the
         // release of its pause.
         if !host.start_paused.contains(&instance_id) {

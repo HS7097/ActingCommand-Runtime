@@ -3238,12 +3238,12 @@ impl SeedScheduler {
         now_monotonic_ms: u64,
     ) -> SchedulerResult<Option<Vec<CancelledQueuedLease>>> {
         let device = self.device(instance_id);
-        let quiet = self.instances.get(&device).is_none_or(|state| {
-            state.lease.is_none()
-                && state.queue.iter().all(|entry| entry.kind.gated_by_pause())
-                && !(needs_close && state.cooldown_until_monotonic_ms > now_monotonic_ms)
-        });
-        if !quiet {
+        let cooling = needs_close
+            && self
+                .instances
+                .get(&device)
+                .is_some_and(|state| state.cooldown_until_monotonic_ms > now_monotonic_ms);
+        if cooling || !self.instance_is_quiet(instance_id) {
             return Ok(None);
         }
         let dropped = self.remove_queued_for_instance(instance_id)?;
@@ -3252,9 +3252,13 @@ impl SeedScheduler {
     }
 
     /// Workflow #513 B1-4 (an instance's entry changed while the Runtime runs): whether nothing of
-    /// `instance_id` holds its device or waits for it: no lease of it and no queued entry of it of
-    /// any kind, one its pause holds back too (a restart would drop it, a change does not). Another
-    /// member's lease or entry on the same device does not count. Nothing is changed.
+    /// `instance_id`, a paused instance (its host judged that first), holds its device or waits for
+    /// it: no lease of it and no queued entry of it but the routine ones its pause holds back
+    /// ([`ClaimKind::gated_by_pause`]: a ladder, a startup package). Fix round 1: the one quiet of a
+    /// removal ([`Self::retire_quiet_device`], which takes those entries out) and of a change, which
+    /// leaves them waiting: while the pause holds none of them is granted, so waiting for them to go
+    /// would never end. Another member's lease or entry on the same device does not count. Nothing
+    /// is changed.
     pub fn instance_is_quiet(&self, instance_id: InstanceId) -> bool {
         self.instances
             .get(&self.device(instance_id))
@@ -3263,10 +3267,9 @@ impl SeedScheduler {
                     .lease
                     .as_ref()
                     .is_none_or(|lease| lease.token.instance_id() != instance_id)
-                    && state
-                        .queue
-                        .iter()
-                        .all(|entry| entry.instance_id != instance_id)
+                    && state.queue.iter().all(|entry| {
+                        entry.instance_id != instance_id || entry.kind.gated_by_pause()
+                    })
             })
     }
 

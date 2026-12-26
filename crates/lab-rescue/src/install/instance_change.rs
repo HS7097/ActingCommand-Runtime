@@ -79,9 +79,15 @@
 //!   dry run answers otherwise, a refusal and no answer too, takes the restart path as before, its
 //!   step saying which keys do. The step `apply_change` says so (`change: true`; `quiet: true` when a
 //!   member needs the instance quiet): then the operation's own pause step holds that one instance
-//!   first and its release step hands it back after the apply. Its checks are two: the instance still
-//!   registered (`bindings`) and the new file in use (`config`). A refused apply puts the file back,
-//!   then hands the pause back, as a removal's; its `op resume` holds the instance again likewise;
+//!   first and its release step hands it back after the apply. Its checks are three: the instance
+//!   still registered (`bindings`), the new file in use (`config`) and (fix round 1, the
+//!   coordinator's ruling) the run-time instructions as they were (`instructions`), the comparison
+//!   the restart's row of that name makes (`super::postcheck::instructions_after_apply`): S0's are
+//!   recorded just before the apply is sent ([`record_instructions`]), and an instruction the new
+//!   file dropped or superseded ends the operation `post_check_failed` naming its key, the file in
+//!   place and the operation's own hold kept, as after a restart. A refused apply puts the file back,
+//!   then hands the pause back, as a removal's; one refused because another party holds the instance
+//!   names the way on from that hold ([`way_on`]); its `op resume` holds the instance again likewise;
 //!   its undo is allowed as an addition's (before the apply is sent, or once it was with no Runtime
 //!   running), but refused `change_applied` while the running Runtime uses the new file, naming
 //!   `config restore` of the kept file ([`way_back`]).
@@ -93,13 +99,16 @@ use super::host::Host;
 use super::journal::{Journal, Operation, PlannedStep, StepKind, StepState};
 use super::manifest::{self, Half};
 use super::plan::{self, Loaded};
+use super::postcheck::INSTRUCTIONS;
 use super::runtime::{ChangeFailed, ConfigSeen, PauseFailed};
 use super::state::{KindLocation, Paths};
 use crate::codes::{InstallLocation, InstallRefusal};
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange, InstanceChangeKind,
 };
+use actingcommand_lab_ops::takeover::{HANDBACK, TakeoverId};
 use actingcommand_runtime_client::ClientCode;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -546,6 +555,7 @@ pub(crate) fn apply_step(
     let state_root = loaded.state_root.as_path();
     let step = &operation.journal().steps[n - 1];
     if step.state != StepState::Started {
+        record_instructions(operation, loaded, &intent)?;
         // From here on the apply counts as sent.
         operation.start(n)?;
         return send(operation, n, loaded, &intent, None, notes);
@@ -587,7 +597,29 @@ pub(crate) fn apply_step(
     // Workflow #513 B1-3b (ruling 94): the old file in use: a removal's target is held again
     // first when nothing holds it any more, recorded before the apply is sent again.
     let evidence = hold_target(operation, n, loaded, &intent, evidence)?;
+    // Workflow #513 B1-4 fix round 1: nothing was applied, so the instructions the apply must keep
+    // are those of now.
+    record_instructions(operation, loaded, &intent)?;
     send(operation, n, loaded, &intent, Some(evidence), notes)
+}
+
+/// Workflow #513 B1-4 fix round 1: the running Runtime's instructions recorded as S0's just before
+/// the apply of a changed entry is sent, as the close of the restart path records them before it asks
+/// the Runtime to stop; nothing for any other apply. A read that fails is the caller's failure, the
+/// apply not sent.
+fn record_instructions(
+    operation: &mut Operation<'_>,
+    loaded: &Loaded,
+    intent: &ApplyIntent,
+) -> Result<(), Outcome> {
+    if !intent.change {
+        return Ok(());
+    }
+    let config = operation
+        .host()
+        .runtime()
+        .config(&loaded.state_root, &operation.paths().root)?;
+    operation.record_s0_instructions(super::hold::instructions_value(&config.instructions))
 }
 
 /// Workflow #513 B1-3b (the coordinator's ruling 94): before `op resume` sends a removal's apply
@@ -697,8 +729,11 @@ fn send(
 /// resume`. Workflow #513 B1-3b (ruling 93): a removal's three: the alias not registered, no pause
 /// row of it (none in the status, none among the fact snapshot's pauses, `pause_row`), the new file
 /// in use; the pause is not handed back after them (its row went with the instance). Workflow #513
-/// B1-4: a changed entry's two: the instance still registered, the new file in use; a pause it is
-/// held with is the release step's.
+/// B1-4: a changed entry's three: the instance still registered, the new file in use, and (fix round
+/// 1) the instructions recorded before the apply still in effect as they were, what the comparison
+/// read in `instructions` of the step's record and, when it failed, of the answer; one with nothing
+/// recorded fails. A pause it is held with is the release step's, and kept, the answer naming its
+/// release, when a check failed.
 fn verify(
     operation: &mut Operation<'_>,
     n: usize,
@@ -722,6 +757,17 @@ fn verify(
         .paused
         .as_ref()
         .map(|paused| paused.contains(&intent.alias));
+    // Workflow #513 B1-4 fix round 1: the instructions the change must keep, compared as the
+    // restart's row compares them.
+    let instructions = if intent.change {
+        let s0 = operation.journal().s0.as_ref();
+        super::postcheck::instructions_after_apply(
+            s0.and_then(|s0| s0.instructions.as_ref()),
+            &config.instructions,
+        )
+    } else {
+        None
+    };
     // Each check names its own fault: the pause is judged of a registered instance alone.
     let checks = if intent.remove {
         vec![
@@ -733,6 +779,10 @@ fn verify(
         vec![
             (BINDINGS, instance.is_some()),
             (CONFIG, selected(&config, intent)),
+            (
+                INSTRUCTIONS,
+                instructions.as_ref().is_some_and(|row| !row.fails_class()),
+            ),
         ]
     } else {
         vec![
@@ -770,6 +820,10 @@ fn verify(
     {
         evidence[VERIFIED][LINK] = json!(link);
     }
+    let instructions = instructions.map(|row| row.values);
+    if let Some(compared) = &instructions {
+        evidence[VERIFIED][INSTRUCTIONS] = compared.clone();
+    }
     if failed.is_empty() {
         return Ok(StepEnd::Done(Some(evidence)));
     }
@@ -777,7 +831,19 @@ fn verify(
     let refusal = super::refusal(command, InstallRefusal::PostCheckFailed)
         .alias(intent.alias.clone())
         .count(failed.len());
-    let mut members = Map::new();
+    // Workflow #513 B1-4 fix round 1: the hold of a changed entry's operation stays, as after a
+    // restart whose checks failed, and the answer says so and how to release it.
+    let mut members = if intent.change && intent.quiet {
+        let reason = super::deploy::hold_of(operation.journal());
+        super::deploy::hold_kept(operation.paths(), reason.as_ref(), false)
+    } else {
+        Map::new()
+    };
+    if failed.contains(&INSTRUCTIONS)
+        && let Some(compared) = instructions
+    {
+        members.insert(INSTRUCTIONS.to_owned(), compared);
+    }
     members.insert("failed_checks".to_owned(), json!(failed));
     Ok(StepEnd::Ends(refusal, members))
 }
@@ -911,6 +977,13 @@ fn refused_apply(
     {
         next_form(&mut members, CONFIG_REPLACE, file);
     }
+    // Workflow #513 B1-4 fix round 1: refused because the instance's realtime takeover judges by what
+    // the change is of: the way on from it.
+    if intent.change
+        && let Some(file) = replaced_with(operation.journal())
+    {
+        way_on(&mut members, &refused, file);
+    }
     // Workflow #513 B1-3b (rulings 88 and 101): a removal the Runtime takes only with a restart names
     // `config replace` of the candidate (the file the operation staged, its part again) while the
     // live file is still the one the candidate was composed from; else it ends
@@ -934,6 +1007,58 @@ fn refused_apply(
 fn replaced_with(journal: &Journal) -> Option<Value> {
     let file = journal.inputs.get("file").and_then(Value::as_str)?;
     Some(json!(["config", "replace", file]))
+}
+
+/// Workflow #513 B1-4 fix round 1: the instance and the reason of another party's hold of it that
+/// `outcome`, or a cause below it, names as what a change was refused for: a pause with a deadline
+/// the operation's hold does not take (`scheduling_pause_held_until_deadline`), or the hold of the
+/// realtime takeover the Runtime refused the apply for (`hold_reason` of its refusal).
+fn held_by(outcome: &Outcome) -> Option<(String, String)> {
+    let text = |key: &str| {
+        outcome
+            .value(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let hold = if outcome.is(SharedCode::SchedulingPauseHeldUntilDeadline) {
+        text("pause_reason")
+    } else if outcome.value(CHANGE_PROBLEM).is_some() {
+        text("hold_reason")
+    } else {
+        None
+    };
+    text("alias").zip(hold).or_else(|| {
+        outcome
+            .causes()
+            .iter()
+            .find_map(|link| held_by(link.outcome()))
+    })
+}
+
+/// Workflow #513 B1-4 fix round 1 (the coordinator's ruling; `contracts/install-cli.md`, "Replacing the
+/// configuration without a restart"): the way on from `refusal`, when another party's hold of the
+/// instance stands in a changed entry's way ([`held_by`]), as `next` forms of the answer's `members`:
+/// the hand-back of the takeover whose hold it is (`handback <instance> --takeover <id>`, the Lab's
+/// row; none when the hold is no takeover's: it ends at the deadline the refusal names), and `again`,
+/// the command that changes the entry, for once that hold is gone. Whether there is such a hold.
+pub(crate) fn way_on(members: &mut Map<String, Value>, refusal: &Outcome, again: Value) -> bool {
+    let Some((alias, hold)) = held_by(refusal) else {
+        return false;
+    };
+    if TakeoverId::parse(&hold).is_some() {
+        next_form(
+            members,
+            HANDBACK,
+            json!([HANDBACK, alias, "--takeover", hold]),
+        );
+    }
+    next_form(members, CONFIG_REPLACE, again);
+    true
+}
+
+/// `config replace` of `file`, the file a command puts in place, as the rescue row's words.
+pub(crate) fn replace_with(file: &Path) -> Value {
+    json!(["config", "replace", files::plain(file)])
 }
 
 /// One more `next` form of an answer's members (`next` an object of forms by name).

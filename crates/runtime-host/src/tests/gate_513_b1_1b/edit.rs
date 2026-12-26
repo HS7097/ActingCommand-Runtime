@@ -13,10 +13,11 @@
 
 use super::super::gate_369_s6c::pause;
 use super::super::gate_hs3::accepted_version;
+use super::super::instance_workers::wait_until;
 use super::*;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, InstanceResourcePackage, InstanceResourcePackageKind,
-    InstanceStuckRecovery,
+    InstanceStuckRecovery, SchedulingPauseMode, SchedulingPauseReason,
 };
 use actingcommand_device::{MumuApplicationState, mumu_instance_port};
 use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
@@ -33,6 +34,9 @@ const NEW_APPLICATION: &str = "neutral.application.changed";
 const A_INDEX: u16 = 3;
 const RESOURCE_PACKAGE: &str = "resource_package";
 const STARTUP_PACKAGE: &str = "startup_package";
+/// A takeover's hold of A and its deadline, on a manual clock that stands at 1 000.
+const TAKEOVER: &str = "lab-takeover-3601000";
+const TAKEOVER_ENDS: u64 = 3_601_000;
 
 /// Rows of A's manifest section, by member.
 type Rows = Vec<(&'static str, FactScalar)>;
@@ -114,19 +118,32 @@ fn in_place() -> Vec<Edit> {
     ]
 }
 
+/// Where the changed file names A's startup package.
+fn startup_of_a(root: &Path) -> PathBuf {
+    root.join("b1-4-startup-a.zip")
+}
+
+/// `config` with A's startup package at `path`.
+fn with_startup(config: RuntimeHostConfig, path: &Path) -> RuntimeHostConfig {
+    config.with_startup_packages(BTreeMap::from([(
+        A.to_owned(),
+        ContainedTaskRequest::new(text(path)).expect("a startup package"),
+    )]))
+}
+
 fn startup_changed() -> Edit {
     Edit {
         members: &[STARTUP_PACKAGE],
-        settings: |config, root| {
-            config.with_startup_packages(BTreeMap::from([(
-                A.to_owned(),
-                ContainedTaskRequest::new(text(&root.join("b1-4-startup-a.zip")))
-                    .expect("a startup package"),
-            )]))
-        },
+        settings: |config, root| with_startup(config, &startup_of_a(root)),
         rows: |_| Vec::new(),
         application_id: None,
     }
+}
+
+/// `config` with the startup package A's entry names before a change (nothing is there: a run of it
+/// fails at its admission).
+fn with_startup_of_before(config: RuntimeHostConfig, root: &Path) -> RuntimeHostConfig {
+    with_startup(config, &root.join("b1-4-startup-before.zip"))
 }
 
 fn recognition_changed() -> Edit {
@@ -753,8 +770,9 @@ fn without_root(summary: InstanceStateSummary, ids: [InstanceId; 3]) -> Instance
 // request recorded as its command, `command.received` and `command.rejected` alone, the summary and
 // the Runtime's facts as they were: for each such member A unpaused (while its dry run answers the
 // change: only an apply judges quiet); and with A paused, each of a contained run, a policy run, a
-// client's reset owed, a person's request waiting and a startup package queued behind the pause
-// alone. With none of them the change completes.
+// client's reset owed and a person's request waiting alone. With none of them the change completes,
+// a ladder and a startup package held back by A's pause waiting there and staying in their places
+// (fix round 1: a removal's quiet).
 #[test]
 fn b1_4_4_an_instance_not_quiet_refuses_and_nothing_changes() {
     let root = TempDir::new().expect("tempdir");
@@ -801,16 +819,28 @@ fn b1_4_4_an_instance_not_quiet_refuses_and_nothing_changes() {
     refused("a client's reset owed");
     host.owe_client_reset_for_test(A, connection, false)
         .expect("no reset owed");
-    for kind in [ClaimKind::SelfCheck, ClaimKind::StartupPackage] {
+    host.queue_bare_claim_for_test(ids[0], Some(ClaimKind::SelfCheck))
+        .expect("a person's request waits");
+    refused("a person's request waiting");
+    host.queue_bare_claim_for_test(ids[0], None)
+        .expect("the queue emptied");
+    let held_back = [ClaimKind::Ladder, ClaimKind::StartupPackage];
+    for kind in held_back {
         host.queue_bare_claim_for_test(ids[0], Some(kind))
-            .expect("a request waits");
-        refused(&format!("{kind:?} waiting"));
-        host.queue_bare_claim_for_test(ids[0], None)
-            .expect("the queue emptied");
+            .expect("a routine claim waits");
     }
     bench.reader.answer(ChangedFile::of(&root, ids, &edit));
     let (receipt, _, _) = apply(host, CHANGED, None);
     assert_changed(&receipt, ids, &edit, false);
+    let (holder, waiting) = host.instance_claims_for_test(A).expect("A's claims");
+    assert_eq!(holder, None);
+    assert_eq!(waiting.len(), held_back.len(), "{waiting:?}");
+    assert!(
+        held_back.iter().all(|kind| waiting.contains(kind)),
+        "{waiting:?}"
+    );
+    host.queue_bare_claim_for_test(ids[0], None)
+        .expect("the queue emptied");
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
@@ -1082,5 +1112,322 @@ fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
         &[member(APPLICATION_ID_MEMBER)],
     );
     assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+/// The change `edit` of A applied on `bench` (`root`): completed, answered as `edit` says.
+fn assert_applied(bench: &EditBench, root: &TempDir, ids: [InstanceId; 3], edit: &Edit) {
+    bench.reader.answer(ChangedFile::of(root, ids, edit));
+    let (receipt, outcome, _) = apply(&bench.host, CHANGED, None);
+    assert!(outcome.is_none(), "{:?}: {outcome:?}", edit.members);
+    assert_changed(&receipt, ids, edit, false);
+}
+
+/// Who holds A's device and what of A waits for it.
+fn claims_of_a(host: &RuntimeHost) -> (Option<ClaimKind>, Vec<ClaimKind>) {
+    host.instance_claims_for_test(A).expect("A's claims")
+}
+
+/// A's startup package queued behind A's pause, and kept in `host.idle_state` as an emulator start's
+/// hand-off keeps it.
+fn queue_startup_behind_the_pause(host: &RuntimeHost, ids: [InstanceId; 3]) {
+    host.schedule_startup_package_for_test(A)
+        .expect("A's startup package is scheduled");
+    host.keep_startup_package_for_test(ids[0], A)
+        .expect("A's waiting startup package is kept");
+    assert_eq!(claims_of_a(host), (None, vec![ClaimKind::StartupPackage]));
+    assert_eq!(summary(host).idle_startup_queued, [A]);
+}
+
+// (9) Fix round 1: A under a takeover (a hold with a deadline) declared realtime: a change of
+// `execution`, `display_layout` or `display_safe_area`, which the takeover's loaded package would not
+// take, is refused `instance_not_quiet` naming A, the member and the takeover's hold, nothing changed,
+// while its dry run answers it; the stuck-recovery pair is taken all the same, and so is `execution`
+// once the takeover is normal. Goes red when such a change is applied under the realtime takeover,
+// when the refusal does not say whose hold it is, or when the members are refused without one.
+#[test]
+fn b1_4_9_a_realtime_takeover_keeps_the_settings_its_package_was_loaded_with() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
+    let bench = start_edit(&root, ids, &states, |settings| {
+        settings.with_runtime_clock(clock)
+    });
+    let host = &bench.host;
+    let hold = SchedulingPauseReason::new(TAKEOVER).expect("a takeover's hold");
+    let (held, outcome, _) = ask(
+        host,
+        RuntimeOperation::PauseScheduling {
+            scope: instance_scope(A),
+            pause_reason: hold.clone(),
+            drain_timeout_ms: 1_000,
+            pause_mode: SchedulingPauseMode::QuietOrLift,
+            expires_at_unix_ms: Some(TAKEOVER_ENDS),
+        },
+    );
+    assert_eq!(
+        held.state(),
+        RuntimeReceiptState::Completed,
+        "{held:?} {outcome:?}"
+    );
+    host.write_realtime_takeover_for_test(A, &hold, true)
+        .expect("the takeover is realtime");
+    let kept: [&'static [&'static str]; 3] =
+        [&["execution"], &["display_layout"], &["display_safe_area"]];
+    for members in kept {
+        let edit = Edit {
+            members,
+            settings: |config, _| config,
+            rows: |_| Vec::new(),
+            application_id: None,
+        };
+        bench.reader.answer(ChangedFile::of(&root, ids, &edit));
+        let (checked, outcome, _) = dry_run(host);
+        assert!(outcome.is_none(), "{members:?}: {outcome:?}");
+        assert_changed(&checked, ids, &edit, true);
+        let refused = assert_refused(
+            &bench,
+            ChangedFile::of(&root, ids, &edit),
+            InstanceChangeProblem::InstanceNotQuiet,
+            members[0],
+        );
+        assert_eq!(
+            refused.value("hold_reason").and_then(Value::as_str),
+            Some(TAKEOVER),
+            "{refused:?}"
+        );
+        assert_eq!(
+            named(&refused, "keys"),
+            [format!("instances[{A}].{}", members[0])],
+            "{refused:?}"
+        );
+    }
+    assert_applied(&bench, &root, ids, &in_place().remove(1));
+    host.write_realtime_takeover_for_test(A, &hold, false)
+        .expect("the takeover is normal");
+    assert_applied(&bench, &root, ids, &in_place().remove(3));
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (10) Fix round 1: A paused with its session open and its startup package, of which nothing is at
+// its path, waiting behind the pause: A's application is changed (the session closed once, on a close
+// lease the waiting claim is not ahead of), then its startup package, which is there now; the claim
+// stays in its place through both. After the resume that claim runs the new package to its success,
+// once, and nothing of it is kept for the next start. Goes red when a claim the pause holds back
+// keeps A not quiet or refuses the close lease, and when the claim runs the package it was queued
+// with, whose admission fails.
+#[test]
+fn b1_4_10_a_startup_package_waiting_behind_the_pause_runs_as_the_changed_entry_names_it() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let package = direct_run_package(&root, &states[0]);
+    fs::copy(&package, startup_of_a(root.path())).expect("the new startup package");
+    let bench = start_edit(&root, ids, &states, |settings| {
+        with_startup_of_before(settings, root.path())
+    });
+    let host = &bench.host;
+    let closes = observed_while_paused(host, &states[0], 5380);
+    queue_startup_behind_the_pause(host, ids);
+    let application = Edit {
+        settings: with_startup_of_before,
+        ..application_changed()
+    };
+    for edit in [application, startup_changed()] {
+        assert_applied(&bench, &root, ids, &edit);
+        assert_eq!(
+            claims_of_a(host),
+            (None, vec![ClaimKind::StartupPackage]),
+            "{:?}",
+            edit.members
+        );
+    }
+    assert_eq!(
+        states[0].capture_close_count.load(Ordering::SeqCst),
+        closes + 1,
+        "A's session closed once"
+    );
+
+    let resumed = resume(host, instance_scope(A), 5381);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    wait_until("the end of A's startup run", || {
+        claims_of_a(host) == (None, Vec::new())
+    });
+    let completed = host
+        .query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::TaskCompleted),
+            ..EventQuery::default()
+        })
+        .expect("the completed runs");
+    assert_eq!(completed.len(), 1, "the new startup package ran once");
+    assert!(summary(host).idle_startup_queued.is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (11) Fix round 1: A paused with its startup package waiting behind the pause, its entry then
+// changed to name none: the waiting claim is cancelled and `host.idle_state` keeps it no more, and a
+// restart of the changed file leaves the summary the apply left. Goes red when the claim stays, or
+// when what a restart would queue again stays kept.
+#[test]
+fn b1_4_11_a_startup_package_taken_away_takes_its_waiting_claim_with_it() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_edit(&root, ids, &states, |settings| {
+        with_startup_of_before(settings, root.path())
+    });
+    pause_released(&bench.host, A, 5390);
+    queue_startup_behind_the_pause(&bench.host, ids);
+    let none = Edit {
+        settings: |config, _| config,
+        ..startup_changed()
+    };
+    assert_applied(&bench, &root, ids, &none);
+    assert_eq!(claims_of_a(&bench.host), (None, Vec::new()));
+    let applied = summary(&bench.host);
+    assert!(applied.idle_startup_queued.is_empty(), "{applied:?}");
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+    let restarted = restart_changed(&root, ids, &states, &none);
+    assert_eq!(
+        summary(&restarted).without_pause_revisions(),
+        applied.without_pause_revisions()
+    );
+    assert_eq!(claims_of_a(&restarted), (None, Vec::new()));
+    restarted.close().expect("close the restarted host");
+}
+
+// (12) Fix round 1: the scheduler workbench's reread of every binding's marks has read A's recognition
+// package where the entry named it before when an apply changes A's `recognition_package`, before the
+// reread takes the map again: the binding in use after both is the new package's. Goes red when the
+// reread writes what it read of the package of before.
+#[test]
+fn b1_4_12_a_reread_begun_before_a_change_never_puts_the_package_of_before_back() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_edit(&root, ids, &states, |settings| settings);
+    let host = &bench.host;
+    pause_released(host, A, 5400);
+    host.set_fact_refresh_bindings_for_test(BTreeMap::from([(
+        A.to_owned(),
+        refresh_binding(
+            &text(&root.path().join("b1-4-recognition-before")),
+            Some("fixture.recognition"),
+        ),
+    )]))
+    .expect("the bindings a start kept");
+    let (read, reading) = mpsc::channel();
+    let (applied, goes_on) = mpsc::channel();
+    thread::scope(|scope| {
+        let reread = scope.spawn(move || {
+            host.reread_fact_refresh_bindings_meeting_for_test(Box::new(move || {
+                let _ = read.send(());
+                let _ = goes_on.recv_timeout(GATE_WAIT);
+            }))
+        });
+        reading
+            .recv_timeout(GATE_WAIT)
+            .expect("the reread read the files");
+        assert_applied(&bench, &root, ids, &recognition_changed());
+        applied.send(()).expect("let the reread go on");
+        reread
+            .join()
+            .expect("the reread's thread")
+            .expect("the reread");
+    });
+    let bindings = host.fact_refresh_bindings_for_test().expect("the bindings");
+    assert_eq!(
+        bindings.get(A).map(|binding| binding.path.clone()),
+        Some(recognition_of_a(root.path())),
+        "{bindings:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (13) Fix round 1: a start whose file declares A's `start_paused` finds A paused by a person, so the
+// first-start rule waits for that pause's end; A's entry then changed to declare `start_paused` false:
+// nothing waits any more, as after a start of that file. Goes red when the wait stays, whose pause A's
+// resume would then set.
+#[test]
+fn b1_4_13_an_entry_that_no_longer_starts_paused_ends_the_first_start_rules_wait() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let before = start_edit(&root, ids, &states, |settings| settings);
+    pause_released(&before.host, A, 5410);
+    before
+        .host
+        .close()
+        .expect("close the host without the member");
+    let bench = start_edit(&root, ids, &states, |settings| {
+        settings.with_start_paused(BTreeSet::from([ids[0]]))
+    });
+    let waits = || {
+        bench
+            .host
+            .instance_leftovers_for_test(ids[0], A)
+            .expect("what the stores keep")
+            .contains(&"start_pause_unapplied")
+    };
+    assert!(waits(), "the rule waits for the person's pause to end");
+    assert_applied(&bench, &root, ids, &in_place().remove(4));
+    assert!(!waits());
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (14) Fix round 1: A's own direct run is held at its device's open while a member of A's entry taken
+// in place changes: the apply completes, A is not paused, and A's run then ends a success.
+#[test]
+fn b1_4_14_an_instances_own_run_goes_on_while_a_member_of_its_entry_changes_in_place() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let package = direct_run_package(&root, &states[0]);
+    let bench = start_edit(&root, ids, &states, |settings| settings);
+    let host = &bench.host;
+    let (entered, opening) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    *states[0].open_hold.lock().expect("fake open hold") = Some((entered, released));
+    let run_ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &run_ids,
+        RuntimeOperation::run_contained_task(
+            A,
+            run_ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package).expect("task request"),
+        ),
+    );
+    let ran = thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            host.process_request_for_test(&run, ConnectionId::new(5420).expect("connection"))
+                .expect("A's run")
+        });
+        opening
+            .recv_timeout(GATE_WAIT)
+            .expect("A's run is opening its device");
+        assert_applied(&bench, &root, ids, &in_place().remove(1));
+        assert!(!summary(host).instance_pauses.contains_key(A));
+        release.send(()).expect("let A's open go on");
+        running.join().expect("A's run thread")
+    });
+    assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
+    assert!(matches!(
+        ran.result(),
+        Some(RuntimeResult::ContainedTaskCompleted {
+            task_result: TaskOutcome::Success,
+            ..
+        })
+    ));
+    assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }

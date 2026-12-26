@@ -1422,19 +1422,38 @@ restore` ([lab-operations.json](lab-operations.json)).
     is staged beside the live one and the Runtime is asked for its dry run (`ApplyInstanceChange`;
     [runtime-interface.md](runtime-interface.md), "A change of an entry"), nothing held yet.
     **Answered as one instance's entry changed**, the file is applied without a restart: under the
-    writer lock one `config_replace` journal (input `instance_change`: `alias`, `instance_id`,
-    `changed_members`, `quiet`) of `stage_file`, `swap_file` and `apply_change` (`change: true`),
-    checked by the alias still registered (`bindings`) and `config.selection` the new file's hash
-    (`config`). No instance is paused, unless a changed member needs the instance quiet
+    writer lock, while the live file is still the one the command read (`config_base_changed`
+    otherwise, nothing held or swapped), one `config_replace` journal (input `instance_change`:
+    `alias`, `instance_id`, `changed_members`, `quiet`) of `stage_file`, `swap_file` and
+    `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
+    `config.selection` the new file's hash (`config`) and the run-time instructions as they were
+    (`instructions`, below). No instance is paused, unless a changed member needs the instance quiet
     (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
-    held), `apply`; the answer's `changed` is the journal's input. **Every other answer**, an instance
+    held), `apply`; the answer's `changed` is the journal's input. **The instructions** are compared
+    as the post-start check's `instructions` row compares them: S0's, recorded just before the apply
+    is sent, must be in effect as they were. One the file drops or supersedes (a `config set` of a
+    key the file now names) ends the command `post_check_failed` with `failed_checks` naming
+    `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
+    and in place and the command's own hold kept (`next` its `release-hold`), as after a restart.
+    **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
+    refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
+    `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
+    instance is given no other application or package under the hands of who holds it, and the
+    Runtime is not restarted for it either. This is unlike the path with a restart, which every such
+    file took until 0.12.190 and which borrows that pause. `next` names the way on: `handback` of the
+    takeover whose hold it is, by whoever took the instance over (`handback <instance> --takeover
+    <id>`; absent for another tool's hold, which ends at its deadline), then `config_replace`, the
+    command again. The same two are named when the Runtime refuses the apply because the takeover is
+    realtime (`instance_not_quiet` with `hold_reason`: `execution`, `display_layout` or
+    `display_safe_area` changed), the file put back. **Every other answer**, an instance
     added or removed so, `external_runners`, no change, a refusal and no answer among them, takes the
     path with a restart as "The Lab's rescue module" says it; the step `dry_run` carries the
     Runtime's answer, or its refusal and in `restart_keys` the keys it names.
     A refused apply is recorded, then the file put back, then the operation's own pause handed back;
-    it ends with the refusal (`instance_not_quiet` among them: ask again), but one refused
+    it ends with the refusal (`instance_not_quiet` among them: ask again once what kept it is over;
+    a ladder or a startup package its pause holds back keeps nothing waiting), but one refused
     `unsupported_change` with nothing left held goes on to the restart in the same call. An apply
     with no answer leaves the file and the pause (`next` names `op resume`, which checks a file in
     use, and otherwise holds the instance again when nothing holds it and sends the apply once more).

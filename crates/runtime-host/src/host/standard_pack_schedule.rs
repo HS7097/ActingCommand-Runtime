@@ -2255,10 +2255,13 @@ impl HostShared {
     /// coordinator's ruling: a writer of a shared table never puts back a copy it took before it
     /// let the lock go): the map is then taken again, as it is at that moment, and only the
     /// bindings read here that it still holds are replaced, in that one hold of its lock; a binding
-    /// an apply added meanwhile ([`Self::insert_fact_refresh_binding`]) stays as it is.
+    /// an apply added meanwhile ([`Self::insert_fact_refresh_binding`]) stays as it is. Workflow #513
+    /// B1-4 fix round 1: a binding it still holds is replaced only while it is the one this read
+    /// began with: an apply that changed the instance's `recognition_package` meanwhile put another
+    /// there (its path, its marks), which a read of the package before must not put back.
     fn reread_fact_refresh_bindings(&self, every: bool) -> RuntimeHostResult<()> {
-        let locations = self
-            .fact_refresh_bindings(HostLocation::StandardPackRead)?
+        let began_with = self.fact_refresh_bindings(HostLocation::StandardPackRead)?;
+        let locations = began_with
             .iter()
             .filter(|(_, binding)| every || binding.marks.is_none())
             .map(|(alias, binding)| (alias.clone(), binding.path.clone()))
@@ -2272,7 +2275,9 @@ impl HostShared {
         let mut held = lock(&self.fact_refresh_bindings, HostLocation::StandardPackRead)?;
         let mut bindings = (**held).clone();
         for (alias, binding) in read {
-            if let Some(kept) = bindings.get_mut(&alias) {
+            if let Some(kept) = bindings.get_mut(&alias)
+                && began_with.get(&alias) == Some(&*kept)
+            {
                 *kept = binding;
             }
         }
@@ -3526,6 +3531,24 @@ impl RuntimeHost {
             FactRefreshHookPoint::AfterReread,
             Some(Box::new(move |shared: &HostShared| {
                 shared.insert_fact_refresh_binding(alias, binding)
+            })),
+        )?;
+        shared.reread_fact_refresh_bindings(true)
+    }
+
+    /// Workflow #513 B1-4 fix round 1: a reread of every binding's marks that runs `meanwhile` (a
+    /// test's wait for an apply on another thread) after it read the files and before it takes the
+    /// map again.
+    pub(crate) fn reread_fact_refresh_bindings_meeting_for_test(
+        &self,
+        meanwhile: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::StandardPackRead)?;
+        shared.set_fact_refresh_hook_for_test(
+            FactRefreshHookPoint::AfterReread,
+            Some(Box::new(move |_: &HostShared| {
+                meanwhile();
+                Ok(())
             })),
         )?;
         shared.reread_fact_refresh_bindings(true)

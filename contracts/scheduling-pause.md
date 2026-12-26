@@ -1193,6 +1193,7 @@ that has a deadline on an application it would hold depends on its operation:
 | a deploy or a rollback to a build whose Runtime declares `runtime-client` below 28 | refused |
 | a placement (only the applications bound to the bundle's game count) | refused |
 | `instance remove` (only the application removed counts) | refused |
+| `config replace` and `config restore` of a file the running Runtime applies as one application's change, when a changed member needs it quiet (Workflow #513 B1-4, since 0.12.191; [install-cli.md](install-cli.md), "Replacing the configuration without a restart"; only that application counts) | refused, and not restarted instead: until 0.12.190 the command restarted the Runtime and borrowed the pause (the row of a configuration commit above). `next` names the takeover's `handback` when it is a takeover's, and the command again for after it |
 | a recording's start (`record start`) | refused |
 | an agent's takeover (`takeover`, #517 TAKEOVER, since 0.12.170; [lab-two-entries.md](lab-two-entries.md) §9.3, "Taking an application over") | refused, another takeover's pause and the same agent's own earlier one among them (fix round 1: every takeover has its own reason, `lab-takeover-` and its deadline; no takeover renews another) |
 

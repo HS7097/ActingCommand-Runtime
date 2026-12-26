@@ -2613,11 +2613,14 @@ struct HotChange<'a> {
 
 /// Workflow #513 B1-4 (`contracts/install-cli.md`, "Replacing the configuration without a restart"):
 /// the hot path of `config replace` and `config restore`, once the running Runtime's dry run took the
-/// file as one instance's entry changed. Under the writer lock one `config_replace` operation with no
-/// close and no start: when a changed member needs the instance quiet, the hold of that one instance
-/// (`place`'s hold of some instances: another party's pause of it is kept and none is set, no other
-/// instance is held, no global pause), then the file swapped in (the live one kept as `.prev-<ms>`),
-/// the apply of its hash with its two checks (`install::instance_change`) and the hold's release. The
+/// file as one instance's entry changed. Under the writer lock, while the live file is still the one
+/// the command read (`config_base_changed` otherwise, before anything is held or swapped; fix round
+/// 1), one `config_replace` operation with no close and no start: when a changed member needs the
+/// instance quiet, the hold of that one instance (`place`'s hold of some instances: another party's
+/// pause of it is kept and none is set, no other instance is held, no global pause), then the file
+/// swapped in (the live one kept as `.prev-<ms>`), the apply of its hash with its checks
+/// (`install::instance_change`) and the hold's release. Another party's pause of it with a deadline (a
+/// takeover) refuses the command before anything is held or swapped, `next` the way on from it. The
 /// steps so far gain `pause` and `apply` ([`applied_steps`]). `None` when the Runtime refused the
 /// apply `unsupported_change`, the file is put back and nothing of the hold stays: the caller's
 /// restart path follows; every other end is the command's answer, an apply with no answer naming `op
@@ -2635,6 +2638,17 @@ fn hot_change(
     let quiet = hot.change.needs_quiet();
     let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
     journal::refuse_unfinished(command, paths)?;
+    // Fix round 1: only onto the live file the file was judged against, as `instance add` commits:
+    // another hand's change since would only be found by the Runtime once swapped over.
+    if let Err(refusal) = config_swap::base_unchanged(paths, hot.candidate, command) {
+        return Ok(Some(composite_exit(
+            context,
+            std::mem::take(steps),
+            refusal,
+            Map::new(),
+        )));
+    }
+    let again = || instance_change::replace_with(&hot.candidate.path);
     let begun = if quiet {
         let hold = HoldInputs {
             reason: hold_reason(context, commit.word)?,
@@ -2643,7 +2657,10 @@ fn hot_change(
             global: false,
         };
         // The Runtime runs on, so another party's pause of the instance that ends by a deadline of
-        // its own is refused as a removal refuses it (`Refuse`).
+        // its own is refused as a removal refuses it (`Refuse`): the instance is not given another
+        // application or package under the hands of who holds it. Fix round 1 (the coordinator's
+        // ruling): nor is the Runtime restarted for it, though a restart would borrow that pause;
+        // the refusal names the hold and `next` the way on from it (`instance_change::way_on`).
         match deploy::hold_start(
             context.host,
             paths,
@@ -2654,10 +2671,22 @@ fn hot_change(
             &[],
             context.face(),
             DeadlinePauses::Refuse,
-        )? {
-            Ok(begun) => Some(begun),
-            Err(answer) => {
+        ) {
+            Ok(Ok(begun)) => Some(begun),
+            Ok(Err(answer)) => {
                 return Ok(Some(stopped(context, std::mem::take(steps), answer)));
+            }
+            Err(refusal) => {
+                let mut members = Map::new();
+                if !instance_change::way_on(&mut members, &refusal, again()) {
+                    return Err(refusal);
+                }
+                return Ok(Some(composite_exit(
+                    context,
+                    std::mem::take(steps),
+                    refusal,
+                    members,
+                )));
             }
         }
     } else {
@@ -2689,7 +2718,7 @@ fn hot_change(
         Some(&staged),
     )?;
     let operation_id = operation.id().to_owned();
-    let applied = match update::run(operation, loaded, update::Entered::Continued) {
+    let mut applied = match update::run(operation, loaded, update::Entered::Continued) {
         Ok(applied) => applied,
         // No answer settles the apply (or the operation stopped elsewhere): the file and the pause
         // stay as they are, the journal unfinished, for `op resume`.
@@ -2731,6 +2760,9 @@ fn hot_change(
         if nothing_held && instance_change::restarts(&applied.outcome, &evidence) {
             return Ok(None);
         }
+        // Fix round 1: another party's hold set between the hold's reads and its pause step refuses
+        // the operation there: the same way on.
+        instance_change::way_on(&mut applied.members, &applied.outcome, again());
         return Ok(Some(stopped(context, std::mem::take(steps), applied)));
     }
     let done = install::done(command)

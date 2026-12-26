@@ -2008,7 +2008,7 @@ tests = [
 ]
 incident = ["#513 B1-3a"]
 
-# Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), the scheduler's half of an instance's quiet, with fake ids and a fake clock: an instance holding a lease is not quiet and is once it is released; one with a startup package or a self-check waiting in its device's queue is not, asked twice alike; one never seen is; of two members of one device, one member's waiting claim leaves the other quiet. Red without the slice (the question does not exist).
+# Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), the scheduler's half of an instance's quiet, with fake ids and a fake clock: an instance holding a lease is not quiet and is once it is released; one with a ladder and a startup package alone waiting in its device's queue is quiet, both left there (fix round 1: a removal's quiet), and one with a self-check or a client's lease waiting beside them is not, asked twice alike; one never seen is; of two members of one device, one member's waiting claim leaves the other quiet. Red without the slice (the question does not exist), and without fix round 1 (a routine claim held back kept it not quiet).
 [[gate]]
 coverage = "Y"
 tests = [

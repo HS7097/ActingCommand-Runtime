@@ -39,8 +39,9 @@ differs in one instance's entry alone, in `start_paused`, `resource_package`, `s
 `stuck_recovery`, `stuck_recovery_cooldown_secs`, `recovery_ladder_profile`, `scheduling`,
 `execution`, `idle`, `display_layout` or `display_safe_area`, and, while that instance is paused and
 quiet, in `application_id`, `recognition_package` or `startup_package`
-([runtime-interface.md](runtime-interface.md), "A change of an entry"): the rows of its per-instance
-keys are those a start of the file has. Any other change of the file still takes effect at the next
+([runtime-interface.md](runtime-interface.md), "A change of an entry", which also says when a
+realtime takeover keeps `execution` and the two display members from changing): the rows of its
+per-instance keys are those a start of the file has. Any other change of the file still takes effect at the next
 start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
@@ -759,7 +760,9 @@ its current record is read once first. What to check before turning it on for an
 *Turned off by an instruction* (`ConfigureSettings`, the Lab's `config set`), the record of a key says
 nothing of what was booked on it since, and may say more than there is: each key a run had booked on
 stays unknown until it is read once, asked for as any unknown key is, and after that nothing of the
-book is read. What keeps it so is held in memory. **Turn it off by an instruction, never by editing the
+book is read. What keeps it so is held in memory. So does a file that turns it off for one instance and
+that the running Runtime applies (Workflow #513 B1-4, since 0.12.191; "A change of an entry" of
+[runtime-interface.md](runtime-interface.md)). **Turn it off by one of the two, never by editing the
 file while the Runtime is stopped**: a start that finds the switch off does not know which keys were
 booked, and takes each record as it stands. The same holds for a key not yet read when the Runtime
 stops after the instruction. A pool's line or reserve may then let that key be spent twice, until its

@@ -62,6 +62,10 @@ const PHASES: [&str; 8] = [
     "import_ms",
 ];
 
+/// The row that compares the run-time instructions of before with those in effect after, of a start
+/// and (Workflow #513 B1-4 fix round 1) of a file applied without one.
+pub(crate) const INSTRUCTIONS: &str = "instructions";
+
 /// DECOUPLE B-1: the member of the row `pauses` that names the takeovers' holds S0 recorded and the
 /// started Runtime shows no more, `[{alias, reason, expires_at_unix_ms, expired}]`; absent when none.
 const TAKEOVERS_GONE: &str = "takeovers_gone";
@@ -604,7 +608,6 @@ pub(crate) fn evaluate(
                 report_unread("instructions").unwrap_or_else(|| unread("instructions", true, ""))
             }
             (Some(recorded), Ok(config)) => {
-                let expected = hold::instructions_of(recorded);
                 let listed = |member: &str| {
                     report
                         .as_ref()
@@ -613,16 +616,13 @@ pub(crate) fn evaluate(
                 };
                 // #421 S2-IF: only a key not restored (dropped or superseded) or a mismatch
                 // fails; a key restored over a default that changed passes, named.
-                let dropped = listed("instructions_dropped");
-                let base_changed = listed("instructions_base_changed");
-                check(
-                    "instructions",
-                    true,
-                    verdict(expected == config.instructions && dropped.is_empty()),
-                    json!({"expected": hold::instructions_value(&expected),
-                        "actual": hold::instructions_value(&config.instructions),
-                        "dropped": dropped, "base_changed": base_changed}),
-                )
+                let mut row = instructions_row(
+                    &hold::instructions_of(recorded),
+                    &config.instructions,
+                    listed("instructions_dropped"),
+                );
+                row.values["base_changed"] = Value::Array(listed("instructions_base_changed"));
+                row
             }
             (None, _) => unread("instructions", true, "no_s0"),
             (Some(_), Err(code)) => unread("instructions", true, code.as_str()),
@@ -747,6 +747,43 @@ pub(crate) fn evaluate(
     // one_way: the one-way watch is a later slice (S6).
     rows.push(unread("one_way", false, "watch_not_in_this_build"));
     rows
+}
+
+/// The row `instructions`: the run-time instructions recorded before the configuration changed
+/// (`expected`, in key order) against those in effect after it (`actual`): it passes when they are
+/// the same and no key is among `dropped`, those the Runtime did not restore over the new file.
+fn instructions_row(
+    expected: &[(String, String)],
+    actual: &[(String, String)],
+    dropped: Vec<Value>,
+) -> CheckRow {
+    check(
+        INSTRUCTIONS,
+        true,
+        verdict(expected == actual && dropped.is_empty()),
+        json!({"expected": hold::instructions_value(expected),
+            "actual": hold::instructions_value(actual),
+            "dropped": dropped}),
+    )
+}
+
+/// Workflow #513 B1-4 fix round 1 (`contracts/install-cli.md`, "Replacing the configuration without a
+/// restart"): the row `instructions` of a file a running Runtime applied without a restart, the
+/// comparison the restart's row makes. No start reports the keys it did not restore, so they are
+/// those of `recorded` (the instructions read just before the apply was sent, as S0 records them)
+/// that no instruction in effect after it (`actual`) names: dropped, or superseded by the file.
+/// `None` when nothing was recorded.
+pub(crate) fn instructions_after_apply(
+    recorded: Option<&Value>,
+    actual: &[(String, String)],
+) -> Option<CheckRow> {
+    let expected = hold::instructions_of(recorded?);
+    let dropped = expected
+        .iter()
+        .filter(|(key, _)| !actual.iter().any(|(kept, _)| kept == key))
+        .map(|(key, _)| Value::String(key.clone()))
+        .collect();
+    Some(instructions_row(&expected, actual, dropped))
 }
 
 /// The ids of the failed fail-class checks.
