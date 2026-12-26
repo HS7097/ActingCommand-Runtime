@@ -36,7 +36,10 @@
 //!   removal was answered, and a step whose runner is replaced between its start's tag and its own
 //!   read would be recorded with the `device_access` of an entry it did not run. A run whose package
 //!   names no runner never takes the gate, so a change holds up no other run; one that does waits
-//!   for the few records below at most.
+//!   for the look, the few records below and the configuration's move at most. That wait has no
+//!   bound of its own: each record waits its turn at `fact_write_gate`, as every record of that run
+//!   does too, and then for the ledger's writer (`ledger_observer.writer_reply_timeout_ms`, past
+//!   which the apply fails).
 //! - **The records**, those a start of the file writes: `config.subsystems`, `config.selection` and
 //!   `config.parameters.top_level`. Then memory: the configuration over the file in effect in one
 //!   move, and the daemon's reader takes the file as the configuration in use. No record kind is new.
@@ -44,9 +47,13 @@
 //!   reads the same file, which was in place before the apply was asked, and reaches the state the
 //!   apply would have left, whichever of the records was written.
 //! - **Lock order**: `instance_change_gate` -> the configuration's gate -> `runner_change_gate` ->
-//!   (the contained runs; the registered set; the ledger and the fact store of a record; the
-//!   configuration in effect, each alone). A run takes `runner_change_gate` holding nothing else, so
-//!   no path takes the two the other way round.
+//!   each of these, let go before the next is taken: the contained runs and the registered set (the
+//!   look); for each record the Runtime's facts, then `fact_write_gate` with what every append takes
+//!   under it (the ledger's writer, the Runtime's facts, the instance fact store, the counters of
+//!   the written record); the configuration in effect; and, as its readers are told, the scheduler
+//!   and the registered set (the configuration's checks), the recovery ladder's section and the
+//!   stability counter. Never the policy's lock. A run takes `runner_change_gate` holding nothing
+//!   else, so no path takes the two the other way round.
 
 use super::instance_change::instance_change;
 use super::*;
@@ -293,6 +300,30 @@ impl RuntimeHost {
             .runner_change_gate
             .try_lock()
             .is_ok())
+    }
+
+    /// Of the contained runs of `instance_alias` in the run table: whether one has its package
+    /// prepared, the last thing a run notes before the runners its package names, and whether one
+    /// has noted `runner` among those.
+    pub(crate) fn runner_note_of_run_for_test(
+        &self,
+        instance_alias: &str,
+        runner: &str,
+    ) -> RuntimeHostResult<(bool, bool)> {
+        let at = HostLocation::ApplyInstanceChange;
+        let shared = self.shared_ref(at)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        let (mut prepared, mut noted) = (false, false);
+        for control in lock(&shared.contained_runs, at)?.values() {
+            if control.instance_id == instance_id {
+                prepared |= control.package_load().is_some();
+                noted |= control.names_external_runner(runner);
+            }
+        }
+        Ok((prepared, noted))
     }
 
     /// The external runners in effect, as a run reads them.

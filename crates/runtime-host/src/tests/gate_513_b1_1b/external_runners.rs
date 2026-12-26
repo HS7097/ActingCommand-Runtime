@@ -5,15 +5,19 @@
 // (`runner_change.rs`), on the bench of `gate_513_b1_1b`: the host runs A and B on default fake
 // devices with the test's backend table. A scripted reader answers a dry run and an apply alike with
 // the file of the section the test sets. A restart of the applied file is a start of the same root
-// with that file's settings. A run that uses a runner is a direct run of a `linear_steps` package
-// whose second step is external; the fake device never shows the page after the first, so the run
-// ends there and no program is started. The programs are files of a few bytes in a temporary
-// folder that nothing opens but the runners' check; their names and the runners' are made up.
+// with that file's settings. A run that uses a runner is a run of a `linear_steps` package whose
+// second step is external; the fake device never shows the page after the first, so the run ends
+// there and no program is started. It is a direct run, but for (7), where the policy dispatched it on
+// a host of the policy fixture's one instance. The programs are files of a few bytes in a temporary
+// folder that nothing opens but the runners' check; their names and the runners' are made up. Where
+// a test holds a run at its device's open, the scope that asserts meanwhile owns the sender that lets
+// the open go on, so an assertion that fails ends the run too and the test does not wait for ever.
 
-use super::super::instance_workers::wait_until;
+use super::super::instance_workers::{admit_ladder_run, wait_until};
 use super::*;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
+use actingcommand_scheduler::ClaimKind;
 
 /// The hash of the applied file.
 const CHANGED: &str = "sha256:5555555555555555555555555555555555555555555555555555555555555555";
@@ -25,6 +29,9 @@ const TWO: &str = "neutral_two";
 const THREE: &str = "neutral_three";
 /// The code a run ends with whose package names a runner the configuration does not.
 const RUNNER_UNKNOWN: &str = SharedCode::ExternalRunnerUnknown.as_str();
+/// How long (4) sees that a run that waits for the change goes no further: a real wait, many times
+/// what the run takes from there to its device's open when nothing holds it.
+const HELD_BACK: Duration = Duration::from_secs(1);
 
 /// A runner whose program is a new file `program` of the folder `programs`, reaching the device by
 /// `access`.
@@ -34,25 +41,30 @@ fn runner(programs: &TempDir, program: &str, access: &str) -> Value {
     json!({"program": path, "max_ms": 1000, "device_access": access})
 }
 
-/// The manifest of A and B with the section `section`, or without it, and its subsystem row, on
-/// when it names a runner.
-fn manifest_of(ids: [InstanceId; 3], section: Option<&Value>) -> RuntimeConfigManifest {
-    let mut manifest = manifest(&ids[..2]);
-    if let Some(section) = section {
-        manifest.parameters.push(ConfigParameter {
-            key: EXTERNAL_RUNNERS.to_owned(),
-            value: FactScalar::String(section.to_string()),
-            source: ConfigParameterSource::Explicit,
-            settable: false,
-        });
-        let runners = section.as_object().map_or(0, serde_json::Map::len);
-        manifest.subsystems.push(ConfigSubsystem {
-            name: EXTERNAL_RUNNERS.to_owned(),
-            enabled: runners > 0,
-            outcome: Outcome::relayed("config_subsystem_configured"),
-        });
-    }
+/// `manifest` with the section `section` and its subsystem row, on when it names a runner.
+fn with_runners(mut manifest: RuntimeConfigManifest, section: &Value) -> RuntimeConfigManifest {
+    manifest.parameters.push(ConfigParameter {
+        key: EXTERNAL_RUNNERS.to_owned(),
+        value: FactScalar::String(section.to_string()),
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    });
+    let runners = section.as_object().map_or(0, serde_json::Map::len);
+    manifest.subsystems.push(ConfigSubsystem {
+        name: EXTERNAL_RUNNERS.to_owned(),
+        enabled: runners > 0,
+        outcome: Outcome::relayed("config_subsystem_configured"),
+    });
     manifest
+}
+
+/// The manifest of A and B with the section `section`, or without it.
+fn manifest_of(ids: [InstanceId; 3], section: Option<&Value>) -> RuntimeConfigManifest {
+    let in_use = manifest(&ids[..2]);
+    match section {
+        Some(section) => with_runners(in_use, section),
+        None => in_use,
+    }
 }
 
 /// `external_runners.<runner>` for each of `runners`.
@@ -136,8 +148,23 @@ fn start_runners(
     states: &[Arc<FakeState>; 3],
     section: Option<&Value>,
 ) -> RunnersBench {
-    let provider = Arc::new(provider(ids, states, false));
-    let in_use = manifest_of(ids, section);
+    start_file(
+        root,
+        provider(ids, states, false),
+        file_settings(config(root), root.path(), ids, false),
+        manifest_of(ids, section),
+    )
+}
+
+/// A start of `root` over `provider` with `settings`, running the file whose manifest is `in_use`,
+/// with its reader and a backend table.
+fn start_file(
+    root: &TempDir,
+    provider: FakeProvider,
+    settings: RuntimeHostConfig,
+    in_use: RuntimeConfigManifest,
+) -> RunnersBench {
+    let provider = Arc::new(provider);
     let reader = Arc::new(RunnersReader {
         state_root: root.path().to_path_buf(),
         file: Mutex::new((in_use.clone(), Vec::new())),
@@ -149,7 +176,7 @@ fn start_runners(
         report: None,
     });
     let provider: Arc<dyn ExecutionBackendProvider> = provider;
-    let settings = file_settings(config(root), root.path(), ids, false)
+    let settings = settings
         .with_config_manifest(in_use)
         .with_instance_reassembler(Arc::clone(&reader) as Arc<dyn InstanceReassembler>);
     let host = RuntimeHost::start_with_provider(settings, move |startup| {
@@ -199,6 +226,47 @@ fn assert_changed(receipt: &RuntimeReceipt, changed: &[&str], dry_run: bool) {
             },
         })
     );
+}
+
+/// The apply of the file the reader was last given, which removes or replaces ONE, while a run of
+/// `alias` uses it: Denied `external_runner_in_use` naming `alias` (`aliases`) and ONE (`keys`), the
+/// request recorded as its command, `command.received` and `command.rejected` alone, and the summary,
+/// the Runtime's facts, the runners in effect and what the reader adopted as they were.
+#[track_caller]
+fn assert_refused_in_use(bench: &RunnersBench, alias: &str, label: &str) {
+    let host = &bench.host;
+    let adopted = || bench.reader.adopted.lock().expect("the reader").clone();
+    let before = summary(host);
+    let facts = host.runtime_fact_snapshot().expect("the facts").records;
+    let runners = host.external_runners_for_test().expect("the runners");
+    let taken = adopted();
+    let (receipt, outcome, request_id) = apply(host, CHANGED, None);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Denied,
+        "{label}: {receipt:?}"
+    );
+    let refused = outcome.expect("the refusal's outcome");
+    assert_eq!(list(&refused, "aliases"), [alias], "{label}");
+    assert_eq!(list(&refused, "keys"), members(&[ONE]), "{label}");
+    assert_eq!(
+        problem(Some(refused)),
+        InstanceChangeProblem::ExternalRunnerInUse.as_str(),
+        "{label}"
+    );
+    assert_refusal_records_alone(host, request_id, label);
+    assert_eq!(summary(host), before, "{label}: nothing changes");
+    assert_eq!(
+        host.runtime_fact_snapshot().expect("the facts").records,
+        facts,
+        "{label}: no fact changes"
+    );
+    assert_eq!(
+        host.external_runners_for_test().expect("the runners"),
+        runners,
+        "{label}: the runners in effect stay"
+    );
+    assert_eq!(adopted(), taken, "{label}: nothing adopted");
 }
 
 /// The strings of the list `key` of `outcome`.
@@ -369,6 +437,7 @@ fn e1_1_runners_change_while_an_instance_runs_and_nothing_is_paused() {
     let (opening, release) = hold_next_open(&states[0]);
     let run = run_request(A, package);
     let ran = thread::scope(|scope| {
+        let let_go = release;
         let running = scope.spawn(|| {
             host.process_request_for_test(&run, ConnectionId::new(5181).expect("connection"))
                 .expect("A's run")
@@ -404,7 +473,7 @@ fn e1_1_runners_change_while_an_instance_runs_and_nothing_is_paused() {
             *bench.reader.adopted.lock().expect("the reader"),
             [CHANGED; 5]
         );
-        release.send(()).expect("let A's open go on");
+        let_go.send(()).expect("let A's open go on");
         running.join().expect("A's run thread")
     });
     assert_eq!(ran.state(), RuntimeReceiptState::Completed, "{ran:?}");
@@ -417,8 +486,9 @@ fn e1_1_runners_change_while_an_instance_runs_and_nothing_is_paused() {
 // (`keys`), the request recorded as its command, `command.received` and `command.rejected` alone,
 // the summary, the Runtime's facts and the runners in effect as they were and nothing adopted; a dry
 // run of either is answered as a change (only an apply judges a use). TWO replaced and THREE added,
-// ONE left as it is, is made meanwhile. Once B's run ended (at its first step: nothing was started),
-// ONE is removed.
+// ONE left as it is, is made meanwhile, and so is ONE with a member written out at its default (the
+// file differs in ONE, the entry a run reads does not: nothing is replaced). Once B's run ended (at
+// its first step: nothing was started), ONE is removed.
 #[test]
 fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
     let root = TempDir::new().expect("tempdir");
@@ -438,6 +508,7 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
     let (opening, release) = hold_next_open(&states[1]);
     let run = run_request(B, package);
     let ran = thread::scope(|scope| {
+        let let_go = release;
         let running = scope.spawn(|| {
             host.process_request_for_test(&run, ConnectionId::new(5182).expect("connection"))
                 .expect("B's run")
@@ -445,7 +516,6 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
         opening
             .recv_timeout(GATE_WAIT)
             .expect("B's run is opening its device");
-        let runners = host.external_runners_for_test().expect("the runners");
         for (label, section) in [
             ("ONE removed", json!({TWO: two})),
             ("ONE replaced", json!({ONE: one_again, TWO: two})),
@@ -462,39 +532,7 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
                 },
             );
             assert_changed(&checked, &[ONE], true);
-
-            let before = summary(host);
-            let facts = host.runtime_fact_snapshot().expect("the facts").records;
-            let (receipt, outcome, request_id) = apply(host, CHANGED, None);
-            assert_eq!(
-                receipt.state(),
-                RuntimeReceiptState::Denied,
-                "{label}: {receipt:?}"
-            );
-            let refused = outcome.expect("the refusal's outcome");
-            assert_eq!(list(&refused, "aliases"), [B], "{label}");
-            assert_eq!(list(&refused, "keys"), members(&[ONE]), "{label}");
-            assert_eq!(
-                problem(Some(refused)),
-                InstanceChangeProblem::ExternalRunnerInUse.as_str(),
-                "{label}"
-            );
-            assert_refusal_records_alone(host, request_id, label);
-            assert_eq!(summary(host), before, "{label}: nothing changes");
-            assert_eq!(
-                host.runtime_fact_snapshot().expect("the facts").records,
-                facts,
-                "{label}: no fact changes"
-            );
-            assert_eq!(
-                host.external_runners_for_test().expect("the runners"),
-                runners,
-                "{label}: the runners in effect stay"
-            );
-            assert!(
-                bench.reader.adopted.lock().expect("the reader").is_empty(),
-                "{label}: nothing adopted"
-            );
+            assert_refused_in_use(&bench, B, label);
         }
 
         let others = json!({ONE: one, THREE: three, TWO: two_again});
@@ -504,7 +542,20 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
         let (applied, _, _) = apply(host, CHANGED, None);
         assert_changed(&applied, &[THREE, TWO], false);
         assert_eq!(runners_in_effect(host), [ONE, THREE, TWO]);
-        release.send(()).expect("let B's open go on");
+
+        let runners = host.external_runners_for_test().expect("the runners");
+        let mut written_out = one.clone();
+        written_out["handshake_ms"] = json!(30_000);
+        let same = json!({ONE: written_out, THREE: three, TWO: two_again});
+        bench.reader.answer(manifest_of(ids, Some(&same)), &[ONE]);
+        let (applied, _, _) = apply(host, CHANGED, None);
+        assert_changed(&applied, &[ONE], false);
+        assert_eq!(
+            host.external_runners_for_test().expect("the runners"),
+            runners,
+            "a default written out is the same runner"
+        );
+        let_go.send(()).expect("let B's open go on");
         running.join().expect("B's run thread")
     });
     assert_eq!(ran.state(), RuntimeReceiptState::Failed, "{ran:?}");
@@ -593,9 +644,11 @@ fn e1_3_an_apply_stopped_after_any_step_restarts_to_the_completed_applys_state()
 
 // (4) B's direct run, whose package names the runner ONE, is registered after the change that
 // removes ONE looked at the runs and before it is made. The change holds the gate a run notes its
-// runners under from that look on, so the run reads no runner before the change is made: the apply
-// completes, and the run ends `external_runner_unknown`, its device neither opened nor captured nor
-// sent anything.
+// runners under from that look on, and the run waits for it: its package prepared, it notes no
+// runner and does not come to open its device while the change stands there. A run that did not wait
+// would note ONE at once, find it in the section still in effect at both of its questions and be
+// held at its open. Let go on, the apply completes, and the run, which reads its first runner only
+// then, ends `external_runner_unknown`, its device neither opened nor captured nor sent anything.
 #[test]
 fn e1_4_a_run_registered_between_the_look_and_the_change_reads_the_new_section_alone() {
     let root = TempDir::new().expect("tempdir");
@@ -618,6 +671,7 @@ fn e1_4_a_run_registered_between_the_look_and_the_change_reads_the_new_section_a
         ]
     };
     let before = reached(&states[1]);
+    let (opening, release) = hold_next_open(&states[1]);
     let (looked, look) = mpsc::channel();
     let (go_on, going_on) = mpsc::channel();
     host.run_after_runner_look_for_test(Box::new(move || {
@@ -629,6 +683,7 @@ fn e1_4_a_run_registered_between_the_look_and_the_change_reads_the_new_section_a
     .expect("arm the hook");
     let run = run_request(B, package);
     let (ran, applied) = thread::scope(|scope| {
+        let (let_open, let_change) = (release, go_on);
         let applying = scope.spawn(|| apply(host, CHANGED, None).0);
         look.recv_timeout(GATE_WAIT)
             .expect("the change looked at the runs");
@@ -636,14 +691,28 @@ fn e1_4_a_run_registered_between_the_look_and_the_change_reads_the_new_section_a
             host.process_request_for_test(&run, ConnectionId::new(5184).expect("connection"))
                 .expect("B's run")
         });
-        wait_until("B's run in the run table", || {
-            host.contained_runs_on_for_test(B).expect("the run table") == 1
+        // B's run is right before its note: nothing but the gate is between the two.
+        wait_until("B's run prepared its package", || {
+            host.runner_note_of_run_for_test(B, ONE)
+                .expect("the run table")
+                .0
         });
+        assert!(
+            opening.recv_timeout(HELD_BACK).is_err(),
+            "B's run opens its device while the change stands between its look and itself"
+        );
+        assert_eq!(
+            host.runner_note_of_run_for_test(B, ONE)
+                .expect("the run table"),
+            (true, false),
+            "B's run is there, its package prepared, and has noted no runner"
+        );
         assert!(
             !host.runner_change_gate_free_for_test().expect("the gate"),
             "a run cannot note its runners between the look and the change"
         );
-        go_on.send(()).expect("let the change go on");
+        let_open.send(()).expect("no open of B is held from now on");
+        let_change.send(()).expect("let the change go on");
         (
             running.join().expect("B's run thread"),
             applying.join().expect("the apply's thread"),
@@ -719,6 +788,128 @@ fn e1_5_a_change_of_the_runners_frees_their_own_rows_alone() {
     }
     assert!(runners_in_effect(host).is_empty());
     assert!(bench.reader.adopted.lock().expect("the reader").is_empty());
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (6) B's direct run, whose package names the runner ONE, is prepared and waits in B's queue behind
+// another claim that holds B, no device of it opened: ONE removed and ONE replaced are each refused
+// as (2) says. The claim let go, the run gets its turn and its runner is the one it named.
+#[test]
+fn e1_6_a_prepared_run_that_waits_for_its_turn_uses_its_runner() {
+    let root = TempDir::new().expect("tempdir");
+    let programs = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    stays_at_home(&states[1]);
+    let package = external_package(&root);
+    let in_use = json!({ONE: runner(&programs, "one.bin", "lent")});
+    let one_again = runner(&programs, "one-again.bin", "lent");
+    let bench = start_runners(&root, ids, &states, Some(&in_use));
+    let host = &bench.host;
+    let claim = host
+        .request_host_claim_for_test(B, ClaimKind::DirectTaskRun)
+        .expect("a claim of B");
+    let token = claim.granted.clone().expect("B is free");
+    let opened = states[1].open_count.load(Ordering::Acquire);
+    let run = run_request(B, package);
+    let ran = thread::scope(|scope| {
+        let running = scope.spawn(|| {
+            host.process_request_for_test(&run, ConnectionId::new(5186).expect("connection"))
+                .expect("B's run")
+        });
+        wait_until("B's run in B's queue", || {
+            host.instance_claims_for_test(B).expect("B's claims")
+                == (
+                    Some(ClaimKind::DirectTaskRun),
+                    vec![ClaimKind::DirectTaskRun],
+                )
+        });
+        for (label, section) in [
+            ("ONE removed", json!({})),
+            ("ONE replaced", json!({ONE: one_again})),
+        ] {
+            bench
+                .reader
+                .answer(manifest_of(ids, Some(&section)), &[ONE]);
+            assert_refused_in_use(&bench, B, label);
+        }
+        assert_eq!(
+            states[1].open_count.load(Ordering::Acquire),
+            opened,
+            "B's run still waits"
+        );
+        host.release_host_claim_for_test(&claim, &token)
+            .expect("let B go");
+        running.join().expect("B's run thread")
+    });
+    assert_eq!(ran.state(), RuntimeReceiptState::Failed, "{ran:?}");
+    assert_ne!(
+        ran.outcome().code().as_str(),
+        RUNNER_UNKNOWN,
+        "its runner stayed: {ran:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+}
+
+// (7) A run the policy dispatched, whose package names the runner ONE, is held at its device's open,
+// on a host of the policy fixture's one instance (its ladder off, so the run's failed end is all
+// there is of it): ONE removed and ONE replaced are each refused as (2) says, naming that instance.
+// The run notes its runners at a place of its own (`HostShared::run_scheduled_contained_task`), not
+// where a direct run does. It then ends at its first step, its runner the one it named.
+#[test]
+fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
+    let root = TempDir::new().expect("tempdir");
+    let programs = TempDir::new().expect("tempdir");
+    let id = instance_id();
+    let state = Arc::new(FakeState::default());
+    stays_at_home(&state);
+    let package = external_package(&root);
+    let file = |section: &Value| {
+        let mut without = manifest(&[id]);
+        for row in &mut without.parameters {
+            if row.key == instance_key(&id_text(id), STUCK_RECOVERY) {
+                row.value = FactScalar::Boolean(false);
+                row.source = ConfigParameterSource::Explicit;
+            }
+        }
+        with_runners(without, section)
+    };
+    let one = runner(&programs, "one.bin", "lent");
+    let one_again = runner(&programs, "one-again.bin", "lent");
+    let bench = start_file(
+        &root,
+        FakeProvider::one(POLICY_INSTANCE_ALIAS, id, Arc::clone(&state)),
+        config(&root).with_config_selection(selection(IN_USE)),
+        file(&json!({ONE: one})),
+    );
+    let host = &bench.host;
+    let request = ContainedTaskRequest::new(package).expect("task request");
+    let context = admit_ladder_run(host, &request);
+    let (opening, release) = hold_next_open(&state);
+    let ended = thread::scope(|scope| {
+        let let_go = release;
+        let running = scope.spawn(|| {
+            host.run_scheduled_contained_task(&context, &request)
+                .map(|receipt| receipt.state())
+                .map_err(|error| error.code())
+        });
+        opening
+            .recv_timeout(GATE_WAIT)
+            .expect("the policy's run is opening its device");
+        for (label, section) in [
+            ("ONE removed", json!({})),
+            ("ONE replaced", json!({ONE: one_again})),
+        ] {
+            bench.reader.answer(file(&section), &[ONE]);
+            assert_refused_in_use(&bench, POLICY_INSTANCE_ALIAS, label);
+        }
+        let_go.send(()).expect("let the run's open go on");
+        running.join().expect("the run's thread")
+    });
+    let code = ended.expect_err("the run ends at its first step");
+    assert_ne!(code, RUNNER_UNKNOWN, "its runner stayed");
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
 }
