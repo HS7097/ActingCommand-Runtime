@@ -64,7 +64,7 @@ pub(super) const GIB: u64 = 1 << 30;
 pub(super) const LIMIT: u64 = 100 * GIB;
 /// `emulator_control.start_commit_reserve_bytes`'s default.
 pub(super) const RESERVE: u64 = 17_179_869_184;
-/// `emulator_control.start_spacing_ms`'s default.
+/// The `emulator_control.start_spacing_ms` the hosts here name (`mem3_manifest`).
 pub(super) const SPACING_MS: u64 = 30_000;
 /// How often the start gate reads the commit while it holds a claim (#503 MEM).
 pub(super) const GATE_READ_MS: u64 = 5_000;
@@ -140,7 +140,9 @@ fn id_text(instance: InstanceId) -> String {
 /// `section` names it) and the members of `section` (an object); every ladder starts at the third
 /// rung, the emulator restart, and respects no cool-down. #503 MEM-4 (0.12.120): the section's
 /// `start_ramp_reserve_bytes` is 0 unless `section` names it, so that the gate is this file's,
-/// the reserve alone; the share of the emulators just started is `gate_503_mem4`'s.
+/// the reserve alone; the share of the emulators just started is `gate_503_mem4`'s. #503 MEM-5
+/// (0.12.191): its `start_spacing_ms` is `SPACING_MS` unless `section` names it, since the shipped
+/// two minutes last as long as a waiting claim's key.
 fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfigManifest {
     let ids = entries
         .iter()
@@ -162,6 +164,9 @@ fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfi
     }
     if emulator_control.get("start_ramp_reserve_bytes").is_none() {
         emulator_control["start_ramp_reserve_bytes"] = json!(0);
+    }
+    if emulator_control.get("start_spacing_ms").is_none() {
+        emulator_control["start_spacing_ms"] = json!(SPACING_MS);
     }
     let file = json!({
         "instances": instances,
