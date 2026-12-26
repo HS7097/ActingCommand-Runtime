@@ -18,12 +18,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scheduling-layer selection document read a realistic instance fact key (fact_key, a resource. or inventory. key that recognition writes) for a candidate on the instance, and the value is unknown (unknown_reason), but no reader can refresh it (reader_problem, when known). Only that candidate is deferred, with no wake; it is evaluated again when the instance facts, the catalog or the configuration change. Other candidates and instances are unaffected.",
-      "common_causes": "The instance has never had the fact read, or its record expired, went stale for the document, lost confidence or has another type; the instance has no recognition maintenance package bound, or that package does not mark the key.",
-      "handling": "Run a task that reads the fact on that instance, or bind a recognition maintenance package that marks the key; the candidate is reconsidered once the fact is published."
+      "description": "The scheduler deferred a candidate needing an unknown instance fact because it had no usable reader for that key.",
+      "common_causes": "Refresh may be disabled, or the instance has no usable recognition package marking the requested key.",
+      "handling": "Check instance_id, fact_key and any reader_problem. Restore the reader binding or supply a valid observation; this reason schedules no refresh by itself."
     },
     "fact_refresh_requested": {
       "category": "info",
@@ -69,12 +69,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate on the instance waits for the instance's recognition maintenance package (package_id) to read a realistic key it read as unknown (fact_key, unknown_reason): the package is selected this round, or is held back for now by the gate gate_code (its minimum interval or failure backoff, an occupied, paused or unavailable instance, the shared run limits, a higher-ranked candidate, a Runtime admission gate, or, #405 IDLE-1P, instance_idle_action: the Runtime's idle action closed the instance and no candidate that needs the reading is due, so the reading waits for the instance's next wake), until next_eligible_unix_ms when known. failure_code is the code the package's latest run failed with, when it failed. The candidate is deferred, not failed.",
-      "common_causes": "The instance fact is missing or out of date and the package is running now, or must wait for its interval, its failure backoff or its turn on the instance.",
-      "handling": "None: the candidate is evaluated again when the reading lands, the gate lifts or the instance's key returns."
+      "description": "A candidate is waiting for a planned fact refresh. The reader may have been selected or may still be waiting for placement.",
+      "common_causes": "The reader was chosen this round or a temporary gate, cooldown or competing candidate held it back.",
+      "handling": "Inspect package_id and any gate_code, failure_code or next_eligible_unix_ms. Check for a new usable reading before releasing the dependent work."
     },
     "fact_refresh_unresolved": {
       "category": "warning",
@@ -120,12 +120,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A limit (refresh_limit) holds back the instance's recognition maintenance package (package_id) that would read a key a candidate on the instance reads (fact_key): its daily limit is spent, its failed runs in a row reached the configured maximum today, the instance cannot place it, or the instance's activity window is closed or its activity budget spent (gate_code, the Runtime's admission code, when it gave one). The candidate is deferred until next_eligible_unix_ms when known.",
-      "common_causes": "scheduling.fact_refresh.daily_limit or max_consecutive_failures is low for how often the instance's facts expire; the package keeps failing; the instance has no activity profile or is outside its activity windows.",
-      "handling": "Raise the limit in scheduling.fact_refresh, fix the package's failures, or adjust the activity profile; the candidate is reconsidered when the limit's period ends."
+      "description": "A limit prevented the recognition maintenance package from refreshing an instance fact in this round.",
+      "common_causes": "The reader reached a daily or consecutive-failure limit, lacked a matching profile or met a limiting admission gate.",
+      "handling": "Check refresh_limit and any gate_code and next_eligible_unix_ms. Resolve a placement issue or wait for eligibility before reassessing the fact."
     },
     "selection_evaluation_aborted": {
       "category": "error",
@@ -134,13 +134,13 @@
       "layer": "policy",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.9.0",
       "retired_in": "0.12.0",
-      "description": "Retired. A scheduling-layer selection document met an unknown input under an abort_evaluation clause, and the whole scheduling evaluation failed for every instance. Since 0.12.0 the scheduling layer defers only the candidate that read the input (fact_refresh_unbound or selection_input_unknown) and the round goes on.",
-      "common_causes": "An instance fact the document reads was missing or expired on one instance while the document declared abort_evaluation for it.",
-      "handling": "None in 0.12.0 and later: the code is no longer emitted. Before 0.12.0, refresh the fact or change the clause to drop_candidate."
+      "description": "An unknown selection outcome used to abort the entire scheduling evaluation, including candidates on other instances.",
+      "common_causes": "A selection rule could require an abort when a required fact was missing or expired.",
+      "handling": "For historical records, check the unresolved rule and fact. Since 0.12.0 this code is no longer emitted: scheduling defers affected candidates and reports refresh or selection input reasons instead."
     },
     "selection_input_unknown": {
       "category": "warning",
@@ -158,12 +158,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A gate or term (rule_id) of a scheduling-layer selection document met an unknown input (unknown_reason) for a candidate on the instance that no reading can supply: an instruction key or pack data no instruction supplied, a fixed field, or a lookup that covers no value. Only that candidate is deferred, with no wake; it is evaluated again when the instance facts or the catalog change. One entry is written per rule that met such an input.",
-      "common_causes": "An instruction key (session.) was never set for the instance; the document's lookup lacks an entry and a default for a value the candidate has; the document reads a field the candidate does not carry.",
-      "handling": "Supply the instruction for the instance, or fix the selection document (add the lookup entry or default, or read a field the scheduling layer provides) and approve the catalog again."
+      "description": "An unknown selection input could not be resolved by refreshing instance facts. The scheduler deferred this candidate.",
+      "common_causes": "A rule may depend on unavailable fixed data, a lookup miss or a fact excluded from refresh on this instance.",
+      "handling": "Use rule_id and unknown_reason to check the referenced field, instruction or lookup. Correct the input or policy; a reader run alone may not resolve it."
     },
     "selection_unknown_clause_ignored": {
       "category": "warning",
@@ -308,12 +308,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task's scope covers no registered instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No instance in the evaluation snapshot matched the task's scope. The task had no placement candidate.",
+      "common_causes": "The declared scope may exclude every registered instance for this snapshot.",
+      "handling": "Compare the task scope with the current instance registrations. Reevaluate when the intended instance is covered."
     },
     "failure_retry_immediate": {
       "category": "info",
@@ -328,12 +328,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task's last failure allows an immediate retry, so its trigger counts as true.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler treated the task as triggered for an immediate failure retry and skipped its normal cooldown.",
+      "common_causes": "The task and instance were offered for immediate retry under a matching retry round.",
+      "handling": "Check the original failure and current retry eligibility, then follow admission and dispatch results. Do not issue a duplicate retry."
     },
     "trigger_false": {
       "category": "info",
@@ -369,12 +369,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task trigger needs observations that are not available.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not decide the task's trigger from the available evidence. The pair did not advance to placement.",
+      "common_causes": "A predicate may depend on an unresolved observation or an event with no applicable interval.",
+      "handling": "Check the trigger inputs and any observation suggestions. Resolve missing evidence or scope before treating the trigger as true or false."
     },
     "feedback_stop_true": {
       "category": "info",
@@ -430,12 +430,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task's dispatch cooldown has not elapsed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler deferred an eligible task or refresh reader because its dispatch interval had not elapsed.",
+      "common_causes": "A task is still within its cooldown, or a reader is waiting for its minimum interval or failure backoff.",
+      "handling": "Check the last dispatch and the applicable interval or backoff. Reassess when it expires; other placement gates still apply."
     },
     "instance_already_selected": {
       "category": "info",
@@ -452,12 +452,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a higher-ranked task already owns the instance in this evaluation round. Workflow #437 ORD-1b (since 0.12.60, contracts/scheduling/README.md \"Order within one device\"): on a device group of several, a task of the member in front that was passed over because its run would not end before the waiting task's limit carries required_ms, the duration its run needs, and remaining_ms, the time that waiting task has left; a task of the instance that ends in time runs instead.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Another task already holds this instance's place for the round. The scheduler did not select this candidate.",
+      "common_causes": "A competing task took the instance, or a shorter task fit before another device-group member's deadline and this one did not.",
+      "handling": "Check the winning task and compare required_ms with remaining_ms when present. Reassess after the instance is available; do not duplicate the winner."
     },
     "heavy_scene_budget_deferred": {
       "category": "info",
@@ -476,12 +476,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a heavy candidate waits because the heavy-scene slots of its host are taken (contracts/scheduling/README.md \"Shared run limits\", Workflow #427-B). used of limit_count slots are taken: admitted_count by heavy policy dispatches admitted or running (admitted and not yet settled, on any instance) and round_selected_count by heavy dispatches chosen earlier in the same evaluation round. The limit is performance.pacing.heavy_dispatch_limit.normal, or .paused while the performance controller is above Normal. Each dispatch counts once; a refused or settled one frees its slot.",
-      "common_causes": "Other heavy work runs, or ranked ahead in the same round, on as many instances as the limit allows.",
-      "handling": "None: the candidate is evaluated again at the next round, after a heavy dispatch settles. Raise performance.pacing.heavy_dispatch_limit.normal only if the host carries more heavy work at once."
+      "description": "A heavy candidate could not take another host slot after accounting for admitted work and this round's earlier choices.",
+      "common_causes": "The sum of admitted and newly chosen heavy dispatches reached the host's heavy limit.",
+      "handling": "Compare used with limit_count and separate admitted_count from round_selected_count. Reassess after a slot becomes available and check admission again."
     },
     "host_budget_deferred": {
       "category": "info",
@@ -496,13 +496,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.22",
-      "description": "Retired. Scheduling decision reason: higher-ranked dispatches of the same evaluation round consumed the host's virtual CPU, GPU and IO budget. Since Workflow #427-B the round deducts no CPU, GPU or IO for a chosen dispatch: a task whose own load exceeds the host's capacity is still blocked at placement (host_capacity_insufficient), and the shared limits are the heavy-scene slots (heavy_scene_budget_deferred) and performance.pacing.max_concurrent_runs (policy_concurrent_runs_deferred).",
-      "common_causes": "Before Workflow #427-B: two or more candidates of one round on instances of one host whose loads together exceeded its CPU, GPU or IO capacity.",
-      "handling": "None in the release that retires it and later: the code is no longer emitted."
+      "description": "The scheduler used to defer a candidate when earlier choices in the round consumed the host's remaining virtual CPU, GPU or I/O budget.",
+      "common_causes": "The candidate fit alone but did not fit after other dispatches on that host were deducted.",
+      "handling": "For historical records, compare the combined load with the host budget. Since 0.12.22 this code is no longer emitted; check individual capacity, heavy slots and concurrent runs instead."
     },
     "placement_selected": {
       "category": "info",
@@ -517,12 +517,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the instance satisfies scope, capability, affinity and the shared run limits, and the task is dispatched there.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler chose this instance for the task and included a dispatch intent in the round.",
+      "common_causes": "The pair passed placement and applicable shared limits and did not need a wake in place of dispatch.",
+      "handling": "Follow the intent through host admission and run settlement. Do not send a second request merely because completion is not yet visible."
     },
     "rank_breakdown": {
       "category": "info",
@@ -539,12 +539,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the ranking terms of a dispatched task (decision record). SS-2b (since 0.12.32): a judged winner, ranked within its tier by its net benefit per expected millisecond, carries its net benefit benefit_milli and the expected duration expected_duration_ms it was divided by (contracts/scheduling/README.md \"Net benefit within a tier\").",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler included the winning task's ranking terms in its decision record.",
+      "common_causes": "A selected task has a rank record and room for the summary. A known benefit adds its value and expected duration.",
+      "handling": "Compare the terms with the alternatives. Where supplied, interpret benefit_milli with expected_duration_ms; an absent benefit is not zero."
     },
     "decision_record": {
       "category": "info",
@@ -560,12 +560,12 @@
         "request_id": "optional",
         "omitted_why": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the policy state and the candidates a dispatch decision compared (decision record). The record lists at most eight other candidates of the instance, each as decision_candidate_not_selected; omitted_why counts the candidates it does not list by why, and is left out when it lists them all. omitted_why is written since 0.12.5 (Workflow #411 A26).",
-      "common_causes": "A candidate of the instance was dispatched; every selected reason chain ends with its decision record.",
-      "handling": "Nothing to do. Read the listed candidates' why, and omitted_why for the others, to see why they did not run."
+      "description": "The scheduler summarized the policy context and other tasks considered on the selected instance. The displayed comparison can be partial.",
+      "common_causes": "A selected reason chain had space for a record. At most eight alternatives fit, and the remaining chain capacity can reduce that number.",
+      "handling": "Read the comparison with the rank breakdown and any omitted_why counts. Do not assume an unlisted candidate was absent from the round."
     },
     "instance_unavailable": {
       "category": "info",
@@ -583,12 +583,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision or planning-lane reason: the instance is unavailable. Workflow #469 V0 (since 0.12.62): availability_source, when present, says who withdrew the application's availability, with device_link_state beside device_link and device_hold beside device_state; the host sets it on the reason, so it stays optional. Workflow #469 H1 (since 0.12.62): the host sets it on this reason of every decision of an instance its projection found unavailable, read from the active session.instance.available record it resolved and the instance's configured seed: configured (a record holds false and the configured seed is false, whichever publisher wrote the record, so also for an instance the backend self-check gates), self_check (the backend self-check gate withdrew it: a self-check that failed, one not recorded yet or invalidated, a preparation step that failed, or a resource fence), device_link, device_state, device_system (Workflow #479 F-2: a handset whose device system lacks a backend scheduling needs in this build; since Workflow #479 IOS-RUN none lacks one, and such a withdrawal an earlier build wrote is replaced by the self-check gate's own or lifted by the first passing self-check), other_publisher (any other publisher), or facts_missing (no record holds false: a policy instance fact is missing or unreadable). The planning lane's reason of the same code carries none.",
-      "common_causes": "By availability_source. configured: the instance's row of policy.facts.instances has available false. self_check: the instance's device self-check failed (its device.self_check record names the failure_code), has not passed yet (a start withholds every instance it prepares until its self-check passes, and one whose restored pause released it until the resume's reconnect proves it), was invalidated (emulator control dropped its facts), a step of its connection preparation failed, or a resource fence holds it. device_link: a handset's cable link is not device (device_link_state: absent, offline, unauthorized, no_permissions, other, unwatched, or unbound when the private binding file binds no device to it). device_state: a handset is held (device_hold: locked, thermal, battery_low, in_use, asleep). other_publisher: another publisher recorded session.instance.available false. facts_missing: a policy instance fact of the instance is missing or unreadable. In the planning lane: the strategic report's assessment marks the instance unavailable.",
-      "handling": "Read availability_source on the reason: ac_schedule's row, ac_diagnose's not-run rows, actinglab status' not_running. configured: set available true in the instance's row if it should run. self_check: read the instance's latest device.self_check record and its connection-preparation runtime.failed records (the failure code and its causes) and the overview row's backend_selfcheck; the Runtime probes such an instance again by itself (instance_unavailable_probe_failed, instance_unavailable_probe_passed, and instance_unavailable_awaiting_person after scheduling.unavailable_probe.attention_after_ms; contracts/scheduling/README.md \"An unavailable instance is probed again\"), and a person's self-check (actinglab emu selfcheck) or resume whose self-check passes makes it available; a fence is lifted by a preparation whose self-check passes. device_link and device_state: a person deals with what device_link_state or device_hold names; the withdrawal ends once the link is device again or no hold is left, and a preparation passed. other_publisher: read the active session.instance.available record (ac_facts) for its publisher. facts_missing: read the instance's session.instance.available, session.instance.capabilities and session.instance.preferred_tasks (ac_facts): one has no active record that applies, or one of another shape (the cycle's decisions name it in policy_instance_fact_missing notes). A pair held by it past the held threshold leaves one task_held record."
+      "description": "The instance was marked unavailable for placement or strategic planning. This reason alone does not identify the underlying fault.",
+      "common_causes": "The instance snapshot or strategic assessment withheld availability. The host may supply a device link or hold reason.",
+      "handling": "Check the instance's current availability and any supplied availability_source, device_link_state or device_hold. Resolve the actual condition before reassessing placement."
     },
     "instance_asleep_wake_due": {
       "category": "info",
@@ -604,12 +604,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.77",
-      "description": "Scheduling decision reason (#486 ASLEEP-1, register 1.497; contracts/scheduling/README.md \"An asleep instance\"): the candidate the round would have selected on an asleep instance (instance_id, its alias), which is the task the instance is woken for. An instance is asleep while its emulator stands stopped by its idle action and nothing but that stop withdrew its availability (its configured seed available, no fence, no device link, device state or device system withdrawal, no failed self-check of its own). The evaluation judges an asleep instance as if it were available, through every gate an available instance's candidates go through, and selects nothing on it: this decision is deferred with the evaluation's time as its wake, so the idle plan counts it due and the idle check wakes the instance (its emulator's start, then its startup package); no dispatch intent, reason chain or decision record is made, and the candidates behind it wait as behind a selected one. Every other candidate of the instance carries its own gate's decision.",
-      "common_causes": "The idle action stopped the instance's emulator (stop_emulator, or auto's highest tier), and a task of the instance can be dispatched now.",
-      "handling": "None needed: the idle check wakes the instance at once and the task is dispatched once it is prepared again. A wake that starts the emulator and is followed by no scheduled run admitted on the instance is reported as instance_idle_stop_withheld."
+      "description": "A task reached the selection point on a sleeping instance. The scheduler deferred it for a wake instead of issuing a dispatch intent.",
+      "common_causes": "The instance was evaluated as available for ranking but remained in the set marked asleep.",
+      "handling": "Check the wake and readiness results for instance_id, then the next placement decision. Do not infer that the instance has started or the task has run."
     },
     "instance_asleep_below_trigger_line": {
       "category": "info",
@@ -653,12 +653,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.104",
-      "description": "Scheduling decision reason (#455 RR3e, register 1.560; contracts/scheduling/README.md \"The list's reader\"): the task whose scheduled run published the list fact_key on the instance is treated as triggered, once, because runs left the pool pool_id, read from rows of that list, unread (their production told under a goal's gap, or their consumption under a run_cap, made its reading stale) and a candidate on the instance waits on it: its undecided trigger or feedback stop suggests the list, its net benefit is unknown on the pool, it is held as not positive while a goal that covers it waits on the pool, or the pool's lines or its reserve hold it on the pool's unknown amount. Where the task's own trigger is already true, or its cooldown holds it, it is not treated as triggered: its decision only carries this reason, and a cooldown's end is its wake. It is owed once in the pool's unread episode: no longer once a dispatch of the task on the instance was admitted at or after the latest of the dispatches that leave the pool unread, and never to a task that waits on the list itself. It passes no gate: it is not promoted and not put past its cooldown, and its run limits, activity window and budget, placement, the pauses, one winner per instance, the failure pacing of its pair and the asleep rules apply; on an instance the idle action closed, it is owed only while a candidate that waits on the list is due, which one held as not positive, or by the lines or the reserve, never is.",
-      "common_causes": "A goal's run was told enough turns to close the gap on a pool read from rows of a list, or a run handed a run_cap consumed from one (a capped sweep among them), and the list has not been read since that run ended.",
-      "handling": "Nothing to do: the task runs when its own cooldown, limits, window and the instance allow, and its run reads the list again. A list read too rarely for the rules that wait on it is the resource root's to fix: shorten or remove the cooldown and limits of the task that reads it."
+      "description": "A task that supplies a list reading was identified for a refresh because another candidate needs an unread pool derived from the list.",
+      "common_causes": "The pool became unread after the prior observation, and its bound reader has not already covered this episode.",
+      "handling": "Check fact_key, pool_id and the reader's cooldown and dispatch result. Verify a fresh list observation before relying on the pool balance."
     },
     "capability_missing": {
       "category": "info",
@@ -673,12 +673,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the instance does not provide the task's entry operation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The instance did not advertise the task's entry operation, so the scheduler blocked this pairing.",
+      "common_causes": "The required operation ID is absent from the instance's capability snapshot.",
+      "handling": "Compare the task entry point with the advertised operations. Use an instance supporting that operation or correct the declared capabilities before placement."
     },
     "instance_override_disabled": {
       "category": "info",
@@ -693,12 +693,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task is disabled by its instance override.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's override for this instance explicitly disabled the task. The pair was blocked.",
+      "common_causes": "The matching override set enabled to false after the capability check passed.",
+      "handling": "Confirm the intended override for this task and instance. Leave the task out of placement while that setting applies."
     },
     "activity_profile_missing": {
       "category": "info",
@@ -713,12 +713,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: no activity profile matches the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No activity profile covered the instance, so the scheduler could not establish dispatch terms.",
+      "common_causes": "All configured profile scopes excluded the instance, or the profile set was empty.",
+      "handling": "Compare the current instance with profile scopes. Establish an applicable profile before expecting placement or a maintenance read."
     },
     "heavy_scene_budget_exhausted": {
       "category": "info",
@@ -737,12 +737,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a heavy candidate is blocked at placement because the heavy policy dispatches admitted or running (admitted and not yet settled, on any instance) already take every heavy-scene slot of its host (contracts/scheduling/README.md \"Shared run limits\", Workflow #427-B). used and admitted_count are that number, which may be above limit_count when the limit fell under pressure; round_selected_count is 0, since placement comes before the round chooses anything. The limit is performance.pacing.heavy_dispatch_limit.normal, or .paused while the performance controller is above Normal.",
-      "common_causes": "As many heavy dispatches as the limit allows are admitted or running, or the controller lowered the limit to .paused under host pressure.",
-      "handling": "None: the candidate is evaluated again at the next round, after a heavy dispatch settles or the controller recovers to Normal."
+      "description": "Admitted heavy dispatches already occupied the host's heavy-scene allowance before this candidate could enter ranking.",
+      "common_causes": "The task qualifies as heavy and the admitted heavy count reached or exceeded the current slot limit.",
+      "handling": "Compare admitted_count and limit_count. Check unsettled heavy work and reassess when capacity returns; round_selected_count is zero at this check."
     },
     "host_capacity_insufficient": {
       "category": "info",
@@ -777,12 +777,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the priority selection defers the candidate until a later evaluation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Priority scoring deferred this candidate for later evaluation because its effective score met the deferral condition.",
+      "common_causes": "The score was below the absolute threshold or at or below the percentile cutoff, with no applicable override or aging release.",
+      "handling": "Check the effective score, threshold source and aging. Reassess at the recorded wake or after a relevant change; no later run is guaranteed."
     },
     "score_promoted": {
       "category": "info",
@@ -797,12 +797,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the priority selection promotes the candidate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The candidate's effective score exceeded the promotion threshold, so it entered ranking with priority promotion.",
+      "common_causes": "The applicable absolute or percentile promotion threshold was strictly exceeded after the deferral check.",
+      "handling": "Compare the effective score with that round's threshold. Check the later placement and slot decisions before expecting dispatch."
     },
     "score_aging_cap": {
       "category": "info",
@@ -817,12 +817,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the candidate's aging reached its cap and promotes it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The candidate reached its aging cap and was promoted instead of taking another score deferral.",
+      "common_causes": "Its effective score still met the deferral condition, but its age in milliseconds reached the configured cap.",
+      "handling": "Verify the candidate age and cap, then follow the remaining placement checks. Promotion alone does not bypass run limits."
     },
     "timeline_unavailable": {
       "category": "info",
@@ -837,12 +837,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a timeline event has no positive applicable interval.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The timeline predicate was unknown because no instance matched both scopes or the event duration was zero.",
+      "common_causes": "The decision scope and event scope do not intersect in the snapshot, or the event provides no positive duration.",
+      "handling": "Check scope membership and duration before evaluating again. Do not treat an unknown interval as a confirmed inactive event."
     },
     "timeline_active": {
       "category": "info",
@@ -857,12 +857,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a timeline event's interval is active.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler evaluated an applicable timeline event with positive duration. The predicate can be true or false at the evaluation instant.",
+      "common_causes": "The event and decision scopes intersect and the evaluator could determine whether a valid interval covered the instant.",
+      "handling": "Check the predicate result and interval boundaries at the evaluation time. The reason alone does not show that the event is active."
     },
     "clock_occurrence_expired": {
       "category": "info",
@@ -879,12 +879,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason (Workflow #361 R7): a clock predicate whose catalog sets missed {kind: skip_after, grace_ms} is not due, because its latest occurrence (occurrence_unix_ms) was not served before occurrence_unix_ms + grace_ms. The clock waits for its next occurrence; when it decides the trigger, the decision is trigger_false. The Runtime records the skipped occurrence once as clock_slot_expired.",
-      "common_causes": "The instance was busy, paused, held or refused by a budget until the occurrence's grace ran out, or no Runtime was running.",
-      "handling": "Nothing to repair: the catalog asked for the skip. Widen grace_ms in the catalog if the occurrence should still run later."
+      "description": "The latest unserved clock occurrence reached the end of its grace period. That occurrence no longer makes the predicate true.",
+      "common_causes": "The missed-slot rule skips an occurrence when evaluation time reaches or passes occurrence_unix_ms plus grace_ms.",
+      "handling": "Compare the occurrence, grace and last service time. Follow the next scheduled occurrence; do not replay a skipped slot on this reason alone."
     },
     "resource_targets": {
       "category": "info",
@@ -899,12 +899,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the resource targets that weigh the candidate under an active v2 policy.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler listed resource targets covering this candidate in its resource scoring explanation.",
+      "common_causes": "The active policy resolved one or more targets whose task coverage included this producer.",
+      "handling": "Read each target's status with the weight explanation. Coverage alone does not show a shortfall, a score increase or a dispatch."
     },
     "resource_weights": {
       "category": "info",
@@ -939,12 +939,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: a resource target record that the formal entry did not write is ignored.",
-      "common_causes": "A session.resource_targets record of server or game scope covers the instance. Only the formal entry writes a policy, scoped to one instance; such a record, which an ordinary fact publication of an older build wrote, is never a policy.",
-      "handling": "The record has no effect on scheduling. Apply the instance's targets through the formal entry (ac_targets_set, or actinglab targets set) if they should apply."
+      "description": "The scheduler ignored a resource target record from a broader scope than the instance.",
+      "common_causes": "A matching server or game scope supplied a resource target fact instead of an instance-scoped policy.",
+      "handling": "Check the record scope and submit intended targets through the instance's resource target operation. Verify any separate instance policy before making changes."
     },
     "resource_target_policy_unreadable": {
       "category": "warning",
@@ -959,12 +959,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the instance's stored resource target policy cannot be read, and the instance runs base scheduling.",
-      "common_causes": "The instance's own session.resource_targets record cannot be decoded, or holds targets without an expiry; the reason's detail names the decode code.",
-      "handling": "The instance runs base scheduling, without its targets, until a readable policy replaces the record: apply its policy again through ac_targets_set or actinglab targets set."
+      "description": "The scheduler could not read the stored resource target policy for this instance and left its target adjustments out.",
+      "common_causes": "The record may have malformed rows, an unsupported schema or a different instance identity.",
+      "handling": "Check the stored policy and first decoding diagnostic. Restore a valid instance policy through the supported operation and verify its active view before relying on target weights."
     },
     "resource_target_policy_expired": {
       "category": "info",
@@ -979,12 +979,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the instance's resource target policy has expired.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler left expired resource targets out of this candidate's adjustments. Other targets may still be active.",
+      "common_causes": "Evaluation time passed the stored policy's validity end or an individual target's expiry.",
+      "handling": "Compare evaluation time with the policy and target lifetimes. Check the current live targets before renewing any intended adjustment."
     },
     "resource_target_tasks_unevaluable": {
       "category": "warning",
@@ -1059,12 +1059,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A stored resource target could not be encoded for the resource target view.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resource target view could not encode a stored target as JSON. It did not return a complete view.",
+      "common_causes": "Serialization of an individual target failed while constructing the read response.",
+      "handling": "Preserve the stored policy. Check the target format and view encoder before reading again; do not republish a policy to repair a view failure."
     },
     "malformed_rows": {
       "category": "error",
@@ -1079,12 +1079,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The stored resource target rows of an instance are malformed, so its policy is unreadable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Stored resource target data failed the row or lifetime checks. The reader could not reconstruct a usable policy.",
+      "common_causes": "The header, row fields or target associations may be malformed, or the record expiry may conflict with the schema.",
+      "handling": "Check the stored policy version, row structure and validity metadata. Use the supported policy operation to restore a valid record and verify it in the view."
     },
     "forward_projection_invalid": {
       "category": "error",
@@ -1119,12 +1119,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The forward projection overflowed an integer.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A time, quantity or statistic exceeded the numeric range of the projection or maintenance calculation.",
+      "common_causes": "A projected completion or regeneration step may overflow, or a maintenance statistic may not fit its result type.",
+      "handling": "Check the horizon, time units, pool rates and affected sample magnitudes. Correct the calculation inputs before recomputing; do not clip the result."
     },
     "step_budget_exhausted": {
       "category": "warning",
@@ -1139,12 +1139,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Forward projection evidence gap: the evaluation step budget ran out before the horizon.",
-      "common_causes": "A forward projection used all max_steps evaluation steps of its configuration before it reached the end of its horizon (horizon_ms).",
-      "handling": "The steps it returned stand and its completeness is evidence_insufficient. To reach the horizon, request the projection again with a larger max_steps (at most 4096) or a shorter horizon_ms."
+      "description": "The forward projection used all evaluation steps before reaching the horizon. Later dispatches were not simulated.",
+      "common_causes": "The step loop ended with projected time still before the horizon; advancing to scheduled wakes also consumes iterations.",
+      "handling": "Review the horizon, step allowance and simulated wake sequence. Treat end-of-horizon pool values as incomplete until a bounded projection covers the interval."
     },
     "effect_evidence_insufficient": {
       "category": "warning",
@@ -1159,12 +1159,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Forward projection evidence gap: a dispatched task's effects are only expected, inferred or not fully confident.",
-      "common_causes": "A task that a forward projection would dispatch declares a consumed or produced effect that is only expected (expected_amount_milli), still pending, of a confidence below 1000 or inferred, so the projection stops before that round; the gap names the task (task_id).",
-      "handling": "The projection is valid up to that round and its completeness is evidence_insufficient. It goes further only when the task's catalog declares those effects as exact, observed amounts at full confidence, which is the catalog author's to change."
+      "description": "A simulated dispatch had insufficient evidence for an exact resource effect. Projection stopped before applying that round.",
+      "common_causes": "A consumed or produced amount was expected or pending, had confidence below 1000 milli or came from inference.",
+      "handling": "Review the affected task's effect declarations and evidence. Obtain supported exact effects before relying on later projected dispatches or balances."
     },
     "strategy_report_invalid": {
       "category": "error",
@@ -1199,12 +1199,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A strategic report does not match the active catalog.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The strategic projection could not use the supplied catalog generation or one of its required templates.",
+      "common_causes": "The catalog hash or version differs, or a referenced task or activity template is absent, scoped incorrectly or incompatible with the load profile.",
+      "handling": "Match the report to the intended catalog generation. Check template references, game scope and load declarations before projecting again."
     },
     "strategy_template_ambiguous": {
       "category": "error",
@@ -1259,12 +1259,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Strategic planning-lane reason: execution continues under a matched template.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "This reason describes a strategic assessment that can continue without planning. This build excludes that disposition before recording planning-lane reasons.",
+      "common_causes": "The assessment has no shortfall, or an actionable or best-effort assessment matched a conditional template. Neither condition normally emits this code.",
+      "handling": "Check the assessment and selected template rather than inferring a dispatch. If this reason appears in the planning lane, retain the projection and report the inconsistent lane entry; do not replay work."
     },
     "no_conditional_template_matched": {
       "category": "info",
@@ -1279,12 +1279,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Strategic planning-lane reason: no conditional template matched the assessment, so it needs planning.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An actionable or best-effort assessment matched no conditional template. The projection placed it in the planning lane.",
+      "common_causes": "No template covered both the calculated band and the inclusive urgency range.",
+      "handling": "Compare the assessment band and urgency with the goal's template conditions. Resolve the uncovered case before proposing generated tasks."
     },
     "pinned_observation_missing": {
       "category": "info",
@@ -1321,12 +1321,12 @@
         "actual_bytes": "optional",
         "limit_bytes": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the scheduling catalog's documents together exceed the catalog size bound. Workflow #515 CATALOG-LOUD: as the cause of a composition of the standard packs refused as a whole (policy_catalog_compile_failed, naming no game, of the Runtime's scheduler workbench, check-config's preview and notes, actingd suspended and the Lab's packs), it carries actual_bytes, the composed documents' bytes together, and limit_bytes, the catalog bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The combined scheduling documents exceeded the catalog's 16777216-byte limit. Compilation stopped before parsing.",
+      "common_causes": "The tasks, pools, activity, timeline and optional selection documents together exceeded the byte allowance.",
+      "handling": "Compare actual_bytes and limit_bytes when present. Reduce the total source size and check each document's own limit before compiling again."
     },
     "unknown_field": {
       "category": "error",
@@ -1341,12 +1341,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a scheduling document carries a field its schema does not declare.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduling source contains a field or field form that its declared schema or enclosing object does not support.",
+      "common_causes": "A member may be unrecognized, restricted to scheduling v2 or disallowed in that particular reference.",
+      "handling": "Locate the first rejected member and check its spelling, parent and schema version. Correct the declaration and validate the whole catalog."
     },
     "descriptor_mismatch": {
       "category": "error",
@@ -1361,12 +1361,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the scheduling documents of one catalog do not share one schema version and catalog descriptor.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The four scheduling documents did not form a catalog with one supported schema and identical catalog descriptors.",
+      "common_causes": "The schema versions differed or were unsupported, or a catalog descriptor differed from the tasks document.",
+      "handling": "Compare the tasks, pools, activity and timeline descriptors in full. Supply one coherent revision and validate all four together."
     },
     "predicate_unreachable": {
       "category": "error",
@@ -1381,12 +1381,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a task predicate cannot be satisfied as declared, for example an empty or unbounded boolean group.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Catalog validation rejected a boolean predicate group or timeline interval that cannot be used as declared.",
+      "common_causes": "An all or any group is empty or too large, an all group has conflicting equalities, or a validity interval ends at or before its start.",
+      "handling": "Check group size and equality constraints or correct the half-open validity interval. Validate before relying on the trigger."
     },
     "predicate_uncomputable": {
       "category": "error",
@@ -1421,12 +1421,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a task's loop budget or runtime bound is missing or zero.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A task or activity profile declared a zero execution bound or inconsistent timing limits. Compilation failed.",
+      "common_causes": "A runtime, loop or detection budget is zero, a detection duration exceeds its window budget, or the minimum interval exceeds the maximum.",
+      "handling": "Check the task's duration and clamp and the profile's budgets and intervals. Supply positive bounds where required and consistent intervals before validation."
     },
     "effect_incompatible": {
       "category": "error",
@@ -1461,12 +1461,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the catalog declares no approval reference.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A catalog document outside scheduling v2 had an empty approval reference list. Compilation rejected it.",
+      "common_causes": "The document supplied no approval references under a schema requiring at least one.",
+      "handling": "Verify the schema and supply the applicable valid approval references. Keep the catalog descriptors consistent across the documents."
     },
     "priority_selection_without_document": {
       "category": "error",
@@ -1481,12 +1481,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the catalog asks for priority selection but holds no selection document.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The catalog enabled priority selection without supplying its selection document. Compilation failed.",
+      "common_causes": "The tasks document declared priority_selection but the same catalog contained no selection source.",
+      "handling": "Supply the corresponding selection document or remove the unused priority declaration. Validate the complete catalog together."
     },
     "priority_selection_percentile_invalid": {
       "category": "error",
@@ -1501,12 +1501,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: the priority selection's defer and promote percentiles are not declared together, are out of range, or are out of order.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The priority selection percentile pair was incomplete or violated the allowed order or range.",
+      "common_causes": "Only one percentile was supplied, or the pair failed 0 <= defer < promote <= 100.",
+      "handling": "Set both integer percentiles in increasing order within 0 through 100, or omit both for absolute thresholds. Validate the catalog again."
     },
     "feature_locked": {
       "category": "info",
@@ -1567,12 +1567,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Every candidate of the task package package_id is deferred because the pack schedule that applies to the instance (an instruction row of session.pack.schedule, else a default row of the standard package) says the package is not schedulable now; next_eligible_unix_ms is the end of the covering row.",
-      "common_causes": "A person or an agent closed the package for a period; the standard package closes it by default.",
-      "handling": "Nothing to repair. Write a row that makes the package schedulable, or wait for the row to end."
+      "description": "The effective package schedule marked this candidate's package unschedulable at evaluation time. Placement was deferred.",
+      "common_causes": "The applicable schedule row covering the instant closed the package for the instance.",
+      "handling": "Check package_id and the controlling instance, server or game row. Respect next_eligible_unix_ms when supplied and reassess the effective schedule before dispatch."
     },
     "pack_schedule_unknown_package": {
       "category": "info",
@@ -1629,12 +1629,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selected scheduling candidate's deterministic total score ranked it first on its instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler recorded the deterministic total rank score for a candidate selected for dispatch.",
+      "common_causes": "The candidate survived the placement and selection checks and reached the dispatch-intent branch.",
+      "handling": "Read the total alongside any ranking breakdown and competing candidates. Verify the dispatch result separately."
     },
     "score_computed": {
       "category": "info",
@@ -1649,12 +1649,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The score stage computed a scheduling candidate's effective score from its selection score, utility term, manual offset and applied resource target.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler computed the candidate's effective score from the applicable terms. This does not establish selection.",
+      "common_causes": "Selection, utility, manual offset or resource terms participated in the scoring pass, with any applicable override.",
+      "handling": "Compare the effective score with its component terms, overrides and thresholds. Follow the promotion, deferral and final placement reasons."
     },
     "score_unknown": {
       "category": "info",
@@ -1670,12 +1670,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The selection document could not score a scheduling candidate because one of its gates rejected it (rule_id); only the utility term, the manual offset and any applied resource target apply.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection gate rejected this candidate, so the scheduler calculated its priority without a selection-document score.",
+      "common_causes": "The selection collector returned a rejected gate rather than a scored verdict.",
+      "handling": "Review rule_id and the gate inputs, then inspect the remaining utility, offset and resource terms. Do not infer that scheduling rejected the task outright."
     },
     "score_cost_unknown": {
       "category": "info",
@@ -1690,12 +1690,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Neither a scheduling candidate's last run duration nor its declared expected duration is above zero, so its utility term is dropped.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler used no utility contribution for a valued candidate because its resolved time cost was zero.",
+      "common_causes": "A supplied runtime estimate resolved to zero. Without an estimate the evaluator uses a positive previous duration or the declared duration, which catalog validation requires to be nonzero.",
+      "handling": "Check the runtime estimate, last duration and declared duration in milliseconds. Review the remaining score terms rather than treating the task as free."
     },
     "decision_candidate_not_selected": {
       "category": "info",
@@ -1714,12 +1714,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A dispatch decision record lists another candidate of the same instance (task_id) that was not selected: why it did not run (the last reason of its decision, the one that settled it, never none), the state of its decision (decision_state) and its eligibility. The values why, decision_state and eligibility are written since 0.12.5 (Workflow #411 A26); the ranking terms of a ranked candidate stay developer text.",
-      "common_causes": "The instance ran another candidate this round (why instance_already_selected), or a deferral or block settled this candidate (its own reason code as why).",
-      "handling": "Nothing to do for the record itself. To find out why a task did not run, read why: it is the code of the condition that held the task back, and that code's own handling applies."
+      "description": "The selected task's decision record includes another task on the same instance that was not chosen.",
+      "common_causes": "The alternative was within the comparison limit and the remaining space in the reason chain.",
+      "handling": "Read task_id, why, decision_state and eligibility together. Check the task's own decision for context; a comparison entry need not be a ranked runner-up."
     },
     "resource_target_unmapped": {
       "category": "info",
@@ -1735,12 +1735,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource target (resource_target_id) of the instance's resource-targets policy cannot be mapped to the candidate's task or resource.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not connect a resource target to this task's production under the current catalog.",
+      "common_causes": "The target pool could not be resolved or the named task does not produce the required resource.",
+      "handling": "Check resource_target_id against current pool declarations and the task's outputs. Correct the mapping before expecting that target to affect ranking."
     },
     "resource_target_override": {
       "category": "info",
@@ -1798,12 +1798,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource target (resource_target_id) is met: its gap is closed and it no longer moves the candidate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The current inventory met or exceeded the target amount. This target no longer adjusts the task's score.",
+      "common_causes": "The mapped target had a valid nonnegative reading and the remaining gap was zero.",
+      "handling": "Check resource_target_id and the current balance. Expect any override from this target to be released; verify the final decision for other influences."
     },
     "resource_target_applied": {
       "category": "info",
@@ -1819,12 +1819,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource target (resource_target_id) with an open gap is applied to the candidate's effective score.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler included a resource target with an open shortfall in this task's effective score.",
+      "common_causes": "A valid observation was below the target and the mapped task had a calculable useful yield.",
+      "handling": "Check resource_target_id, the observed gap, per-run contribution and adjustment mode. Follow the final decision before assuming a dispatch or inventory change."
     },
     "fact_refresh_resolved": {
       "category": "info",
@@ -1842,12 +1842,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #384 D2-S5: the candidates of the instance no longer wait for the key (fact_key) they waited for: the latest policy cycle found it known, or no candidate reads it any more. Only a transition of the fact refresh recorder (an actingd daemon line, and from AO-4 a policy.fact_refresh_transition record), never a decision reason; package_id names the instance's recognition maintenance package when one served the key.",
-      "common_causes": "The instance's recognition maintenance package or another run read the key, or the catalog changed.",
-      "handling": "Nothing to do."
+      "description": "An instance and fact key previously awaiting refresh no longer appeared in the current wait set. This does not prove a new reading arrived.",
+      "common_causes": "The fact may now be usable, or no candidate may still need it. The recorder retains waits for held instances.",
+      "handling": "Compare instance_id and fact_key with the latest candidate decisions and actual observation before treating the fact as known. Use package_id only if present."
     },
     "policy_remedy_waiting": {
       "category": "info",
@@ -1869,12 +1869,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a task is held because its latest policy run on the instance ended on an outcome key (outcome_key) whose package declares a remedy for a need (need), and the remedy has not been served yet; the task is retried once after it. decision_id names the round (the blocked run's decision). The pair is deferred at position 8a of the order of deferrals with no wake of its own; gate_code and next_eligible_unix_ms say what holds the remedy's provider back, when known. For the clock-slot records it is a waiting gate.",
-      "common_causes": "The remedy's provider task is waiting for its own gate (budget, activity window, blackout, pacing, a held instance) or is running.",
-      "handling": "None; the hold ends when the remedy is served, when the round stops, or at the end of the activity window."
+      "description": "The scheduler held a blocked task while its remedy round was still open. A provider may be pending or already in flight.",
+      "common_causes": "A requested provider has not yet served the need, or another layer of the remedy chain must proceed first.",
+      "handling": "Follow decision_id, need and the provider's status. Respect any gate_code or next_eligible_unix_ms. Reconcile in-flight work before considering more requests."
     },
     "policy_remedy_requested": {
       "category": "info",
@@ -1930,12 +1930,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a blocked task (task_id) is run again once, ahead of its trigger and cooldown and promoted, because the remedy it needed has run: capability names the capability whose provider served it, decision_id the round, outcome_key the blocked result and remedy_depth the layer; count and limit_count are the layer's requests used and scheduling.remedy.max_per_round. The retry is an ordinary policy dispatch; a retry that fails is an ordinary failure and closes the round.",
-      "common_causes": "A provider task of the need's allowed capabilities succeeded after the block.",
-      "handling": "None."
+      "description": "The remedy planner proposed retrying the blocked task after a qualifying provider served its need. The retry has not necessarily run.",
+      "common_causes": "A successful provider or a resolved child layer supplied the capability while the remedy round was still open.",
+      "handling": "Check decision_id, remedy_depth and capability against the provider result. Follow admission and the retry's own outcome; do not start an extra run."
     },
     "policy_remedy_unchosen": {
       "category": "warning",
@@ -1959,12 +1959,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a blocked task stopped and waits for a person: no source allows a usable remedy for its need (remedy_problem no_choice: no target record, configuration row or package default names it; choice_none: the deciding source says none; choice_invalid: the choice names a capability the remedy does not list or leaves nothing allowed; parameter_invalid: a chosen parameter value is not one of the provider's declared options). remedy_source names the deciding source and capability the capability concerned, when there is one. Written once per round as a goal_missed planning signal (signal:remedy:stopped:) and, since 0.12.145, told where that record is new: the daemon's log and one runtime.failed record of the same outcome under the instance's links; the task stays deferred at position 8a, across windows and restarts, until remedy_inputs_digest changes or a person lifts it. Never the recovery ladder.",
-      "common_causes": "No target record and no configuration row for the need and no package default; a target record written for older packages.",
-      "handling": "Write the need's choice (actinglab remedy set, ac_remedy_set) or the configuration rows (scheduling.remedy.choices); or fix the game by hand and lift (actinglab remedy lift). Any change of the choices lifts the stop."
+      "description": "The planner stopped the remedy round because no usable choice or parameter set was available. The blocked task remains held.",
+      "common_causes": "A source may explicitly decline the remedy, supply an invalid or absent choice, or specify unusable provider parameters.",
+      "handling": "Check remedy_problem, need and any remedy_source or capability. Respect an explicit refusal; correct the source or obtain a deliberate choice before resuming the task."
     },
     "policy_remedy_unavailable": {
       "category": "error",
@@ -2044,12 +2044,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a stopped blocked task was released because the inputs of its remedy decision changed (remedy_inputs_digest differs from the stop's: a target record, the configuration rows, a package's remedy or provides declarations, the provider task set or the active catalog) or a person lifted it; it follows its own trigger rules again. Written once per round as a goal_missed planning signal (signal:remedy:lifted:).",
-      "common_causes": "A choice was written or lifted; the configuration, a package's declarations or the catalog changed.",
-      "handling": "None."
+      "description": "The planner proposed lifting a recorded remedy stop because it no longer matched the current inputs or blocked round.",
+      "common_causes": "The remedy input digest changed, or a previous stop no longer corresponded to a current root remedy.",
+      "handling": "Compare decision_id and remedy_inputs_digest with the earlier stop. Confirm the lift was recorded, then reassess eligibility and prior actions; a lift does not mean the need was served."
     },
     "policy_remedy_expired": {
       "category": "warning",
@@ -2071,12 +2071,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a remedy round ended with the activity window of its blocked run (window_end_unix_ms) before the remedy was served; the blocked task and its chain follow their own trigger rules again, and the next window's run opens a new round if the block remains. gate_code names the gate that held the provider back, when known. Written once per round as a goal_missed planning signal (signal:remedy:expired:).",
-      "common_causes": "The provider stayed behind a budget, window, blackout or pacing gate until the window ended.",
-      "handling": "None, if it is rare; otherwise widen the provider's window or budget."
+      "description": "An outstanding remedy round reached the end of its activity window and was no longer planned in that round.",
+      "common_causes": "The round was not resolved or closed before the evaluation reached window_end_unix_ms.",
+      "handling": "Check decision_id, window_end_unix_ms and any provider gate or in-flight result. Reevaluate normal eligibility and avoid duplicating an earlier remedy."
     },
     "policy_dispatch_parameters": {
       "category": "info",
@@ -2124,12 +2124,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.5",
-      "description": "Scheduling decision reason (Workflow #405): a `fact_time_reached` predicate is false because the time its fact holds (a `timestamp_ms` value) plus the predicate's `offset_ms` has not come yet. next_eligible_unix_ms is that instant; the evaluation wakes at it. When the predicate decides the trigger, the decision ends with trigger_false.",
-      "common_causes": "The work the fact describes has not finished yet.",
-      "handling": "None. The task becomes due at next_eligible_unix_ms, or earlier when a newer reading moves the time."
+      "description": "The timestamp fact was usable, but the time it specifies after the policy offset had not arrived. The predicate was false.",
+      "common_causes": "Evaluation time was earlier than the adjusted timestamp and this reading had not already been served.",
+      "handling": "Check fact_key and next_eligible_unix_ms. Revalidate the reading at the earlier of its next freshness change and the due time before scheduling."
     },
     "fact_time_unavailable": {
       "category": "info",
@@ -2146,12 +2146,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.5",
-      "description": "Scheduling decision reason (Workflow #405): a `fact_time_reached` predicate is false because its fact gives no time: it is missing, its confidence is 0, it is older than the predicate's max_age_ms, it is past its own expiry, or its value is not a timestamp_ms value (fact_time_problem). Unlike a `fact` predicate it is false, not unknown, so no fact refresh is requested; a catalog that also names a clock in an `any` still runs the task at the clock.",
-      "common_causes": "The package that publishes the time has not run since the instance facts were created, or ran longer ago than max_age_ms; the catalog names a key the package does not publish, or the package publishes it with another value type.",
-      "handling": "Check that the package publishes the key as timestamp_ms and that max_age_ms covers the time between its runs. The fallback clock covers the gap."
+      "description": "The time predicate returned false because the referenced fact supplied no usable timestamp. This check requested no refresh.",
+      "common_causes": "The fact may be absent, have zero confidence, be stale or expired, or carry another type.",
+      "handling": "Check fact_key and fact_time_problem. Restore a current timestamp in the correct scope before relying on this time condition."
     },
     "policy_chain_handover_waiting": {
       "category": "info",
@@ -2169,12 +2169,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Scheduling decision reason (Workflow #411 B41, contracts/scheduling/README.md \"Chain Handover\"): the candidate waits for the chain step that goes first on its instance. A chain's predecessor run ended completed on the page the instance rests on (page_id), that page is in the entry page set of the step's package (task_id, the step), and the step is dispatched this round, so every candidate that ranked ahead of it on the instance waits, a fact refresh reading included: its run would take the instance off that page first. The candidate keeps its own due time and has no wake of its own; it keeps waiting while the step waits for its random delay (part of its dispatch), and takes its turn when another gate defers the step (an admission gate or the shared run limits) or the step is no longer a candidate. A step whose own trigger or selection document reads a key the fact refresh reads is no candidate, so the refresh goes first.",
-      "common_causes": "A chain step became due right after its predecessor ended on the page the step starts on, while a higher-ranked task or a fact refresh reading was due on the same instance.",
-      "handling": "None. The waiting candidate runs after the chain step."
+      "description": "This candidate yielded to a chain successor that could start from the instance's resting page. The successor may itself be waiting.",
+      "common_causes": "The page was observed during a successful predecessor run and belongs to the successor's entry set. The handover retained priority on the device.",
+      "handling": "Check task_id, page_id and the successor's placement or gate before expecting other work to resume. Verify the run separately."
     },
     "resource_reserve_insufficient": {
       "category": "info",
@@ -2218,12 +2218,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "Scheduling decision reason (SCH-M CF-1, contracts/scheduling/README.md \"Condition edges\"): a `dependency_completed` predicate with `since_own_run: true` is false. The predecessor's latest terminal state (predecessor_task_id) is one the predicate accepts, but this task (task_id) already served it: its latest run on the instance succeeded and was dispatched no earlier than the predecessor's latest dispatch. The edge is true again after the predecessor's next accepted terminal. When the predicate decides the trigger, the decision ends with trigger_false.",
-      "common_causes": "The successor already ran successfully after the predecessor's latest run.",
-      "handling": "None. The task becomes due after the predecessor's next run ends in an accepted state."
+      "description": "The scheduler treated an accepted predecessor outcome as already served by this task's successful run. The dependency predicate was false.",
+      "common_causes": "The dependency requires a new predecessor run and the successful task dispatch was not earlier than the predecessor's last known dispatch.",
+      "handling": "Compare task_id and predecessor_task_id on the same instance. Check the latest dispatch times before expecting this dependency to trigger again."
     },
     "fact_time_served": {
       "category": "info",
@@ -2240,12 +2240,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "Scheduling decision reason (SCH-M CF-1, contracts/scheduling/README.md \"Condition edges\"): a `fact_time_reached` predicate with `once_per_reading: true` is false because the time its fact holds was already served: this task's latest run on the instance succeeded and was dispatched (served_by_dispatch_unix_ms) at or after that time plus the predicate's offset_ms and at or after the reading's observation. It stays false, with no wake, until a reading observed after that dispatch gives a time; that reading's publication wakes the scheduler. When the predicate decides the trigger, the decision ends with trigger_false.",
-      "common_causes": "The task already ran after the time the latest reading gave; the work it serves shows no new time (for example a slot left empty shows no countdown).",
-      "handling": "None. A newer reading of the fact makes the task due again; a catalog that names a free-slot fact in an `any` covers an emptied slot."
+      "description": "A successful dispatch had already served the current timestamp reading. The once-per-reading condition returned false.",
+      "common_causes": "The successful task started at or after both the adjusted target time and the observation time.",
+      "handling": "Compare served_by_dispatch_unix_ms with the timestamp and observation for fact_key. Reassess on a newer reading rather than repeating the served operation."
     },
     "fact_reference_unavailable": {
       "category": "info",
@@ -2262,12 +2262,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.14",
-      "description": "Scheduling decision reason (#386 CF-4, contracts/scheduling/README.md \"Fact references\"): a `fact` predicate whose value is a fact reference ({type: fact, fact_key, offset}) is false because the referenced fact (fact_key) gives no integer in the predicate's scope; since #386 CF-5 (\"Pool fact references\") also a `resource_projection` whose value is one, whose referenced fact is read in the pool's scope with no max_age_ms. unknown_reason says why: fact_missing (no such fact), fact_low_confidence (confidence 0), fact_stale (observed longer ago than the predicate's max_age_ms), fact_expired (past its own expiry) or type_mismatch (it holds no integer). The predicate asks for no fact refresh and gives no wake; the referenced fact's next reading wakes the scheduler. When the predicate decides the trigger, the decision ends with trigger_false.",
-      "common_causes": "The package that reads the predicate's fact has not read the referenced fact (for example a capacity) yet, its reading is older than the predicate's max_age_ms, or it publishes the referenced fact with another value kind.",
-      "handling": "None. The task becomes due once a fresh integer reading of the referenced fact compares true; publish the referenced fact with the predicate's fact, or raise max_age_ms in the rules."
+      "description": "The fact or pool comparison lacked a usable integer on its reference side. The predicate returned false.",
+      "common_causes": "The referenced fact may be missing, stale, expired, untrusted or of the wrong type in the applicable scope.",
+      "handling": "Check fact_key and unknown_reason in the predicate or pool scope. Restore a current integer reading before comparing; do not substitute zero."
     },
     "policy_concurrent_runs_deferred": {
       "category": "info",
@@ -2286,12 +2286,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.22",
-      "description": "Scheduling decision reason (Workflow #427-B, contracts/scheduling/README.md \"Shared run limits\"): a candidate waits because performance.pacing.max_concurrent_runs (limit_count) is reached. used policy dispatches take its slots: admitted_count admitted or running across every instance (admitted and not yet settled) and round_selected_count chosen earlier in the same evaluation round. Each dispatch counts once; a refused or settled one frees its slot. Without the key there is no such limit and the code is never given.",
-      "common_causes": "performance.pacing.max_concurrent_runs is set, and that many policy dispatches run or were chosen ahead in the round.",
-      "handling": "None: the candidate is evaluated again after a dispatch settles. Remove or raise performance.pacing.max_concurrent_runs (read when actingd starts) to let more run at once; 1 runs one policy dispatch at a time across every instance."
+      "description": "The round could not allocate another policy run because admitted work and earlier choices filled the concurrent-run limit.",
+      "common_causes": "The global slot count reached or exceeded the configured limit across instances.",
+      "handling": "Compare used and limit_count with admitted_count and round_selected_count. Reassess when capacity changes; do not treat all chosen intents as running."
     },
     "fact_probe": {
       "category": "info",
@@ -2309,12 +2309,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.32",
-      "description": "Scheduling decision reason (SS-5, contracts/scheduling/README.md \"Self-read fact probe\"): a `fact` predicate with `on_unknown: probe` reads its fact (fact_key, a reading of the task's own package) as unknown for unknown_reason (fact_missing, fact_low_confidence, fact_stale, fact_expired or type_mismatch). The fact's unknown period began at the later of the latest occurrence of a timeline reset that clears the key and the end of the freshness of an expired reading. Without served_by_dispatch_unix_ms the predicate is true: the task is admitted so that its run reads the fact, and no fact refresh is requested for the key. With it the predicate is false, with no wake: this task's latest run succeeded and was dispatched (served_by_dispatch_unix_ms) after the period began, and the key is still unknown; the next reading, reset or expiry ends that. When the predicate decides the trigger, a false one ends the decision with trigger_false.",
-      "common_causes": "The task's package has not read the fact since the last reset or since its last reading expired (admitted); or its run in this period read nothing usable for the key, for example the page with the reading mark was not reached (served).",
-      "handling": "None when admitted. When served, the task waits for the next reset of the key; check that the package's reading mark is on a page its run reaches and that the key is the mark's fact_key."
+      "description": "The scheduler evaluated an unknown fact under the task's self-read rule. A successful run may already have served this unknown period.",
+      "common_causes": "The predicate permits a probe and the fact could not be resolved. The latest applicable reset or expiry bounds the unknown period.",
+      "handling": "Check fact_key and unknown_reason. If served_by_dispatch_unix_ms is present, do not repeat the probe for that period. Otherwise check the final decision before expecting a read."
     },
     "policy_no_progress": {
       "category": "info",
@@ -2331,12 +2331,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.34",
-      "description": "Scheduling decision reason (SS-4, Alice's ruling 105 A; contracts/scheduling/README.md \"No-progress guard\"): the no-progress guard holds the pair. Its latest run, dispatched at served_by_dispatch_unix_ms, succeeded, and since its admission none of the facts that admission was decided on (its basis: of the parts that made its trigger true, the resource. and inventory. facts they name, every completion time a fact_time_reached names and the facts of the pools they project; and the readings and capacity facts of the pools the task reserves) has a reading whose value differs from the one the admission read; a newer reading of the same value is no progress, and a key a reset cleared reads nothing. basis_readings names every basis key (fact_key), at most 32, with the admission's reading: reading_value its canonical JSON, or reading_digest its SHA-256 when that is longer than 128 bytes, and observed_at_unix_ms; neither when the key had no reading. The pair is not dispatched, with no wake of its own, until a basis key reads another value, or (SS-4b, since 0.12.55) until it is due for a cause that run was not admitted on: its trigger true now by no basis key (a clock slot) or by a key outside the basis, which releases the guard; a failed or cancelled run is never held, nor an immediate rerun, a remedy request or an owed rerun. The guard is memory only: a Runtime start, a new catalog generation and turning scheduling.no_progress.enabled off for the instance release it.",
-      "common_causes": "The task's package succeeded without changing anything it is admitted on: it spent nothing, its reading is broken, or the game did not respond; or the facts it is admitted on are not the ones its run changes and no reading of them came since.",
-      "handling": "None when a reading of another value is expected (the package's own publication, the fact refresh, a regenerating pool). Otherwise check that the package publishes the readings its rule is admitted on; scheduling.no_progress.enabled false for the instance turns the guard off there, and turning it on again starts without a guard."
+      "description": "The scheduler held a repeat run because it had observed no changed value among the readings behind the last successful admission.",
+      "common_causes": "The previous success still matched the guard and catalog, and no different basis value had been observed.",
+      "handling": "Compare basis_readings and served_by_dispatch_unix_ms with the current evidence. Check what changed before another run; no observed progress does not prove the prior action had no effect."
     },
     "policy_benefit_nonpositive": {
       "category": "info",
@@ -2353,12 +2353,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.32",
-      "description": "Scheduling decision reason (SS-2b, Alice's ruling 104 point 3; contracts/scheduling/README.md \"Net benefit within a tier\"): a judged candidate (a business task the catalog marks benefit_judged, not continuing a business chain, SS-2e: no link walked up to its chain head is marked, and not a manual request) has a known net benefit benefit_milli that is not positive: what one run produces is worth no more than what it consumes costs, each at the resource layer's weight per valuation step (SS-2h: a consumption at its full weight whatever the pool's fill; SS-2b's discount by fullness is retired, and a pool at its cap is spent by the capped spending order instead). It is not dispatched this round; expected_duration_ms is the E it would be ranked with.",
-      "common_causes": "The task consumes more value than it produces at the current readings, or the pool valuations make its yield worth nothing.",
-      "handling": "None: the candidate is judged again at every evaluation; a regenerating pool it consumes wakes the evaluation at its next step. Revise the task's produces and consumes or the pools' valuation in the resource side's schedule.json if the value is wrong."
+      "description": "The net benefit used for admission was known but its floored milli value was not positive outside the rounding-tolerance branch. The task was deferred.",
+      "common_causes": "Production or fixed value did not yield a positive whole milli unit after costs and applicable goal exclusions.",
+      "handling": "Review benefit_milli, expected_duration_ms and the contributing valuations and costs. Reassess after relevant readings or weights change."
     },
     "benefit_unknown": {
       "category": "info",
@@ -2400,12 +2400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Scheduling decision reason (SS-2d, Alice's ruling 127; contracts/scheduling/README.md \"Net benefit within a tier\", \"Within tolerance\"): a judged candidate's exact net benefit S (before the floor) is within its rounding bound ε, |S| ≤ ε, so its sign is decided by the rounding of the exported weights and the expected quantities and is not trusted: it is neither positive nor policy_benefit_nonpositive. benefit_milli is ⌊S⌋, tolerance_milli ⌈ε⌉. zero_tier released: its task is marked benefit_realization (the model verified a realization or conversion with a real downstream use), its B is known, a pool it produces is weighed above 0 on its instance and its latest run there did not fail; it takes part in the allocation after every unjudged and every positive judged candidate of the business tier, by affinity, the tie-break and the hash, and every later gate (the reserve gate, the shared run limits, pauses and holds) still applies; the reason stays on its decision when it is dispatched. Otherwise it is deferred: unmarked, no_downstream_value or latest_failed. The idle plan counts no such decision as due or as a wake of its own.",
-      "common_causes": "The task's run converts value at the margin of the modelled steady state (its value is 0 at the exported prices), or the pools' valuation scale is too coarse for its quantities.",
-      "handling": "None when the model gives the task a value of 0: a marked realization runs when its instance has nothing of positive benefit, an unmarked one waits. If the model's value is not 0, raise the pools' valuation scale (acmodel bindings check reports precision_low with a suggested scale)."
+      "description": "The exact net benefit used by the admission gate fell within a nonzero tolerance. The scheduler applied its zero-tier rules.",
+      "common_causes": "The absolute amount did not exceed the tolerance before rounding. Below a pool trigger the gate can exclude goal terms from both amounts.",
+      "handling": "Read zero_tier with benefit_milli and tolerance_milli. Check the realization declaration, downstream value, last result and any other hold before expecting selection."
     },
     "realization_cycle": {
       "category": "error",
@@ -2420,12 +2420,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Catalog compile diagnostic (SS-2d; contracts/scheduling/v2/README.md, benefit_realization): the tasks marked benefit_realization form a cycle through the pools they consume and produce (each marked task links every pool it consumes to every pool it produces, over the whole catalog, a task that consumes and produces one pool included); one diagnostic at the benefit_realization member of each marked task on such a cycle. The catalog is refused, so no zero-benefit loop can run.",
-      "common_causes": "Two realization or conversion rules convert into each other's inputs, or one rule produces a pool it consumes.",
-      "handling": "Remove the realization mark from the rule the model does not verify, or break the conversion cycle in the model and bind the rules again."
+      "description": "Marked benefit-realization tasks formed a cycle through the pools they consume and produce. Catalog validation failed.",
+      "common_causes": "A marked task may return to one of its own input pools directly or through other marked producers.",
+      "handling": "Trace each reported task's outputs back to its consumed pools. Correct the circular declarations and validate the complete catalog."
     },
     "capped_spend": {
       "category": "info",
@@ -2511,12 +2511,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.46",
-      "description": "Catalog compile diagnostic (SS-2h; contracts/scheduling/README.md \"Pool lines\"): a pool's stop_line and hard_line break their rules, at the member: one is written without the other, the stop line is not above the hard line (two constants, or two references to one fact compared by their offsets), or a line is above the pool's capacity (a constant above a constant capacity, or a reference to the capacity's own fact with a larger offset). Lines a compilation cannot compare are checked at each evaluation (lines_invalid). The catalog is refused.",
-      "common_causes": "A schedule.json pool binds only one of its two thresholds, or the hard line was bound above the stop line.",
-      "handling": "Write both lines, the stop line above the hard line and neither above the capacity, and bind them again."
+      "description": "The catalog's pool lines are incomplete or have an invalid relationship to each other or to capacity.",
+      "common_causes": "Stop and hard lines may not be paired, or comparable values violate hard < stop <= trigger <= capacity when a trigger is supplied.",
+      "handling": "Declare stop and hard together. Compare constants or offsets on the same fact, keep any trigger at or above stop and all lines within capacity, then validate."
     },
     "pool_lines_unvalued": {
       "category": "warning",
@@ -2531,12 +2531,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.46",
-      "description": "Catalog compile diagnostic, a warning (SS-2h fix 1; contracts/scheduling/README.md \"Pool lines\"): a pool writes stop_line and hard_line but no declared valuation (none, or the pending marker), at its stop_line. Only a valued pool's lines take part in the hard line and the capped spending order, so these are carried as written and change no decision. The catalog compiles; the warning is listed with the compiled catalog and in its dry-run report.",
-      "common_causes": "The pool's thresholds were bound before its valuation, or its valuation is still the pending marker.",
-      "handling": "Bind the pool's valuation, or remove the lines until it has one."
+      "description": "A pool declares spending lines but has no usable valuation. These lines do not participate in valued-pool spending decisions.",
+      "common_causes": "The pool declares both stop and hard lines while its valuation is absent or pending.",
+      "handling": "Check whether these lines should govern spending. Supply a valid valuation if required and verify the catalog warnings and resulting placement decisions."
     },
     "benefit_fixed_value": {
       "category": "info",
@@ -2554,12 +2554,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.52",
-      "description": "Scheduling decision reason (#428 SCHED-C1a, the owner's two kinds of scoring of 11-09; contracts/scheduling/README.md \"Fixed values written in the pack\"): a judged candidate's net benefit benefit_milli was computed from its task's fixed value fixed_value_milli (benefit_fixed_value_milli, written in its standard pack as the rule member fixed_value_milli), the value of one run without the cost of the pools it consumes, of either sign, 0 included (#503 FIXV, since 0.12.101): B is V plus the goal terms of the pools it produces (each pool's gap weight a goal in force gives it, never its base valuation, so a priced product adds nothing without a goal) without a consumption, and that less the consumption's cost otherwise; for the head of a capped spending order B charges only the part of its consumption below the stop line. expected_duration_ms is the E it is ranked with by B ÷ E. The reason comes before the decision's other reasons, whether the candidate was dispatched, deferred (policy_benefit_nonpositive, benefit_within_tolerance), held by a pool's lines (pool_line_held) or spent by a capped order (capped_spend).",
-      "common_causes": "The resource side wrote the rule's value as settled in its schedule.json.",
-      "handling": "None. Change the rule's fixed_value_milli in schedule.json if the value is wrong; a consumed pool's cost is its valuation's."
+      "description": "The benefit calculation used the task's fixed value in place of ordinary base production value. Costs and applicable goal terms can still change the result.",
+      "common_causes": "A judged task declared a fixed value and the evaluator obtained a known benefit.",
+      "handling": "Compare fixed_value_milli with benefit_milli, consumption costs, applicable goal terms and expected_duration_ms. Check later holds or selection separately."
     },
     "fixed_value_conflict": {
       "category": "error",
@@ -2574,12 +2574,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.52",
-      "description": "Catalog compile diagnostic (#428 SCHED-C1a; contracts/scheduling/README.md \"Fixed values written in the pack\", contracts/scheduling/v2/README.md, benefit_fixed_value_milli): a task's fixed value stands beside benefit_realization true, at its benefit_fixed_value_milli (a standard pack's rule at its fixed_value_milli): the zero tier reads a modelled value's rounding and a product weighed above 0, which a fixed value does not have, so the catalog is refused. Since #503 FIXV (0.12.101) a produces entry on a pool whose valuation is a declared block or the pending marker is no conflict: the task's base value is the fixed value alone, and its productions feed only its goal terms.",
-      "common_causes": "A model export marked a rule a realization and kept its fixed value.",
-      "handling": "Remove the fixed value or the realization mark in the same change."
+      "description": "A task declared both a fixed benefit value and benefit realization. The catalog rejected the combination.",
+      "common_causes": "A fixed-value task also enabled the realization rule that uses modeled downstream production.",
+      "handling": "Choose the intended valuation model, correct the conflicting task declarations and validate the catalog before scheduling."
     },
     "pool_lines_unspendable": {
       "category": "warning",
@@ -2602,12 +2602,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.53",
-      "description": "Scheduling decision reason and catalog compile diagnostic, a warning (#428 SCHED-C1c, the coordinator's point 11 of 11-11; contracts/scheduling/README.md \"Pool lines\", \"A pool its lines cannot spend\"): a valued pool's lines cannot spend it on an instance. Every judged consumer of the pool there (each by its declared consumption, whether or not it is a candidate) consumes more in one run than the pool's capacity (pool_capacity) less its hard line (hard_line), so no run can start from the capacity without leaving the pool below its hard line, and the pool stays full; least_consumption is the least consumption among them, stop_line the pool's stop line. At an evaluation where the pool's reading is at or above its trigger line (the capacity without one) no capped episode begins (one under way waits) and the pool's judged candidates are deferred with this reason, which the not-run explanation (ScheduleExplanation) shows; the idle plan counts it neither due nor as a wake of its own, as pool_line_held. Where the compiler can tell (a constant hard line against a constant capacity, or a hard line that references the capacity's own fact, against every consumer's known consumption) the catalog also compiles with this warning at the pool's hard_line, its values in the diagnostic's text, which reaches config.catalog_warnings and the overview. As a decision reason it carries lines_source (#428 SCHED-C1e): the instance's own scheduling.pool_lines (instance), the catalog (catalog) or the defaults (default); the compile diagnostic, which reads the catalog alone, carries none. #428 SCHED-C1f1 (contracts/scheduling/README.md \"A run's consumption read from a fact\"): the decision reason reads each consumer's consumption in effect on the instance, a consumption read from a fact as its usable value or its fallback, and when the consumer that gives least_consumption (the first by task id among equal ones) reads its consumption from a fact it carries consumption and consumption_source (fact or fallback); the compile diagnostic reads each consumer's declared consumption, a consumption read from a fact at its fallback.",
-      "common_causes": "The pool's hard line is closer to its capacity than its cheapest consumer's run: the released rule H = S - (the costliest run) was broken by a hard line moved up, a capacity read lower or a consumer's declared consumption raised.",
-      "handling": "Lower the pool's hard_line (or raise its capacity reading) so that at least one consumer's run fits between the capacity and the hard line, or lower a consumer's declared consumption if it is wrong."
+      "description": "Even the smallest considered one-run consumption exceeds the space between pool capacity and the hard line.",
+      "common_causes": "The declared or effective minimum spend is larger than capacity minus the protected balance.",
+      "handling": "Compare least_consumption with pool_capacity minus hard_line where reported. Verify effective costs and lines for the instance before relying on capped scheduling."
     },
     "consumption_fact_unusable": {
       "category": "warning",
@@ -2627,12 +2627,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.54",
-      "description": "Scheduling decision reason, a warning (#428 SCHED-C1f1, register §1.303, the coordinator's rulings of 11-11 on its nine questions; contracts/scheduling/README.md \"A run's consumption read from a fact\"): the task's consumption of the pool pool_id is read from the instance fact fact_key, with a fallback, and the instance holds a record of it that is present and current but not usable: unknown_reason fact_low_confidence for a confidence of 0, or type_mismatch for a value of another kind, a record list or an integer outside 1..=2^53-1 or above a constant capacity of the pool. The evaluation reads the fallback, and consumption is the task's whole consumption of the pool in whole units it reads with it. It is the first reason of each decision of the task on the instance in the evaluation, once per pool, before benefit_fixed_value, and never settles a decision. A record that is missing, past its own expiry or invalidated by a reset gives the fallback with no warning; the pool's reasons say so with consumption_source fallback.",
-      "common_causes": "The pack wrote the fact with a value of another kind or out of range, or with a confidence of 0; or a person set it so through an instruction.",
-      "handling": "Correct the reading the task's pack writes for the key (ac_facts shows the record), or the fallback in schedule.json if the usual amount differs; the next usable record is read at the next evaluation."
+      "description": "A current consumption fact was unusable. The scheduler used the declared fallback when calculating the task's consumption.",
+      "common_causes": "The fact had zero confidence or was not a positive safe integer within the applicable constant pool capacity.",
+      "handling": "Check fact_key and unknown_reason for task_id and pool_id. Compare consumption, the task's total in whole pool units, with the component fallback. Restore a valid reading before relying on the estimate."
     },
     "device_group_waiting": {
       "category": "info",
@@ -2655,12 +2655,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.56",
-      "description": "Scheduling decision reason (Workflow #437 MAPP-1, contracts/device-group.md, \"One pick per device per round\"): a candidate of a member of a device group does not run because another member of its device has the device. instance_id is the candidate's alias, alias the member that has the device, and device_group_wait why: selected (that member's candidate, task_id, won the device this round), held (a claim or run of that member holds the device or waits for it first; task_id with a run, holder_kind the claim kind), player_hold (a person holds the device through that member) or fenced (that member is fenced); since 0.12.67 (Workflow #437 G1), close_unconfirmed (that member is fenced for resources of its own whose state could not be confirmed, a close, an ADB check's clean-up or a contained failure having left them so, and the device is held for it until its fence is lifted; it comes before fenced). It takes the place of the code a lone instance's candidate would give (instance_already_selected, dispatch_instance_held, a control gate's code) and has no wake of its own: the other member's settlement, release or lifting wakes the next evaluation. A group of one never gives it. Workflow #437 ORD-1b (since 0.12.60, contracts/scheduling/README.md \"Order within one device\"): with selected, under the order within one device, a waiting candidate carries limit_ms, the longest time its task may wait in the queue, and remaining_ms, the time it has left before that limit (0 once past it); a candidate of the member in front, when another member's task switches the device because nothing of the front ends in time, carries required_ms, the duration its run needs, and remaining_ms, the time the waiting task that goes has left.",
-      "common_causes": "Several applications on one device, each due at once; a run, a ladder, a person's hold or a fence of another application of the same device.",
-      "handling": "None: the candidate runs once the device is free and it wins a round. A member's own holder or gate keeps its own code."
+      "description": "Another member's selection, occupancy or hold prevented this candidate from using the shared device. The host can also refuse admission on this basis.",
+      "common_causes": "A different member won the round, holds the device, needs intervention or has an unresolved close or fence.",
+      "handling": "Check device_group_wait, instance_id and alias with any holder_kind or timing values. Respect the holder and verify release or resolution before considering another dispatch."
     },
     "resource_target_package_irreversible": {
       "category": "info",
@@ -2675,13 +2675,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.60",
       "retired_in": "0.12.77",
-      "description": "Retired. Scheduling decision reason (Workflow #455 G-R2s, register section 1.369): the candidate's task carried the composer's mark irreversible_reach (its package, or a rule that followed it by a chain link, could do something irreversible by the whole game root's declarations, or a package of its game root could not be read) and its instance held a resource target record, so the record's targets were left out for this candidate, which was computed as on an instance without a record. Since 0.12.77 (Workflow #455 G-R2x, register section 1.499, the withdrawal of G-R2s; contracts/resource-targets.md \"A task that can do something irreversible\") the composer writes the mark on no task and the evaluator weighs every candidate alike, a task that carries the mark in a catalog generation of 0.12.60 to 0.12.76 included: a goal raises the weight of every task that produces its pool.",
-      "common_causes": "Before 0.12.77: a target of the instance covered a pool the task produced, or named the task, while the task's package could retire, scrap or spend what cannot be had back; or a package of the game root was unreadable.",
-      "handling": "None in 0.12.77 and later: the code is no longer emitted."
+      "description": "The scheduler used to leave stored resource targets out of a candidate's score when its task was marked as reaching an irreversible action.",
+      "common_causes": "An instance had a target record and the task or a successor was marked as potentially irreversible under the then-current catalog.",
+      "handling": "For historical decisions check the task mark and target policy. Since 0.12.77 that mark no longer removes target weights or emits this reason. Check the actual score before inferring any execution."
     },
     "resource_target_root_uncomposed": {
       "category": "info",
@@ -2697,12 +2697,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "Scheduling decision reason (Workflow #455 G-R2s round 2, register section 1.369; contracts/resource-targets.md \"A game whose root cannot be composed\", since 0.12.77, Workflow #455 G-R2x, register section 1.499, a section of its own): the Runtime's scheduler workbench cannot compose the root of the candidate's game (its metadata cannot be read, it is damaged, the composition is refused as a whole, or a refused composition cannot be narrowed to a game it composed), so the active catalog generation may not hold the game as its files give it now, and the instance holds a resource target record. A game whose root cannot be composed has no goals in effect until it composes: the record's targets are left out for every candidate of the game's instances, each computed exactly as on an instance without a record. Which games are voided: a game whose own root fails; while a game's own root fails, also every other game the active generation holds otherwise (it holds a task of the game that the present composition of the game's files does not compose with the same id and procedure; until 0.12.77 also a task that composition marked irreversible and the active generation did not, a comparison withdrawn with the mark); a composition refused as a whole voids every game whose files changed since their last composed read, which at the first check after a start is every game in use. It ends at the first successful composition of every game. Memory only: the Runtime tells the evaluator per instance, never through a fact or a snapshot; the void is part of the decision identity of each candidate of a voided instance that holds a target record (fix rounds 3 and 4), so one identity never names two decisions when a root breaks or heals, and an instance without a record keeps the identity it has when no game is voided. Fix round 4: also the workbench's info record (standard_pack_read lifecycle record), with game, one per game a check voids because the active generation holds it otherwise, at each such check; a game whose own root fails is named by that root's own record. Known limit: the forward projection does not read the void, so while a game is voided its steps still weigh that game's candidates with their goals (it would need the voided instances as an input, and its answer has no member for a candidate's reason); left to a later slice.",
-      "common_causes": "A game root's bundle.json or schedule.json is damaged, mid-write during a placement, or cannot be stat'ed; or the composed catalog of every game in use exceeds a catalog limit.",
-      "handling": "Fix the root the workbench's standard_pack_root_invalid or standard_pack_root_unreadable record names; the next check that composes ends it. During a hot placement it lasts at most one check interval."
+      "description": "The host could not rely on a current composition of the package root. The scheduler leaves affected instance targets out of candidate weighting.",
+      "common_causes": "A root failed to read or compose, or another failed root prevented a changed task binding from taking effect.",
+      "handling": "Check any reported game and the root composition and binding diagnostics. Verify successful composition and the active target weights before relying on them."
     },
     "goal_records_need": {
       "category": "info",
@@ -2718,12 +2718,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538; contracts/resource-targets.md \"Needs computed from the records\"): the host computed, before the evaluation, what the characters the instance's stored records name still need of the pool pool_id (as the root's files write it), and the goal stacked on the pool covers the candidate. Its text gives what the characters need (needed), the stock the pool's stored goal asks (stock, 0 without one), the holding (held), how much of the holding goes to the characters (to_characters, the lesser of the two), the gap max(0, needed + stock - held) and the sha256 of the tables file; the holding and what follows from it read pending while the evaluation does not know the holding. A pool without a stored goal is judged as if it held a goal of the need with the pool's own step and importance; one with a stored goal keeps that goal's step and importance and is judged as if it asked stock + needed. Memory only: nothing computed is stored. #455 MAKE (0.12.104, register section 1.558): on the pool of an item with a recipe whose items in hand make part of what its holding does not cover, on an instance with a task that makes the item (one that can run there, produces the pool and consumes the pool of one of the recipe's from items), needed is the holding and that made part, the text ends with made (the made part), and the goal the needs alone give the pool covers only such tasks; a goal stored on the pool stacks the holding alone, as before, and its text names no made part.",
-      "common_causes": "A records entry of the game root's goals.json holds records on the instance, and the characters they name are below their targets.",
-      "handling": "None: the producers of the pool are raised until the gap closes."
+      "description": "The scheduler included a need derived from stored goal records in the resource explanation for a candidate covered by that target.",
+      "common_causes": "Computed needs were combined with a compatible resource target or produced a new target for the pool.",
+      "handling": "Check pool_id, the required amount and current holdings. Distinguish a pending balance from a measured shortfall and inspect the final weight before expecting work."
     },
     "goal_records_not_applied": {
       "category": "warning",
@@ -2759,12 +2759,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): the table's held_by list, read whole and fresh, holds no row of a record's key, so the character is not held: known, and the record adds nothing. Its text lists the records (entry/key). On every candidate of the instance.",
-      "common_causes": "A record names a character the account does not have yet; or the list's reading took the character's card for another.",
-      "handling": "None until the character is held; a misread card is the reading package's to correct."
+      "description": "The known ownership list contained no row for the stored goal key. That record added no needs.",
+      "common_causes": "The configured held-by list was usable but lacked the requested key.",
+      "handling": "Check the current ownership list and stored key before expecting a contribution. Do not infer that an unreadable list means the same thing."
     },
     "goal_records_progress_unknown": {
       "category": "info",
@@ -2865,12 +2865,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): the holding of an item with a recipe, held in pool_id, is not known as the evaluator reads a target's inventory (unknown_reason the observation's: fact_missing, fact_expired, fact_low_confidence or type_mismatch; since 0.12.98, Workflow #455 RR3c, register section 1.543, fact_stale while the runs told under a goal's gap on the pool since its reading were told enough to close it (RR3d, register section 1.548: together, their production summed), until a reading observed at or after their end; absent when the id names no pool of the instance, or one not observable or out of its scope), so nothing below the item is taken apart: the items it is made from add nothing for it. Its text names the item. One for each pool, on every candidate of the instance.",
-      "common_causes": "The pool's reading has not been taken yet or has expired.",
-      "handling": "None: the pool's next reading wakes an evaluation, which takes the item apart."
+      "description": "The evaluator could not determine how much of a recipe item's need was already held. It left the need unsplit.",
+      "common_causes": "The pool was unresolved, its inventory observation was unavailable or later work made the reading stale.",
+      "handling": "Check pool_id and any unknown_reason. Resolve the pool or obtain a current holding before converting the need into recipe inputs. Do not assume zero stock."
     },
     "goal_records_item_unweighed": {
       "category": "info",
@@ -2885,12 +2885,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): the characters the stored records name need an item of the tables file that has no recipe and no pool: it is shown with what they need of it (its text lists item:need) and weighs nothing. On every candidate of the instance.",
-      "common_causes": "The tables file names an item the game root keeps no pool of.",
-      "handling": "None; the resource side gives the item a pool when one is read."
+      "description": "The goal calculation found a positive item need with no resource pool to carry its weight.",
+      "common_causes": "The goal tables name a needed item that has no pool mapping.",
+      "handling": "Check the item and required amount against the goal tables. Treat it as an unweighted need until a supported pool mapping exists."
     },
     "goal_records_condition": {
       "category": "info",
@@ -2905,12 +2905,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): a step a record's walk takes is asked a prerequisite that is a condition, no column's: it is named (its text lists entry/key/column:condition) and asks for nothing countable. On every candidate of the instance.",
-      "common_causes": "The tables file declares a prerequisite the game states outside its ladders.",
-      "handling": "None: a person meets the condition in the game."
+      "description": "A goal step depends on a named condition rather than a countable column requirement.",
+      "common_causes": "A progression lane below its target encountered a condition among its prerequisites.",
+      "handling": "Inspect the named condition and verify it separately. Do not treat its presence in the explanation as proof that it holds or as a quantity."
     },
     "goal_records_not_stacked": {
       "category": "warning",
@@ -2925,12 +2925,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): the instance holds stored records and its stored session.resource_targets record is a v1 policy, which weighs its named tasks alone: the needs the records compute are not stacked on it. On every candidate of the instance.",
-      "common_causes": "The instance's targets were written as an actingcommand.resource-targets.v1 document.",
-      "handling": "Write the instance's targets as a v2 document, or set its goals by name (goals set); the needs then stack on them."
+      "description": "The scheduler did not combine computed goal needs with an instance's version 1 resource target policy.",
+      "common_causes": "A stored v1 target policy was present when record needs were processed, including an expired v1 state.",
+      "handling": "Check the stored policy version and its validity. Use a compatible target format for combined needs and confirm the resulting pool weights before relying on them."
     },
     "spend_line_pressed": {
       "category": "info",
@@ -2976,12 +2976,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.107",
-      "description": "Scheduling decision reason (#503 PLACE-R fix round 1, register section 1.569; contracts/remedies.md sections 3.3 and 7.1): the policy evaluation did not dispatch task_id, a task whose package provides capability, by its own rule on the instance whose decision carries this reason, because a value stored for the capability's parameter parameter_name names no option the package declares for it (remedy_source target: the instance's session.remedy.choices; configuration: a row of scheduling.remedy.choices; the option is no longer declared, or the capability no longer declares the parameter), so its run would read the package's declared default instead of the stored value. The task is deferred at position 8a with no wake of its own, unless a remedy round already holds it; the stored value is not rewritten and nothing is recorded: the reason stands on the instance's not-running row (ac_overview, ac_schedule) for as long as the value does not resolve, and ends by itself at the first evaluation where it does (chosen again, cleared, or the option declared again). The same value also makes the provider not requestable by a round (policy_remedy_unchosen, parameter_invalid). Never the recovery ladder.",
-      "common_causes": "A placement changed the provider's package: the option a person or the configuration chose for the parameter is no longer declared.",
-      "handling": "Choose one of the options the goal page lists for the parameter (actinglab remedy set, ac_remedy_set) or clear the value so the package default is read on purpose; for a configuration row, change scheduling.remedy.choices."
+      "description": "A stored capability parameter failed validation and the planner withheld the provider task from ordinary dispatch.",
+      "common_causes": "The source named an undeclared parameter or selected a value outside the declared options.",
+      "handling": "Check task_id, capability, parameter_name and remedy_source. Correct the stored choice against current provider declarations before expecting dispatch; do not replay an earlier run."
     }
   }
 }

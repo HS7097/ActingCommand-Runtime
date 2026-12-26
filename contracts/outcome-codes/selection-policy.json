@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection-policy document or evaluation input is refused because an integer lies outside the safe integer range of canonical JSON.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection integer exceeded the canonical JSON range or violated a narrower policy field limit.",
+      "common_causes": "The magnitude may exceed 9007199254740991, or a confidence or comparison multiplier may exceed its own bounds.",
+      "handling": "Check integer units and field limits. Keep confidence at most 1000 milli and comparison multipliers from 1 to 1000000. Correct the source value without truncation."
     },
     "read_failed": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The offline selection-eval shell cannot read one of its input files (policy, candidates or facts).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline selection evaluator could not read a policy, candidate, fact or table file.",
+      "common_causes": "A supplied input file may be missing or inaccessible to the reader.",
+      "handling": "Verify each supplied file location and access, then rerun the offline evaluation on the intended input set."
     },
     "selection_policy_identity": {
       "category": "info",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision names the canonical identity of its selection-policy document.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decision records the SHA-256 identity of the canonical selection policy used for this evaluation.",
+      "common_causes": "Policy validation and canonical encoding succeeded and the evaluator produced a decision record.",
+      "handling": "Match this identity to the intended policy revision before comparing decisions. Check input identity separately."
     },
     "selection_inputs_identity": {
       "category": "info",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision names the canonical identity of its candidates, facts and instant.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decision records the canonical identity of the candidates, fact snapshot, evaluation time and any table rows included in the input.",
+      "common_causes": "The evaluator assembled and hashed the evaluation inputs, including table reads when the policy uses tables.",
+      "handling": "Compare this identity and the policy identity before reproducing a decision. Check the evaluation instant as well as the supplied data."
     },
     "selection_requirement_declared": {
       "category": "info",
@@ -155,12 +155,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection evaluation ended unknown: a record list could not be read, or an unknown input reached a rule whose document ends the evaluation (unknown_reason).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Selection ended without a choice because a required list was unreadable or an unknown gate or term required an abort.",
+      "common_causes": "A fact list may be missing, expired or malformed, or a rule may require evaluation to stop on an unresolved input.",
+      "handling": "Inspect unknown_reason when available and review the list or rule diagnostics. Restore the missing evidence before choosing a candidate."
     },
     "candidate_ranked": {
       "category": "info",
@@ -175,12 +175,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection candidate passed every gate and received its rank.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A surviving candidate received a one-based position after scoring and sorting. Its rank does not mean it was chosen.",
+      "common_causes": "The candidate survived all gates and terms, and evaluation reached the ranking pass.",
+      "handling": "Check the final outcome and chosen IDs before relying on the rank. A tie at the selection boundary can still prevent a choice."
     },
     "selection_selected": {
       "category": "info",
@@ -195,12 +195,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision chose the required number of surviving candidates.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator chose a positive number of ranked survivors without an unresolved tie at the cutoff.",
+      "common_causes": "There were enough survivors for the requested mode, which can take fewer than the declared limit when none_allowed applies.",
+      "handling": "Use the returned IDs and verify the caller's cardinality requirement. Check the later action result separately."
     },
     "selection_empty": {
       "category": "info",
@@ -215,12 +215,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision chose nothing, which its document allows.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy allowed an empty selection and the effective number requested was zero.",
+      "common_causes": "In none_allowed mode either no candidate survived or the declared limit was zero.",
+      "handling": "Follow the policy's empty outcome. If unexpected, check the configured limit and candidate rejection reasons before changing it."
     },
     "selection_insufficient": {
       "category": "info",
@@ -235,12 +235,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Fewer selection candidates survived than the document requires; nothing is chosen.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Fewer candidates survived than the policy requires. The evaluator chose none, including when some were available.",
+      "common_causes": "A mandatory top-k count or the single required candidate could not be supplied after filtering.",
+      "handling": "Compare the required count with surviving candidates and inspect the first failed gates or dropped terms. Do not act on a partial set."
     },
     "selection_ambiguous": {
       "category": "info",
@@ -255,12 +255,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The declared tie-break order does not separate the selection candidates at the cut; nothing is chosen.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The last candidate inside the requested set tied with the first one outside it. No candidate was selected.",
+      "common_causes": "The two boundary candidates had equal scores and all declared tie-break comparisons were equal.",
+      "handling": "Compare the boundary pair's scores and tie-break values. Resolve missing evidence or declare a meaningful discriminator before using the choice."
     },
     "candidate_selected": {
       "category": "info",
@@ -275,12 +275,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection candidate is among the chosen ones.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "This candidate's ID was included in the selected set for the decision.",
+      "common_causes": "The candidate fell within the chosen prefix of the ranked survivors.",
+      "handling": "Use the full selected set and the decision's outcome to identify the choice. Verify dispatch and completion separately."
     },
     "selection_outcome_key_chosen": {
       "category": "info",
@@ -295,12 +295,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision chose the outcome key its document maps the decision to.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator mapped the final selection outcome to the policy's declared outcome key.",
+      "common_causes": "A decision was finalized, including an empty, unknown, ambiguous or insufficient result.",
+      "handling": "Check the mapped key against the actual outcome and the consuming rule. Use the chosen IDs only if the decision selected candidates."
     },
     "gate_unknown_aborted": {
       "category": "info",
@@ -316,12 +316,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection gate (rule_id) met an unknown input and its document ends the evaluation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An unknown gate input stopped the entire evaluation under the gate's abort rule.",
+      "common_causes": "The predicate could not be resolved and the gate required aborting evaluation.",
+      "handling": "Inspect rule_id and its unknown input. Restore the evidence before evaluating again; earlier candidate verdicts are not a selection."
     },
     "gate_unknown_substituted": {
       "category": "info",
@@ -337,12 +337,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection gate (rule_id) met an unknown input and used its declared verdict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A gate used its declared substitute verdict because the predicate was unknown.",
+      "common_causes": "A required input could not be resolved and the gate supplied a pass or fail default.",
+      "handling": "Check rule_id and the substituted verdict. Follow the remaining gate or rejection reasons; do not treat the default as observed evidence."
     },
     "gate_unknown_dropped": {
       "category": "info",
@@ -358,12 +358,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection gate (rule_id) met an unknown input and its document drops the candidate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator dropped this candidate because the gate could not decide and its rule specified dropping unknowns.",
+      "common_causes": "The gate predicate was unknown and no substitute or evaluation-wide abort was requested.",
+      "handling": "Check rule_id and the input that could not be resolved. Inspect the decision for other survivors before considering another evaluation."
     },
     "gate_rejected": {
       "category": "info",
@@ -379,12 +379,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection gate (rule_id) does not hold for the candidate, which is rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A gate returned false or substituted a failing verdict, so the candidate did not reach scoring.",
+      "common_causes": "The predicate failed on available evidence, or the policy treated an unknown result as false.",
+      "handling": "Review rule_id and the gate verdict for a substitution before interpreting this as an observed failure. Use the remaining candidates' decision."
     },
     "term_unknown_aborted": {
       "category": "info",
@@ -400,12 +400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection scoring term (rule_id) met an unknown input and its document ends the evaluation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An unresolved scoring term stopped the entire selection evaluation under its abort rule.",
+      "common_causes": "An input or transformation was unavailable and the term required evaluation to abort.",
+      "handling": "Inspect rule_id, its input and transform. Resolve the unknown before reevaluating; do not use earlier partial scores as a choice."
     },
     "term_unknown_substituted": {
       "category": "info",
@@ -421,12 +421,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection scoring term (rule_id) met an unknown input and used its declared value.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scoring term used its declared substitute in milli units because the input or transform was unknown.",
+      "common_causes": "The term could not resolve and the policy supplied a replacement value before weighting.",
+      "handling": "Check rule_id, its substitute and the weighted contribution. Keep the substituted score distinct from an observed value."
     },
     "term_fallback_used": {
       "category": "info",
@@ -443,12 +443,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "A gate or scoring term (rule_id) read a standard-pack table through its declared fallback: the fallback_column, because the first column's cell is null, or a pin's otherwise, whose column is table_column (Workflow #357 DB-2, M-357a v1.1 D10, D24).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection rule used a declared table fallback, either another value column or an alternate source for a pin.",
+      "common_causes": "A primary cell was missing or null and the alternate supplied a value, or an unresolved fact for a pin used its otherwise clause.",
+      "handling": "Check rule_id and any table_column naming a substituted pin. Verify the fallback inputs and read the final gate, term or list result separately."
     },
     "term_unknown_dropped": {
       "category": "info",
@@ -464,12 +464,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection scoring term (rule_id) met an unknown input and its document drops the candidate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An unresolved scoring term caused this candidate to be dropped before its score was finalized.",
+      "common_causes": "The term's read or transform failed to resolve and its unknown handling excludes the candidate.",
+      "handling": "Check the term identified by rule_id and its input availability. Do not rank this candidate using the contributions computed so far."
     },
     "candidate_scored": {
       "category": "info",
@@ -484,12 +484,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection candidate received its score from the document's scoring terms.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator assigned a total score in milli units to a surviving candidate before resolving tie-break keys.",
+      "common_causes": "The candidate cleared its gates and each retained term contributed a representable weighted value, including any substitutes.",
+      "handling": "Inspect term contributions and substitutions, then check rank and final selection. A score alone does not authorize an action."
     },
     "tie_break_unknown": {
       "category": "info",
@@ -504,12 +504,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection candidate's tie-break key is unknown, so the candidate orders after every candidate whose key is known.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A tie-break value was unknown. At that key the candidate sorts after candidates with known values, regardless of direction.",
+      "common_causes": "A declared value reference failed to resolve after scoring.",
+      "handling": "Check the relevant tie-break input and preceding keys. Inspect the boundary for unresolved ties before using the decision."
     },
     "selection_table_list_max": {
       "category": "info",
@@ -557,12 +557,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.55",
-      "description": "A selection decision was made on a lower bound: a list maximum read as at least settled a comparison of a gate, a threshold of a term, or an identity term taken at the bound, for some candidate; rule_id names the first such gate or term in document order (the gates before the terms) and count how many gates and terms were, once per decision, before the outcome's reasons (Workflow #428 S168-LB1b).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At least one gate or scoring term used a lower bound on a list maximum to reach a result during selection.",
+      "common_causes": "A bound settled a comparison or threshold, or an identity transform used the bound itself.",
+      "handling": "Check rule_id for the first affected rule and count for the number of distinct rules. Review the bound and final decision without treating the bound as exact."
     }
   }
 }

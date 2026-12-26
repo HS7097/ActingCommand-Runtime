@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: a feature's target needs an OCR or NN provider the evaluator was built without.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator had no vision provider for a candidate feature that needed one. Projection stopped.",
+      "common_causes": "An OCR or neural network target, including a shared OCR read, was evaluated without an injected provider.",
+      "handling": "Check the feature targets and the evaluator configuration. Supply the provider and required models before evaluating this layout."
     },
     "candidate_samples_unavailable": {
       "category": "error",
@@ -137,12 +137,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The anchor search of a repeated_anchor candidate layout reached its time limit (timeout_ms, 5000) before it had taken its matches: while it scored the anchor's search region on the exact score map, at each factor the anchor declares, or (since 0.12.43, Workflow #404 FS-1) while it sorted the matches or suppressed their overlaps; count is the number of positions that had passed the threshold and the relative color check by then. No partial candidate set is returned, so the projection, and the select step or observation that asked for it, fails. operation, optional, is the caller's location; A2d left the callers' failure detail as text, so none adds it yet.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The repeated-anchor search reached its time limit before producing a complete list of matches.",
+      "common_causes": "Scoring the search area across scales, collecting accepted positions or suppressing overlaps exhausted the search window.",
+      "handling": "Check timeout_ms and the region and scales. Treat count, when present, as progress before overlap suppression, never as a final count. Require a complete search before selection."
     },
     "text_locate_not_found": {
       "category": "error",
@@ -160,12 +160,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A locate OCR target did not pass: no block read in its region matches an expected value with at least the target's minimum confidence (Workflow #396 REC-1). count is the number of blocks read. Carried as the target evaluation's failure; a guard refuses its input with it as the cause.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The locate target received no OCR block matching both the expected text and minimum confidence. The target did not pass.",
+      "common_causes": "The read returned no matching normalized text, or every matching block lacked sufficient reported confidence.",
+      "handling": "Check target_id, count, the sampled region, match mode and confidence evidence. Require a new qualifying location before using it for input."
     },
     "text_locate_outside_cells": {
       "category": "error",
@@ -182,12 +182,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A locate OCR target did not pass: the matching block's center lies in none of the target's declared cells (Workflow #396 REC-1). Carried as the target evaluation's failure.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The selected OCR match was centered outside every declared locate cell. The target supplied no usable location.",
+      "common_causes": "The block center may fall in a gap or past the grid edge even when its box overlaps a cell.",
+      "handling": "Compare the selected block center with the cell origin, pitch and dimensions for target_id. Verify the layout on a fresh frame before using a cell for input."
     },
     "text_read_budget_exceeded": {
       "category": "error",
@@ -207,12 +207,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A text read was refused before calling the OCR provider: one consumer (one page recognition or one guard evaluation) would exceed its budget of provider calls or of summed region area in pixels (Workflow #396 REC-1). count is the amount already used, limit_count the budget. An evaluation error.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator refused the next OCR read because it would exceed the call or pixel-area budget. That read was not sent.",
+      "common_causes": "The consumer already used four calls, or adding the requested region would exceed one frame of cumulative pixel area.",
+      "handling": "Compare count with limit_count in the units named by text_read_budget. Reuse equivalent reads or reduce the required calls or regions before evaluating again."
     },
     "text_read_blocks_truncated": {
       "category": "error",
@@ -281,12 +281,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The exact score map of a template target that declares unique (Workflow #396 REC-2) or mask (Workflow #396 REC-7) was not complete within the search limit timeout_ms. An evaluation error: the target never passes on a partial search.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exact template search ran out of time before it could finish checking the target. No result from a partial search was accepted.",
+      "common_causes": "Exact scoring, a second-place search or joint checks may exhaust the time limit over the requested region and scales.",
+      "handling": "Read target_id, stage and timeout_ms. Inspect the search area, scales and uniqueness requirements. Require a completed evaluation before using the target."
     },
     "value_test_unresolved": {
       "category": "error",
@@ -305,12 +305,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A value test did not pass because one of its sides could not be read (Workflow #396 REC-6). target_id is the value test; value_side names the side (the left side is reported first) and value_problem why: the trimmed text was empty, not in the declared format or too large for 64 bits, its value (or the declared part) lay outside min..=max, the OCR target's region could not be resolved, or the read's confidence was missing or below the OCR target's minimum_confidence. A provider failure is an evaluation error instead. Carried as the target evaluation's failure: a page whose rule needs the value test does not match, and a guard refuses its input with it as the cause. The read text and value are not values of the code; they are in the value test's evidence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The value test could not obtain a required operand and did not pass. No false comparison was established.",
+      "common_causes": "The OCR region, parsing, range or confidence check failed, or the samples did not agree on a value.",
+      "handling": "Check value_side and value_problem for target_id, starting with the left side if both failed. Verify the region, format and samples before relying on the comparison."
     },
     "value_test_not_met": {
       "category": "error",
@@ -328,12 +328,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A value test did not pass: both sides read, and the left value compared with the right one (a constant, or the other read value times mul plus add) does not satisfy value_op (Workflow #396 REC-6). target_id is the value test. Carried as the target evaluation's failure: a page whose rule needs the value test does not match, and a guard refuses its input with it as the cause. The values are not values of the code; they are in the value test's evidence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Both operands were available, but their comparison failed the declared value test.",
+      "common_causes": "The left reading did not satisfy value_op against the constant or the scaled and offset right reading.",
+      "handling": "Verify target_id, value_op and the right-side transformation against the reading evidence. Keep any dependent action blocked until the test passes."
     },
     "recognition_pack_invalid": {
       "category": "error",
@@ -388,12 +388,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recognition target needs a vision provider that is not configured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator lacked the vision provider needed for this OCR or neural network request. No such provider call began.",
+      "common_causes": "An evaluator without an injected provider was asked to read text, evaluate an OCR operand or classify a region.",
+      "handling": "Check evaluator setup and target requirements. Supply a compatible provider and confirm the required model is available before evaluating again."
     },
     "recognition_pack_provider_failed": {
       "category": "error",
@@ -408,12 +408,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The vision provider failed while a recognition target was evaluated.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The configured vision provider failed during model admission or an OCR or classification request. The evaluator obtained no usable result.",
+      "common_causes": "The provider may have rejected the required model, timed out or failed while reading or classifying.",
+      "handling": "Check model binding, provider availability and timing evidence. Restore the failing path before using a fresh evaluation; do not interpret the failure as absent text or a low score."
     },
     "recognition_pack_provider_response_invalid": {
       "category": "error",
@@ -428,12 +428,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The vision provider answered a recognition target's request with an invalid response.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The vision provider reported an invalid response or returned data or execution evidence that failed validation.",
+      "common_causes": "Scores, blocks or labels may violate response limits. Observation evidence may be missing, incomplete or bound to a different model or provider.",
+      "handling": "Check the requested model, region and returned evidence, including score ranges and block geometry. Correct the provider or binding and require a valid response before use."
     },
     "ocr_region_unresolved": {
       "category": "error",
@@ -448,12 +448,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An OCR target's region could not be resolved on the frame: its anchor did not match, or the region lies outside the frame.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator could not place the OCR region from its template anchors. It did not read text from that region.",
+      "common_causes": "An anchor failed to match, the space between anchors was too narrow, or the calculated bounds overflowed or left the frame.",
+      "handling": "Inspect anchor matches, offsets, scale and required width against the frame. Resolve the region before reading it; do not use an empty string as evidence."
     },
     "recognition_pack_text_read_refused": {
       "category": "error",
@@ -468,70 +468,70 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A text read refused to conclude because its read budget ran out; the error's own outcome names the budget. Workflow #469 V0: only ever a cause: no run ends with this code; a run whose page, guard or identity evaluation meets it ends with the kernel's own evaluation code (contained_task_recognition_failed, contained_task_guard_evaluation_failed).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recognition pack refused to conclude a text read because its request or block budget was insufficient.",
+      "common_causes": "The next OCR read exceeded the call or area budget, or a box limit left a locate or shared read incomplete.",
+      "handling": "Check the underlying read diagnostic. Reduce calls or area for admission failures and verify full block coverage for truncation. Require a complete result before acting on the text."
     }
   },
   "locations": {
     "candidate_search_repeated_anchor": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Enumerating the anchor matches of a repeated_anchor candidate layout (SceneEvaluation::evaluate_target_all)."
+      "description": "Search the repeated layout's anchor template across the declared scales and suppress overlapping matches before deriving candidate instances."
     },
     "text_locate_evaluate": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Comparing a locate OCR target's blocks with its expected values and declared cells (Workflow #396 REC-1)."
+      "description": "Evaluate the returned OCR blocks against the locate target's text, confidence and cell requirements before accepting a location."
     },
     "text_read_request": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking one consumer's text read budget before calling the OCR provider (Workflow #396 REC-1)."
+      "description": "Check call count and cumulative region area before a new OCR request for a locate target, a value operand or a retained page reading."
     },
     "target_match_unique": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Searching a second place within the declared margin of a unique target's best match, or the exact score map that search reads (Workflow #396 REC-2)."
+      "description": "Score templates that require a second-place check, or compare an eligible template match or located text hit with competing positions before accepting uniqueness."
     },
     "target_match_exact": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scoring a masked template target that declares no unique on its exact score map (Workflow #396 REC-7)."
+      "description": "Score a masked or scaled template on exact score maps when the target requires no second-place search."
     },
     "value_test_evaluate": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading, parsing and comparing the sides of a value test (Workflow #396 REC-6)."
+      "description": "Judge a value test from its operand readings for one frame or from the final agreed readings, distinguishing an unresolved side from a failed comparison."
     },
     "text_read_shared": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading a candidate layout's shared OCR request for the targets it serves (Workflow #396 REC-8)."
+      "description": "Check whether a shared candidate-layout OCR read returned a complete block set before distributing the restored results to the targets it serves."
     }
   }
 }

@@ -4586,86 +4586,86 @@
       }
     },
     "benefit_gap": {
-      "description": "Why a judged candidate's net benefit is unknown, the value of benefit_unknown (SS-2b, contracts/scheduling/README.md \"Net benefit within a tier\"). Unknown is never 0: the known part is never added up.",
-      "review": "pending",
+      "description": "The benefit_gap on benefit_unknown identifies the first missing input to a task's valuation. An unknown benefit is neither zero nor a partial score.",
+      "review": "settled",
       "tokens": {
         "no_effects": {
-          "description": "The task declares no produces and no consumes entry."
+          "description": "The task has neither a fixed value nor any production or consumption entries."
         },
         "entry_pending": {
-          "description": "An entry's amount is the pending marker; pool_id names its pool."
+          "description": "An effect included in the assessment still has a pending amount."
         },
         "valuation_pending": {
-          "description": "A pool the task touches has the pending marker for its valuation; pool_id names it."
+          "description": "A required pool valuation is explicitly marked pending."
         },
         "valuation_missing": {
-          "description": "A pool the task touches has no valuation for the instance; pool_id names it."
+          "description": "The required pool valuation is absent for this task or instance, rather than marked pending."
         },
         "reading_unknown": {
-          "description": "A regenerating pool the task consumes has a reading that is unknown or expired, or (#455 SL3, since 0.12.104) a pool whose spending a line in effect governs has none; pool_id names the pool, fact_key and unknown_reason its reading when it reads a fact, and the fact refresh is asked for it."
+          "description": "A consumed regenerating pool could not be read or projected, or net spending under an effective spend line required an unavailable balance."
         }
       }
     },
     "loading_event": {
-      "description": "What a frame of a wait did with the package's loading pages, the value of contained_task_loading_recorded (Workflow #407 LOAD-3, since 0.12.37; contracts/resource-declarations.md \"Loading pages\").",
-      "review": "pending",
+      "description": "The loading_event on contained_task_loading_recorded marks a change in a wait's loading frames or exhaustion of its allowance. It does not establish arrival.",
+      "review": "settled",
       "tokens": {
         "entered": {
-          "description": "The first transition frame of a stretch of them: a loading page held, row 3 of the frame judgement. page_id is the page of the package it suppresses, when one held."
+          "description": "A transition frame starts a stretch of loading frames; page_id, when present, identifies the page obscured by loading."
         },
         "left": {
-          "description": "The first frame after a stretch of transition frames that is none. page_id is the page that held on it (a destination, another page, or none); loading_exit_gap_ms is the time since the stretch's last transition frame."
+          "description": "The first non-transition frame ends the stretch; loading_exit_gap_ms measures milliseconds since its last transition frame."
         },
         "limit_reached": {
-          "description": "A transition frame after the input's allowance was spent: under on the wait ends on it with its own code and the loading values; under shadow it is recorded once and nothing changes."
+          "description": "A transition frame would charge an already exhausted allowance; on ends the wait, while shadow records the limit once without stopping it."
         }
       }
     },
     "zero_tier": {
-      "description": "What became of a judged candidate within its rounding bound, the value of benefit_within_tolerance (SS-2d, contracts/scheduling/README.md \"Within tolerance\"). Its sign is not trusted: only a model-verified realization task may run, last in its tier.",
-      "review": "pending",
+      "description": "The zero_tier on benefit_within_tolerance says whether a candidate with a known score inside a nonzero rounding bound can still enter allocation.",
+      "review": "settled",
       "tokens": {
         "released": {
-          "description": "Its task is marked benefit_realization, its B is known, a pool it produces is weighed above 0 on its instance and its latest run there did not fail: it takes part in the allocation after every unjudged and every positive judged candidate of the business tier, every later gate applying."
+          "description": "The marked task has a positively weighted output and no latest failure on this instance; it qualifies for the last place in its tier, subject to other gates."
         },
         "unmarked": {
-          "description": "Its task is not marked benefit_realization: deferred."
+          "description": "The task lacks the benefit_realization marker and is deferred regardless of output weights."
         },
         "no_downstream_value": {
-          "description": "No pool it produces is weighed above 0 on its instance (neither a model price nor a goal gives it a use): deferred."
+          "description": "The task is marked for realization but no output has positive weight in this calculation, so the evaluator defers it."
         },
         "latest_failed": {
-          "description": "Its latest run on the instance failed: deferred; the failure keeps its own retry and escalation path, the zero tier does not retry it."
+          "description": "The marked task has positive downstream weight, but its latest result on the instance was failed, so the evaluator defers it."
         }
       }
     },
     "pool_line_hold": {
-      "description": "Why a pool's lines hold a judged candidate back, the value of pool_line_held (SS-2h, contracts/scheduling/README.md \"Pool lines\", \"Capped spending order\"). The lines constrain the scheduler only: manual requests and the Runtime's own tasks are not held.",
+      "description": "The pool_line_hold on pool_line_held explains a scheduling restriction on a pool consumer or the end of a capped spending episode.",
       "review": "pending",
       "tokens": {
         "would_cross_hard_line": {
-          "description": "Below the cap: its run would leave the pool below its hard line (amount_after, hard_line)."
+          "description": "Outside a capped round, subtracting this run's consumption would leave less than the hard line."
         },
         "capped_not_dispatchable": {
-          "description": "Capped: it was no candidate when its round's order was frozen, or is none now (gate_code its own reason, when registered), or a later gate of its own (the reserve gate, a budget, a window, a package hold or a remedy round of the Runtime's admission) refused it in the round, which passed it (gate_code that gate's code); it is listed again at the next round."
+          "description": "The consumer is absent from the candidates or the round passed it at a gate; gate_code identifies the gate when available."
         },
         "capped_limited_spent": {
-          "description": "Capped, from an episode's second round on: its task is marked benefit_limited, so only the first round takes it; the next episode's first round takes it again."
+          "description": "A task marked benefit_limited is excluded after the first round of this episode."
         },
         "capped_would_cross_hard_line": {
-          "description": "Capped: its run, from the reading the round accumulates to it, would leave the pool below its hard line (amount_after), so the round skips it and tries the next."
+          "description": "Using the balance left at this position in the capped order, the run would cross the hard line and is skipped."
         },
         "capped_round_empty": {
-          "description": "Capped: the round lists no task (none can be dispatched now, none fits above the hard line, or from the second round none is repeatable), so the episode ends."
+          "description": "Candidates exist but none qualifies for the order or fits above or at the hard line, ending the episode."
         },
         "capped_not_head": {
-          "description": "Capped: another consumer of the pool is the head of the round's order (task_id), or this one already ran in the round; one consumer of the pool is dispatched at a time."
+          "description": "This consumer cannot take the current turn in the capped order, for example because another task leads or this one already ran."
         },
         "capped_cap_unknown": {
-          "description": "The pool's capacity, its reading or a fact a line reads gives no value (fact_key and unknown_reason when a fact gives none), so its written lines cannot be kept and it enters no capped state; since SCHED-C1d (0.12.53) an episode under way waits instead of ending, its consumers held with this token whether or not the pool writes lines, and goes on, or ends by its rule, once the values come back."
+          "description": "A required capacity, balance or line value is unknown; written lines cannot be enforced or an active episode must wait for the reading."
         },
         "lines_invalid": {
-          "description": "The lines read at the evaluation break their rules: the stop line not above the hard line, or a line above the capacity or below 0 (stop_line, hard_line, pool_capacity)."
+          "description": "The evaluated lines violate the required order: 0 <= hard line < stop line <= trigger line <= capacity."
         },
         "goal_pool_book_stopped": {
           "description": "No line of a pool it consumes: a goal on a pool it produces (pool_id) bounds the turns its dispatch would be told, and the row of that pool's key in the instance's resource book (session.book) stopped, so what the goal lacks is not known; it waits for a reading of the key (fact_key, unknown_reason), which it asks for in the same round (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Task Reserves\"). A capped round passes it and goes on without it."
@@ -4673,29 +4673,29 @@
       }
     },
     "lines_source": {
-      "description": "Where the lines of a pool in effect on an instance come from, a value of pool_line_held (on each hold that carries the lines), capped_spend and pool_lines_unspendable (#428 SCHED-C1e, contracts/scheduling/README.md \"Lines for one instance\"). An instance's set replaces the catalog's lines of the pool whole; the catalog's lines stay every other instance's.",
-      "review": "pending",
+      "description": "The lines_source value identifies the set of pool limits used for a scheduling hold, capped spend, unspendable pool or wake decision.",
+      "review": "settled",
       "tokens": {
         "instance": {
-          "description": "The instance's own instance.<instance id>.scheduling.pool_lines names the pool: its stop line, hard line and trigger line (the capacity when the set writes none, not the catalog's)."
+          "description": "The instance supplies the entire set for this pool; an omitted trigger uses capacity even if the catalog specifies one."
         },
         "catalog": {
-          "description": "The catalog's lines of the pool (its stop_line and hard_line, and its trigger_line when it writes one): no set of the instance names it."
+          "description": "No instance override applies and the pool supplies its stop and hard lines in the catalog."
         },
         "default": {
-          "description": "Neither the instance nor the catalog gives the pool lines: the stop line is the capacity, the hard line 0 and the trigger line the capacity."
+          "description": "Neither source supplies the stop and hard lines, so the evaluator uses capacity and zero respectively."
         }
       }
     },
     "consumption_source": {
-      "description": "Where the amount of a task's consumption of a pool read from a fact comes from in an evaluation, a value of pool_line_held, capped_spend, resource_reserve_insufficient and pool_lines_unspendable, beside consumption, whenever the reason's task's consumption of its pool is read from a fact (#428 SCHED-C1f1, contracts/scheduling/README.md \"A run's consumption read from a fact\"). A constant consumption carries neither.",
-      "review": "pending",
+      "description": "The consumption_source beside consumption says how the evaluator resolved a fact-based amount for one run. A constant amount has no source token.",
+      "review": "settled",
       "tokens": {
         "fact": {
-          "description": "The value of the fact's usable record in the instance's scope: present at a confidence above 0, not past its own expiry, not invalidated by a reset since, an integer in 1..=2^53-1 and at most a constant capacity of the pool."
+          "description": "The instance has an unexpired fact with positive confidence and an integer from 1 through 2^53 - 1, no higher than any constant pool capacity."
         },
         "fallback": {
-          "description": "The entry's fallback: the instance holds no usable record of the fact (none, expired, invalidated by a reset, or present but not usable, which consumption_fact_unusable says)."
+          "description": "The evaluator uses the declared fallback because the fact is missing, expired, invalidated or unusable."
         }
       }
     },
@@ -7235,18 +7235,18 @@
       }
     },
     "gpu_fallback": {
-      "description": "What the process does when the configured GPU execution provider cannot be used: the value of vision.gpu_fallback, cpu when absent (Workflow #407 GPU-1 A, design rd-1031/perf-407/design-gpu1.md sections 1.2 and 2.3).",
-      "review": "pending",
+      "description": "The gpu_fallback on vision_gpu_unavailable reports the configured response to DirectML failure, not whether an OCR request succeeded.",
+      "review": "settled",
       "source": {
         "file": "crates/vision-ffi/src/codes.rs",
         "enum": "GpuFallback"
       },
       "tokens": {
         "cpu": {
-          "description": "The model runs on the CPU, with one warning."
+          "description": "Allow CPU execution with a warning if DirectML setup fails or the first run after rebuilding also fails; this is the default."
         },
         "refuse": {
-          "description": "OCR requests fail as they did before the fallback existed."
+          "description": "Refuse to substitute CPU execution when DirectML is unavailable, so affected OCR requests fail."
         }
       }
     },
@@ -9782,27 +9782,27 @@
       }
     },
     "connectivity_reason": {
-      "description": "Why the operating system's internet connectivity status is unknown (Workflow #369 S6a): the reason host-metrics' network_connectivity gives.",
-      "review": "pending",
+      "description": "The connectivity_reason on emulator_autostart_network_status_unknown explains why the host could not classify Internet access. It does not mean offline.",
+      "review": "settled",
       "source": {
         "file": "crates/host-metrics/src/codes.rs",
         "enum": "ConnectivityReason"
       },
       "tokens": {
         "level_unknown": {
-          "description": "The operating system reported its connectivity level as unknown, or a level this build does not know."
+          "description": "The Windows query succeeded but returned an unknown or unrecognized connectivity level."
         },
         "query_failed": {
-          "description": "The connectivity query returned an error code (os_error)."
+          "description": "The Windows connectivity query ran and returned an error status in os_error."
         },
         "query_unsupported": {
-          "description": "The system library has no connectivity query (a Windows before 10 2004)."
+          "description": "Windows loaded the library but could not resolve the connectivity query entry point."
         },
         "library_unavailable": {
-          "description": "The system library of the connectivity query could not be loaded (os_error)."
+          "description": "Windows could not load the system library for the query and supplied os_error."
         },
         "unsupported_os": {
-          "description": "This operating system has no connectivity query."
+          "description": "The host is running on a platform for which this build has no connectivity query."
         }
       }
     },
@@ -9847,47 +9847,47 @@
       }
     },
     "probe_kind": {
-      "description": "A host probe of the shadow measurement (Workflow #385 PERF section 3.2).",
-      "review": "pending",
+      "description": "The probe_kind on perf_probe_unavailable identifies the host latency probe that could not supply measurements, not a device signal or a latency reading.",
+      "review": "settled",
       "tokens": {
         "timer": {
-          "description": "Repeated short sleeps; their oversleep is the ready queue's delay."
+          "description": "The host could not start or record the timer probe, which measures excess delay after short sleeps."
         },
         "message": {
-          "description": "A posted message's delay until its thread handles it."
+          "description": "Reserved for the delay between posting a message and handling it on its thread; this build has no message-probe failure reporter."
         }
       }
     },
     "signal_kind": {
-      "description": "A scored signal of the shadow measurement (Workflow #385 PERF section 3.2).",
-      "review": "pending",
+      "description": "The signal_kind on pacing reports names the latency series in microseconds. Only emulator frame acquisition and tap samples qualify for slow-signal checks.",
+      "review": "settled",
       "tokens": {
         "capture_acquire": {
-          "description": "One frame's acquisition from the capture backend."
+          "description": "A completed capture supplied the backend time to acquire one frame."
         },
         "touch_response": {
-          "description": "One input's backend response."
+          "description": "A committed input supplied a backend response time; non-tap samples are scored only when gesture scoring is enabled and never enter slow-tap checks."
         },
         "timer": {
-          "description": "The host timer probe."
+          "description": "The host timer sample measures sleep overshoot, without an instance or backend."
         },
         "message": {
-          "description": "The host message probe."
+          "description": "A host message sample measures the delay from posting to handling a message; this build maps the sample but has no live message probe."
         }
       }
     },
     "remedy_source": {
-      "description": "The source that decided a remedy's allowed capabilities or a parameter's value, in the order the Runtime consults them (Workflow #411 B15).",
-      "review": "pending",
+      "description": "The remedy_source on a remedy decision or dispatch parameter identifies which choice supplied that decision. Parameters can have a different source from capabilities.",
+      "review": "settled",
       "tokens": {
         "target": {
-          "description": "The instance's target record session.remedy.choices (instance, server or game scope), written by a person or an agent."
+          "description": "The instance's applicable session.remedy.choices target record supplied the choice or the problem that prevented its use."
         },
         "configuration": {
-          "description": "The configuration rows in effect for the instance: scheduling.remedy.choices, or the instance's own list."
+          "description": "The effective configuration for the instance supplied the choice or the invalid entry."
         },
         "package": {
-          "description": "The package's declared default: the mapping's remedy default or the provider's parameter default."
+          "description": "The package supplied the remedy's default capabilities or a provider's default parameter value."
         }
       }
     },
@@ -9958,170 +9958,170 @@
       }
     },
     "git_command": {
-      "description": "The read-only git command that failed (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The git_command on a resource verification Git failure names the read-only operation that failed or returned an unusable result.",
+      "review": "settled",
       "tokens": {
         "rev_parse": {
-          "description": "git rev-parse (the top level, HEAD, its tree, the base)."
+          "description": "The verifier queried the work tree root or resolved HEAD, its tree or the base revision."
         },
         "merge_base": {
-          "description": "git merge-base --is-ancestor."
+          "description": "The verifier tested whether the resolved base was an ancestor of HEAD."
         },
         "status": {
-          "description": "git status --porcelain=v1 -z --untracked-files=all --ignored=matching."
+          "description": "The verifier requested porcelain status including untracked files and matching ignored entries."
         },
         "ls_files": {
-          "description": "git ls-files (the index with its blobs, or a pathspec selection)."
+          "description": "The verifier listed staged index records or selected tracked paths for declaration or pin checks."
         },
         "hash_object": {
-          "description": "git hash-object --no-filters --stdin-paths."
+          "description": "The verifier hashed input files without filters, expecting one blob ID per supplied path."
         },
         "diff": {
-          "description": "git diff --no-renames --name-status -z, or a status in its answer other than A, D, M or T."
+          "description": "The verifier requested the base-to-HEAD changes without rename detection, expecting complete path pairs with status A, D, M or T."
         }
       }
     },
     "checkout_problem": {
-      "description": "Why a checkout is not the commit to verify (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The checkout_problem on an invalid resource checkout identifies a root or HEAD precondition that failed before the base and cleanliness checks.",
+      "review": "settled",
       "tokens": {
         "not_top_level": {
-          "description": "The path given is not the top of its Git work tree."
+          "description": "The supplied path and Git's top level could not both be resolved to the same canonical directory."
         },
         "head_not_commit": {
-          "description": "HEAD names no commit or no tree."
+          "description": "HEAD could not be resolved as a commit or its tree could not be resolved."
         },
         "commit_mismatch": {
-          "description": "The commit given is not HEAD."
+          "description": "The supplied commit does not match the resolved HEAD commit."
         }
       }
     },
     "dirty_problem": {
-      "description": "How a checkout differs from its commit's tree (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The dirty_problem on a dirty resource checkout groups paths by status or by a separate check of the input bytes against the Git index.",
+      "review": "settled",
       "tokens": {
         "tracked_change": {
-          "description": "git status reports a changed, staged, deleted or unmerged tracked file."
+          "description": "Git reports a tracked change, including a staged change, rename, deletion or unresolved merge."
         },
         "untracked": {
-          "description": "An untracked file lies anywhere in the work tree."
+          "description": "Git lists an untracked path anywhere in the work tree."
         },
         "ignored_in_read_path": {
-          "description": "An ignored file lies under packs/, regression/ or is a root input."
+          "description": "Git lists an ignored entry under a checked input directory or at a checked root path for this operation."
         },
         "blob_mismatch": {
-          "description": "A file the command reads does not hash, without filters, to its committed blob, or is missing."
+          "description": "An otherwise unchanged input could not be confirmed as a regular file or its unfiltered hash differed from its stage-zero index entry."
         }
       }
     },
     "base_problem": {
-      "description": "Why a base revision is refused (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The base_problem on an invalid resource base distinguishes revision resolution from ancestry. An unexpected Git error is reported separately.",
+      "review": "settled",
       "tokens": {
         "unresolved": {
-          "description": "The revision names no commit."
+          "description": "The supplied base revision could not be resolved to a commit."
         },
         "not_ancestor": {
-          "description": "The commit is not an ancestor of HEAD."
+          "description": "The base resolved to a commit, but it is not an ancestor of HEAD."
         }
       }
     },
     "tools_problem": {
-      "description": "What the build manifest beside the executable does not confirm (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The tools_problem on a resource verification tools mismatch identifies the executable or build metadata that could not be verified.",
+      "review": "settled",
       "tokens": {
         "executable_sha256": {
-          "description": "Its actinglab.exe entry names other bytes than the executable's, or it has none; or the executable does not read."
+          "description": "The running executable could not be located or read, or the manifest lacks a matching SHA-256 digest for its executable entry."
         },
         "commit": {
-          "description": "Its commit_sha is not the head the build was compiled from."
+          "description": "The manifest's commit_sha differs from the compiled Runtime revision, ignoring letter case."
         },
         "manifest_invalid": {
-          "description": "It does not read as a build manifest with commit_sha and files."
+          "description": "The manifest could not be read or decoded into the required build metadata; absence alone does not trigger this token."
         }
       }
     },
     "layout_problem": {
-      "description": "Which rule of a bundle source a repository breaks (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The layout_problem on an invalid resource layout identifies a source file, pack directory or application binding that failed verification.",
+      "review": "settled",
       "tokens": {
         "applications_missing": {
-          "description": "applications.json is missing."
+          "description": "The verifier could not establish that applications.json exists as a regular root file."
         },
         "maintenance_missing": {
-          "description": "maintenance.json is missing."
+          "description": "The verifier could not find maintenance.json or establish that it is a regular root file."
         },
         "packs_missing": {
-          "description": "packs/ is missing or holds no pack directory."
+          "description": "The packs directory could not be listed or no package directory was found in it."
         },
         "packs_entry_invalid": {
-          "description": "packs/ holds an entry that is neither a pack directory nor packs/README.md."
+          "description": "An entry under packs could not be identified as a directory or the allowed regular README.md file."
         },
         "pack_name_mismatch": {
-          "description": "The pack's control declares another package_id than its directory name."
+          "description": "A preflighted package declares an identifier different from its directory name."
         },
         "pack_game_mismatch": {
-          "description": "The pack declares another game than applications.json."
+          "description": "The preflighted package and the application declaration identify different games."
         },
         "pack_server_undeclared": {
-          "description": "The pack's server is not a server of applications.json."
+          "description": "The package's server is absent from the application declaration."
         }
       }
     },
     "bundle_problem": {
-      "description": "How a written bundle differs from its source (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The bundle_problem on a resource bundle mismatch identifies a content, package identity or installed-root check, including checks on packages read back from the ZIP.",
+      "review": "settled",
       "tokens": {
         "index_schema": {
-          "description": "bundle.json is no bundle v4 index."
+          "description": "The bundle index could not be read, decoded, validated or used to construct the required registry."
         },
         "maintenance_differs": {
-          "description": "The index's maintenance is not maintenance.json's."
+          "description": "The index or bundler response does not carry the maintenance declaration read from the source."
         },
         "applications_differs": {
-          "description": "The bundled applications.json differs from the source's bytes, the index's game from its game, or the game is no directory name."
+          "description": "Application bytes or game identifiers disagree, or the indexed game cannot name a single directory."
         },
         "source_differs": {
-          "description": "The index's source is not the repository given at HEAD."
+          "description": "The indexed repository or commit does not match the requested source and checked HEAD."
         },
         "pack_list_differs": {
-          "description": "The indexed packs are not the pack directories of packs/, or an indexed pack's path, server or entry task differs from its source."
+          "description": "The source, index or package copies disagree on membership, uniqueness, path or identity, the copies cannot be listed, or a package read back from the ZIP disagrees with its index entry."
         },
         "pack_copy_differs": {
-          "description": "A bundled pack does not hold its source's files, byte for byte."
+          "description": "The verifier could not list or match the files and bytes of a copied package against its source."
         },
         "pack_counts_differ": {
-          "description": "An indexed pack's file_count or byte_count is not its copy's."
+          "description": "The file count or total byte count in the index differs from the package copy."
         },
         "default_package_unmatched": {
-          "description": "A server's default_package_id names not exactly one bundled pack of that server."
+          "description": "A server's default package does not match exactly one indexed package for that server."
         },
         "root_file_differs": {
-          "description": "The bundle root holds other entries than applications.json, bundle.json, packs and the root files given, or a root file differs from its source."
+          "description": "Required bundle inputs or entries could not be read or listed, the root entry set differs or a copied root file does not match."
         },
         "root_files_unread": {
-          "description": "standard-pack check of the installed root read other root files than bundle.json and the root files given, or another number of packs."
+          "description": "The installed-root check reported different root files, package count, game or notices than expected."
         }
       }
     },
     "readback_problem": {
-      "description": "How a written zip reads back (Workflow #411 RV-1).",
-      "review": "pending",
+      "description": "The readback_problem on a resource ZIP readback failure identifies the archive, entry bytes or interface declaration that could not be verified.",
+      "review": "settled",
       "tokens": {
         "entry_set_differs": {
-          "description": "The zip reads back as another set of entries."
+          "description": "The ZIP could not be opened or fully read as an archive, an entry name was unsafe or the set of entry names differed."
         },
         "bytes_differ": {
-          "description": "An entry reads back as other bytes."
+          "description": "The written ZIP could not be read for hashing, or the bytes of a shared entry differed on readback."
         },
         "interfaces_differs": {
-          "description": "interfaces.json does not declare what was written."
+          "description": "The readback interface declaration was absent, undecodable or unequal to the one written."
         }
       }
     },
     "fact_time_problem": {
-      "description": "Why a fact_time_reached predicate's fact gives no time (Workflow #405).",
-      "review": "pending",
+      "description": "The fact_time_problem on fact_time_unavailable explains why the time predicate returned false without comparing a usable timestamp.",
+      "review": "settled",
       "tokens": {
         "missing": {
           "description": "No fact with this key exists in the predicate's scope."
@@ -10130,55 +10130,55 @@
           "description": "The fact's confidence is 0."
         },
         "stale": {
-          "description": "The fact was observed longer ago than the predicate's max_age_ms."
+          "description": "The observation age exceeds the predicate's maximum age in milliseconds, without passing the fact's own expiry."
         },
         "expired": {
-          "description": "The fact is past its own expiry."
+          "description": "The evaluation time is past the fact's own expiry, whether or not its maximum age is also exceeded."
         },
         "not_a_time": {
-          "description": "The fact's value is not a timestamp_ms value."
+          "description": "A fresh fact with positive confidence has a value other than a millisecond timestamp."
         }
       }
     },
     "policy_input": {
-      "description": "Which input of a policy evaluation a check refused (ISO-PE, #419).",
-      "review": "pending",
+      "description": "When present on a policy evaluation rejection, policy_input identifies the record being checked. Its companion policy_input_problem explains the broken rule.",
+      "review": "settled",
       "tokens": {
         "fact": {
-          "description": "An observed fact."
+          "description": "The evaluator checked a fact identified by its scope and fact key."
         },
         "outcome": {
-          "description": "A settled run's observed outcome."
+          "description": "The evaluator checked an observed outcome for a task, instance and outcome key."
         },
         "task_state": {
-          "description": "A (task, instance) pair's runtime state."
+          "description": "The evaluator checked a task's runtime state on one instance, outside the completed-window check."
         },
         "completed_window": {
-          "description": "The activity window a pair's settled run completed."
+          "description": "The evaluator checked a reported activity-window completion within a task's state, including whether a terminal result exists."
         },
         "pool": {
-          "description": "A resource pool reading."
+          "description": "The evaluator checked a resource balance observation for a pool."
         },
         "priority_offset": {
-          "description": "A manual priority offset."
+          "description": "The evaluator checked a manual task priority adjustment, optionally scoped to one instance."
         }
       }
     },
     "policy_input_problem": {
-      "description": "Why a check refused a policy evaluation input (ISO-PE, #419).",
-      "review": "pending",
+      "description": "When a validation failure names a policy_input, policy_input_problem identifies the rule that input broke. Other evaluation rejections can omit both values.",
+      "review": "settled",
       "tokens": {
         "observed_after_evaluation": {
-          "description": "The input was observed later than the evaluation's time."
+          "description": "A checked observation, task-state timestamp or window completion falls strictly after the evaluation time."
         },
         "unknown_reference": {
-          "description": "The input names a task, an instance or a pool the evaluation does not know."
+          "description": "An outcome or task state refers to an unknown task or instance, or a reading refers to an unknown pool."
         },
         "duplicate": {
-          "description": "Two inputs share one identity."
+          "description": "Another record already occupies the same identity for this input type, even if the values agree."
         },
         "value_invalid": {
-          "description": "The input's metadata or value breaks a rule."
+          "description": "A value or metadata check failed, such as an out-of-range balance or a completed window without a terminal result."
         }
       }
     },
@@ -10323,56 +10323,56 @@
       }
     },
     "lab_operation_end": {
-      "description": "How a Lab operation that ran an operation its package declares ended (Workflow #412 B-3; ledger revision 4 row LR-10).",
-      "review": "pending",
+      "description": "The Lab operation end field records how a single declared package operation finished, including a failure while evaluating its final frame.",
+      "review": "settled",
       "tokens": {
         "confirmed": {
-          "description": "The operation's step completed on its confirmed page."
+          "description": "The isolated step finished on a confirmed page without ending the package run."
         },
         "run_completed": {
-          "description": "The step ended the package's run as a success, on a page and an outcome key."
+          "description": "The operation ended the package run successfully; its final page and scheduling outcome are carried when available."
         },
         "passed_over": {
-          "description": "The guard refused the input and the operation was passed over."
+          "description": "A guard refusal caused the operation to be skipped rather than confirmed."
         },
         "recovery_requested": {
-          "description": "The operation's failure asked for recovery, which the Lab does not run."
+          "description": "The kernel suggested a recovery successor after failure; the Lab reports the request without running recovery."
         },
         "failed": {
-          "description": "The operation failed otherwise."
+          "description": "The task, an operation boundary or the final frame evaluation failed; this can follow an input."
         }
       }
     },
     "lab_operation_problem": {
-      "description": "Why the Lab cannot run an operation its package declares, as the kernel runs it (Workflow #412 B-3).",
-      "review": "pending",
+      "description": "The lab_operation_problem on an unsupported declared operation identifies what prevents the Lab from running that known operation in isolation.",
+      "review": "settled",
       "tokens": {
         "application_effect": {
-          "description": "The operation is an application effect."
+          "description": "The operation controls application lifecycle rather than performing the supported step input."
         },
         "select_step": {
-          "description": "The operation is a select step: it needs a policy, a fact snapshot and possibly a scan."
+          "description": "The operation selects a candidate and requires the policy and facts of a run."
         },
         "linear_steps": {
-          "description": "The package runs linear_steps, another step loop."
+          "description": "The package uses the linear step loop, not the supported page graph."
         },
         "recognize_only": {
-          "description": "The package only recognizes."
+          "description": "The package is configured for recognition only."
         },
         "chosen_identity": {
-          "description": "The operation reads the identity an earlier select step of the same run chose."
+          "description": "The confirmation needs an identity chosen earlier in the same run."
         },
         "wait": {
-          "description": "The operation is a wait step: it makes no input and waits on its page for its destinations, on the run's budget clock (Workflow #411 B36, B19)."
+          "description": "The operation waits for a destination on the run's budget clock instead of issuing input."
         }
       }
     },
     "expected_shape": {
-      "description": "The shape a declaration member must have (Workflow #411 B28).",
-      "review": "pending",
+      "description": "The expected_shape on resource_declaration_invalid describes the container required at a page-rule type error, not the type actually read.",
+      "review": "settled",
       "tokens": {
         "array_of_arrays": {
-          "description": "An array whose every element is an array: a page rule's any_of, a list of groups of target ids (contracts/resource-declarations.md)."
+          "description": "The page's any_of member must be an array of groups, each itself an array of target identifiers."
         }
       }
     },
@@ -11333,35 +11333,35 @@
       }
     },
     "held_state": {
-      "description": "How a held pair stood when task_held reported it, the not-run explanation row's eligibility (Workflow #438 HELD-1, contracts/scheduling/README.md \"Held records\"). A held code never comes with eligibility false.",
-      "review": "pending",
+      "description": "The held_state on task_held reports the eligibility of a task and instance at the time of the hold report. False eligibility does not produce a held state.",
+      "review": "settled",
       "tokens": {
         "due": {
-          "description": "Eligibility true: the pair is due (its trigger true and its stop false) and the held code holds it."
+          "description": "The trigger passed and the stop did not apply, but a qualifying gate held the task back."
         },
         "undecidable": {
-          "description": "Eligibility unknown: whether the pair is due cannot be decided (an unknown trigger or stop, or a fact refresh wait after one)."
+          "description": "A qualifying gate holds the task while its eligibility is still unknown, for example pending a fact refresh."
         }
       }
     },
     "held_end": {
-      "description": "How a hold that task_held reported ended, the value of task_held_ended (Workflow #438 HELD-1, contracts/scheduling/README.md \"Held records\", \"The end\").",
-      "review": "pending",
+      "description": "The held_end on task_held_ended explains why a previously reported hold stopped being tracked. It does not prove that the task ran.",
+      "review": "settled",
       "tokens": {
         "selected": {
-          "description": "The evaluation selected the pair's decision; whether its intent is then admitted is the dispatch records'."
+          "description": "The evaluation selected this task and instance; admission and execution are separate decisions."
         },
         "why_changed": {
-          "description": "The pair's row carries another why code, held or not (a trigger turned false, a package closed, a pause), or a fact refresh wait of another fact_key; a move between the three waits for one fact's refresh of the same fact_key is none."
+          "description": "The row still exists but its hold start has changed, indicating a new reason or a different fact being awaited."
         },
         "row_gone": {
-          "description": "The instance has rows and none of the pair: the task left the catalog generation, or its package left the composed catalog."
+          "description": "The instance still has rows but this task no longer has one."
         },
         "instance_gone": {
-          "description": "The evaluation decided nothing for the instance: it left the snapshot."
+          "description": "The evaluation has no rows for the instance."
         },
         "restarted": {
-          "description": "The hold was reported by an earlier run of the Runtime: the start ended it before recording its settlement anchor; held_for_ms is absent."
+          "description": "Startup closed a hold reported by an earlier Runtime run without claiming a duration."
         }
       }
     },
@@ -11530,18 +11530,18 @@
       }
     },
     "goals_failure": {
-      "description": "Why a game root's goals.json is not applied while the root runs, the value goals_failure of standard_pack_goals_not_applied (Workflow #463 V2 fix round 2, contracts/package-variables.md \"A variable that does not apply\", since 0.12.61); since Workflow #455 RR1 fix round 1 (0.12.92) also why its goal-tables.json is not applied, the value goals_failure of standard_pack_goal_tables_not_applied.",
-      "review": "pending",
+      "description": "The goals_failure on a goals or goal-tables warning distinguishes a refused declaration from an I/O failure. Absence of the optional file is a separate state.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "GoalsFailure"
       },
       "tokens": {
         "refused": {
-          "description": "The contract crate's reader refused the file: it applies no entry and takes no name (a goal-tables.json, since Workflow #455 RR1 fix round 1: it applies no records entry of goals.json)."
+          "description": "The declaration reader rejected the supplied bytes, so the file provides no usable goals or tables."
         },
         "unreadable": {
-          "description": "The file could not be read (an I/O failure other than its absence): which names it takes is not known, so no variable of the root applies (a goal-tables.json, since Workflow #455 RR1 fix round 1: it applies no records entry of goals.json, and no variable depends on it)."
+          "description": "The host could not open or read the file for a reason other than absence at open; the file's contents are unknown."
         }
       }
     },
@@ -11619,239 +11619,239 @@
       }
     },
     "adopt_cases": {
-      "description": "Which regression cases actinglab standard-pack adopt took, the member cases.state of its answer (Workflow #463 AC-1, contracts/standard-pack-authoring.md \"The cases\", since 0.12.71).",
-      "review": "pending",
+      "description": "The cases.state in an adoption result identifies the source of regression cases. A dry run reports planned paths separately from actual writes.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "AdoptCasesState"
       },
       "tokens": {
         "taken": {
-          "description": "With --record-id: the cases the recording's last stop wrote beside its package, read from its out/<package_id>.cases/, each run before the first write and written into regression/<game>/<package_id>.<case>/ (none when that directory holds none)."
+          "description": "A recording supplied a case directory for verification and adoption, even if that directory was empty."
         },
         "none_found": {
-          "description": "With --record-id: the recording's last stop wrote no cases directory beside its package (a stop of a build before #463 S2-10), so none is taken; the adoption is as before, and next names the regression case."
+          "description": "A recording was used but had no case directory beside its package."
         },
         "package_path": {
-          "description": "With --package: a package given by its path carries no case, so none is read; the adoption is as before, and next names the regression case."
+          "description": "The caller supplied a package path directly, so the tool did not take cases from a recording."
         }
       }
     },
     "readiness_item": {
-      "description": "The thirteen readiness items of a pack, the value readiness_item of package_dispatch_waiting and package_readiness_unjudged (Workflow #464 P3, contracts/standard-pack-schedule.md \"Readiness\", since 0.12.61).",
-      "review": "pending",
+      "description": "The readiness_item on package_dispatch_waiting or package_readiness_unjudged names a root or installation check. Current commands supply no installation snapshot: I1, I2 and I4 to I6 remain unjudged and I3 is informational.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "ReadinessItem"
       },
       "tokens": {
         "admitted": {
-          "description": "S1: the Runtime's loader admits the pack."
+          "description": "S1 checks that the loader admits the package and no admission refusal from the root check applies to it."
         },
         "classified": {
-          "description": "S2: a rule names the pack and it is not held, or a root file gives it a maintenance role."
+          "description": "S2 checks for a scheduling rule or a supporting role, including a prerequisite, and distinguishes a held package."
         },
         "valued": {
-          "description": "S3: every rule of the pack is in the maintenance tier or declares its value (complete, or a chain follower)."
+          "description": "S3 checks that business rules have the required values or valid chain heads; maintenance and prerequisite roles need no independent value."
         },
         "composed": {
-          "description": "S4: the composer accepts the game's schedule.json with one instance per server."
+          "description": "S4 checks whether the root's schedule, when present, composes without a schedule refusal."
         },
         "entry_reachable": {
-          "description": "S5: the pack's entry is reached: an application entry, no page entry to check, a registered prerequisite package, navigation data that lists it, or its server's return-home package (for the home entry of a page-graph pack, one the kernel accepts as the Runtime's entry asks it to, fix round 2); and its prerequisite chain (its declared prerequisite packages, or the return-home fallback) passes the kernel's own predicate, as the Runtime admits it before a run."
+          "description": "S5 checks entry routes and the kernel's prerequisite or return-home compatibility rules."
         },
         "models_named": {
-          "description": "S6: the models the pack's recognition targets need are named (the loader refuses a target that names none)."
+          "description": "S6 lists the recognition model identities required by the admitted package."
         },
         "root_checked": {
-          "description": "S7 (fix round 1): standard-pack check accepts the game root, beyond what S1 and S4 tell; a refusal of their kind (package_invalid of a pack, standard_pack_root_invalid of schedule.json) is answered under them."
+          "description": "S7 checks the rest of the root and distinguishes refusals already covered by admission or composition."
         },
         "instance_bound": {
-          "description": "I1: an instance of the installation is bound to the pack's game and server."
+          "description": "I1 checks for an installation instance bound to the package's game and server."
         },
         "package_revision": {
-          "description": "I2: the bundle's declared package range passes the rule of place at the edge, called, not copied: the installation's package range holds the declared maximum, and that maximum is the revision of what the game root carries at least (the notices directory 10, goals.json 14, a pack whose control declaration declares variables 14)."
+          "description": "I2 compares the declared package maximum with the installation's range and the revision required by the root's content."
         },
         "unrecorded_screen_code": {
-          "description": "I3: whether the live Runtime has the code for an unrecorded screen; an information line, never a refusal."
+          "description": "I3 records that the interface revision cannot establish support for the unrecorded-screen code."
         },
         "requires_known": {
-          "description": "I4: the live build's configuration manifest names every requires word of the game's rules."
+          "description": "I4 checks whether the installation recognizes the subsystems required by the schedule."
         },
         "pair_unsuspended": {
-          "description": "I5: no pair of the pack is suspended."
+          "description": "I5 checks whether any task and instance pair for the package is suspended."
         },
         "models_installed": {
-          "description": "I6: the installation's vision root holds the models of S6 with the identity they are named by."
+          "description": "I6 compares the needed model identities with those available in the installation."
         }
       }
     },
     "readiness_problem": {
-      "description": "Why a readiness item keeps a pack waiting, the value readiness_problem of package_dispatch_waiting (Workflow #464 P3, contracts/standard-pack-schedule.md \"Readiness\", since 0.12.61).",
-      "review": "pending",
+      "description": "The readiness_problem on package_dispatch_waiting names a failed check. Current commands can report root failures only; installation failures require a snapshot supplied to the library.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "ReadinessProblem"
       },
       "tokens": {
         "admission_refused": {
-          "description": "S1: the loader refused the pack; package_invalid with the loader's refusal is the cause."
+          "description": "The loader rejected the package or an admission refusal from the root check applies to it."
         },
         "schedule_missing": {
-          "description": "S2: the game root holds no schedule.json, and no root file gives the pack a maintenance role."
+          "description": "There is no schedule and no maintenance role to classify this package."
         },
         "unclassified": {
-          "description": "S2: no rule names the pack, no root file gives it a role and (Workflow #482 P, since 0.12.110) no other pack names it as its prerequisite; standard_pack_package_unclassified is the cause."
+          "description": "The composed root assigns no scheduling, maintenance or prerequisite role to this package and does not list it as held."
         },
         "held": {
-          "description": "S2: schedule.json lists the pack in held."
+          "description": "The schedule explicitly lists this package as held."
         },
         "value_pending": {
-          "description": "S3: a rule of the pack (task_id) lacks a value that is still the pending marker."
+          "description": "A business rule still depends on a value marked pending."
         },
         "value_undeclared": {
-          "description": "S3: a rule of the pack (task_id) declares no value, or touches a pool (pool_id) without a valuation; standard_pack_benefit_undeclared is the cause."
+          "description": "A business rule lacks a required value or a pool valuation, rather than declaring it pending."
         },
         "head_waiting": {
-          "description": "S3 (fix round 1): every rule of the pack rides with another rule's chain and the pack of each head waits; task_id the follower, blocking_package_id the head's pack. A follower is not ahead of its head."
+          "description": "Every business rule follows a chain whose head belongs to another waiting package."
         },
         "composition_refused": {
-          "description": "S4: the composer refuses the game's schedule.json, or standard-pack check refuses that file; standard_pack_root_invalid at the file's pointer is the cause."
+          "description": "The schedule composer or the root's schedule check refused the proposed rules."
         },
         "prerequisite_unregistered": {
-          "description": "S5: the prerequisite package the pack declares is no package of the game root; the kernel's contained_task_prerequisite_unbound is the cause."
+          "description": "A required prerequisite layer is not registered in the root."
         },
         "prerequisite_refused": {
-          "description": "S5 (fix round 1): the kernel's prerequisite chain refuses the pack's chain as the Runtime would at its first run (a layer of another game, server or resolution or one that cannot be a layer, a cycle, more than three declared layers, the step limit), or a layer's admission fails; the kernel's code or the layer's package_invalid is the cause, blocking_package_id the layer."
+          "description": "The prerequisite chain failed the kernel's constraints or a registered layer failed admission."
         },
         "return_home_refused": {
-          "description": "S5 (fix round 2): the pack is a page-graph pack whose home entry takes its server's return-home package through no chain, and that package is one the Runtime's entry refuses at the pack's first run: the kernel's require_configured_package_id and prerequisite_incompatibility_with for a configured return-home package refuse it (another game, server or resolution, one that cannot be a layer, one that declares a prerequisite package of its own), or the loader refuses it; the kernel's code (contained_task_prerequisite_incompatible, contained_task_prerequisite_mismatch) or the package's package_invalid is the cause, blocking_package_id the return-home package."
+          "description": "The separate return-home package required for page entry was unavailable, failed admission or failed the identity or compatibility check."
         },
         "entry_unreachable": {
-          "description": "S5: nothing reaches the pack's entry pages (page_ids): no prerequisite package, no navigation data that lists them, no return-home package of its server."
+          "description": "The package requires a page entry but lacks a qualifying prerequisite, navigation route or other return-home package for its server."
         },
         "check_refused": {
-          "description": "S7 (fix round 1): standard-pack check refuses the game root at this pack, or at no pack (then every pack carries it), for a reason S1 to S6 do not judge (a navigation role, a loading copy, the notices); its refusal is the cause."
+          "description": "The root check found a further failure assigned to this package or to the whole root."
         },
         "root_refused": {
-          "description": "S7 (fix round 1): standard-pack check refuses the game root at another pack (blocking_package_id; its refusal is the cause) and judges nothing after it, so no pack of the root is complete until the check accepts it."
+          "description": "A refusal elsewhere prevented the root check from establishing readiness for this package."
         },
         "instance_unbound": {
-          "description": "I1: no instance of the installation is bound to the pack's game."
+          "description": "With installation data, no instance binding names the package's game."
         },
         "server_unbound": {
-          "description": "I1: the instances bound to the pack's game are bound to other servers than the pack's."
+          "description": "With installation data, bindings exist for the game but all specify other servers."
         },
         "revision_outside": {
-          "description": "I2: the bundle's declared package maximum (required_revision) is outside the installation's range (range_min, range_max)."
+          "description": "With both ranges supplied, the declared maximum package revision is outside the installation's supported range."
         },
         "revision_undeclared": {
-          "description": "I2 (the second merge of main): the game root carries what a later package revision brought (the notices directory, goals.json, a pack whose control declaration declares variables) and the bundle declares a lower package maximum, so place refuses the bundle at the edge; required_revision the revision it carries asks, place's refusal the cause: standard_pack_root_invalid with notice_undeclared, goal_undeclared or variable_undeclared at the root's interfaces.json, naming the first declaring pack for variables. Every pack of the root answers it."
+          "description": "With both ranges supplied, the maximum passes the installation check but is below the revision needed by a feature of the root."
         },
         "requires_unknown": {
-          "description": "I4: a requires word of the game's rules is one the live build does not name; standard_pack_root_invalid schedule_requires_missing at /requires/<index> is the cause."
+          "description": "With a subsystem inventory supplied, the installation does not recognize a subsystem required by the composed schedule."
         },
         "pair_suspended": {
-          "description": "I5: a pair of the pack (task_id, instance_id where told) is suspended."
+          "description": "The supplied installation data lists at least one suspended pair for this package."
         },
         "model_missing": {
-          "description": "I6: a model the pack needs (model_name) is not installed with the identity it is named by."
+          "description": "The supplied installation inventory lacks a required model with the expected identity."
         }
       }
     },
     "readiness_unjudged": {
-      "description": "Why a readiness item was not judged, the value readiness_unjudged of package_readiness_unjudged; for item I3 the information line (Workflow #464 P3, contracts/standard-pack-schedule.md \"Readiness\", since 0.12.61).",
-      "review": "pending",
+      "description": "The readiness_unjudged on package_readiness_unjudged explains why a check has no verdict. Current commands omit the installation snapshot, even for status with --installation; the screen-code item is informational.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "ReadinessUnjudged"
       },
       "tokens": {
         "installation_not_read": {
-          "description": "No installation was read: only the seven items of the game root are judged. The installation's items are judged where an installation is read (the placement plan, a follow-up) and, once the pack is live, by the scheduler's own reasons."
+          "description": "No installation snapshot was supplied; this is the current command result for I1, I2 and I4 through I6."
         },
         "part_not_read": {
-          "description": "The installation was read, but not the part this item needs."
+          "description": "Reserved for a supplied installation snapshot missing the part needed by the check; current commands provide no snapshot."
         },
         "not_admitted": {
-          "description": "The loader did not admit the pack, so what its content tells is unknown."
+          "description": "Admission failed, so the verifier cannot use package contents to judge this item."
         },
         "composition_refused": {
-          "description": "The composer refused the game's schedule.json, so no rule is classified, valued or checked against the live build."
+          "description": "Schedule composition failed, so the verifier cannot assess the dependent rules."
         },
         "no_rule": {
-          "description": "No rule of schedule.json composes for the pack (none names it, it is held, or the root holds no schedule.json), so it has no value to judge."
+          "description": "There is no applicable rule to value, for example because the package is held."
         },
         "server_not_told": {
-          "description": "The installation's reading binds instances to the pack's game without telling their servers."
+          "description": "Reserved for supplied bindings where none confirms the requested server and at least one binding for the game omits its server."
         },
         "package_undeclared": {
-          "description": "The bundle's declared package range was not given: an installed game root keeps no interfaces.json."
+          "description": "Reserved for a supplied installation revision range without a declared bundle range; current commands supply neither."
         },
         "no_revision_tells": {
-          "description": "Item I3: no interface revision tells whether the live Runtime has the code for an unrecorded screen (the coordinator's ruling 3 on board #464); an information line, never a refusal."
+          "description": "No interface revision establishes unrecorded-screen support; this item is informational."
         },
         "check_stopped": {
-          "description": "S7 (fix round 1): standard-pack check stopped at this pack's refusal, which is answered under S1 or S4, and judged nothing after it."
+          "description": "The root check stopped at a refusal already reported for this package under admission or composition."
         }
       }
     },
     "readiness_state": {
-      "description": "A pack's answer in the readiness (its member readiness; Workflow #464 P3 fix round 1, contracts/standard-pack-schedule.md \"Readiness\", since 0.12.61).",
-      "review": "pending",
+      "description": "The readiness field summarizes package checks and supporting roles. Current commands supply no installation snapshot and cannot report dispatchable.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "ReadinessState"
       },
       "tokens": {
         "waiting": {
-          "description": "An item fails; every failing item is listed with its problem. An item of the game root that was not judged comes only with one that fails and never counts as holding."
+          "description": "A root requirement is unmet, an item failed, or the package depends entirely on waiting chain heads."
         },
         "ready_to_place": {
-          "description": "Every item of the game root holds and no item of an installation fails, but not every installation item was judged (no installation was read, or not all of it): complete as far as the game root tells; the installation's items are judged where it is placed."
+          "description": "A package with its own rule passed the root checks and no installation check failed, but installation evidence is incomplete."
         },
         "dispatchable": {
-          "description": "Every item of the game root and every item of the installation holds (I3 is information). Not included: a positive net benefit, which the scheduler judges only at run time."
+          "description": "Only a caller supplying installation evidence can obtain this state: all root checks pass and every installation item passes or is informational. Scheduling gates still apply."
         },
         "not_scheduled": {
-          "description": "The pack plays a supporting part a root file gives it (its roles) and no rule dispatches it: other packs' runs use it."
+          "description": "All root checks passed and no installation check failed, but the package serves only a supporting role; some installation items may still be unjudged."
         }
       }
     },
     "readiness_role": {
-      "description": "The supporting part a root file gives a pack, the parts of standard_pack_maintenance_packages (its member roles in the readiness; Workflow #464 P3 fix round 1, since 0.12.61); Workflow #482 P (since 0.12.110): or another pack's control.json, prerequisite.",
-      "review": "pending",
+      "description": "The roles list in package readiness identifies how the root or another package uses this package. Several roles may apply at once.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "ReadinessRole"
       },
       "tokens": {
         "startup": {
-          "description": "A bundle.json maintenance[] entry's use startup."
+          "description": "Maintenance metadata names this package for startup."
         },
         "return_home": {
-          "description": "A bundle.json maintenance[] entry's use return_home."
+          "description": "Maintenance metadata names this package to return home."
         },
         "recognition": {
-          "description": "A bundle.json maintenance[] entry's use recognition."
+          "description": "Maintenance metadata assigns this package to recognition."
         },
         "features": {
-          "description": "A pages.json feature package."
+          "description": "The page catalog lists this package as a source of features."
         },
         "edge": {
-          "description": "A navigation.json edge's package."
+          "description": "A navigation edge names the package to perform the transition."
         },
         "chain": {
-          "description": "A step of navigation.json's recovery chain."
+          "description": "The navigation recovery chain includes this package as a step."
         },
         "handler": {
-          "description": "An interrupts.json handler."
+          "description": "An interrupt names this package among its handlers."
         },
         "then_run": {
-          "description": "A package an interrupts.json then.run names."
+          "description": "An interrupt names this package to run after handling."
         },
         "prerequisite": {
-          "description": "Workflow #482 P (since 0.12.110): a package another pack of the root names in its control.json prerequisite_package_id, which no rule names, no hold lists and no root file gives a role: other packs' runs run it first."
+          "description": "Another package declares this package as a prerequisite and the composed root gives it no independent rule, hold or maintenance role."
         }
       }
     },
@@ -12151,137 +12151,137 @@
       }
     },
     "guard_problem": {
-      "description": "Why an operation's guard refused its input, the value guard_problem of contained_task_guard_refused, with failure_code beside target_not_passed when the target's failure has a code: one word per situation. The program does the same next whichever word it is (Workflow #469 V0, the owner's option A on board #469, since 0.12.62; the kernel slices set it).",
-      "review": "pending",
+      "description": "The guard_problem on contained_task_guard_refused identifies why this input attempt stopped before dispatch. An earlier attempt may have a different result.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "GuardProblem"
       },
       "tokens": {
         "page_mismatch": {
-          "description": "The input was refused: the screen is not the page the operation's guard expects."
+          "description": "The observed page does not match the page required by the operation's guard."
         },
         "target_not_passed": {
-          "description": "The input was refused: the guard's target did not pass on its page (see failure_code)."
+          "description": "The guard page matched but the target did not pass; failure_code is included only for a registered target failure."
         },
         "page_moved": {
-          "description": "The page changed during the wait before a trusted-coordinate input."
+          "description": "Before a trusted-coordinate input the new frame matched neither the previous source page nor the operation's source anchor."
         }
       }
     },
     "availability_source": {
-      "description": "Who withdrew an application's availability, the value availability_source of instance_unavailable, read from the source of the active session.instance.available record that withdrew it and from the application's configured seed, with device_link_state or device_hold beside device_link and device_state. An application the configuration marks unavailable reads configured whichever publisher wrote the record that holds false, the self-check gate's withdrawal included (with no record holding false it reads facts_missing); self_check covers a self-check that failed, one not recorded yet (a failed preparation step included) or no longer valid, and a resource fence, which the gate withdraws under the same source. The application is held back at placement whichever word it is (Workflow #469 V0, the owner's option A on board #469, since 0.12.62; the host slice sets it).",
-      "review": "pending",
+      "description": "The availability_source on instance_unavailable attributes the placement hold using the configured seed and the active availability fact.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "AvailabilitySource"
       },
       "tokens": {
         "configured": {
-          "description": "The configuration marks this application unavailable."
+          "description": "The availability record is false and the configuration disables this application or the seed publisher wrote the record."
         },
         "self_check": {
-          "description": "The device self-check has not passed (or the instance is fenced): see the instance's self-check and fence."
+          "description": "The self-check gate withdrew availability because a check is absent, invalid or failed, or resources are fenced."
         },
         "device_link": {
-          "description": "The handset's cable link is not connected (see device_link_state)."
+          "description": "The handset link gate withdrew availability; device_link_state identifies the state when recognized."
         },
         "device_state": {
-          "description": "The handset is locked, too hot, low on battery or in use (see device_hold)."
+          "description": "The handset state gate withdrew availability, for example for a lock or thermal hold; device_hold provides the recognized reason."
         },
         "device_system": {
-          "description": "The handset's device system has no backend in this build (an iOS handset before its capture slice), so it is never available to policy (Workflow #479 F-2)."
+          "description": "The record attributes withdrawal to a missing device-system scheduling capability; this build provides all four required capabilities on Android and iOS."
         },
         "other_publisher": {
-          "description": "Another publisher marked the application unavailable."
+          "description": "The active false record does not match the configured seed or a recognized withdrawal source."
         },
         "facts_missing": {
-          "description": "The instance's facts are missing or unreadable."
+          "description": "Placement lacks required instance facts and has no usable false availability record to attribute to a publisher."
         }
       }
     },
     "pause_cause": {
-      "description": "Why a failure paused its task on the application, the value pause_cause of policy_task_paused, with failure_code the failure's code, chosen in the settlement's own order: a severe failure first, then a sensitive task, then the streak, then on_failure. The pair stays paused until its lift whichever word it is (Workflow #469 V0, the owner's option A on board #469, since 0.12.62; the host slice sets it).",
-      "review": "pending",
+      "description": "The pause_cause on a task pause, hold or release identifies the settlement rule that paused the task on its instance. The failure code is separate.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "PauseCause"
       },
       "tokens": {
         "severe_failure": {
-          "description": "The failure is one that pauses its task at the first occurrence. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "The original failure was severe and did not match a more specific severe pause reason."
         },
         "unrecorded_screen": {
-          "description": "The package met a screen it never recorded. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "A severe linear run failure reported an unrecorded screen."
         },
         "runtime_budget_exceeded": {
-          "description": "The run took longer than its runtime budget. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "Settlement classified a runtime budget overrun as severe."
         },
         "interrupted_again": {
-          "description": "The run was cut short by the Runtime's own end twice in a row (the restart lifts only the first). The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "An interrupted settlement was classified as severe; only the first consecutive interruption qualifies for automatic lifting on restart."
         },
         "sensitive_task": {
-          "description": "A task marked sensitive failed; it pauses at once. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "A sensitive task paused on a failure that was not originally severe."
         },
         "repeated_failure": {
-          "description": "The same failure repeated up to the task's threshold. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "The escalation streak reached the task threshold and raised a non-sensitive task's failure to severe."
         },
         "retries_exhausted": {
-          "description": "The task used up its retries and is set to pause on failure. The pause lifts when the package changes, or by hand once a person checked it (since 0.12.183)."
+          "description": "The retry allowance was exhausted without escalation and the configured failure action was to pause."
         }
       }
     },
     "break_in_problem": {
-      "description": "What of a scheduled run's break-in could not be established before the run executed, the value break_in_problem of policy_break_in_unread, whose caused_by link is the failure behind it. The run is judged outside its break-in whichever word it is (Workflow #463 U1b fix round 3, contracts/policy-suspension.md \"Only during a package's break-in\", since 0.12.63).",
-      "review": "pending",
+      "description": "The break_in_problem on policy_break_in_unread explains why the scheduled run is treated as outside its break-in period when the host cannot establish its status.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "BreakInProblem"
       },
       "tokens": {
         "content_unmeasured": {
-          "description": "The package's content was not measured when the run was prepared: the containment could not measure the package (caused_by its code when its refusal names one), or the Runtime clock, scheduling.suspension.lift_check_min_interval_ms or the lift checks' memory of the measurements could not be read. The run counts in no break-in."
+          "description": "The host could not measure package content or read the timing, configuration or cached measurement needed to identify it."
         },
         "record_unread": {
-          "description": "The pair's break-in could not be judged before the run executed: the decision memory does not hold the run's dispatch, or scheduling.suspension.break_in_runs, scheduling.suspension.break_in_ms or the Runtime clock could not be read. The run counts as any run of its content does."
+          "description": "Content was identified but the host could not read the pair's dispatch record, break-in limits or current time to judge it."
         }
       }
     },
     "trial_state_place": {
-      "description": "Where a state directory refused for trial records lies, the value trial_state_place of trial_state_dir_refused (Workflow #463 S3-10, contracts/standard-pack-trial.md \"The record\", since 0.12.64).",
-      "review": "pending",
+      "description": "The trial_state_place on trial_state_dir_refused identifies the protected location containing the proposed trial record directory.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "TrialStatePlace"
       },
       "tokens": {
         "repository": {
-          "description": "It is, or lies inside, a Git work tree: a directory along its path holds .git."
+          "description": "The path or an ancestor contains a .git entry marking a work tree."
         },
         "installed_root": {
-          "description": "It is, or lies inside, an installed root: a directory along its path whose install\\state.json is a file, the installer's own state file in both layouts (contracts/install-cli.md, fix round 2)."
+          "description": "The path or an ancestor contains the installer's install/state.json file."
         }
       }
     },
     "trial_record_problem": {
-      "description": "Why a file of a trial record's name is not read as that record, the value trial_record_problem of trial_record_unreadable (Workflow #463 S3-10 fix round 2, contracts/standard-pack-trial.md \"The record\", since 0.12.64).",
-      "review": "pending",
+      "description": "The trial_record_problem on trial_record_unreadable identifies why a directory scan or a trial file with a recognized name could not supply a valid record.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "TrialRecordProblem"
       },
       "tokens": {
         "read_failed": {
-          "description": "The operating system refused to open or read the file, or to list its directory; its refusal is the cause."
+          "description": "The reader could not enumerate the records directory or open or read a record file."
         },
         "too_large": {
-          "description": "The file is larger than 1 MiB, the most a record is read up to."
+          "description": "The record exceeds the 1 MiB read limit; exactly 1 MiB is allowed."
         },
         "undecodable": {
-          "description": "The file does not decode as actingcommand.pack-trial.v1; the decoder's refusal is the cause."
+          "description": "The bytes could not be decoded as a trial record."
         },
         "name_mismatch": {
-          "description": "The file decodes, but is not the record of the package, the content and the time its name says."
+          "description": "The decoded schema version, package, content prefix or timestamp does not agree with the expected record identity."
         }
       }
     },
@@ -12393,34 +12393,34 @@
       }
     },
     "pack_authorization": {
-      "description": "What standard-pack status says of the authorization a pack was enabled under, the member enabled.authorization (Workflow #463 S3-14, contracts/standard-pack-schedule.md \"Where a pack stands\", since 0.12.68).",
-      "review": "pending",
+      "description": "The enabled.authorization field in package status uses a sentinel when no qualifying placement record supplies authorization. It does not infer permission from a rule.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PackAuthorization"
       },
       "tokens": {
         "not_recorded": {
-          "description": "No placement journal read names the pack; enabled.authorization_unrecorded says why. The tool never infers an authorization."
+          "description": "No qualifying placement supplied an authorization for this package; enabled.authorization_unrecorded distinguishes missing evidence from a complete negative lookup."
         }
       }
     },
     "authorization_unrecorded": {
-      "description": "Why standard-pack status records no authorization for a pack, the member enabled.authorization_unrecorded (Workflow #463 S3-14, contracts/standard-pack-schedule.md \"Where a pack stands\", since 0.12.68; one word per cause since Workflow #463 S3-15a, 0.12.69).",
-      "review": "pending",
+      "description": "The enabled.authorization_unrecorded field explains why package status could not attribute enablement to a recorded placement.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "AuthorizationUnrecorded"
       },
       "tokens": {
         "journals_not_read": {
-          "description": "The placement journals were not read: the row was not asked to read the installation (--installation)."
+          "description": "No installation was supplied for the placement journal lookup."
         },
         "no_journal_names_it": {
-          "description": "Workflow #463 S3-15a: every journal of the installation was read and no placement that counts names the pack in its input enabled: none that finished with every item placed and was neither undone nor rolled back."
+          "description": "Every listed operation was read and no qualifying placement named this package as enabled."
         },
         "journals_unreadable": {
-          "description": "Workflow #463 S3-15a: no journal that was read names the pack, and some journals could not be read (the root's installation.operations_unread): one of them may name it."
+          "description": "No qualifying record was found among the journals read and at least one operation could not be read."
         }
       }
     },
@@ -12444,40 +12444,40 @@
       }
     },
     "drop_problem": {
-      "description": "Why record mark's drop_step does not drop a step before the last of a Lab recording, the value drop_problem of record_drop_unproven (#463 S2-7, contracts/lab-recording.md \"Steps, frames and remediation\", since 0.12.68): the stored frames do not hold what the comparison needs, or they show a change, or (#463 KR-1 fix round 1, since 0.12.70) the step's effect is a declared key. Fix round 1: two frames are the same screen when two comparisons hold, the whole frame and the neighbourhood of the press (its rectangle grown by one cell of the whole-frame grid on every side), each by the measure stage one calls a screen still by, frame_change_milli at most FRAME_CHANGE_MAX_MILLI (1500); a change smaller than that measure sees is not seen, and whether the press mattered is the agent's judgement.",
-      "review": "pending",
+      "description": "The drop_problem on record_drop_unproven explains why a recording step before the last effective step could not be dropped.",
+      "review": "settled",
       "source": {
         "file": "crates/lab/src/codes.rs",
         "enum": "DropProblem"
       },
       "tokens": {
         "frames_not_recorded": {
-          "description": "The step has no press on record with the stored frame it was sent on and the stored frame after it (no click performed by tap, swipe or long-tap --record, a press sent on a capture that was not stored, an application operation), or a frame the comparison needs is not on record."
+          "description": "An executed press on a stored capture is not established, or a required frame before it, after it or at the start of the next effective step is missing."
         },
         "screen_changed": {
-          "description": "The stored frames show a change: the frame after the press differs from the frame before it by more than the frame-change bound, by one of the two comparisons (drop_comparison)."
+          "description": "The frame after the press differs from the frame before it beyond the change bound."
         },
         "next_screen_differs": {
-          "description": "The stored frames show a change: the next step's frame before its press differs from the frame before this press by more than the frame-change bound, by one of the two comparisons (drop_comparison)."
+          "description": "The immediate comparison passed, but the next step's starting frame differs from the original pre-press frame beyond the bound."
         },
         "key_declared": {
-          "description": "#463 KR-1 fix round 1 (since 0.12.70): the step's effect is a declared key: the frames on record are those of the press the key replaced, and nothing shows what the key does; the key is taken back first (key false, --no-key)."
+          "description": "The step now declares a key and the original press frames cannot establish the key's effect."
         }
       }
     },
     "drop_comparison": {
-      "description": "Which of the two comparisons of two stored frames showed the change for which record mark's drop_step refuses a step before the last, the value drop_comparison of record_drop_unproven beside drop_problem screen_changed or next_screen_differs (#463 S2-7 fix round 1, contracts/lab-recording.md \"Steps, frames and remediation\", since 0.12.68). The whole frame is compared first.",
-      "review": "pending",
+      "description": "The drop_comparison beside a screen-change refusal in record_drop_unproven identifies the first view that exceeded the frame-change bound.",
+      "review": "settled",
       "source": {
         "file": "crates/lab/src/codes.rs",
         "enum": "DropComparison"
       },
       "tokens": {
         "frame": {
-          "description": "The whole frame, by the frame-change measure (a grid of 16 by 9 cells over the frame, the mean colour of each cell)."
+          "description": "The whole-frame comparison exceeded 1500 milli, so the local comparison was unnecessary."
         },
         "press_region": {
-          "description": "The neighbourhood of the press: its rectangle (a point is a rectangle of one pixel, a swipe the rectangle spanned by its two ends) grown on every side by one cell of the whole-frame grid at the recording's size and clamped to the frame, by the same measure over that region."
+          "description": "The whole frame passed but the press rectangle, expanded one grid cell per side and clipped to the frame, exceeded 1500 milli."
         }
       }
     },
@@ -12543,58 +12543,58 @@
       }
     },
     "privacy_rect_kind": {
-      "description": "Which rectangle of a package a privacy finding names, the value privacy_rect_kind of the privacy_ codes: the kind of a region of the one list of a package's read regions, or a rectangle of a regression case's scene (#463 PRIV-1, contracts/privacy-zones.md, since 0.12.74).",
-      "review": "pending",
+      "description": "The library uses privacy_rect_kind to identify a package read region or regression scene rectangle. No command in this build reports these privacy findings.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PrivacyRectKind"
       },
       "tokens": {
         "template_search": {
-          "description": "A template target's search area, its region, which holds the template's crop (with the margin record mark gives a search area it is not told)."
+          "description": "The region is a template target's search area, not an auxiliary color check."
         },
         "color_check": {
-          "description": "A template target's colour check region."
+          "description": "The region is a color check associated with a template target."
         },
         "color": {
-          "description": "A colour probe's region."
+          "description": "The region belongs to a standalone color probe."
         },
         "color_digest": {
-          "description": "A colour digest's region."
+          "description": "The region supplies a color digest."
         },
         "ocr": {
-          "description": "An OCR target's region, when no candidate layout reads the target as a feature."
+          "description": "The region belongs to an OCR target not used as a layout feature."
         },
         "nn": {
-          "description": "An NN target's region."
+          "description": "The region belongs to a neural-network target."
         },
         "shared_ocr": {
-          "description": "A candidate layout's shared OCR read, shared_ocr.region as declared (a fixed_slots layout's, or since #463 SEL-2L-b a repeated_anchor layout's); the finding's target is the layout's id."
+          "description": "The layout declares this shared OCR region for its features."
         },
         "select_name": {
-          "description": "An OCR target a candidate layout reads as a feature (a fixed_slots slot's targets, a feature's target), and none as an integer: a select's name region."
+          "description": "A candidate layout uses this OCR target as a feature but not as an integer."
         },
         "select_quantity": {
-          "description": "An OCR target a candidate layout reads as an integer feature (ocr_integer): a select's quantity column, the integer column a read_list step publishes into its list; the kernel reads it as a number, so such a region is a reading (fix rounds 1 and 2)."
+          "description": "At least one layout uses this OCR target as an integer feature, even if another use reads a name."
         },
         "scene_rect": {
-          "description": "A rectangle of a regression case's scene, scene_construction.rects."
+          "description": "The rectangle comes from a regression case's scene rather than a package read."
         }
       }
     },
     "privacy_zone_kind": {
-      "description": "What a sensitive zone of privacy-zones.json holds, a zone's kind and the value privacy_zone_kind of privacy_zone_met (#463 PRIV-1 amendment 1, the owner's ruling of 11-18, since 0.12.74).",
-      "review": "pending",
+      "description": "The privacy_zone_kind identifies what a declared sensitive zone contains. This build validates the declaration, but no command emits the library's overlap findings or enforces the zone rules from them.",
+      "review": "settled",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PrivacyZoneKind"
       },
       "tokens": {
         "identity": {
-          "description": "Who the account is (a nickname, an account number, a server name): nothing may read there. A zone that declares no kind is of this kind."
+          "description": "The declaration reserves this area for identifying information and allows no reads there; omitting the kind selects this rule."
         },
         "value": {
-          "description": "A quantity the account holds: only a reading, a region the kernel reads as a number at run time, may read there, and no scene may hold its pixels."
+          "description": "The declaration marks a quantity area where only numeric readings are allowed and scene copies are excluded."
         }
       }
     },
@@ -12618,27 +12618,27 @@
       }
     },
     "idle_wake_cause": {
-      "description": "Why an idle instance's wake was queued, the value idle_wake_cause of instance_idle_action with operation queue_idle_wake, the first that holds in the vocabulary's order (#484 IDLE-W2, contracts/runtime-config.md \"What wakes an idle instance\", since 0.12.75); since 0.12.113 (#503 IDLE-AWAKE) also why an instance asleep after stop_emulator is awake with no wake, with operation check_idle_instances (emulator_running).",
-      "review": "pending",
+      "description": "The idle_wake_cause explains a queued wake, a prior wake that holds off another stop, or an emulator found running again without a queued wake.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "IdleWakeCause"
       },
       "tokens": {
         "task_due": {
-          "description": "The scheduler's latest plan shows a task of the instance due that can be dispatched now: selected, or eligible with no wake of its own later than the evaluation and nothing after a hold of the instance holding it back; the record names it as task_id (a catalog task's id, nothing of an account)."
+          "description": "The plan counts a non-refresh task as due now after accounting for applicable holds, ahead of other wake reasons."
         },
         "action_changed": {
-          "description": "The idle action in effect is no longer the one taken on the instance (under auto: the tier taken is no longer one auto allows on it)."
+          "description": "The configured action changed or automatic policy no longer permits the idle tier previously taken."
         },
         "owed_at_start": {
-          "description": "The start owed the wake: the instance was restored woken whose startup package had not run, or restored closed from no usable record of what the idle action left, its wake at the start's time."
+          "description": "A wake owed at startup became due under the new plan, with neither a due task nor a changed action taking precedence."
         },
         "planned_time_reached": {
-          "description": "The planned wake time, the next due task's time less the action's wake lead, was reached (also while a pause, an install hold or a claim held the instance, whose claims then wait behind the holder)."
+          "description": "The effective wake time has arrived, taking account of the lead before the next planned task."
         },
         "emulator_running": {
-          "description": "#503 IDLE-AWAKE (since 0.12.113), with operation check_idle_instances and no wake queued: the instance slept after stop_emulator, its wake not owed to the start, and its emulator, which the Runtime knew stopped in that sleep (its own stop, or a check that read it not running), runs again as the Runtime's registry shows it (on, its endpoint bound), so the check turned it awake; at_unix_ms is the wake it no longer owes."
+          "description": "The check found a previously stopped emulator running again with no wake owed at startup, so it marked the instance awake without queuing a wake."
         }
       }
     },
@@ -12707,27 +12707,27 @@
       }
     },
     "entry_recovery_end": {
-      "description": "How an entry-blocked instance's own recovery ended without recovering, the value entry_recovery_end of instance_entry_blocked_recovery_failed (Workflow #490 ENTRY-A, contracts/policy-suspension.md \"A failure at the entry\", since 0.12.77). Every way the instance stays blocked; after exhausted the block climbs again by itself after a wait, after update_dialog nothing climbs again in the instance's stretch of blocks, after worker_panicked or worker_failed nothing climbs again in that block.",
-      "review": "pending",
+      "description": "The entry_recovery_end on instance_entry_blocked_recovery_failed identifies why this recovery attempt did not clear the entry block.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "EntryRecoveryEnd"
       },
       "tokens": {
         "exhausted": {
-          "description": "The recovery ladder climbed its rungs (each skipped or failed), or a busy or screen hold's limit stopped it, and it ended exhausted; the block climbs again by itself after a wait."
+          "description": "The ladder exhausted its available attempts or hold allowance without recovery, allowing a later climb after a delay."
         },
         "update_dialog": {
-          "description": "Fix round 3: a rung's package run met the game's update dialog (an interrupts.json page with result application_update_required), which ended it with contained_task_application_update_required and the ladder exhausted at Warning (UPD-1); no climb again in the instance's stretch of blocks: the store update task passes the block and its success ends it."
+          "description": "A rung reported an application update requirement, suspending further climbs for this stretch of entry blocks."
         },
         "worker_panicked": {
-          "description": "The instance worker that climbed the recovery ladder panicked; the ladder ended there (the worker's panic_caught record names the panic), and nothing climbs again in that block."
+          "description": "The instance worker caught a panic during recovery and disabled further climbs for this block."
         },
         "worker_failed": {
-          "description": "The result: the instance's own recovery ended because the work that climbed its ladder failed with an error its instance worker contained (no panic); the ladder ended there, and the instance is fenced or the error recorded, as that error's own record under the same links says (a runtime.failed of its code, or the fence's instance_resources_fenced caused by it, a fence that also ends the block). The operation, as after worker_panicked: the entry block stands and nothing climbs again in that block; the instance's next recovery is by its ladder, a person's self-check or resume, or a run that succeeds; read the error's own record first (#503 ISO-A fix round 1, since 0.12.102)."
+          "description": "The instance worker contained a non-panic recovery error and disabled further climbs for this block."
         },
         "person_required": {
-          "description": "Since 0.12.116 (#479 PERSON): a rung's package run met a page only a person can deal with (an interrupts.json page with result person_required), which ended it with contained_task_person_required and the ladder exhausted at Warning; as after update_dialog, no climb again in the instance's stretch of blocks: the instance waits for a person, whose resume with person_dealt_with ends the block and the stretch with the wait."
+          "description": "A rung reported a page requiring a person, suppressing further recovery climbs for this stretch of entry blocks."
         }
       }
     },
@@ -12779,120 +12779,120 @@
       }
     },
     "rounds_source": {
-      "description": "Which bound gave a linear loop's rounds in effect, the value rounds_source of its three ends and of contained_task_loop_condition_unresolved, read once at the run's start (#506 S1, contracts/linear-steps.md \"A bounded loop\", since 0.12.106).",
-      "review": "pending",
+      "description": "The rounds_source value identifies the spending bound used for a linear loop or a refusal to press the maximum. It does not count completed rounds.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "RoundsSource"
       },
       "tokens": {
         "run_cap": {
-          "description": "A policy dispatch whose snapshot carries session.dispatch.schedule.run_cap: the lesser of it and at_most."
+          "description": "The policy supplied a run cap. A loop takes the lower of the cap and its declared maximum; a maximum press is refused."
         },
         "unbounded": {
-          "description": "A policy dispatch without run_cap whose snapshot holds session.dispatch.schedule.spend_bounded false: at_most."
+          "description": "The policy snapshot has no run cap and explicitly disables bounded spending, leaving the declared maximum in force."
         },
         "one_run": {
-          "description": "A policy dispatch with neither: one round."
+          "description": "Policy supplied neither a run cap nor an explicit exemption from bounded spending, so a loop gets one round and a maximum press is refused."
         },
         "requested": {
-          "description": "A run without a policy dispatch (a run a client requested, the Lab's run start, a standard pack's trial): at_most."
+          "description": "The run was requested outside policy dispatch and uses the declared maximum."
         }
       }
     },
     "instance_process_problem": {
-      "description": "Why a restart whose old emulator still ran at emulator_control.restart_exit_wait_ms ended no process of the instance, or why it still failed after ending its one emulator process, the value instance_process_problem of emulator_restart_previous_instance_running; and why the read just before a Stop would end none, on emulator_instance_processes_read (#503 EMU-UNSTOP, contracts/emulator-control.md \"Restart\", since 0.12.128). Since 0.12.139 (EMU-HANG H1) also why an automatic Stop (the idle action's stop_emulator) whose old emulator still ran at that bound failed, on its emulator_control_wait_timeout; unread there also when emulator_control.end_unstoppable_instance was false at the bound. An instance's own emulator process is one of the emulator's image whose command line names the instance's number and no other, whose program lies under the installation's root and that was created before the Stop was sent; only exactly one, with nothing in doubt, is ended.",
-      "review": "pending",
+      "description": "The instance_process_problem on a process read or stop or restart failure says what prevented a unique end attempt or confirmation that the instance stopped.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "InstanceProcessProblem"
       },
       "tokens": {
         "unread": {
-          "description": "The instance's processes were not read when its Stop was sent: the provider has no processes to read for it (no discovery binding, or a platform without a process table), or emulator_control.end_unstoppable_instance was false then. Nothing was ended."
+          "description": "No eligible process read or end operation was available, for example because the stop time was missing, the provider was unsupported or automatic termination was disabled."
         },
         "processes_unlisted": {
-          "description": "The processes could not be listed. Nothing was ended."
+          "description": "The system process listing failed or exceeded its deadline."
         },
         "root_unknown": {
-          "description": "The installation's root, taken from the vendor command line the instance's binding names, has no plain form in Unicode, so no program can be told to lie under it. Nothing was ended."
+          "description": "The installation root could not be converted into a usable path for matching programs."
         },
         "command_line_unreadable": {
-          "description": "The command line of a process of the emulator's image could not be read, so it may be the instance's own. Nothing was ended."
+          "description": "A candidate emulator image had an unreadable command line, leaving ownership uncertain."
         },
         "created_unreadable": {
-          "description": "A process of the emulator's image names the instance and its program lies under the root, but its creation time could not be read. Nothing was ended."
+          "description": "An emulator matching the instance and installation root lacked a readable creation time."
         },
         "not_found": {
-          "description": "No process of the emulator's image is the instance's own (none names the instance's number alone, lies under the root and was created before the Stop was sent). Nothing was ended."
+          "description": "No qualifying process was identified, including when no match predates the stop request."
         },
         "several_found": {
-          "description": "More than one process is the instance's own by those conditions, so which one is cannot be told. Nothing was ended."
+          "description": "More than one process satisfied the identification checks, so no single target was established."
         },
         "end_failed": {
-          "description": "The one process was found, and the system did not let it end (os_error, the system's error). Nothing was ended."
+          "description": "The system reported a failure when asked to end the identified process."
         },
         "still_running": {
-          "description": "The one process was ended (ended_process_count), and the emulator status still read the instance running at emulator_control.restart_exit_wait_ms after it: its virtual machine, which is never ended, may hold it."
+          "description": "After the host counted one process end, the next wait did not confirm that the instance stopped; neither process exit nor continued execution is established."
         },
         "instance_held": {
-          "description": "EMU-HANG H6 (since 0.12.139): an automatic Stop's end was due (its old emulator still ran at emulator_control.restart_exit_wait_ms) while the instance was held: a scheduling pause (the instance's own or the global one, whatever its reason) held it, or an operator's request (a person's, an agent's, the Lab's) waited for it in its queue. Nothing was ended: the Runtime ends no process of an instance a person has taken over. Restarts never carry it."
+          "description": "An automatic stop found a pause or queued operator request and left the process alone."
         }
       }
     },
     "template_variant_problem": {
-      "description": "Which rule of template variants a file below a package's template_variants/ breaks, the value template_variant_problem of package_template_variant_invalid (Workflow #392 DA-V, contracts/package-reference.md \"Template variants\", since 0.12.138). The package is refused whichever instance it is prepared for; a wrong variant image is never passed over.",
-      "review": "pending",
+      "description": "The template_variant_problem on package_template_variant_invalid identifies a failed check of a variant file against its declared source template.",
+      "review": "settled",
       "source": {
         "file": "crates/pack-containment/src/codes.rs",
         "enum": "TemplateVariantProblem"
       },
       "tokens": {
         "name_invalid": {
-          "description": "The directory the file lies in below template_variants/ is no variant name: 1 to 32 bytes of [a-z0-9_-], not starting with -."
+          "description": "The variant name is outside 1 to 32 bytes, begins with a hyphen or contains a character other than a lowercase ASCII letter, digit, underscore or hyphen."
         },
         "shadows_nothing": {
-          "description": "The file stands for no template of the package: the path below its variant's directory is the template_path of no template target of the package's recognition pack, or the template's own file is not in the package."
+          "description": "The relative path names no declared template target or its original file is missing from the package."
         },
         "size_differs": {
-          "description": "The image's width or height differs from the template it stands for."
+          "description": "The variant image differs in width or height from the original template."
         }
       }
     },
     "external_handshake_failure": {
-      "description": "How the handshake of an external step's program failed, the value external_handshake_failure of external_run_handshake_failed (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", contracts/external-proxy.md \"Handshake\", since 0.12.165). One word per situation; the handshake is the Runtime's hello, the program's ready and, on a lent stream, the Runtime's begin once the device is lent. Nothing was lent but where a begin was due, and the program's tree was ended. The first bytes the program wrote, when it wrote any, are an attachment of the run kept in this machine's ledger only.",
-      "review": "pending",
+      "description": "The external_handshake_failure on external_run_handshake_failed identifies where the greeting, ready reply or required begin message failed.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "ExternalHandshakeFailure"
       },
       "tokens": {
         "no_reply": {
-          "description": "No valid ready came within the handshake's time (the runner's handshake_ms, or the step's limit when that is shorter)."
+          "description": "The handshake time expired while the host was still awaiting ready."
         },
         "nonce_mismatch": {
-          "description": "The ready carried another nonce than the greeting's."
+          "description": "The ready message passed the protocol check but did not echo the greeting nonce."
         },
         "protocol_mismatch": {
-          "description": "The ready named another protocol than the greeting's."
+          "description": "The ready message named a different protocol from the greeting."
         },
         "output_before_reply": {
-          "description": "The program's output began with something else than a valid ready: another kind, bytes that are no frame (a log line), a reply of another shape."
+          "description": "Output before ready failed framing or reply validation for a reason other than nonce or protocol mismatch."
         },
         "output_ended": {
-          "description": "The program's output ended before its ready, and the program had not exited within the handshake's time."
+          "description": "The output stream ended before ready and the handshake time expired without a reported process exit."
         },
         "exited": {
-          "description": "The program exited before its ready, or after it and before the Runtime's begin was written; exit_code its exit code."
+          "description": "The process exited before ready or before the required begin message was written."
         },
         "input_refused": {
-          "description": "The program's input did not take the greeting or the begin: it closed its input, or read none of it within the handshake's time."
+          "description": "The host could not write the greeting or required begin message within the allowed time."
         }
       }
     },
     "external_run_stage": {
-      "description": "Where the run of an external step's program stopped, the value external_run_stage of external_run_spawn_failed (the steps before and of its start) and of external_run_wait_failed (wait, read; Workflow #501 P2: write, an answer to a proxy program), with os_error beside it when the system gave one (Workflow #501 S4 fix round 1, contracts/linear-steps.md \"External steps\", since 0.12.165).",
-      "review": "pending",
+      "description": "The external_run_stage on external_run_spawn_failed or external_run_wait_failed identifies the setup or running-process operation that failed.",
+      "review": "settled",
       "source": {
         "file": "crates/execution-kernel/src/codes.rs",
         "enum": "ExternalRunStage"
@@ -12902,22 +12902,22 @@
           "description": "The runner's working directory under the state root could not be made."
         },
         "nonce": {
-          "description": "The system's random generator gave no nonce for the greeting."
+          "description": "The host could not generate the greeting nonce or the proxy device token."
         },
         "greeting": {
-          "description": "The greeting could not be made."
+          "description": "A defensive check could not build the host's greeting before launch. This build supplies the protocol and generates the required tokens itself."
         },
         "program_not_absolute": {
-          "description": "The program's path is not absolute."
+          "description": "The launcher rejects a relative program path. This is a defensive check: current runner configuration already requires an absolute path."
         },
         "directory_not_absolute": {
-          "description": "The working directory's path is not absolute."
+          "description": "The launcher received a relative working directory derived from the configured state root, not from a runner-supplied directory."
         },
         "nul_character": {
-          "description": "The program's path, the working directory or an argument holds a NUL character."
+          "description": "The launcher detected a NUL in a path or argument. Fixed runner arguments reach this check, while the host rejects NULs in filled step arguments earlier."
         },
         "unsupported": {
-          "description": "This platform starts no process tree."
+          "description": "Reserved for a platform without the process-tree launcher. On non-Windows builds this host cannot generate the required nonce to reach that stage."
         },
         "environment": {
           "description": "The user's default environment could not be made."
@@ -12941,13 +12941,13 @@
           "description": "The process, in its job, could not be resumed."
         },
         "wait": {
-          "description": "The wait for the started process failed while it ran."
+          "description": "The system wait for a started process failed, rather than merely reaching the run deadline."
         },
         "read": {
-          "description": "The read of what the started process wrote to its standard output failed while it ran."
+          "description": "Reading the external program's standard output failed while servicing its channel."
         },
         "write": {
-          "description": "The write of the Runtime's answer to a proxy program's request on the started process's standard input failed while it ran, and the program still ran 2 s later (Workflow #501 P2, since 0.12.169)."
+          "description": "A non-courtesy proxy answer could not be written and the runner did not observe the program exit within the next two seconds."
         }
       }
     },
@@ -13053,39 +13053,39 @@
       }
     },
     "live_view_probe_step": {
-      "description": "The step at which the Lab's live-view probe could not map or read the surface of the view the Runtime opened for it, the value live_view_probe_step of lab_live_view_surface_unreadable, one word per step; a system call is a call of the surface crate's reader, and os_error is the system's code when it refused (the console's live view, the Lab's probe, the coordinator's rulings of 12-20 on the probe, item 12; contracts/lab-two-entries.md section 9.3 \"A live view probe\", since 0.12.183).",
-      "review": "pending",
+      "description": "The live_view_probe_step on lab_live_view_surface_unreadable identifies the Lab reader's failure after the Runtime returned a live-view surface.",
+      "review": "settled",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",
         "enum": "LiveViewProbeStep"
       },
       "tokens": {
         "name": {
-          "description": "The surface's name the Runtime answered is no name of a surface (Local\\ActingCommand.LiveView. and 32 lowercase hexadecimal digits); nothing was opened."
+          "description": "The supplied section name lacks the required prefix or its suffix does not have the exact required length and lowercase hexadecimal form."
         },
         "open_file_mapping": {
-          "description": "Opening the section by its name failed: most often a Lab process in another logon session than the Runtime's, whose local namespace holds no section of that name (os_error the system's code)."
+          "description": "The reader could not open the named section for reading."
         },
         "map_view_of_file": {
-          "description": "Mapping a read-only view of the section into the Lab's process failed (os_error the system's code)."
+          "description": "The reader could not map the opened section into the Lab process."
         },
         "virtual_query": {
-          "description": "Reading the size of the mapped view back failed (os_error the system's code)."
+          "description": "The reader could not determine the size of the mapped view."
         },
         "layout": {
-          "description": "What was mapped is no surface of layout v1: its magic, its layout name, its sizes, or a view smaller than the slots it declares."
+          "description": "The section header, layout identifiers, slot sizes or mapped capacity failed the layout checks."
         },
         "header": {
-          "description": "A read of the surface's header found a number no word of its vocabulary has, or a state whose pause, end or time contradict it."
+          "description": "A header snapshot contained an invalid status word or inconsistent status fields."
         },
         "frame": {
-          "description": "A read of the latest frame's members found a number no word has, members that contradict each other, or a slot that is none of the three."
+          "description": "The latest frame slot, declared capacity or frame metadata was invalid."
         },
         "writer_error": {
-          "description": "An error only the surface's writer gives (its size, its minted name, a call that makes a section) reached the reader: a defect of the surface crate."
+          "description": "Reserved for an unexpected writer-only error during reader setup; this build's probe reads an existing surface and does not create one."
         },
         "platform": {
-          "description": "The platform has no surface: it exists on Windows only."
+          "description": "The Lab probe cannot use the Windows surface reader on this platform."
         }
       }
     },
@@ -13106,87 +13106,87 @@
       }
     },
     "realtime_evidence": {
-      "description": "What the screen lacked for a press a realtime judgement could make safely, the value realtime_evidence of realtime_not_pressed, one word per cause; nothing was pressed (Realtime S3; the coordinator's rulings of 12-20, items 1, 7 and 9; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
-      "review": "pending",
+      "description": "The realtime_evidence on realtime_not_pressed identifies why the judgment withheld its click. Missing evidence is distinct from recognizing a page outside the set.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
         "enum": "RealtimeEvidence"
       },
       "tokens": {
         "unrecognized": {
-          "description": "No frame within the declaration's settle_within_ms showed a page of its package that decides the judgement (none matched, or the evaluation was not complete); never read as not in battle."
+          "description": "The last evaluation was incomplete or supplied no page that could decide the judgment."
         },
         "target_missing": {
-          "description": "The last frame showed the set's page to press on, and the click's target did not resolve on it."
+          "description": "The correct page was visible but the click could not be resolved on that frame."
         },
         "ambiguous": {
-          "description": "A frame showed pages of two sets, or a set's page beside another page of the package."
+          "description": "The frame matched multiple sets or both a set and a page outside the sets."
         },
         "pressed_recently": {
-          "description": "The last frame showed the set's page to press on, its capture begun before the set's repress_after_ms had passed since the application's last press of the same click, in this request or an earlier one, so it was not pressed again yet (the coordinator's rulings of 12-20 on S3, item 2)."
+          "description": "The frame capture began before the minimum interval since the last press of the same kind had elapsed."
         }
       }
     },
     "realtime_limit": {
-      "description": "The bound that ended a realtime judgement without its verdict, the value realtime_limit of realtime_not_pressed and realtime_unconfirmed and a shortfall's limit in the answer, one word per bound (Realtime S3 fix round 1; the coordinator's rulings of 12-20 on S3, items 3 and 4; contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182).",
-      "review": "pending",
+      "description": "The realtime_limit on a shortfall identifies the deadline that stopped a judgment before a click or while confirming one, when a deadline was responsible.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/realtime.rs",
         "enum": "RealtimeLimit"
       },
       "tokens": {
         "settle": {
-          "description": "The entry's settle_within_ms passed while the judgement looked for a page to decide."
+          "description": "The entry's settling interval expired before a deciding observation permitted a click."
         },
         "confirm": {
-          "description": "The set's confirm_within_ms passed after its last press."
+          "description": "The set's confirmation interval expired after the most recent press without a confirming result."
         },
         "total": {
-          "description": "The request's own bound passed (RealtimeAction::judging_bound_ms, the format's longest times for its action): the frames took longer than the declared times allow."
+          "description": "The action's overall judging deadline was reached during settling or confirmation."
         }
       }
     },
     "lift_reason": {
-      "description": "Why a person lifted a pause (a pause lifted by hand, since 0.12.183; the coordinator's rulings of 12-20 on lifting a pause by hand, item 4): the value lift_reason of policy_task_pause_released and the word of LiftTaskPause and of the Lab's task lift, a closed list, never free text.",
-      "review": "pending",
+      "description": "The lift_reason on policy_task_pause_released records the caller's stated reason for a manual lift, separate from the failure that originally paused the pair.",
+      "review": "settled",
       "source": {
         "file": "crates/actingcommand-contract/src/runtime/task_pause_lift.rs",
         "enum": "TaskPauseLiftReason"
       },
       "tokens": {
         "checked": {
-          "description": "The evidence was checked and nothing was found wrong; the word when the request gives none."
+          "description": "The caller reports having checked the evidence and found no issue, or omitted the Lab reason and received this default."
         },
         "screen_passed": {
-          "description": "The screen that held the pair has passed."
+          "description": "The caller reports that the screen responsible for the pause has passed."
         },
         "person_dealt_with": {
-          "description": "A person dealt with it in the game."
+          "description": "The caller reports that a person handled the problem in the application."
         },
         "repaired_elsewhere": {
-          "description": "The fault was repaired outside the main package."
+          "description": "The caller reports a repair outside the main package."
         }
       }
     },
     "unknown_screen_gesture": {
-      "description": "What a press on a screen no page is recognised on went by, the value unknown_screen_gesture of contained_task_unknown_screen_pressed (the owner's direction of 12-25; the coordinator's rulings of 12-25 on the unknown screen, item 14, and of 12-26, items 33 to 36; contracts/contained-page-observation.md \"A screen no page is recognised on\", since 0.12.186).",
-      "review": "pending",
+      "description": "The unknown_screen_gesture on contained_task_unknown_screen_pressed identifies how the host chose the recorded input, not whether it cleared the screen.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "UnknownScreenGesture"
       },
       "tokens": {
         "close_word": {
-          "description": "The one button of the screen whose whole text is one of the declaration's close_words, pressed in the middle of its box as read; label is the word as declared."
+          "description": "The host tapped the center of a single qualifying close-word button, requiring matching observations on the moving-screen path."
         },
         "icon": {
-          "description": "One of the declaration's icon_targets found on the frame that was read, pressed in the middle of the box it was found in, where the screen showed none of the declared words or its one close word did nothing; on a page only the game root's feature package knows, the first one found where the page has none of the words; label is the target's id (since 0.12.188)."
+          "description": "The host tapped the center of a declared icon found in the frame, using only the first such icon on a feature-only page without a matching word."
         },
         "position": {
-          "description": "A place of the declaration's positions, pressed in the middle of its box where the screen showed none of the declared words; label is the position's id."
+          "description": "After the screen settled, the host tapped a mapped declared position when no higher-priority untried gesture could be placed."
         },
         "back_key": {
-          "description": "The device's back key, pressed after everything else did nothing, where the declaration's back_key is true and the instance's input sends it; label is back_key (since 0.12.188)."
+          "description": "On a settled screen the host sent the enabled, supported back key as the last available option; earlier taps need not have been possible."
         }
       }
     },

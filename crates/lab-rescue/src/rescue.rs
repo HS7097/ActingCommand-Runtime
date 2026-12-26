@@ -103,6 +103,7 @@ use crate::install::journal::{self, Operation, StepKind, StepState};
 use crate::install::lock::WriterLock;
 use crate::install::manifest::{Half, MANIFEST_FILE};
 use crate::install::plan::{self, Loaded};
+use crate::install::postcheck;
 use crate::install::programs::{self, Deadline};
 use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
@@ -404,11 +405,11 @@ const UNFINISHED_MEMBER: &str = "unfinished";
 /// ([`state_root_installation`]), which runs the live build's check-config. Without the switch it
 /// starts no process and answers exactly what it answered before the slice. With it, while
 /// `install status` names an unfinished operation, the answer is the status without the member,
-/// and no process is started: the update path counts any actingd under the root as a running
-/// Runtime (`install::launch::refuse_running`, the plan's running images), so a check-config
-/// started while an operation runs, which its answer tells the caller to follow with `op status`,
-/// could make its stop or its plan see a Runtime; the answer's own `unfinished` says why the member
-/// is not there. `actingctl install status` is unchanged.
+/// and no process is started: the update path refuses or waits for any actingd under the root
+/// (`install::launch::refuse_running` and `others_ended`, the plan's running images), so a
+/// check-config started while an operation runs, which its answer tells the caller to follow with `op
+/// status`, could refuse it or keep its Runtime closed longer; the answer's own `unfinished` says why
+/// the member is not there. `actingctl install status` is unchanged.
 fn op_status(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
     if !switch(
         rescue_reads::handing(handed, params),
@@ -1090,12 +1091,14 @@ fn kept_hold(answer: &Answer) -> Option<String> {
 /// What follows a composite's apply while a Runtime ran: `alive` (the watchdog decides the new
 /// Runtime alive within `install.start.ready_timeout_ms`) and, when the operation kept its hold,
 /// `release` (`install release-hold` of exactly that reason). A Runtime not alive keeps the hold
-/// and ends the composite `runtime_not_running`.
+/// and ends the composite `runtime_not_running`. DECOUPLE B-1 fix round 1: `noted`, the members the
+/// caller's answer carries beside its steps in every end ([`gone_early`]), are in an end here too.
 fn alive_and_release(
     context: &Context<'_>,
     loaded: &Loaded,
     operation: InstallLocation,
     applied: &Answer,
+    noted: Map<String, Value>,
     mut steps: Vec<Value>,
 ) -> Result<Vec<Value>, Exit> {
     let read = read_alive(context, Some(loaded.settings.start_ready_timeout_ms));
@@ -1109,7 +1112,7 @@ fn alive_and_release(
         let refusal = install::refusal(operation, InstallRefusal::RuntimeNotRunning)
             .path(&context.location.root)
             .link(CauseRelation::Related, read.outcome);
-        let mut members = Map::new();
+        let mut members = noted;
         if let Some(reason) = &reason {
             // LAB-3 fix 2: the hold stays, and the answer says so (`kept: true`).
             if let Some(hold) = applied.members.get("hold") {
@@ -1123,7 +1126,7 @@ fn alive_and_release(
         return Err(composite_exit(context, steps, refusal, members));
     }
     if let Some(reason) = reason {
-        let released = context.install(&[
+        let mut released = context.install(&[
             "release-hold".to_owned(),
             "--root".to_owned(),
             context.root_word(),
@@ -1131,11 +1134,32 @@ fn alive_and_release(
             reason,
         ]);
         if stops(&released) {
+            released.members.extend(noted);
             return Err(stopped(context, steps, released));
         }
         steps.push(answer_step(context, "release", &released));
     }
     Ok(steps)
+}
+
+/// DECOUPLE B-1 fix round 1 (the coordinator's ruling after the review): what the answer of a
+/// `deploy` or `rollback` says at its top beside its steps, whichever way it ends once its checks
+/// ran: the takeovers' holds that ended before their deadline while it ran, as the checks after its
+/// start in `applied` name them (`takeovers_gone_early`); nothing when they name none.
+fn gone_early(applied: &Answer) -> Map<String, Value> {
+    let gone = applied
+        .members
+        .get("post_check")
+        .map(postcheck::takeovers_gone_early)
+        .unwrap_or_default();
+    let mut noted = Map::new();
+    if !gone.is_empty() {
+        noted.insert(
+            postcheck::TAKEOVERS_GONE_EARLY.to_owned(),
+            Value::Array(gone),
+        );
+    }
+    noted
 }
 
 /// `deploy <tag|commit> [--dir <dir>] [--plan] [--detach]` (§7): stage (from `--dir`, its
@@ -1333,7 +1357,8 @@ fn applied_composite(
             "--start".to_owned(),
         ]);
     }
-    let applied = context.install(&words);
+    let mut applied = context.install(&words);
+    let noted = gone_early(&applied);
     if stops(&applied) {
         let operation_id = applied
             .outcome
@@ -1343,6 +1368,7 @@ fn applied_composite(
         if let Some(operation_id) = operation_id {
             steps.extend(composite_steps(context, paths, &operation_id, &applied));
         }
+        applied.members.extend(noted);
         return stopped(context, steps, applied);
     }
     let operation_id = applied
@@ -1353,7 +1379,8 @@ fn applied_composite(
         .unwrap_or_default();
     if live {
         steps.extend(composite_steps(context, paths, &operation_id, &applied));
-        steps = match alive_and_release(context, loaded, operation, &applied, steps) {
+        steps = match alive_and_release(context, loaded, operation, &applied, noted.clone(), steps)
+        {
             Ok(steps) => steps,
             Err(exit) => return exit,
         };
@@ -1365,7 +1392,7 @@ fn applied_composite(
         .install_operation_id(operation_id)
         .installation_changed(true)
         .link(CauseRelation::Related, applied.outcome);
-    let mut members = Map::new();
+    let mut members = noted;
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     composite_exit(context, steps, done, members)
 }
@@ -1961,7 +1988,7 @@ fn commit(
         }
     }
     if live {
-        steps = match alive_and_release(context, loaded, command, &swapped, steps) {
+        steps = match alive_and_release(context, loaded, command, &swapped, Map::new(), steps) {
             Ok(steps) => steps,
             Err(exit) => return Ok(exit),
         };

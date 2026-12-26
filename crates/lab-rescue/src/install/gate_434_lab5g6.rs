@@ -8,8 +8,13 @@
 // the plan listing it under `running.renamed`; its file is renamed aside (`<file>.old-<ms>`, still
 // read by the process that holds it) and the new build's file takes its place; the apply lists it
 // under `running_renamed`, noted by the caveat `mcp_clients_on_previous_build`; in `tools\` and in
-// `runtime\` alike. A running `tools\actinglab.exe` that is not the planning process still blocks
-// (`running_image_blocks`). The second commit (the coordinator's ruling of 2026-11-12 on board
+// `runtime\` alike. A running `tools\actinglab.exe` that is not the planning process blocked until
+// LAB-DECOUPLE (0.12.190; the coordinator's ruling 3 of 2026-12-26) and is now renamed aside too,
+// listed under `running.renamed_lab`, never with the server; and
+// `deploy_not_blocked_by_a_running_lab_program_or_ledger_reader`: with an `actinglab.exe` and an
+// `actingledger.exe` running beside the program that deploys, the deploy goes through, and while
+// they run two more deploys go through and prune every other file of the first but theirs. The
+// second commit (the coordinator's ruling of 2026-11-12 on board
 // #434) adds: the server serves MCP by its image name (`host::serves_mcp`), so `install status`
 // lists it on its replaced file among `mcp_servers_on_old_images` as it lists today's
 // `actingctl.exe mcp-serve`; and the second entry is an entry (`plan::MCP_ENTRY_IMAGES`), so
@@ -199,7 +204,8 @@ fn carries(line: &Value, wanted: &str, values: &[(&str, Value)]) -> bool {
 }
 
 // The register's `deploy_not_blocked_by_mcp`: a running `actinglab-mcp.exe` never blocks a deploy
-// that replaces its file, in `tools\` or `runtime\`; a running `actinglab.exe` still does.
+// that replaces its file, in `tools\` or `runtime\`. LAB-DECOUPLE (adapted): nor does a running
+// `actinglab.exe` beside it, which the plan lists apart from the server.
 #[test]
 fn deploy_not_blocked_by_mcp() {
     let temp = TempDir::new().expect("tempdir");
@@ -216,21 +222,14 @@ fn deploy_not_blocked_by_mcp() {
         ],
     );
 
-    // The counter-case: the other actinglab blocks; the server is renamed, not blocked.
+    // Both are renamed aside and neither blocks: the server among the MCP servers, the other
+    // actinglab apart from them.
     let (planned, exit) = rescue_line(&host, &root, "deploy", json!({"target": C2, "plan": true}));
-    assert_eq!(exit, 1, "{planned}");
-    assert_eq!(
-        planned["outcome"]["values"]["install_refusal"],
-        json!("running_image_blocks"),
-        "{planned}"
-    );
-    assert_eq!(
-        planned["outcome"]["values"]["pid"],
-        json!(5202),
-        "{planned}"
-    );
-    assert_eq!(pids(&planned["running"]["renamed"]), [5201], "{planned}");
-    assert_eq!(pids(&planned["running"]["blocked"]), [5202], "{planned}");
+    assert_eq!(exit, 0, "{planned}");
+    let plan = &step(&planned, "plan")["result"];
+    assert_eq!(pids(&plan["running"]["renamed"]), [5201], "{planned}");
+    assert_eq!(pids(&plan["running"]["renamed_lab"]), [5202], "{planned}");
+    assert!(pids(&plan["running"]["blocked"]).is_empty(), "{planned}");
 
     // With only the server running, holding its file open, the deploy is planned and applied.
     host.processes
@@ -309,6 +308,8 @@ fn deploy_not_blocked_by_mcp() {
         [5201, 7701],
         "{status}"
     );
+    // LAB-DECOUPLE fix 1: the Lab's programs still on a replaced file are listed apart from them.
+    assert_eq!(pids(&status["lab_on_old_images"]), [5401], "{status}");
     host.processes.borrow_mut().clear();
 
     // Should a build carry the server in `runtime\`, it is treated the same there.
@@ -330,6 +331,108 @@ fn deploy_not_blocked_by_mcp() {
         fs::read(root.join("runtime").join(SERVER)).expect("the new server"),
         server_bytes(C2)
     );
+    host.processes.borrow_mut().clear();
+}
+
+// LAB-DECOUPLE (0.12.190; the coordinator's ruling 3 of 2026-12-26): another `actinglab.exe` and an
+// `actingledger.exe` run from the live `tools\` beside the program that deploys. The deploy is
+// planned and applied with neither ended: the plan lists both under `running.renamed_lab`, the
+// deploying program under `running.renamed_own` alone, no MCP client to reconnect; each old file is
+// renamed aside and still read by the process that holds it. While they run on, two more deploys go
+// through, and the second one's `prune`, which removes the first deploy's other files, leaves
+// theirs, noted `prune_item_held`.
+#[test]
+fn deploy_not_blocked_by_a_running_lab_program_or_ledger_reader() {
+    const PROGRAMS: [&str; 2] = ["actinglab.exe", "actingledger.exe"];
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "lab-programs", &host, false);
+    let tools = root.join("tools");
+    host.own_pid.set(Some(5500));
+    *host.processes.borrow_mut() = probed(
+        &root,
+        &[
+            ("tools/actinglab.exe", 5500, false, 1),
+            ("tools/actinglab.exe", 5501, false, 1),
+            ("tools/actingledger.exe", 5502, false, 1),
+        ],
+    );
+    let before = PROGRAMS.map(|name| fs::read(tools.join(name)).expect("the live file"));
+    let mut open = PROGRAMS.map(|name| File::open(tools.join(name)).expect("an open image"));
+
+    let (deployed, exit) = rescue_line(&host, &root, "deploy", json!({"target": C2}));
+    assert_eq!(exit, 0, "{deployed}");
+    let plan = &step(&deployed, "plan")["result"];
+    let running = &plan["running"];
+    assert_eq!(pids(&running["renamed_own"]), [5500], "{deployed}");
+    assert_eq!(pids(&running["renamed_lab"]), [5501, 5502], "{deployed}");
+    assert_eq!(running["renamed"], json!([]), "{deployed}");
+    assert_eq!(running["blocked"], json!([]), "{deployed}");
+    assert_eq!(
+        plan["notice"]["mcp_clients_reconnect"],
+        json!(false),
+        "{deployed}"
+    );
+    assert_eq!(
+        step(&deployed, "apply")["result"]["running_renamed"],
+        json!([]),
+        "{deployed}"
+    );
+    let kept = PROGRAMS.map(|name| kept_name(&tools, name));
+    for ((name, kept), old) in PROGRAMS.iter().zip(&kept).zip(&before) {
+        assert_eq!(
+            fs::read(tools.join(kept)).expect("the kept old file"),
+            *old,
+            "{name}"
+        );
+        assert_ne!(
+            fs::read(tools.join(name)).expect("the new file"),
+            *old,
+            "{name}"
+        );
+    }
+    // A file of the first deploy no process holds.
+    let kept_server = kept_name(&tools, SERVER);
+
+    // Both run on, named by the probe by the files they run, now the kept ones; the program that
+    // deployed has ended. They are no longer images a deploy replaces.
+    host.own_pid.set(None);
+    let kept_paths = kept.clone().map(|name| format!("tools/{name}"));
+    *host.processes.borrow_mut() = probed(
+        &root,
+        &[
+            (kept_paths[0].as_str(), 5501, false, 1),
+            (kept_paths[1].as_str(), 5502, false, 1),
+        ],
+    );
+    let again = |target: &str| {
+        let (deployed, exit) = rescue_line(&host, &root, "deploy", json!({"target": target}));
+        assert_eq!(exit, 0, "{deployed}");
+        let running = &step(&deployed, "plan")["result"]["running"];
+        assert!(running.get("renamed_lab").is_none(), "{deployed}");
+        assert_eq!(running["blocked"], json!([]), "{deployed}");
+        deployed
+    };
+    again(C1);
+    let deployed = again(C2);
+    assert!(
+        !tools.join(&kept_server).exists(),
+        "the first deploy's files are pruned: {deployed}"
+    );
+    assert!(
+        carries(
+            &step(&deployed, "apply")["outcome"],
+            "install_caveat_noted",
+            &[("install_caveat", json!("prune_item_held"))],
+        ),
+        "{deployed}"
+    );
+    for ((kept, open), old) in kept.iter().zip(&mut open).zip(&before) {
+        assert!(tools.join(kept).is_file(), "{kept}: {deployed}");
+        let mut read = Vec::new();
+        open.read_to_end(&mut read).expect("read the open image");
+        assert_eq!(read, *old, "{kept}");
+    }
     host.processes.borrow_mut().clear();
 }
 

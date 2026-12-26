@@ -21,7 +21,8 @@
 //   the module paused, and (adapted by fix 2, which matches the reason and the alias, not the
 //   revision) a pause of the hold that another party replaced with its own reason is left;
 // - `rescue_renames_its_own_running_image` (item 2): the running image of the process that plans
-//   is renamed aside like `actingctl.exe`, another running `actinglab.exe` still blocks;
+//   is renamed aside like `actingctl.exe`; another running `actinglab.exe` is too since
+//   LAB-DECOUPLE (0.12.190), listed apart from it, and the deploy goes through with both running;
 // - `place_holds_only_the_bundles_idle_instances` (item 4): on a neutral bundle, only the idle
 //   instance of the bundle's game is paused and resumed, the other party's pause and the other
 //   game's instance are untouched, `.old-<ms>` is kept, the journal carries the initiator, and
@@ -1062,8 +1063,9 @@ fn rescue_keeps_a_global_pause_and_goes_on() {
 }
 
 // Fix 1, item 2: the rescue module runs from `<root>\tools\actinglab.exe`. The running image of
-// the process that plans (matched by its pid) is renamed aside as `actingctl.exe` is; another
-// running `actinglab.exe` still blocks.
+// the process that plans (matched by its pid) is renamed aside as `actingctl.exe` is. LAB-DECOUPLE
+// (0.12.190, adapted): so is another running `actinglab.exe`, which blocked until then, listed
+// under `running.renamed_lab` and never as the program's own.
 #[test]
 fn rescue_renames_its_own_running_image() {
     let temp = TempDir::new().expect("tempdir");
@@ -1118,17 +1120,17 @@ fn rescue_renames_its_own_running_image() {
     host.own_pid.set(Some(5101));
     *host.processes.borrow_mut() = vec![image(5101), image(5102)];
 
-    // The plan: the other actinglab blocks, the program that plans is renamed aside.
+    // The plan: the program that plans and the other actinglab are renamed aside, each in its own
+    // list; nothing blocks.
     let (planned, exit) = rescue_line(&host, &root, "deploy", json!({"target": C2, "plan": true}));
-    assert_eq!(exit, 1, "{planned}");
-    assert_eq!(
-        top_value(&planned, "install_refusal"),
-        "running_image_blocks",
-        "{planned}"
-    );
-    assert_eq!(top_value(&planned, "pid"), &json!(5102));
+    assert_eq!(exit, 0, "{planned}");
+    let running = planned["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["step"] == "plan"))
+        .map(|step| step["result"]["running"].clone())
+        .unwrap_or_else(|| panic!("the step plan: {planned}"));
     let pids = |member: &str| {
-        planned["running"][member]
+        running[member]
             .as_array()
             .map(|images| {
                 images
@@ -1139,13 +1141,11 @@ fn rescue_renames_its_own_running_image() {
             .unwrap_or_default()
     };
     assert_eq!(pids("renamed_own"), [5101], "{planned}");
-    assert_eq!(pids("blocked"), [5102], "{planned}");
+    assert_eq!(pids("renamed_lab"), [5102], "{planned}");
+    assert_eq!(running["blocked"], json!([]), "{planned}");
 
-    // Without the other one the deploy goes through: the running image is renamed aside and
-    // kept, and the new build's takes its place.
-    host.processes
-        .borrow_mut()
-        .retain(|image| image.pid == 5101);
+    // The deploy goes through with both running: the running image is renamed aside and kept, and
+    // the new build's takes its place.
     let (deployed, exit) = rescue_line(&host, &root, "deploy", json!({"target": C2}));
     assert_eq!(exit, 0, "{deployed}");
     assert_eq!(top_code(&deployed), "install_command_done", "{deployed}");

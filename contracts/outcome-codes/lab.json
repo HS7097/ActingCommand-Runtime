@@ -11,12 +11,12 @@
         "target_id": "optional",
         "path": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #396 LAB-3: an OCR evaluation of actinglab or the Lab cannot run because the offline tool loaded no usable OCR model. The offline tools load the OCR provider the Runtime uses (the in-process ppocr-ctc engine over the model folders of the vision root that the Runtime configuration's vision section names, always on the CPU). A command that would evaluate an OCR target refuses with this code (exit 3) and names the target as target_id; a Lab mark self-test, the first decision of record stop and the capabilities report give it as their reason. path is the vision root when it is known. Its caused_by link says why: lab_ocr_vision_unconfigured, a configuration read or decode code, vision_root_unavailable, vision_models_empty, lab_ocr_model_missing or lab_ocr_runtime_missing.",
-      "common_causes": "actinglab runs outside an installation or a single-location root, the configuration has no vision section, or the vision root holds no OCR model folder. A Lab recording step whose click follows a located-text mark needs the model at every record mark of the step, since the click's box comes from the OCR, and record stop's first decision needs it when step 1's guard is a located text.",
-      "handling": "Install the OCR model folder and ONNX Runtime under the Runtime's vision root and run actinglab from the installation's tools (or runtime) folder; mark a step that follows a located-text mark only with the OCR model available."
+      "description": "Lab has no usable OCR provider for offline evaluation. A required OCR check can block the operation or remain unevaluated.",
+      "common_causes": "Vision configuration, runtime discovery or OCR model discovery did not yield a usable provider.",
+      "handling": "Inspect the cause and any path or target_id. Restore the offline OCR prerequisites and repeat the affected check before accepting a result; unevaluated is not a mismatch."
     },
     "lab_ocr_vision_unconfigured": {
       "category": "error",
@@ -41,12 +41,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #396 LAB-3, a cause of lab_ocr_unavailable: the vision root's models folder (path) holds model folders, but none is an OCR model.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Lab found no usable OCR model in a nonempty vision listing. A provider for other model types may still be available.",
+      "common_causes": "The listing contained only invalid entries or included neural network models but no OCR model.",
+      "handling": "Check the models at path and restore a recognized OCR model. Confirm OCR availability separately from other vision capabilities."
     },
     "lab_ocr_runtime_missing": {
       "category": "error",
@@ -57,12 +57,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #396 LAB-3, a cause of lab_ocr_unavailable: the vision root has no usable ONNX Runtime library at path (ort\\onnxruntime.dll). Its caused_by link is the OS failure when the OS reported one.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Lab could not resolve the CPU vision runtime files needed for offline OCR.",
+      "common_causes": "The expected runtime library may be missing, or checking the runtime files may have raised a filesystem error.",
+      "handling": "Check path and the underlying system cause if present. Restore readable, compatible runtime files before checking model availability again."
     },
     "record_click_follow_invalid": {
       "category": "error",
@@ -75,12 +75,12 @@
         "follow_problem": "required",
         "stage": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #396 REC-4: a click of a Lab recording step that follows a template mark (record mark --click-follow, a request's click.follow), or (#463 L2) a located-text mark, does not hold; mark_id is the followed mark and follow_problem says why. A declaration that cannot hold (not_template, not_required, guard_conflict, and for a located-text mark page_needs_followed_text) refuses record mark with this code (exit 3) and nothing is written. A frame of the step on which the click does not hold (primary_mismatch or press_outside_found_box on the primary frame, template_unmatched or click_outside_frame on any live frame) is a refused mark's reason inside record_mark_rejected, with the frame; a press_outside_found_box of a request that declares the mark again lists as differing_members the members besides the names that it changed (#463 L2 fix 2). The stage is record_click_follow_check.",
-      "common_causes": "The click follows a color, check or value-test mark, an OCR mark that declares no locate, a template or located-text mark that only an any_of check names, or another guard was named; a followed located-text mark is the step's only mark, or a check of the step names it, so the page would need the name; the template matches elsewhere on the primary frame, is not found on a sample frame, or the followed click box leaves a sample frame; after the step's click was executed, the located-text mark was declared again with a member besides its names changed (another region, other cells, another locate, languages, match_mode, minimum_confidence, unique or any other member; differing_members names them), and the press lies outside the box it gives on the primary frame.",
-      "handling": "Follow a required template mark of the step, or a located-text mark (an OCR mark with locate), and let it be the guard; give a step whose click follows a located-text mark another mark that tells this screen from the other screens of the task, for example a template of its title or of a fixed element (a mark that also holds on the next screen does not help), and keep the located text out of its checks; crop the template so that its best match on the primary frame is the crop itself; give it a search area that covers every position it moves to, and a click box that stays inside the frame there; to change only the names of a located-text mark after the press, remove it and add it again in one request with the same id and every other member that the recording holds equal (all but its self_test, created_at_unix_ms and initiator: for a located-text mark its family, region and unique and the OCR members languages, timeout_ms, match_mode, case_sensitive, minimum_confidence, model_ref, model_sha256 and locate), as record status shows the mark in located_text, and only its new expected names; or reopen the step and press again."
+      "description": "Lab could not validate a recorded click against the mark it is meant to follow. The declaration or frame check was rejected.",
+      "common_causes": "The mark or guard was unsuitable, or a match, derived click box or recorded press failed the frame checks.",
+      "handling": "Check mark_id, follow_problem and stage when supplied, or use the refusal detail to identify the mark. Verify the guard, primary frame, samples and click geometry. Correct the recording and validate it without repeating a prior press."
     },
     "record_gesture_execution_unsupported": {
       "category": "error",
@@ -89,12 +89,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.5",
-      "description": "#411 Lab BD: do --capture --record was asked to execute a Lab recording step whose declared gesture a Lab operation cannot press, a single-touch drag with a vertical brake (single_touch_drag_with_vertical_brake_v1); nothing was captured, pressed or recorded (exit 3).",
-      "common_causes": "The open step declares a brake drag; Lab operations press taps, long taps and swipes only, and running one declared operation as the kernel runs it is not available in this version.",
-      "handling": "Reach the screen after the gesture by other means (for example a lab run of a package that performs it), then close the step with record mark --close-step or give its next frame offline; the generated package still declares the gesture."
+      "description": "Lab refused to execute a recorded single-touch path drag or drag with a vertical brake. It did not send that gesture.",
+      "common_causes": "The open step declares a gesture that the recording planner, device command or captured Lab operation cannot execute.",
+      "handling": "Inspect the open step and current screen. Supply the intended next frame or close the step through the recording workflow; do not substitute an ordinary drag."
     },
     "record_archive_target_not_empty": {
       "category": "error",
@@ -103,12 +103,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.59",
-      "description": "Workflow #449 REC-ARCH: record archive --copy-to names a directory that exists and is not empty, or a path that is no directory; nothing was written and the recording is as it was (exit 3; actinglab details path and reason, not_empty or not_a_directory).",
-      "common_causes": "The copy target is an earlier copy, a directory holding other files, or a file.",
-      "handling": "Give a directory that does not exist yet or is empty; the copy never merges into or overwrites anything."
+      "description": "Lab refused the archive copy destination because it was not a directory or was not empty. The recording may already be archived.",
+      "common_causes": "An existing file occupied the destination, or the directory contained an entry at one of the two checks.",
+      "handling": "Check archive status and any recording hold before continuing. Use a new or empty destination for the correct recording; if already archived, copy that archive and verify release of its own hold."
     },
     "record_archive_verify_failed": {
       "category": "error",
@@ -117,12 +117,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.59",
-      "description": "Workflow #449 REC-ARCH: a file an archive's manifest lists does not hold the sha256 the manifest gives, or cannot be read: a copy record archive --copy-to made (checked copy), or a file of the recording's own directory when an archived recording is named again with --record-id (checked recording). Nothing is deleted, what was copied stays, and the recording stays archived (exit 5; actinglab details file, path, checked, reason sha256_mismatch or unreadable, every failure in failures, the files copied in copied; on a copy also record_id, archived and manifest).",
-      "common_causes": "A stored frame or the step table was changed or damaged after it was recorded, or the copy target's disk failed.",
-      "handling": "Read the file it names. Put the recorded file back or copy again into another empty directory with record archive --record-id <id> --copy-to <dir>; no second manifest is written."
+      "description": "Lab could not verify a previously archived recording or its copied files against the expected digests. Copied files may remain.",
+      "common_causes": "A listed file could not be read or its SHA-256 differed, including a possible failure verifying the copied manifest.",
+      "handling": "Check which tree failed and preserve both. Compare the listed files and manifest, verify the recording's own hold status and use a fresh copy destination only after the source verifies."
     },
     "record_not_archived": {
       "category": "error",
@@ -131,12 +131,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.59",
-      "description": "Workflow #449 REC-ARCH: the recording record archive --record-id or record reopen names is not an archived recording of the instance; nothing was written (exit 3; actinglab details record_id and state: missing, active, stopped, unarchived, or the session header's status).",
-      "common_causes": "The id names no recording of the state directory, the instance's active recording (reopen), a stopped recording, or a recording left behind by record start --force that was never archived.",
-      "handling": "Run record status for the instance's recording; archive the active one with record archive, and reopen only one an archive ended."
+      "description": "Lab could not use the selected recording in the required archive state. It did not complete the requested archive lookup or reopen.",
+      "common_causes": "The recording or required manifest was absent, or its current session or stored status was incompatible with the request.",
+      "handling": "Check recording identity, status, archive manifest and hold ownership. Select the intended existing archive or finish the authorized recording workflow first; leave other sessions alone."
     },
     "record_select_invalid": {
       "category": "error",
@@ -163,12 +163,12 @@
       "values": {
         "ending_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "#463 R2: an ending of a Lab recording (record mark --ending or a request's ending, a screen that ends the business another way after the last press, taken from a frame; or record mark --remove-ending, a request's remove_ending) cannot be taken or given up, or record stop cannot generate it; ending_problem says why. record mark is refused (exit 3) and nothing is written; record stop refuses the same way and writes nothing. recording_active an ending on an active recording; with_other_change a step change beside ending or remove_ending, or both; key_invalid, key_reserved (the task's own <task_id>_done key), key_of_select (a select step's on_empty key, checked again at record stop), key_exists (another ending's) and key_unknown (remove_ending naming no ending) the outcome key; page_exists another ending's page name; no_marks an ending without a mark; ocr_alone_unchecked (fix 1, record stop's self-check item 9 only) an ending whose page rests on OCR marks alone, which the Lab, without an OCR model, could not check against a screen the run may show instead (actinglab details outcome_key; for ocr_alone_unchecked also page, against, frames and step or other_outcome_key).",
-      "common_causes": "The recording was not stopped yet; the request also names a step, a frame of a step, marks of a step or another change; the key is the usual ending's, a select step's on_empty key or another ending's, or breaks its grammar; remove_ending names a key with a typo; the ending names no mark; the ending was taken with OCR marks only and record stop runs where the Lab has no OCR model.",
-      "handling": "Run record stop first and take the ending on the stopped recording, alone in its request; give the ending its own key of the grammar ^[a-z0-9][a-z0-9_]{0,127}$, its own page name, and at least one mark that recognizes its screen; read record status for the endings the recording holds. For ocr_alone_unchecked run record stop where the Lab has its OCR model, or give up the ending with record mark --remove-ending <key> and take it again with a mark that is not OCR, such as a template of its message."
+      "description": "Lab rejected a recording ending change or could not validate the ending for package generation.",
+      "common_causes": "The request, recording state, marks or outcome key violated ending rules, or an OCR-only ending could not be checked against competing screens.",
+      "handling": "Use ending_problem to check the stopped recording, outcome keys and page marks. Restore OCR if needed and validate the ending before generating a package."
     },
     "record_ending_ambiguous": {
       "category": "error",
@@ -179,12 +179,12 @@
       "values": {
         "against": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "#463 R2: record stop's self-check item 9 found an ending's page passing on recorded frames of a screen the run may show instead of it, where the run, which evaluates the endings before the usual ending, would end on the ending; against says which: previous the frames of a step after whose press the run awaits the endings (its page, or its page transition's frames when it has one: the screen before the result of that press showed), usual the frames of the last step, other_ending the frames of another ending. Nothing is written (exit 3; actinglab details outcome_key, page, frames, and step or other_outcome_key).",
-      "common_causes": "The ending's marks hold on the screen before the last press, on the usual ending's screen or on another ending's screen too: a mark reused from a step, a color of a background the screens share, or a template that is no part of the ending's own message.",
-      "handling": "Give up the ending with record mark --remove-ending <key> and take it again with a mark that holds on its screen only, such as a template of its message or a button; check with record stop --dry-run."
+      "description": "The recorded ending page also matched a saved frame of a competing screen. Lab could not distinguish that ending reliably.",
+      "common_causes": "The same required marks passed on a preceding screen, the usual final page or another ending.",
+      "handling": "Use against to identify the competing screen. Strengthen the ending marks and repeat the cross-check on both its own and competing frames."
     },
     "record_optional_after_invalid": {
       "category": "error",
@@ -247,12 +247,12 @@
         "base_width": "required",
         "base_height": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.67",
-      "description": "Workflow #392 DA-5cd: an offline scene, a stored image (recognize, detect-page, current-page, is-visible, offline observe, do --dry-run, ensure --dry-run and wait on saved scenes, tap-target --dry-run, navigate --dry-run), cannot be brought to its package's coordinate_space (its base), so nothing is evaluated (exit 2; actinglab's own line, and serve --stdio --front mcp, exit 1 for every refusal). The train of DA-5 (Workflow #392 DA-5ab and DA-5cd): a stored image is judged, reduced and answered as the Lab's live observation takes a frame of its size, by the same function (the kernel's frame gate for a Lab frame); this code is the stored image's refusal of that function, as display_map_unresolved is a live capture's, and neither answers for the other's cause. frame_width and frame_height are the scene's size, base_width and base_height the package's coordinate_space, and display_problem the frame gate's word for why: layout_undeclared another ratio, scale_below_base a scene smaller than the package, orientation_mismatch the package's other orientation. A scene of the coordinate_space is evaluated as before; one of its ratio, not smaller and in its orientation (5/4 of it too) is reduced to it as the live observation reduces a frame, and its answer names frame_coordinates in the base form (space base, base_pixels, reduced_from, orientation, applies_to). Before this code such a scene was refused validation_failed. Workflow #392 DA-L0 (0.12.83): the Lab's layout probe (layout probe, MCP ac_layout_probe), which takes a scene of the base's ratio or wider, refuses with this code, before anything is searched, a scene its own rule does not take, with its own word: the package's other orientation orientation_mismatch, a scene lower than the base scale_below_base, a scene whose width over its height is below the base's ratio_below_base; it never gives layout_undeclared.",
-      "common_causes": "The scene was captured on an instance whose display has another ratio than the package or is smaller than the package; or the scene was cropped or turned. For the layout probe: the scene is lower than the package's base, narrower than its ratio, or of its other orientation.",
-      "handling": "Give a scene of the package's coordinate_space or of its ratio, at least as large and in its orientation (1600x900, 1920x1080, 2560x1440, 3840x2160 for 1280x720), uncropped; or set the instance's display to such a size and capture again. For the layout probe, a scene of the base's orientation, at least its height and of its ratio or wider (2400x1080 for 1280x720)."
+      "description": "Lab could not map the supplied scene to the required display geometry for offline evaluation or layout probing.",
+      "common_causes": "The frame gate rejected the dimensions or layout rule, or the probe found incompatible orientation, height or aspect ratio.",
+      "handling": "Compare display_problem and the frame and base dimensions with the applicable display rule. Supply a supported scene or correct rule before interpreting recognition results."
     },
     "record_display_not_base": {
       "category": "error",
@@ -285,12 +285,12 @@
         "base_width": "required",
         "base_height": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.67",
-      "description": "Workflow #392 DA-5cd fix round 1: this recording holds frames that are not the base size: a recording whose header names a base size (base_size, written by record start) and whose frames are of any other size, or one whose header names none (started before fix round 1) and whose frames show a larger display of the base size's ratio (a pure scale the display adapter maps onto it, such as 1920x1080 or 3840x2160). record stop (its dry run and the regeneration of a stopped recording marked again too) refuses it before anything is planned or written, the recording and its session staying active and the hold kept, and converts nothing; record ready lists it first as missing size_not_base and runs no self-check; a frame added to it (a recorded step's, a sample's, a transition's, an ending's) is refused before it is stored. The train of DA-5 (Workflow #392 DA-5ab and DA-5cd): every recorded step asks this judgement before it sends anything, and nothing is captured, sent or written: tap, swipe and long-tap --record and session app --record before they capture (also when the open step is marked and the frame before the press would not be stored), do --capture --record before its press, observe --capture --record before its capture. frame_width and frame_height are the recording's frames' size, base_width and base_height the base size (exit 3; actinglab's own line, and serve --stdio --front mcp, exit 1 for every refusal; actinglab details frames and base, each {width, height}).",
-      "common_causes": "A recording made on a display that is not the base size before 0.12.67 (from 0.12.183 a display that is a pure scale of the base, such as 1920x1080, is recorded reduced to the base, and its recording is at the base size), or a recording file changed by hand.",
-      "handling": "Archive the recording with record archive (record status, record frames and record archive read it as before) and record the task again on an instance whose display is the base size, 1280x720, or a larger display of its ratio, such as 1920x1080."
+      "description": "An existing recording's stored coordinate space fails the base-size check for adding frames or generating a package.",
+      "common_causes": "The stored dimensions differ from the recorded base, or a recording without a saved base uses a larger scaled display size.",
+      "handling": "Inspect the stored frame and base dimensions. Preserve the recording through its archive workflow, verify its own hold status and record again at a supported base if needed."
     },
     "record_game_missing": {
       "category": "error",
@@ -318,12 +318,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.68",
-      "description": "#463 S2-7: a page transition of record mark (a request's transition with frame_id or sample_frame_ids, the request form only) names by its frame id a frame this Lab recording does not hold: no frame of a step (superseded frames included), of a step's page transition or of an ending has that id. Nothing is written (exit 3; actinglab's own line, and serve --stdio --front mcp, exit 1 for every refusal; actinglab details step and frame_id). A frame the recording holds whose stored file no longer holds its sha256 is record_frame_hash_mismatch, as every stored frame read back.",
-      "common_causes": "The id was mistyped, taken from another recording, or read from a record frames or record status answer of another recording.",
-      "handling": "Read the recording's frames with record status or record frames --step <k> (the frames before and after a press, with their ids) and name one of them, or give the frame as a PNG file with frame."
+      "description": "A recording edit referred to a frame identifier not held by that recording. Lab did not apply the requested change.",
+      "common_causes": "A transition or insert-before edit may have referenced a frame from another recording or an incorrect identifier.",
+      "handling": "Check record status and the step's frame list. Select a stored frame from the intended recording and validate the edit again."
     },
     "record_drop_unproven": {
       "category": "error",
@@ -335,12 +335,12 @@
         "drop_problem": "required",
         "drop_comparison": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.68",
-      "description": "#463 S2-7: record mark --drop-step (a request's step_action drop_step) names a step before the last effective one, and the frames this Lab recording stored contradict that its press changed nothing, or do not hold what the comparison needs. The tool drops such a step only when its stored frames do not contradict that its press changed nothing; whether a press mattered is the agent's judgement, the tool refuses only what the frames contradict. drop_problem says why: frames_not_recorded (no press on record with the stored frame it was sent on and the stored frame after it, as tap, swipe and long-tap --record record one, or a frame the comparison needs is not on record), screen_changed (the frame after the press differs from the frame before it) or next_screen_differs (the next step's frame before its press differs from the frame before this press); #463 KR-1 fix round 1 (0.12.70): key_declared, the step's effect is a declared key, whose frames on record are those of the press it replaced and show nothing of what the key does (take the key back first). Fix round 1: two frames are the same screen when two comparisons hold, both by the measure and bound stage one calls a screen still by (frame_change_milli at most FRAME_CHANGE_MAX_MILLI, 1500): the whole frame, and the neighbourhood of the press (its rectangle, a point a rectangle of one pixel and a swipe the rectangle spanned by its two ends, grown on every side by one cell of the whole-frame grid at the recording's size and clamped to the frame); drop_comparison names the one that showed the change, frame or press_region (the whole frame is compared first). Each comparison averages the colour of 16 by 9 cells of its region and sees a change only when it adds up to more than 1.5 of the measure's 93 points a cell on average: a change confined to two cells is never seen; over the whole frame at 1280x720 a cell is 80 by 80 pixels, so a small change away from the press (a counter, a badge or a switch elsewhere) is not seen. Nothing is written (exit 3; actinglab's own line, and serve --stdio --front mcp, exit 1 for every refusal; actinglab details step, drop_comparison, before_frame, after_frame, next_step, next_before_frame and frame_change_milli, the value of the comparison that showed the change, where they are known). The last effective step is dropped as before, without these comparisons.",
-      "common_causes": "The press opened something (a pop-up, another page, a change of a value), so its screen after or the next step's screen differs; the press was made by do --capture --record or an application operation, whose frames before and after are not on record; the step is not a press at all; the step's effect is a key declared after the fact.",
-      "handling": "Leave the step in the package (it does something), or, when the press only seemed to do nothing, read its frames with record frames --step <k>. A step whose press did change something is no press to drop: mark it as any other step. A key step (key_declared): take the key back with record mark --step <k> --no-key first; the press it gives back is then judged."
+      "description": "Lab refused to drop a nonfinal step because it lacked comparable press evidence or a stored frame exceeded the change limit.",
+      "common_causes": "A declared key or missing press frames prevented comparison, or the immediate or next screen changed beyond the allowed bound.",
+      "handling": "Inspect drop_problem and any drop_comparison for the before, after and next-step frames. Keep the step until the discrepancy is resolved. Similar pixels do not prove the original press had no effect."
     },
     "case_schema_unsupported": {
       "category": "warning",
@@ -351,12 +351,12 @@
       "values": {
         "schema_version": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "#463 RC-1 (contracts/resource-regression-case.md): a regression case's case.json declares another schema_version than actingcommand.resource-regression-case.v1, or none. The reader of the Runtime's case contract does not run it: its verdict is not_run, with this warning among the case's warnings and no check, and it fails nothing (resource regression exits 0 for it). schema_version is the one the case declares, when it declares a text of at most 256 bytes without a control character.",
-      "common_causes": "The case is of a repository that writes its cases in another format (one case with several frames and its own checks, or rectangles and checks without a schema), run by that repository's own script.",
-      "handling": "Nothing to do for a case another script runs. To have the Runtime run it, write it as an actingcommand.resource-regression-case.v1 case (contracts/resource-regression-case.md)."
+      "description": "Lab skipped the regression case because its schema version was absent or unsupported. No checks ran for that case.",
+      "common_causes": "The document lacked the expected version string or declared another version.",
+      "handling": "Check schema_version when reported and obtain a case in the supported format. Do not count the skipped case as passing."
     },
     "resource_regression_scene_outside_rects": {
       "category": "warning",
@@ -367,12 +367,12 @@
       "values": {
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "#463 RC-1 (contracts/resource-regression-case.md, the scene rule): count pixels of a regression case's scene that lie outside every rectangle of its scene_construction are not the canvas colour (scene_construction.canvas.fill). The case still runs and its verdict does not change for it; the warning is among the case's warnings.",
-      "common_causes": "A hand-made scene pasted more of the source frame than its rectangles name, or the rectangles do not name every patch; the canvas colour in case.json is not the one the scene was drawn on.",
-      "handling": "List every pasted patch in scene_construction.rects, or paste only what they name onto a canvas of the fill colour, and update scene_sha256 with the scene's new bytes."
+      "description": "The regression scene contained non-fill pixels outside every declared patch rectangle. The warning counts those pixels.",
+      "common_causes": "The scene may contain extra image content or the declared rectangles may omit part of the intended patch.",
+      "handling": "Check count against the original scene, canvas fill and rectangle bounds. Resolve unexplained pixels before relying on or sharing the fixture."
     },
     "case_member_unknown": {
       "category": "warning",
@@ -384,12 +384,12 @@
         "member": "optional",
         "json_pointer": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "#463 RC-1 fix round 1 and RC-2 (contracts/resource-regression-case.md, the reader): a member of a regression case's top level, or (RC-2) of its scene_construction, its canvas or a rectangle, that the contract does not name. The top level is open: the reader reads past it and names it once in this warning among the case's warnings, first; the case is read and run as if it were not there and its verdict does not change for it (resource regression exits 0 for it). member is its name, when it is a text of at most 256 bytes without a control character. #463 RC-2 (0.12.71): scene_construction, its canvas and each rectangle of its rects are open the same way (a note on how the scene was made: what the case runs on is the scene file its scene_sha256 pins, and nothing the runner evaluates is read from such a member), one warning per place and name, those of the top level first, then in the order read; json_pointer is the member's place, the JSON pointer a failure there would name (/note at the top level, /scene_construction/note, /scene_construction/canvas/<name>, /scene_construction/rects/<index>/<name>), when it is at most 512 bytes. Inside expect, expect.observe and an entry of expect.recognize an unknown member stays the failure member_unknown.",
-      "common_causes": "The repository writes a member of its own into its cases (a note, a reviewer, a date) that its own runner ignores, or a member of a later version of the format; inside scene_construction, a note of how its scene image was made (a note, the pastes or overlays it was built of, a rectangle's source region) written before the Runtime's reader existed.",
-      "handling": "Nothing to do when the member is the repository's own note. If it was meant as one of the contract's members, correct its name (json_pointer says where it is)."
+      "description": "The regression case reader found an unrecognized member in an object that permits extra fields. It continued parsing.",
+      "common_causes": "An extra or misspelled field occurred in the case root, construction, canvas or a rectangle.",
+      "handling": "Check member and json_pointer when available. Confirm the intended setting is represented by a supported field and resolve any separate validation failures."
     },
     "record_case_failed": {
       "category": "error",
@@ -400,12 +400,12 @@
       "values": {
         "regression_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10 (contracts/lab-recording.md, Regression cases written with the package): a regression case record stop made from the recording for the package it generated (one per step with a press and a page, on the frame its press was sent on; one for the final screen; one per ending, on the frame it was taken from: a black canvas with, pasted where they are in the frame, the regions the recognition targets of the case's own page declare, #482 CROP) misses on that package when the one runner of contracts/resource-regression-case.md runs it, its verdict failed: its page is not recognised on its scene (page_mismatch, or page_conflict among pages that are not its own), a target it expects fails (target_mismatch), or another check fails. A page recognised beside another page of the package is no miss (the coordinator's ruling after the first round, R2's ruling 4 as precedent): that case is written without expect.observe and named record_case_page_ambiguous, and only failing in that form is a miss. It is a failure of record stop's last self-check, cases: the case is not written and record stop refuses as at any self-check's failure, nothing written, the recording and the session staying as they were (exit 3; actinglab details case, the case's id, page, as the page detection names it, <game>/<page>, as the case and its warnings do (fix round 3), frame_id, step and artifact_step or outcome_key, verdict, and checks, every failed check as the runner answered it). regression_problem is the word of the first failed check. record ready lists every failing case, each an item of what cases with the case's id and checks in its details; it writes nothing.",
-      "common_causes": "A target whose verdict depends on more of the screen than the region the package declares for it (a text-recognition model that reads the whole frame, for one): the scene holds only the declared regions, so the page that passed on the frame is not recognised on the case's scene.",
-      "handling": "Run record ready and read each item's checks; give the page a mark that holds within its own region on its screen (a template of a fixed element, a colour of a fixed area), then run record stop again."
+      "description": "A regression case generated from a recording failed its check against the candidate package. Lab blocked that output.",
+      "common_causes": "A page or target expectation failed, or another case check failed without an identified overlap with withheld reading regions.",
+      "handling": "Inspect regression_problem and the failed case checks in record ready. Correct the source marks or evidence and rerun validation before generating the package."
     },
     "record_case_page_ambiguous": {
       "category": "warning",
@@ -414,12 +414,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10, the coordinator's ruling after the first round (R2's ruling 4 as precedent: the usual ending's page passing on an ending's frames is no refusal; contracts/lab-recording.md, Regression cases written with the package): the page a regression case record stop made expects is recognised on its scene, but so is another page of the package (the runner's page_conflict, the case's own page among the pages matched). A press step of a linear run waits for its own page and does not ask which page of the whole package a screen is, so this is no miss (#463 SC-1: a select step's confirmation does ask, before its press, and fails on a screen on which two pages of the package pass; record stop's self-check item 8, before the cases are made, refuses a select step's page that passes beside another page on a frame that confirmation can meet, the select step's own and those of the step before it, record_step_self_mismatch with reason self_test_error or select_page_passes_on_other_frame, and (fix round 1) warns of one on a frame after its press, record_select_page_passes_after_press): the case is made again without expect.observe, with every recognition target its page requires (passed true) and (fix round 3, the coordinator's ruling) every target its page forbids (passed false), so that it states that this page holds on this scene, run again in that form and written when it passes (failing then is record_case_failed); a forbidden target a scene cannot evaluate (a click-only target, which no page set admits in forbidden today) is left out and named in forbidden_left_out. lab.cases.warnings and record ready's warnings name it: {code, case, page, other_pages, written: true, forbidden_left_out?, message}. Fix round 3, one cause per word: a case not written because it has no target to pin is record_case_ambiguous_not_written, not this. It refuses nothing (exit 0).",
-      "common_causes": "An earlier step's marks also hold on a later screen (a background the screens share, a button that stays), or an ending's marks beside the usual ending's on one screen; the screens differ only where no mark of the case's page reads (#482 CROP: a case's scene holds only the regions its own page reads, so a mark the other page forbids that this page does not read is not on it).",
-      "handling": "Nothing is required. To make the case prove its page too, give the page a mark of its own screen that the other page's screen does not show, and run record stop again."
+      "description": "The expected page matched alongside other pages in a generated case. Lab retained a target-only case without asserting page identity.",
+      "common_causes": "The detector reported a page conflict including the intended page, and enough target expectations remained for a nonfailing recheck.",
+      "handling": "Review the competing pages and remaining target checks. Strengthen distinguishing marks and regenerate before treating the case as evidence of unique page detection."
     },
     "record_case_bare_canvas": {
       "category": "warning",
@@ -428,12 +428,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10 (contracts/lab-recording.md, Regression cases written with the package): the page a regression case record stop wrote expects is also a page the package's page detection answers on the bare canvas, the black canvas with no patch at all, run once per package; the case proves nothing of its page (its marks pass where nothing was pasted, a dark colour for one). It is written, and lab.cases.warnings names it ({code, case, page, message}); it refuses nothing (exit 0).",
-      "common_causes": "The page's marks are colours of a dark area, or a template of a dark patch, which the black canvas shows too.",
-      "handling": "Nothing is required. To make the case prove its page, give the page a mark of a bright or textured area of its own screen and run record stop again."
+      "description": "The page associated with a generated case also matched on a blank canvas. The saved patches alone cannot explain that match.",
+      "common_causes": "The detector recognized the page or listed it among conflicting matches when tested on the fill color alone.",
+      "handling": "Check the page marks against the blank control and real frames. Improve distinguishing evidence before relying on the case to prove page recognition."
     },
     "record_case_ambiguous_not_written": {
       "category": "warning",
@@ -442,12 +442,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10 fix round 3 (contracts/lab-recording.md, Regression cases written with the package; one cause per word, split from record_case_page_ambiguous): the page a regression case record stop made expects is recognised on its scene beside another page of the package (the runner's page_conflict, the case's own page among the pages matched), and the page has no recognition target to pin (none it requires, none it forbids that a scene can evaluate): without expect.observe the case would declare nothing, so it is not written. lab.cases.warnings and record ready's warnings name it: {code, case, page, other_pages, written: false, message}. It refuses nothing (exit 0). A page set refuses a page that requires no target, so no recording made today reaches it.",
-      "common_causes": "None in a recording made today: a page set refuses a page that requires no target; the word keeps this consequence apart from a case written without the page judgement.",
-      "handling": "Mark a target on that page's screen (record mark on its step) and run record stop again: the case is then written."
+      "description": "Lab skips an ambiguous case if removing the page check leaves no target checks. Normal recording validation requires recognition marks before case generation.",
+      "common_causes": "This guard requires a page conflict including the expected page and no remaining required or usable forbidden targets. The recorder normally supplies required marks; withheld required readings follow a separate path.",
+      "handling": "Preserve the recording, generated page rules and conflict evidence. Report the unexpected empty target set for investigation. Do not count the omitted case or repeat a press to recreate it."
     },
     "record_case_whole_frame": {
       "category": "warning",
@@ -456,12 +456,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10 fix round 3 (contracts/lab-recording.md, Regression cases written with the package): a recognition target of a regression case's own page reads the whole frame (its region, or a template's search area, is the whole frame, which record mark accepts), so the scene of that case record stop wrote, which holds exactly the regions its page's targets read (#482 CROP), is the whole frame. Each such case is written and lab.cases.warnings names it ({code, case, page, targets, message}, targets the targets that read the whole frame), so that the agent who chose that region sees it. Nothing is proposed and nothing is refused for it (exit 0).",
-      "common_causes": "A mark drawn over the whole screen, or a template searched for anywhere on it.",
-      "handling": "Nothing is required. A smaller region or search area of the same target gives scenes of patches."
+      "description": "A generated regression case includes a patch covering the entire frame. Its scene may retain far more than a small target crop.",
+      "common_causes": "At least one required image region resolved to the full canvas dimensions.",
+      "handling": "Inspect the contributing targets and retained pixels before sharing. Narrow the declared regions where possible and regenerate the case."
     },
     "record_cases_ocr_unavailable": {
       "category": "warning",
@@ -470,12 +470,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.70",
-      "description": "#463 S2-10 fix round 3 (contracts/lab-recording.md, Regression cases written with the package): the Lab has no text-recognition model and the package's page detection reads a text target (LabOcr::require_pages refuses), so the runner judged no regression case's page: every case's page check is not_run with ocr_unavailable, and the bare canvas and the ambiguity rule judge nothing. The cases are written without any page judgement and are judged where a model is; record stop says so once, first in lab.cases.warnings ({code, message}), beside the cases not proven. It refuses nothing (exit 0).",
-      "common_causes": "A package with an OCR mark, a located-text mark or a value test, stopped where the Lab finds no text-recognition model.",
-      "handling": "Nothing is required. To have the pages judged, run record stop where the Lab has a text-recognition model, or run the written cases there (resource regression)."
+      "description": "Lab could not judge generated regression cases' page expectations because the page detector requires unavailable OCR.",
+      "common_causes": "A page definition reached an OCR target without a usable offline OCR provider.",
+      "handling": "Restore OCR for the package and rerun the case checks. Inspect individual target results separately; skipped page checks do not establish a match or miss."
     },
     "record_scan_invalid": {
       "category": "error",
@@ -516,12 +516,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.72",
-      "description": "#463 RM-1 (contracts/lab-recording.md, Self-checks, item 11): a template mark's score lies nearer its threshold than the bound (record stop's, record ready's and record review's --template-margin-bound, 0 to 1, default 0.03) on the side a self-check of record stop needs it on; side, a word of template_threshold_side, says which: passes, a mark a page requires passes on the page's own frames (a step's, its page transition's, an ending's) by less than the bound; misses, a mark a page forbids misses on the page's own frames, or the one template mark a page's not passing on a screen it must not pass on rests on (an arrival gate on the frames of the step whose effect it awaits, an optional step's page or the skip target in item 7, an ending's page or the usual ending's in item 9) misses there, by less than the bound. The warning is {code, side, check, against?, step?, record_index?, page?, gate?, optional_step?, outcome_key?, other_outcome_key?, usual_page?, mark_id, frame_id, score, threshold, margin, bound}: check is the code the judgement answers when it fails, frame_id the frame of the score nearest the threshold, margin how far the score lies from the threshold. record stop and its dry run answer it in lab.warnings after the other warnings, record ready among its warnings once every self-check passed, record review at the step its record_index names (steps[].warnings). It is the fact only: it proposes no mark, region or step, refuses nothing and changes no exit status (exit 0 on actinglab's own line, on the --via line and through MCP); it is not written into the package's provenance, so the package is byte for byte the same whatever the bound. Colour, colour digest, OCR, value-test and check marks are not judged so.",
-      "common_causes": "A template cut from a control drawn with a moving highlight, an animation or a translucent layer, whose recorded frames all pass but only just; a template whose threshold was set close to the score it reached on the recording; a next page told from the screen before by one template that almost holds there too.",
-      "handling": "Nothing is required: the recording is ready as before. The agent who made the mark reads the score, the threshold and the frame and decides whether the mark holds on the device."
+      "description": "A recorded template check produced a score closer to its threshold than the configured margin bound. The warning does not change the match decision.",
+      "common_causes": "The nearest finite score for a mark lay just above, at or below its threshold with an absolute difference below the bound.",
+      "handling": "Inspect the cited frame and the passing or missing side of the check. Test distinguishing samples and refine the template before relying on a narrow margin."
     },
     "record_select_page_passes_after_press": {
       "category": "warning",
@@ -530,12 +530,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.73",
-      "description": "#463 SC-1 fix round 1 (contracts/lab-recording.md, Self-checks, item 8; the coordinator's ruling after the review): what the recording shows: on a recorded frame after a select step's press (a later step's own frame, a frame of a later step's page transition, an ending's frame), the select step's page passes, and so does another page of the package. What the Runtime does: a select step's confirmation requires that exactly one page of the package is recognised on the screen it meets (two are contained_task_recognition_conflict); it captures that screen before the select step's press. The warning is {code, step, record_index, page, frames, frame_step?, frame_record_index?, frame_transition?, frame_outcome_key?, other_page, other_step?, other_record_index?, other_transition?, other_outcome_key?, after_press}: step and record_index are the select step's number in the package and serial number, page its page; frames the frames and the frame_ members whose they are (a step's, frame_transition true for the frames of its page transition, or an ending's, frame_outcome_key); the other_ members the other page and whose it is; after_press true, the frames come after the select step's press. Fix round 2 (the coordinator's ruling): one warning for each select step, owner of the frames (a later step's own frames, a later step's page transition's, an ending's) and other page, as arrival_unconfirmed and record_optional_step_ambiguous carry theirs: frames lists every frame of that owner on which the two pages pass, none left out. record stop and its dry run answer it in lab.warnings after the warnings the package's provenance records, record ready among its warnings once every self-check passed (its readiness unchanged; also when every self-check before cases passed and cases failed), record review at the select step (steps[].warnings). It refuses nothing and changes no exit status (exit 0 on actinglab's own line, on the --via line and through MCP); it is not written into the package's provenance, so the package is byte for byte what it is without it. The frames the confirmation can meet, the select step's own and those of the step before it, are judged as refusals instead (record_step_self_mismatch, reason self_test_error with the kernel's select_page_mismatch, or select_page_passes_on_other_frame); the frames of the select step's own page transition are judged neither way.",
-      "common_causes": "A screen after the select step's press that keeps the area the select step's page reads: the list itself in another state (a row the business just changed), or a screen opened over or beside the list. The recording does not tell the two apart.",
-      "handling": "Nothing is required: the recording is ready as before and the package is generated."
+      "description": "A later recorded frame matched both the selection page and another page after the selection press. Lab flagged the overlap for review.",
+      "common_causes": "The selection marks also held on a later step, transition or ending frame where another page matched.",
+      "handling": "Inspect the competing page and recorded frames. Improve the distinguishing marks and rerun the cross-check; do not repeat the recorded press to resolve this warning."
     },
     "record_case_reading_unbounded": {
       "category": "error",
@@ -558,12 +558,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "#463 PRIV-3 (contracts/lab-recording.md, Regression cases written with the package; amendment 1 and fix round 1, one cause): in a public recording, a target that needs no reading by declaration (it is no reading target, no value test with such a side, no check with such a member) reads, or keeps, pixels inside a rectangle withheld from the scenes of its regression cases: a recognition box drawn over a value reading. The scene of a public recording pastes no region that is a reading and fills each withheld rectangle (a fixed reading's reach, a confined reading's bound, a layout's shared read that is a reading as a whole) with the canvas colour after every patch is pasted, so such a target reads the canvas there. It is met three ways: a case misses on its package (its verdict failed, as record_case_failed's) and the target of a failed check reads inside a withheld rectangle; a case's page judgement fails because a target its page forbids reads inside one and passes on the canvas colour there, run alone on the stored scene (fix round 1); or, before any case is made and whether or not one would pass, a picture the package keeps itself meets one: a template's crop, the rectangle whose pixels its asset holds, or a colour digest's region, whose cells keep its colours cell by cell (fix round 1, the coordinator's ruling: a template's stored picture holds no pixel of a reading; no other kind of target keeps a pixel of a frame). A target that needs a reading by declaration is left out of the case instead and never gives this code. It is a failure of record stop's last self-check, cases: the case is not written and record stop refuses as at any self-check's failure, nothing written, the recording and the session staying as they were (exit 3; actinglab details withheld, one {target, withheld, readings} for each such target, each rectangle {x, y, width, height}, readings the reading targets those rectangles hold; of a failed case also as record_case_failed's, case, page, frame_id, step and artifact_step or outcome_key, verdict and checks; of a kept picture also target, and kept {x, y, width, height} in its entry, the picture's rectangle). A case that fails for this cause and for another at once (another failed check, whose target reads inside no withheld rectangle) is refused with this code, and its checks still list every failed check, the other cause's too. record ready lists it as an item of what cases; it writes nothing. Every other failed case is record_case_failed.",
-      "common_causes": "A template, colour or colour digest mark whose region overlaps a value mark's region (a box drawn over a quantity), in a recording whose destination was left public.",
-      "handling": "Separate the boxes: narrow that target's region off the reading, draw the template or the digest elsewhere, or anchor the page on another part of its screen; or, when the package stays on this machine, run record stop with --destination local."
+      "description": "Lab blocked public recording output because a retained picture or a target implicated in a failed case overlapped pixels withheld for a value reading.",
+      "common_causes": "A template or digest would retain protected pixels, or a non-reading target involved in a failed check reached a withheld region.",
+      "handling": "Separate the recognition and reading regions or use a local destination. Recheck retained pictures and regression cases before producing public output."
     },
     "record_case_reading_not_written": {
       "category": "warning",
@@ -572,22 +572,22 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "#463 PRIV-3 amendment 1 (contracts/lab-recording.md, Regression cases written with the package; the owner allows a package to read a quantity at run time, only its pixels may not be stored): a target that needs a withheld reading by declaration (a reading target of the one list of the package's read regions, a value test one of whose sides is one, a check one of whose members needs one, transitively) cannot be evaluated on a public recording's scene, so a case leaves it out of its expectations. The page of this regression case requires such a target, so its case is made without the page judgement, and nothing else of the page can be pinned: no other target it requires, none it forbids that a scene can evaluate. Nothing of this page can be proven on a scene without a value reading, so the case is not written. lab.cases.warnings and record ready's warnings name it: {code, case, page, targets, written: false, message}, targets the targets left out. It refuses nothing (exit 0); the package is generated and still reads the value at run time.",
-      "common_causes": "A page told from the screen before by a value-test mark alone, in a recording whose destination was left public.",
-      "handling": "Nothing is required. To have the case written, mark a target of the page that reads no value (a template or a colour of a fixed element) and run record stop again."
+      "description": "Lab omitted a regression case because withholding value readings removed the page assertion and left no target expectations.",
+      "common_causes": "A required target depended on a withheld reading, and neither a required nor a forbidden check remained usable.",
+      "handling": "Inspect the omitted targets. Add independent non-reading evidence or keep the recording local if those checks are essential. Recheck coverage after regeneration."
     }
   },
   "locations": {
     "record_click_follow_check": {
       "owner": "lab",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking a Lab recording click that follows a template mark (Workflow #396 REC-4) or a located-text mark (#463 L2): its declaration, and the followed mark and its click box on every live frame of the step."
+      "description": "Check the template or located-text mark and guard for a following click. Recording also tests click geometry on saved frames; generation rechecks guard eligibility."
     }
   }
 }
