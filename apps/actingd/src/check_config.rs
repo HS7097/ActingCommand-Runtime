@@ -662,7 +662,13 @@ pub(super) fn start_records_refusal(
 ) -> Option<(Code, Outcome)> {
     start_records(file_layer, selection, overrides, in_effect)
         .iter()
-        .find_map(|record| record.refusal().map(|refusal| (*refusal.code(), refusal)))
+        .find_map(|record| {
+            let refusal = record.refusal()?;
+            let code = refusal.code().registered().unwrap_or_else(|| {
+                actingcommand_contract::codes::ContractCode::OutcomeRelayUnregistered.code()
+            });
+            Some((code, refusal))
+        })
         .or_else(|| {
             in_effect
                 .validate()
