@@ -5972,42 +5972,42 @@
     "acquire_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: acquire writer lock."
+      "description": "Try to lock the candidate writer file before reading its ownership history. The Runtime instead takes the maintenance lock during startup."
     },
     "admit_artifact_eviction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: admit artifact eviction."
+      "description": "Submit and check a guarded eviction for deferral, a new intent or recovery of a pending intent before any removal attempt."
     },
     "append_deferred": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append deferred."
+      "description": "Check the writer and pending replies, then queue a sanitized draft for later confirmation without waiting for commit."
     },
     "append_durable": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append durable."
+      "description": "Check full commit synchronization before appending a critical intent ahead of its action or an outcome after the action."
     },
     "append_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append event."
+      "description": "Check and submit event appends and await their replies. Retention checks also use this location when replaying references to sealed material."
     },
     "append_sqlite_event": {
       "owner": "ledger",
@@ -6020,26 +6020,26 @@
     "append_transaction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append transaction."
+      "description": "Check writer readiness, submit an event with its database work and await the joint result. The writer checks eligibility before applying that work."
     },
     "apply_repair_completed": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: apply repair completed."
+      "description": "Match a completed repair journal entry to its pending preparation before marking the repair complete in memory."
     },
     "apply_repair_prepared": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: apply repair prepared."
+      "description": "Register a prepared repair in the replayed journal before processing its completion."
     },
     "artifact_retention": {
       "owner": "ledger",
@@ -6052,26 +6052,26 @@
     "begin_ledger_classification": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger classification."
+      "description": "Start a deferred transaction to classify ledger readiness from authenticated metadata without scanning event history."
     },
     "begin_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger schema."
+      "description": "Start an immediate transaction to inspect or initialize tables for the public SQLite candidate writer, outside normal Runtime startup."
     },
     "begin_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger view snapshot."
+      "description": "Begin the deferred read for a ledger view page after checking its query, cursor and snapshot bounds and acquiring the connection."
     },
     "begin_ledger_view_upgrade": {
       "owner": "ledger",
@@ -6084,122 +6084,122 @@
     "begin_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin runtime ledger."
+      "description": "Begin the transaction that checks an empty database and initializes a formal Runtime ledger."
     },
     "begin_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin segment import."
+      "description": "Start the import transaction after source and destination preflight, before rechecking the empty destination and loading segment records."
     },
     "begin_sqlite_append": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin sqlite append."
+      "description": "Begin the immediate transaction for a prepared SQLite append batch before comparing the stored head and inserting rows."
     },
     "begin_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin sqlite snapshot."
+      "description": "Open a deferred SQLite transaction to hold one consistent ledger snapshot across related reads and checks."
     },
     "bound_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only segment."
+      "description": "Convert one segment's observed byte length to a buffer capacity before the bounded read."
     },
     "bound_read_only_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only snapshot."
+      "description": "Add the next segment's measured size to the observed total before checking the snapshot read budget."
     },
     "bound_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound read only writer metadata."
+      "description": "Convert the measured writer file length to a buffer capacity before reading ownership metadata without taking the writer lock."
     },
     "bound_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: bound sqlite snapshot."
+      "description": "Convert the authenticated ledger head into the event ceiling for a full SQLite maintenance verification before reading all rows."
     },
     "build_policy_completion_recovery": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: build policy completion recovery."
+      "description": "Collect the decision's intent, admission and execution for a completion draft after execution recovery has reused or appended the execution."
     },
     "build_scheduled_policy_recovery": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: build scheduled policy recovery."
+      "description": "Create and sanitize an unlinked execution or completion draft before deciding whether to reuse an existing record or append a linked continuation."
     },
     "canonicalize_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: canonicalize read only root."
+      "description": "Resolve the requested read-only ledger root to a canonical path before checking that it is a directory."
     },
     "close_joint_readback": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close joint readback."
+      "description": "End the readback snapshot after comparing the joint event, metadata and state work following a commit error."
     },
     "close_ledger_classification": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close ledger classification."
+      "description": "Close the metadata read transaction before returning the ledger's formal readiness classification."
     },
     "close_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close ledger view snapshot."
+      "description": "Close the ledger view read transaction after a page has been read and before returning it."
     },
     "close_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close sqlite snapshot."
+      "description": "Close a SQLite read transaction after its ledger query, verification or index work, by commit or by an explicit error cleanup path."
     },
     "close_writer": {
       "owner": "ledger",
@@ -6212,82 +6212,82 @@
     "commit_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit ledger schema."
+      "description": "Commit the public candidate writer's schema transaction after its table checks and any first-use setup."
     },
     "commit_ledger_view_upgrade": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit ledger view upgrade."
+      "description": "Commit the ledger view upgrade transaction after checking or installing the required schema objects."
     },
     "commit_legacy_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit legacy writer metadata."
+      "description": "Write a separator before appending to a nonempty writer history whose last record lacks a newline."
     },
     "commit_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit runtime ledger."
+      "description": "Commit initialization of the formal Runtime ledger after preparing its schema and metadata in an empty database."
     },
     "commit_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit segment import."
+      "description": "Commit the prepared segment import after verification when the caller requested a real cutover."
     },
     "commit_sqlite_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: commit sqlite event."
+      "description": "Commit a prepared SQLite event batch with its index and head changes and any joint database work."
     },
     "configure_fingerprinter": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure fingerprinter."
+      "description": "Create the fingerprinter for the stale-owner recovery draft before sanitizing it during SQLite writer opening."
     },
     "configure_redactor": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure redactor."
+      "description": "Check and retain the private salt when configuring the ledger's secret fingerprinter."
     },
     "configure_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: configure subscription."
+      "description": "Validate a custom replay page count in the public subscription options constructor before it can be used to subscribe."
     },
     "confirm_deferred": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: confirm deferred."
+      "description": "Collect replies for deferred appends at a confirmation boundary or during writer shutdown before asking the writer to stop."
     },
     "convert_read_only_corrupt_length": {
       "owner": "ledger",
@@ -6300,42 +6300,42 @@
     "convert_read_only_corrupt_offset": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: convert read only corrupt offset."
+      "description": "Convert the first suspect byte position to the offset reported for a damaged segment tail."
     },
     "count_observed_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count observed bytes."
+      "description": "Accumulate measured segment file lengths in the read-only snapshot after each bounded read."
     },
     "count_read_only_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count read only bytes."
+      "description": "Count the bytes actually returned by each segment read and add them to the snapshot's read total."
     },
     "count_read_only_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count read only segments."
+      "description": "Record the number of listed segments when initializing read-only snapshot statistics."
     },
     "count_sqlite_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count sqlite bytes."
+      "description": "Accumulate SQLite column sizes before applying any read budget and converting each value to its owned representation."
     },
     "count_verified_prefix_bytes": {
       "owner": "ledger",
@@ -6348,186 +6348,186 @@
     "create_identifier_issuer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create identifier issuer."
+      "description": "Create the identifier issuer for the stale-owner recovery event before minting its draft identity during SQLite opening."
     },
     "create_import_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create import schema."
+      "description": "Create the destination ledger tables inside the segment import transaction before deploying views and loading events."
     },
     "create_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create ledger views."
+      "description": "Create the ledger views and their query indexes when missing, or ensure the separate history and frame time indexes during writer opening."
     },
     "create_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create runtime ledger."
+      "description": "Create the formal Runtime ledger tables in an empty database before deploying views and marking the format."
     },
     "create_runtime_ledger_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create runtime ledger root."
+      "description": "Prepare the ledger subdirectory under the canonical root when opening fresh Runtime storage, before taking its writer lock."
     },
     "create_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: create writer lock."
+      "description": "Try exclusive creation of the direct candidate writer's lock file before opening an existing file on a name collision."
     },
     "decode_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode cutover marker."
+      "description": "Decode the parsed cutover marker into a migration record before validating its contents."
     },
     "decode_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode read only segment."
+      "description": "Decode a parsed segment line into its stored envelope after the event schema check and before checking the line type."
     },
     "decode_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode repair journal."
+      "description": "Decode a parsed journal line into a typed tail repair record before applying it to repair history."
     },
     "decode_sqlite_column": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode sqlite column."
+      "description": "Read a SQLite column by index and convert its borrowed value to the ledger's owned row representation."
     },
     "decode_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode sqlite record."
+      "description": "Decode a SQLite event's parsed JSON into a stored record after checking the schema and before authenticating the event."
     },
     "decode_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: decode writer metadata."
+      "description": "Decode a parsed ownership record into writer metadata before checking its schema and lifecycle."
     },
     "deliver_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: deliver subscription."
+      "description": "Queue a live event for a subscriber or check the next replayed or live event before advancing the delivery cursor."
     },
     "derive_quarantine_key": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: derive quarantine key."
+      "description": "Derive the quarantine storage key from the repair digest before checking the journal's recorded key."
     },
     "derive_recovery_event_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: derive recovery event id."
+      "description": "Derive the expected recovery event ID from the repair ID during journal validation and when matching a completed repair to an import source event."
     },
     "encode_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode cutover marker."
+      "description": "Serialize the migration record into cutover marker text before writing formal ledger metadata."
     },
     "encode_import_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode import record."
+      "description": "Serialize a persisted event into canonical stored bytes before computing the import prefix identity."
     },
     "encode_ledger_query": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode ledger query."
+      "description": "Encode typed keys, identifier lists and row limits for SQLite queries, view definitions and ledger index rows."
     },
     "encode_migration_identity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode migration identity."
+      "description": "Serialize the frozen source identity and the backup and state digests before deriving the migration identifier."
     },
     "encode_source_material": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: encode source material."
+      "description": "Encode the verified inventory of source files before computing the frozen migration source digest."
     },
     "finish_artifact_eviction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: finish artifact eviction."
+      "description": "Submit the disposition of a guarded eviction after the caller's material attempt, then record and publish that outcome through the writer."
     },
     "frame_retention_live_objects": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.17",
-      "description": "At each frame cleaner pass start, the writer keeps of the capture frame objects only those present in the live frame store and the eviction proof set; a dropped object is loaded again when a record names it (#422 LN-7c Q)."
+      "description": "Ask the writer to trim one chunk of resident frame metadata against the cleaner's live listing, retaining proofs and references newer than the pass."
     },
     "frame_retention_view": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: frame retention view."
+      "description": "Classify retained capture frames at the evidence index head using local time, Lab protection and the retention switches."
     },
     "freeze_segment_import_source": {
       "owner": "ledger",
@@ -6540,10 +6540,10 @@
     "increment_read_only_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: increment read only sequence."
+      "description": "Advance the expected event sequence during a read-only segment scan before accepting the next record."
     },
     "increment_sequence": {
       "owner": "ledger",
@@ -6556,98 +6556,98 @@
     "initialize_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize ledger schema."
+      "description": "Execute the candidate ledger schema on first use before installing views and initial metadata."
     },
     "initialize_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize runtime ledger."
+      "description": "Check that the maintenance root and database can receive a new formal Runtime ledger before creating its tables."
     },
     "initialize_sqlite_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: initialize sqlite ledger."
+      "description": "Open the candidate SQLite initialization path and decide whether its existing ledger tables can be used."
     },
     "insert_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: insert sqlite record."
+      "description": "Insert one prepared SQLite ledger row and check its affected row count before continuing the transaction."
     },
     "inspect_candidate_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect candidate format."
+      "description": "Read the database format before admitting a candidate SQLite writer and taking ownership."
     },
     "inspect_candidate_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect candidate writer lock."
+      "description": "Check for a compatibility writer lock at the maintenance root before opening the ledger subdirectory lock."
     },
     "inspect_evidence_database": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect evidence database."
+      "description": "Check whether the Runtime database file exists before selecting a source for ledger evidence."
     },
     "inspect_evidence_key": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect evidence key."
+      "description": "Check for the integrity key file alongside the Runtime database before choosing the evidence reader."
     },
     "inspect_ledger_marker_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger marker schema."
+      "description": "Inspect the ledger metadata columns to determine whether the migration record column is present."
     },
     "inspect_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger schema."
+      "description": "Count the four core ledger tables in the SQLite schema before classifying or initializing the database."
     },
     "inspect_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect ledger views."
+      "description": "Prepare the SQLite schema query for installed ledger view names and definitions before comparing them with the expected set."
     },
     "inspect_locked_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect locked writer metadata."
+      "description": "Read the locked writer file's length before checking the maintenance metadata size limit."
     },
     "inspect_runtime_ledger": {
       "owner": "ledger",
@@ -6660,18 +6660,18 @@
     "inspect_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect writer lock."
+      "description": "Inspect the writer lock path without following links before deciding whether maintenance can open or create it."
     },
     "issue_recovery_event_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: issue recovery event id."
+      "description": "Mint an event identity for the system ledger recovery draft after creating its identifier issuer."
     },
     "join_cancelled_writer": {
       "owner": "ledger",
@@ -6684,34 +6684,34 @@
     "join_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: join writer."
+      "description": "Join the ledger writer thread during shutdown or cleanup after a later startup step has failed."
     },
     "latest_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: latest sequence."
+      "description": "Read the published or writer-reported ledger head, or look up a captured event's committed sequence after the flush barrier."
     },
     "list_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: list segments."
+      "description": "Enumerate and sort numbered segment files and check consecutive numbering before opening segment snapshots."
     },
     "locate_read_only_corrupt_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: locate read only corrupt tail."
+      "description": "Locate the suspect suffix within a segment snapshot before recording its offset, length and digest."
     },
     "lock_writer_without_metadata_write": {
       "owner": "ledger",
@@ -6724,26 +6724,26 @@
     "maintain_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: maintain ledger."
+      "description": "Compare the database's canonical root with the held maintenance root before operating on the ledger."
     },
     "mark_database_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: mark database format."
+      "description": "Set SQLite's database format version to the formal ledger version during initialization or segment import."
     },
     "open_ledger_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open ledger metadata."
+      "description": "Check the offline read settings and open a bounded ledger metadata view before serving page or material requests."
     },
     "open_maintenance_writer_lock": {
       "owner": "ledger",
@@ -6756,18 +6756,18 @@
     "open_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open read only segment."
+      "description": "Open each listed segment for a read-only snapshot before measuring and reading its bytes."
     },
     "open_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open read only writer metadata."
+      "description": "Open the writer file for observation while assembling a read-only snapshot, before measuring the ownership history."
     },
     "open_runtime_evidence": {
       "owner": "ledger",
@@ -6788,10 +6788,10 @@
     "open_sqlite_candidate": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open sqlite candidate."
+      "description": "Distinguish candidate SQLite storage from a formal ledger before and after taking writer ownership."
     },
     "open_sqlite_ledger": {
       "owner": "ledger",
@@ -6804,90 +6804,90 @@
     "open_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open writer lock."
+      "description": "Reopen an existing direct writer lock file for reading and writing after exclusive creation reports that it exists."
     },
     "parse_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only segment."
+      "description": "Parse a read-only segment line as JSON with unique keys before checking its embedded event schema."
     },
     "parse_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata."
+      "description": "Check that the read-only writer metadata buffer contains data before splitting it into records."
     },
     "parse_read_only_writer_metadata_blank": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata blank."
+      "description": "Check each writer metadata line for an empty record before parsing its ownership data."
     },
     "parse_read_only_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse read only writer metadata tail."
+      "description": "Check for bytes after the last complete writer metadata line before parsing the read-only history."
     },
     "parse_repair_hash": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair hash."
+      "description": "Decode the recorded tail digest into 32 bytes before deriving the expected repair identity."
     },
     "parse_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal."
+      "description": "Parse each nonempty repair journal line as JSON with unique keys before decoding the repair record."
     },
     "parse_repair_journal_blank": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal blank."
+      "description": "Check each line of a terminated repair journal for an empty record before parsing JSON."
     },
     "parse_repair_journal_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse repair journal tail."
+      "description": "Check that a nonempty repair journal ends with a newline before replaying its records."
     },
     "parse_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse sqlite record."
+      "description": "Parse the canonical event JSON from a SQLite row before checking the schema and decoding the stored event."
     },
     "parse_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: parse writer metadata."
+      "description": "Separate writer history records and parse their JSON with unique keys before decoding ownership metadata."
     },
     "prepare_ledger_view_query": {
       "owner": "ledger",
@@ -6900,34 +6900,34 @@
     "prepare_migration": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: prepare migration."
+      "description": "Compute the cutover sequence immediately after the frozen source head while building the migration record."
     },
     "prepare_sqlite_read": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: prepare sqlite read."
+      "description": "Prepare the SQLite read statement before inspecting its columns and binding the query values."
     },
     "project_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project event page."
+      "description": "Read and project a bounded page of ledger events using the requested profile and upper sequence."
     },
     "project_events": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project events."
+      "description": "Read matching ledger events and apply the requested projection profile before returning the unpaged result."
     },
     "project_ledger_view_page": {
       "owner": "ledger",
@@ -6940,26 +6940,26 @@
     "project_scheduling_outcomes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project scheduling outcomes."
+      "description": "Reconstruct scheduling outcomes from the task terminal, admission and lease facts at the requested ledger position."
     },
     "project_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project sqlite record."
+      "description": "Project stored event data and its canonical bytes into SQLite event, link and artifact rows for writing or comparison."
     },
     "query_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query event page."
+      "description": "Read a bounded page of persisted events after the supplied sequence and through the requested upper position."
     },
     "query_events": {
       "owner": "ledger",
@@ -6996,42 +6996,42 @@
     "query_read_only_event_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query read only event page."
+      "description": "Check page size and sequence bounds before querying the indexes of a read-only ledger snapshot."
     },
     "query_sqlite_rows": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query sqlite rows."
+      "description": "Bind query parameters to the prepared SQLite read statement before iterating its rows."
     },
     "read_canonical_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read canonical record."
+      "description": "Extract the canonical event bytes from a SQLite row before parsing their JSON representation."
     },
     "read_clock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read clock."
+      "description": "Read system time in Unix milliseconds for ledger recovery events and writer lifecycle records."
     },
     "read_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read cutover marker."
+      "description": "Read the cutover state and optional migration JSON from the metadata row and check the stored migration identity."
     },
     "read_database_format": {
       "owner": "ledger",
@@ -7044,10 +7044,10 @@
     "read_joint_commit": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read joint commit."
+      "description": "Open a separate read snapshot after a joint commit error to compare the event, metadata and associated state work."
     },
     "read_ledger_view": {
       "owner": "ledger",
@@ -7076,18 +7076,18 @@
     "read_only_event_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read only event schema."
+      "description": "Check the embedded event schema in a parsed segment line before decoding the stored envelope."
     },
     "read_only_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read only snapshot."
+      "description": "Check available byte, event and time budgets during ledger reads, verification, migration and readback after a failed joint commit."
     },
     "read_owner_file": {
       "owner": "ledger",
@@ -7100,170 +7100,170 @@
     "read_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read read only segment."
+      "description": "Read each segment into its snapshot buffer up to the length observed when the file was opened."
     },
     "read_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read read only writer metadata."
+      "description": "Read the writer ownership file up to its measured length for a segment snapshot or a SQLite evidence or metadata read."
     },
     "read_repair_journal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read repair journal."
+      "description": "Read the segment repair journal for a read-only snapshot or migration verification before parsing its framed entries."
     },
     "read_segment_entry": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read segment entry."
+      "description": "Read an individual directory entry before extracting the numeric segment index from its filename."
     },
     "read_sqlite_meta": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite meta."
+      "description": "Obtain the ledger metadata row or authenticated head for a SQLite read, write, commit readback or integrity check."
     },
     "read_sqlite_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite prefix."
+      "description": "Check the requested SQLite prefix against the authenticated production head before reading through the effective boundary."
     },
     "read_sqlite_row": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite row."
+      "description": "Step through SQLite query results and check the row shapes needed for ledger time and position lookups."
     },
     "read_sqlite_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read sqlite snapshot."
+      "description": "Obtain a SQLite connection or guard a ledger read for a snapshot, history page, verification pass or individual lookup."
     },
     "read_writer_health": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer health."
+      "description": "Check that the ledger writer thread is present and running before relying on the writer or reporting host health."
     },
     "read_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer metadata."
+      "description": "Read ownership metadata from the locked file when the candidate writer acquires its own lock, before separating complete records from the tail."
     },
     "read_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read writer metadata tail."
+      "description": "Read the last byte of nonempty writer metadata before deciding whether the next record needs a separator."
     },
     "receive_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: receive subscription."
+      "description": "Receive a live subscription event after replay, using the remaining request wait or a zero-time poll when assembling a batch."
     },
     "receive_subscription_terminal": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: receive subscription terminal."
+      "description": "Check the subscription's terminal channel before accepting another replayed or live event."
     },
     "reconcile_prior_epoch_closes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: reconcile prior epoch closes."
+      "description": "Request and process pages of prior-owner reconciliation during startup, checking the owner journal and recording outstanding imports and scope closures."
     },
     "reconcile_scheduled_policy_settlement": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: reconcile scheduled policy settlement."
+      "description": "Request and reconcile a scheduled execution and its dispatch completion during startup or online policy recovery."
     },
     "record_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: record commit statistics."
+      "description": "Update the writer's commit counts and synchronization timings after persistence, before returning the record or replying to a pending append."
     },
     "recover_event_ids": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover event ids."
+      "description": "Check event identity uniqueness when reconstructing SQLite records or finding the committed sequence of an event."
     },
     "recover_event_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover event schema."
+      "description": "Check the schema in parsed SQLite event JSON before deserializing the stored event record."
     },
     "recover_owner_file": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover owner file."
+      "description": "Locate the last complete owner journal entry and truncate and sync any partial tail under the original lock before parsing."
     },
     "recover_planning_signal_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover planning signal page."
+      "description": "Read and validate a contiguous recovery page against the planning checkpoint and fixed upper event before applying planning signals."
     },
     "recover_policy_completion": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover policy completion."
+      "description": "Validate a recovered dispatch completion against the recorded decision, execution and lease end before reusing it or appending a linked completion."
     },
     "recover_sequence": {
       "owner": "ledger",
@@ -7276,98 +7276,98 @@
     "recover_sqlite_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover sqlite sequence."
+      "description": "Decode the SQLite sequence column and compare it with the event's own sequence when a record is present."
     },
     "release_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: release writer lock."
+      "description": "Release the writer's exclusive file lock after writing the inactive owner record and before releasing any compatibility lock."
     },
     "replay_subscription": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: replay subscription."
+      "description": "Request the next bounded page of prior events through the subscription's frozen replay position before live delivery."
     },
     "resolve_candidate_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve candidate root."
+      "description": "Resolve the candidate ledger root before checking for segment files or comparing it with the database directory on a read or write open."
     },
     "resolve_database_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve database root."
+      "description": "Resolve the Runtime database's root to a canonical path before comparing it with the candidate or maintenance root."
     },
     "resolve_ledger_artifact": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve ledger artifact."
+      "description": "Validate an artifact selection and resolve its event reference and retention evidence through a snapshot, reader pool or writer before checking the material."
     },
     "resolve_maintenance_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: resolve maintenance root."
+      "description": "Resolve the state root before acquiring ledger maintenance locks for startup, owner unlock, verification, backup, migration or restore."
     },
     "retention_candidates": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: retention candidates."
+      "description": "Request a bounded page of retention candidates and check for pending recovery before trying to acquire deletion guards."
     },
     "rollback_import_dry_run": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback import dry run."
+      "description": "Attempt to roll back a successfully verified trial import before returning its simulated status to the maintenance caller."
     },
     "rollback_joint_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback joint event."
+      "description": "Attempt to roll back a SQLite append transaction after batch preparation or associated state work fails and before any commit attempt."
     },
     "rollback_ledger_schema": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback ledger schema."
+      "description": "Attempt to roll back schema setup when the SQLite candidate writer's initialization transaction fails before commit."
     },
     "rollback_ledger_view_snapshot": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback ledger view snapshot."
+      "description": "Attempt to roll back a SQLite view snapshot after the page read or its statement guard fails, before returning the original error."
     },
     "rollback_ledger_view_upgrade": {
       "owner": "ledger",
@@ -7380,82 +7380,82 @@
     "rollback_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback runtime ledger."
+      "description": "Attempt to roll back first-use ledger initialization when the empty-store check or setup fails before commit."
     },
     "rollback_segment_import": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback segment import."
+      "description": "Attempt to roll back staged segment import work when preparation fails before either commit or the successful dry-run rollback."
     },
     "sample_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sample commit statistics."
+      "description": "Sample the writer's commit counters and elapsed time without waiting for the statistics lock."
     },
     "sanitize_recovery_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sanitize recovery event."
+      "description": "Sanitize the system recovery event for a stale ledger writer before appending it during writer startup."
     },
     "seek_locked_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek locked writer metadata."
+      "description": "Rewind a held ledger or compatibility writer file before copying its bounded metadata into backup material."
     },
     "seek_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata."
+      "description": "Position the ownership file at the start for a history read or at the end to prepare a metadata append."
     },
     "seek_writer_metadata_append": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata append."
+      "description": "Return the ownership file cursor to the append position after inspecting the last byte."
     },
     "seek_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: seek writer metadata tail."
+      "description": "Seek to the last byte of a nonempty ownership file before checking for a terminating newline."
     },
     "serialize_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: serialize event."
+      "description": "Serialize a stored event for SQLite row projection during append, import or reconstruction of a write for commit readback."
     },
     "serialize_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: serialize writer metadata."
+      "description": "Serialize the active or closed writer metadata into a new record before adding the newline and appending it."
     },
     "shutdown_writer": {
       "owner": "ledger",
@@ -7468,50 +7468,50 @@
     "spawn_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: spawn writer."
+      "description": "Start the ledger command thread or a worker for the associated reader pool during ledger opening."
     },
     "start_commit_statistics": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: start commit statistics."
+      "description": "Issue a writer identity and initialize commit statistics from the opening sequence and monotonic start time."
     },
     "start_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: start writer."
+      "description": "Hand the opened store to the new writer thread before it enters the command loop."
     },
     "stat_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only root."
+      "description": "Read metadata for the resolved ledger root before requiring a directory for a read-only snapshot."
     },
     "stat_read_only_segment": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only segment."
+      "description": "Measure an opened segment file before calculating the read-only snapshot's cumulative size."
     },
     "stat_read_only_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: stat read only writer metadata."
+      "description": "Measure the writer metadata file before allocating the read-only observation buffer."
     },
     "subscribe_events": {
       "owner": "ledger",
@@ -7524,58 +7524,58 @@
     "sync_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sync writer metadata."
+      "description": "Synchronize the writer file after appending a complete ownership record."
     },
     "sync_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: sync writer metadata tail."
+      "description": "Synchronize the directly acquired candidate writer file after trimming incomplete metadata and before returning the previous owner."
     },
     "truncate_writer_metadata_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: truncate writer metadata tail."
+      "description": "Trim an incomplete suffix from directly acquired candidate writer metadata after checking the complete lines and before syncing the file."
     },
     "unlock_maintenance_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: unlock maintenance writer."
+      "description": "Release the exclusive maintenance lock when closing a held ledger or compatibility writer file."
     },
     "update_sqlite_head": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: update sqlite head."
+      "description": "Update the singleton SQLite metadata row with the new batch head, successor and integrity data before commit."
     },
     "upgrade_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: upgrade ledger views."
+      "description": "Open the database for a ledger view upgrade, verify the snapshot before deploying absent views and prepare supporting history indexes."
     },
     "validate_cutover_marker": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate cutover marker."
+      "description": "Validate the migration record before encoding a cutover marker or after decoding one from metadata."
     },
     "validate_import_repairs": {
       "owner": "ledger",
@@ -7588,10 +7588,10 @@
     "validate_ingress_capacity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate ingress capacity."
+      "description": "Check the writer command queue capacity before opening the ledger and starting its worker."
     },
     "validate_maintenance_writer": {
       "owner": "ledger",
@@ -7604,186 +7604,186 @@
     "validate_migration_completion": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate migration completion."
+      "description": "Validate the sanitized migration completion draft as an event at the cutover position before starting the SQLite import transaction."
     },
     "validate_migration_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate migration record."
+      "description": "Validate the assembled migration record after deriving its identity and cutover position from the frozen source."
     },
     "validate_owner_checkpoint": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner checkpoint."
+      "description": "Check the owner journal checkpoint's position, structure and saved epoch evidence before seeding recovered ownership history."
     },
     "validate_owner_file": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner file."
+      "description": "Validate each physical owner record and its revision against the checkpoint and preceding journal entries."
     },
     "validate_owner_id": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate owner id."
+      "description": "Check the configured ledger owner identifier before creating the writer and its queues."
     },
     "validate_persisted_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate persisted event."
+      "description": "Check decoded ledger records as they become event metadata or persisted events with the selected artifact availability policy."
     },
     "validate_read_only_line_type": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only line type."
+      "description": "Check the record type of a decoded segment line before accepting its event in a read-only scan."
     },
     "validate_read_only_persisted_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only persisted event."
+      "description": "Validate stored segment events as metadata during the first read-only pass before retention annotation or material restoration."
     },
     "validate_read_only_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate read only root."
+      "description": "Check the requested read-only ledger path and resolved directory before listing segment files."
     },
     "validate_recovered_scheduled_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate recovered scheduled event."
+      "description": "Bind a verified recovery continuation to a scheduled settlement draft before creating the persisted event."
     },
     "validate_repair_identity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair identity."
+      "description": "Recompute the repair identifier and quarantine key from the segment, lengths and tail digest before accepting journal identity."
     },
     "validate_repair_lengths": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair lengths."
+      "description": "Check the segment number and before-and-after byte lengths of a repair before parsing its tail digest."
     },
     "validate_repair_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair record."
+      "description": "Check the decoded repair record's schema before inspecting its segment, lengths and identity."
     },
     "validate_repair_segments": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate repair segments."
+      "description": "Check for overlapping unfinished repairs on the same segment after replaying the journal."
     },
     "validate_replay_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate replay page."
+      "description": "Check replay page size, sequence continuity and upper bound before buffering subscription events."
     },
     "validate_root": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate root."
+      "description": "Check that a ledger root was supplied before validating writer identity and queue settings."
     },
     "validate_sanitized_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate sanitized event."
+      "description": "Convert a sanitized draft at the assigned ledger sequence into a validated event before persistence."
     },
     "validate_segment_import_source": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate segment import source."
+      "description": "Check the segment snapshot for complete verified coverage and finished repairs before freezing the migration source."
     },
     "validate_subscription_capacity": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate subscription capacity."
+      "description": "Check the live subscription queue capacity before configuring the writer's subscriber channels."
     },
     "validate_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate writer metadata."
+      "description": "Validate the decoded writer record's schema, owner identity and lifecycle before accepting it as ownership history."
     },
     "verify_cutover_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify cutover prefix."
+      "description": "Compare the migrated prefix and following completion event with the cutover marker during import or snapshot verification."
     },
     "verify_database_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify database format."
+      "description": "Check the SQLite ledger version against supported storage formats and the state in the metadata marker."
     },
     "verify_empty_ledger_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify empty ledger format."
+      "description": "Check for an empty, unversioned ledger before creating a first-use candidate schema."
     },
     "verify_import_quarantine": {
       "owner": "ledger",
@@ -7796,10 +7796,10 @@
     "verify_import_transaction": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify import transaction."
+      "description": "Read back the staged import in its transaction and compare records and indexed query results before commit or dry-run rollback."
     },
     "verify_ledger_prefix": {
       "owner": "ledger",
@@ -7828,10 +7828,10 @@
     "verify_release_ledger_source": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify release ledger source."
+      "description": "Authenticate a release source event or baseline against the ledger and its native indexes within the caller's transaction."
     },
     "verify_repair_tail": {
       "owner": "ledger",
@@ -7860,34 +7860,34 @@
     "verify_sqlite_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite record."
+      "description": "Compare a stored SQLite event row with the projection reconstructed from its record bytes and predecessor evidence."
     },
     "verify_sqlite_relations": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite relations."
+      "description": "Compare native link and artifact rows with those derived from authenticated events before using the records or their indexes."
     },
     "verify_transaction_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify transaction event."
+      "description": "Verify a supplied ledger event against its stored row and indexes inside a transaction owned by the same database."
     },
     "write_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: write writer metadata."
+      "description": "Append the serialized and newline-terminated ownership record before synchronizing the writer file."
     },
     "configure_ledger_write_policy": {
       "owner": "ledger",
@@ -7900,18 +7900,18 @@
     "import_ledger_dump": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Importing the dump file an earlier run left, at the start, after the ledger is opened and verified and before any new record (Workflow #383 AO-1, ledger observer §9.4)."
+      "description": "Inspect and replay prior ledger dumps at startup and handle each source after commit. This location also covers clock reads for ledger dump and gap records."
     },
     "read_back_ledger_write": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading the ledger head and the record's event id back after a failed write, before the write is tried again (Workflow #383 AO-1, ledger observer §9.1)."
+      "description": "Read ledger metadata and look for the failed batch's final event to decide whether the batch was already committed before another write attempt."
     },
     "ledger_write_retry": {
       "owner": "ledger",
@@ -7932,18 +7932,18 @@
     "build_lab_relations": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "The reader pool's background build of its Lab relations at its start, on a read-only connection of its own within the open's deadline; a failure is a warning and the pages read the whole history's Lab relations (#422 RB-1, ledger observer §15)."
+      "description": "Build the reader pool's Lab relation index from a published ledger point before using it to narrow view queries."
     },
     "build_ledger_frame_refs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.16",
-      "description": "The writer open's fill of the frame index ledger_frame_refs: the gap after its extent and, for a root without the extent, the backfill of every record, in pages of pointer records within the open's deadline (#422 LN-7c R, ledger observer §11.7)."
+      "description": "Create or fill the frame reference index in pages against the verified ledger head during opening."
     },
     "verify_ledger_frame_refs": {
       "owner": "ledger",
@@ -7956,10 +7956,10 @@
     "verify_frame_query": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.17",
-      "description": "ledger-maintenance verify --frame-query's check (opt-in) of the frame cleaner's statements W, L and K against the full frame view over the same root, listings and clock; a difference that the design neither rules nor calls safe is a finding (#422 LN-7c V, ledger store \"Frame cleaner\")."
+      "description": "Compare frame retention query answers with a full evidence view and the live and kept listings during maintenance."
     },
     "write_ledger_frame_refs": {
       "owner": "ledger",
@@ -7972,18 +7972,18 @@
     "build_ledger_run_facts": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "The writer open's step of the run index ledger_run_facts, which reads no record: the tables a root lacks are created, an extent that fits is kept also when it ends before the head (the background fill fills the gap), and one that is missing on an existing table, past the head or malformed is reset to start after the head with every row removed; the open never fails for it (Workflow #468 S1, S2a, ledger observer §11.9)."
+      "description": "Prepare the run facts index at writer open by creating missing tables and retaining or resetting the recorded extent."
     },
     "verify_ledger_run_facts": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "The check of the run index's extent ledger_run_facts_extent: one row whose sequences are 1 <= from <= through + 1 and end at or before the head (Workflow #468 S1, ledger observer §11.9)."
+      "description": "Verify run index coverage and compare stored fact rows with facts derived from authenticated ledger records."
     },
     "write_ledger_run_facts": {
       "owner": "ledger",
@@ -8004,10 +8004,10 @@
     "ledger_attempt_watch": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The probe that watches the start of the write attempt in progress and stops a stalled one (Workflow #383 AO-1, ledger observer §14 T8)."
+      "description": "Start and stop the probe that monitors active ledger write attempts for stalls."
     },
     "write_ledger_dump": {
       "owner": "ledger",
@@ -8020,26 +8020,26 @@
     "configure_ledger_capture": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the capture queue policy (budget, tiers, spill batch, flush batches, request ring, tagged workbench keys) the ledger writer is opened with (Workflow #383 AO-2, ledger observer §7, §15)."
+      "description": "Validate capture queue budgets, tier thresholds, spill and flush sizes and indexing settings before allocation."
     },
     "ledger_capture_record": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Taking one record into the capture queue: its capture number, its place and the watermark check (Workflow #383 AO-2, ledger observer §7)."
+      "description": "Prepare capture identities and admit records to the ledger capture queue before writer flush."
     },
     "ledger_spill_records": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The spill thread appending the oldest memory records of the capture queue to the dump file (Workflow #383 AO-2, ledger observer §7)."
+      "description": "Run the spill worker that prepares queued records and moves batches to the dump segment under pressure."
     },
     "ledger_flush_captured": {
       "owner": "ledger",
@@ -8052,26 +8052,26 @@
     "ledger_index_rows": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Maintaining the rows of the index table ledger_index in the transaction of a batch (Workflow #383 AO-2, ledger observer §11.1, §11.4)."
+      "description": "Maintain and read ledger index rows for named records and tagged state, checking their links to source events."
     },
     "ledger_tail_gap": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Recording at the start the unconfirmed tail of a previous run that ended without its close and without a complete dump (Workflow #383 AO-2, ledger observer §10)."
+      "description": "Record an unconfirmed tail interval at startup after an unclosed writer epoch without a complete imported dump."
     },
     "ledger_read_spilled": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The flush thread reading the spilled records of the capture queue back from the dump file (Workflow #383 AO-2, ledger observer §7, §8.1)."
+      "description": "Read a spilled capture back from its dump offset and verify the line and capture sequence before flushing it."
     }
   }
 }

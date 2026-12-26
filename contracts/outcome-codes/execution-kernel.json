@@ -4794,10 +4794,10 @@
     "observation_before_input": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #386 SR-1: the observation before a step's input (the guard's frame, a selection's frames) whose sampling timed out."
+      "description": "Refresh the page, target or candidate evidence needed to authorize the next input before sending it."
     },
     "observation_after_input": {
       "owner": "execution-kernel",
@@ -4818,18 +4818,18 @@
     "select_scan_start": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session confirming the start of its list (the start check and the rewind)."
+      "description": "Establish the scan's starting viewport, including any rewind or seek needed before recording forward coverage."
     },
     "select_scan_settle": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session waiting for a frame to settle."
+      "description": "Check successive captures for stable viewport anchors before aligning or reading the view."
     },
     "select_scan_align": {
       "owner": "execution-kernel",
@@ -4850,10 +4850,10 @@
     "select_scan_end": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session testing the end of its list and advancing."
+      "description": "Decide whether the scan has reached its end or can advance again, checking final coverage before accepting the endpoint."
     },
     "select_scan_decide": {
       "owner": "execution-kernel",
@@ -4866,26 +4866,26 @@
     "select_decide": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a select step deciding over its members and its unknown instances."
+      "description": "Check whether unresolved candidates could change the policy result before accepting a choice or an empty ending."
     },
     "select_return": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a scan select moving back to its chosen member."
+      "description": "Return to the selected member's viewport and align it with the recorded content before final confirmation."
     },
     "select_confirm": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: a scan select confirming its chosen member on a fresh frame."
+      "description": "Confirm the selected member's position and identity on a fresh aligned viewport before using its click region."
     },
     "select_expect_identity": {
       "owner": "execution-kernel",
@@ -4898,26 +4898,26 @@
     "read_list": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.50",
-      "description": "Workflow #428 S168-4: a read_list step's scan; a scan failure that ends a list reading's run carries it as its stage."
+      "description": "Read list positions into resource rows for the declared operation and check whether the required list was retained."
     },
     "load_observation_resources": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Loading a contained page observation package's resources."
+      "description": "Load and validate the observation catalog, recognition pack, pages, navigation and sampling plan before evaluating supplied frames."
     },
     "decode_observation_frame": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Decoding a contained page observation frame."
+      "description": "Decode the observation images and check the frame sequence and geometry before evaluating page or candidate evidence."
     },
     "encode_observation_fact": {
       "owner": "execution-kernel",
@@ -4930,50 +4930,50 @@
     "project_observation": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Projecting a contained page observation."
+      "description": "Map declared geometry and assemble page, element and field evidence into the final observation projection."
     },
     "evaluate_pages": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating all pages of a contained page observation."
+      "description": "Evaluate the page batch in the shared observation context and account for pages left unexecuted after a batch failure."
     },
     "evaluate_page": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating one page of a contained page observation."
+      "description": "Summarize one page's evaluation and target count within the observation batch before projecting individual target results."
     },
     "evaluate_page_target": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating one target of a page in a contained page observation."
+      "description": "Account for individual targets within a page evaluation, distinguishing completed checks from targets not reached after an earlier error."
     },
     "evaluate_requested_target": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Evaluating an explicitly requested target of a contained page observation."
+      "description": "Evaluate an explicitly requested target after checking whether the page batch already supplied its result or failure."
     },
     "emulator_control_support": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Stage of an emulator control, state read or endpoint rebind refusal: the execution backend provider has no instance control."
+      "description": "Check provider support for emulator control, instance state reads or endpoint rebinding before attempting the requested backend operation."
     }
   }
 }

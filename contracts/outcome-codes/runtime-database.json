@@ -1026,26 +1026,26 @@
     "backup_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: backup database."
+      "description": "Acquire the shared database connection after configuring the backup target and before reading source page metadata."
     },
     "begin_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: begin database backup."
+      "description": "Initialize SQLite's online backup handle after sizing the source and before the first copy step."
     },
     "bound_backup_pages": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: bound backup pages."
+      "description": "Calculate the source database byte estimate from page count and page size before applying the backup budget."
     },
     "bound_maintenance": {
       "owner": "runtime-database",
@@ -1058,98 +1058,98 @@
     "close_backup_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: close backup database."
+      "description": "Close the destination SQLite connection after the last backup step and before synchronizing the database file."
     },
     "complete_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: complete database backup."
+      "description": "Finalize the backup manifest and its directory synchronization after collecting the files and before returning the backup."
     },
     "configure_backup_destination": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: configure backup destination."
+      "description": "Set up journaling and synchronization on the new backup database before acquiring the source connection."
     },
     "configure_existing_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: configure existing database."
+      "description": "Configure the existing connection's timeout and foreign keys and, for writable access, commit synchronization before handoff."
     },
     "copy_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: copy backup material."
+      "description": "Admit an ordinary backup item by checking its path and source inventory before copying its bytes."
     },
     "copy_locked_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: copy locked backup material."
+      "description": "Check each item supplied under lock for path collisions before counting or writing it."
     },
     "count_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: count backup material."
+      "description": "Add a verified ordinary copy's byte count to the backup total before recording its file entry."
     },
     "count_locked_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: count locked backup material."
+      "description": "Account for the bytes supplied under lock before checking the updated backup budget and writing the item."
     },
     "create_backup_directory": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create backup directory."
+      "description": "Create the backup root after checking that it does not exist and before opening the destination database."
     },
     "create_backup_manifest": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create backup manifest."
+      "description": "Create a new file exclusively for locked backup material or the final manifest before writing its contents."
     },
     "create_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create backup material."
+      "description": "Create the destination file without overwriting an existing entry before streaming backup or restore bytes."
     },
     "create_backup_material_directory": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create backup material directory."
+      "description": "Prepare parent directories for a streamed backup or restore file before opening its source."
     },
     "create_database_backup": {
       "owner": "runtime-database",
@@ -1162,50 +1162,50 @@
     "create_locked_backup_directory": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create locked backup directory."
+      "description": "Create parent directories for material supplied under lock before writing its new backup file."
     },
     "encode_backup_manifest": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: encode backup manifest."
+      "description": "Encode the manifest fields used to compute or verify backup identity and integrity before comparing or assigning those values."
     },
     "hash_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: hash maintenance material."
+      "description": "Count and hash maintenance file bytes and check the observed length before returning a file record."
     },
     "inspect_existing_journal": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect existing journal."
+      "description": "Read the existing database's journal mode during writable open before requiring WAL and setting FULL synchronization."
     },
     "inspect_existing_key": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect existing key."
+      "description": "Inspect the existing integrity key file's size before loading its bytes."
     },
     "inspect_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect maintenance material."
+      "description": "Examine a listed entry before traversal or an open file before applying the size bound and hashing it."
     },
     "inspect_maintenance_target": {
       "owner": "runtime-database",
@@ -1218,10 +1218,10 @@
     "inspect_restore_target": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect restore target."
+      "description": "Enumerate the prepared restore target to check for entries other than the owner lock before copying data."
     },
     "list_maintenance_material": {
       "owner": "runtime-database",
@@ -1234,18 +1234,18 @@
     "open_backup_destination": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: open backup destination."
+      "description": "Open the destination database in the newly created backup root before configuring it."
     },
     "open_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: open backup material."
+      "description": "Open a backup or restore source file for reading before creating the destination file."
     },
     "open_existing_database": {
       "owner": "runtime-database",
@@ -1258,74 +1258,74 @@
     "open_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: open maintenance material."
+      "description": "Open a maintenance file after path and type checks and before measuring and hashing it."
     },
     "read_backup_key": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read backup key."
+      "description": "Read the archived integrity key for comparison with the open database after checking the manifest inventory."
     },
     "read_backup_manifest": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read backup manifest."
+      "description": "Load and decode the bounded backup manifest before checking its identity, integrity and listed files."
     },
     "read_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read backup material."
+      "description": "Read each source chunk during backup or restore before checking its cumulative size and writing to the destination."
     },
     "read_backup_page_count": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read backup page count."
+      "description": "Obtain the source page count for estimating database bytes before starting the online backup."
     },
     "read_backup_page_size": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read backup page size."
+      "description": "Obtain the source page size in bytes before computing the backup size estimate."
     },
     "read_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: read maintenance material."
+      "description": "Read maintenance file chunks after checking the initial length and before updating the running digest."
     },
     "resolve_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance material."
+      "description": "Validate and resolve a relative material path under its root before file access."
     },
     "resolve_maintenance_source": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance source."
+      "description": "Resolve the source root to its canonical path before testing maintenance roots for overlap."
     },
     "resolve_maintenance_target": {
       "owner": "runtime-database",
@@ -1346,82 +1346,82 @@
     "restore_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: restore database backup."
+      "description": "Restore a verified database backup into the prepared target, from checking target contents through comparing the copied files."
     },
     "set_commit_sync": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: set commit sync."
+      "description": "Set and read back SQLite synchronization before an observational ledger batch or when restoring FULL afterward."
     },
     "step_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: step database backup."
+      "description": "Advance the online database copy by a bounded page step and interpret progress, completion or contention."
     },
     "step_database_backup_after_warning": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: step database backup after warning."
+      "description": "Check the cumulative contention count after a backup warning and before allowing another bounded wait."
     },
     "sync_backup_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: sync backup database."
+      "description": "Synchronize the closed backup database file before inspecting it and copying the integrity key."
     },
     "sync_backup_manifest": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: sync backup manifest."
+      "description": "Write and synchronize the newly created locked material or manifest file before subsequent verification or directory synchronization."
     },
     "sync_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: sync backup material."
+      "description": "Synchronize a copied backup or restore file and prepare to synchronize its parent after the last chunk."
     },
     "validate_maintenance_limits": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: validate maintenance limits."
+      "description": "Validate maintenance limits and derive a monotonic deadline before starting bounded work."
     },
     "validate_maintenance_paths": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: validate maintenance paths."
+      "description": "Check the resolved maintenance roots for equality or nesting before accepting the source and destination pair."
     },
     "verify_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: verify backup material."
+      "description": "Compare a copied file and its source with the original backup inventory before counting the item."
     },
     "verify_database_backup": {
       "owner": "runtime-database",
@@ -1434,26 +1434,26 @@
     "verify_existing_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: verify existing database."
+      "description": "Run SQLite's quick integrity check during a checked existing-database open before handing out the connection."
     },
     "verify_locked_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: verify locked backup material."
+      "description": "Verify the size and digest of newly written locked material before adding it to the backup inventory."
     },
     "write_backup_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: write backup material."
+      "description": "Write a checked source chunk to the backup or restore destination before final file synchronization."
     }
   }
 }

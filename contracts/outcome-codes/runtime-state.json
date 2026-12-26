@@ -3526,58 +3526,58 @@
     "apply_approval_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: apply approval projection."
+      "description": "Validate the approval entry read inside the transaction before comparing it with the prepared baseline or attempted decision."
     },
     "apply_catalog_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: apply catalog state."
+      "description": "Apply the prepared catalog document or migration in the ledger writer's transaction before joint commit."
     },
     "apply_fact_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: apply fact projection."
+      "description": "Validate the current tombstone in the borrowed transaction before comparing it with the baseline or attempted invalidation."
     },
     "apply_planning_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: apply planning projection."
+      "description": "Read and validate the prepared planning keys inside the transaction before comparing signal, quota and checkpoint state."
     },
     "apply_release_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: apply release state."
+      "description": "Recheck the release state fingerprint against the prepared change before applying it in the ledger transaction."
     },
     "authorize_release_write": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: authorize release write."
+      "description": "Check that release state is still eligible for legacy access before a direct change or a read without a boundary document."
     },
     "begin_approval_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: begin approval recovery."
+      "description": "Start the approval recovery transaction before verifying ledger events and reconciling stored decisions."
     },
     "begin_fact_recovery": {
       "owner": "runtime-state",
@@ -3590,26 +3590,26 @@
     "begin_fact_verification": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: begin fact verification."
+      "description": "Begin the tombstone verification transaction before rechecking the original ledger event and current row."
     },
     "begin_planning_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: begin planning recovery."
+      "description": "Start the recovery transaction for a prepared planning interval before rechecking its baseline and ledger page."
     },
     "commit_approval_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: commit approval recovery."
+      "description": "Commit the reconciled approval projections after verifying existing entries and writing the latest decision rows."
     },
     "commit_fact_recovery": {
       "owner": "runtime-state",
@@ -3622,50 +3622,50 @@
     "commit_planning_recovery": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: commit planning recovery."
+      "description": "Commit the recovered planning rows and checkpoint before publishing the staged quota in memory."
     },
     "commit_release_transition": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: commit release transition."
+      "description": "Recheck a transition against the active release and apply or reuse its pointer, history and transition metadata before the enclosing transaction commits."
     },
     "inspect_state_columns": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: inspect state columns."
+      "description": "Inspect each state table's column count before ordering all columns for the maintenance digest."
     },
     "migrate_state_document": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: migrate state document."
+      "description": "Check a document's schema transition during migration preparation or reconcile its revision and migration record within a transaction."
     },
     "observe_catalog_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: observe catalog state."
+      "description": "Compare catalog state and history with the prepared change and original baseline during joint transaction readback."
     },
     "observe_release_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: observe release state."
+      "description": "Check the active release and pointer revision against the attempted transition during transaction readback."
     },
     "persist_approval_projection": {
       "owner": "runtime-state",
@@ -3694,50 +3694,50 @@
     "prepare_approval_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare approval projection."
+      "description": "Prepare a prior or historical approval decision and check its ledger position before using it in the projection."
     },
     "prepare_catalog_migration": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare catalog migration."
+      "description": "Check the catalog source schema and capture any existing migration record before entering the writer transaction."
     },
     "prepare_catalog_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare catalog state."
+      "description": "Check the active catalog payload against its dedicated size bound before capturing the document baseline."
     },
     "prepare_planning_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare planning projection."
+      "description": "Check the ledger position of a planning signal, quota or checkpoint before staging its projection entry."
     },
     "prepare_release_boundary": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare release boundary."
+      "description": "Acquire the state connection for release boundary reconciliation after the separate ledger snapshot and before comparing or preparing baseline state."
     },
     "prepare_release_legacy_member": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare release legacy member."
+      "description": "Acquire state access for a frozen release member before checking its historical fact and deciding whether to bind it or prepare new work."
     },
     "prepare_release_stage": {
       "owner": "runtime-state",
@@ -3750,66 +3750,66 @@
     "prepare_release_transition": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare release transition."
+      "description": "Prepare a release switch after recording intent by checking target and active metadata and files before the outcome transaction."
     },
     "preview_release_transition": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: preview release transition."
+      "description": "Preview an activation or rollback against the current pointer and verified target before the host records its intent."
     },
     "query_projection_entry": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query projection entry."
+      "description": "Look up a projection by namespace and entry key before validating its stored payload and integrity."
     },
     "query_release_generation": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query release generation."
+      "description": "Look up a release generation by ID to check occupancy or obtain its manifest and integrity data for validation."
     },
     "query_release_history": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query release history."
+      "description": "Test for an earlier activation of a rollback target in pointer history before accepting it as eligible."
     },
     "query_release_pointer": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query release pointer."
+      "description": "Read the optional active pointer for history comparison or for verification before loading the active release generation."
     },
     "query_release_transition": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query release transition."
+      "description": "Look up a release transition by ID before checking its recorded data for replay or ledger verification."
     },
     "query_state_document": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query state document."
+      "description": "Fetch the current document row by key before validation, baseline comparison or migration."
     },
     "query_state_document_revision": {
       "owner": "runtime-state",
@@ -3822,34 +3822,34 @@
     "query_state_migration": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query state migration."
+      "description": "Look up a migration by identity to check whether it exists or to obtain a record for validation and comparison."
     },
     "read_active_release": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read active release."
+      "description": "Read the current release in a transaction, then verify its artifacts after releasing the database connection."
     },
     "read_approval_projection_keys": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read approval projection keys."
+      "description": "List existing approval entry keys after ledger verification and before checking each stored entry against history."
     },
     "read_catalog_migration": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read catalog migration."
+      "description": "Validate a recorded catalog migration and read the corresponding historical catalog document."
     },
     "read_fact_projection_keys": {
       "owner": "runtime-state",
@@ -3862,90 +3862,90 @@
     "read_projection_entry": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read projection entry."
+      "description": "Read and verify the latest projection entry for a namespace and key before returning it to the caller."
     },
     "read_release_baseline": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release baseline."
+      "description": "Acquire the state connection for reading the frozen release baseline before selecting members for legacy fact reconciliation."
     },
     "read_release_baseline_snapshot": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release baseline snapshot."
+      "description": "Read the ledger boundary source from a separate consistent snapshot before taking the shared state connection."
     },
     "read_release_boundary": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release boundary."
+      "description": "Check a stored boundary document when reading release state, validating the frozen baseline or computing a release fingerprint."
     },
     "read_release_generation": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release generation."
+      "description": "Load a specific release manifest and verify its artifacts after releasing the shared connection."
     },
     "read_release_generations": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release generations."
+      "description": "Read the generation inventory in release ID order and verify manifests and artifacts before returning the list."
     },
     "read_release_source": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release source."
+      "description": "Read and validate a release source projection before checking occupancy or verifying the referenced ledger event."
     },
     "read_release_transitions": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read release transitions."
+      "description": "Read release transitions in ID order and verify each recorded transition before returning the inventory."
     },
     "read_state_document": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read state document."
+      "description": "Fetch and validate the current document for a state read, including loading the active catalog or preparing a change against its baseline."
     },
     "read_state_migrations": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read state migrations."
+      "description": "Read and validate migrations in ID order for store validation or reconciliation with ledger history."
     },
     "read_state_snapshot": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: read state snapshot."
+      "description": "Read ordered state rows and account for each typed value while computing the maintenance digest."
     },
     "recover_approval_projections": {
       "owner": "runtime-state",
@@ -3966,26 +3966,26 @@
     "recover_planning_projections": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: recover planning projections."
+      "description": "Acquire the state connection for a prepared historical planning page before rechecking its baseline and committing projected rows."
     },
     "release_baseline": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: release baseline."
+      "description": "Validate generation, transition and pointer metadata while reconstructing release history for a baseline, readiness check or state fingerprint."
     },
     "release_boundary": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: release boundary."
+      "description": "Validate the boundary's initial document history and migration before checking its source binding and members."
     },
     "release_state": {
       "owner": "runtime-state",
@@ -3998,10 +3998,10 @@
     "resolve_release_artifact": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: resolve release artifact."
+      "description": "Resolve a requested artifact from the active release and verify the stored bytes before returning a path. The current Runtime does not call this public resolver."
     },
     "rollback_state_document": {
       "owner": "runtime-state",
@@ -4014,10 +4014,10 @@
     "snapshot_state_for_maintenance": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: snapshot state for maintenance."
+      "description": "Take a consistent read transaction over validated state tables to calculate the maintenance digest."
     },
     "stage_release": {
       "owner": "runtime-state",
@@ -4030,10 +4030,10 @@
     "validate_projection_entry": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: validate projection entry."
+      "description": "Check projection identity and, for a supplied entry, its ledger position, byte length and JSON before use."
     },
     "validate_runtime_state": {
       "owner": "runtime-state",
@@ -4054,10 +4054,10 @@
     "validate_state_key": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: validate state key."
+      "description": "Check a state key's length and permitted characters before using it to address a document."
     },
     "verify_fact_projection": {
       "owner": "runtime-state",
@@ -4070,26 +4070,26 @@
     "verify_release_atomic_ready": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: verify release atomic ready."
+      "description": "Acquire the state connection for release readiness checks before opening the transaction that verifies the baseline and source coverage."
     },
     "verify_release_fact": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: verify release fact."
+      "description": "Check a recorded release event against the ledger, baseline, corresponding state row and bound source position."
     },
     "verify_release_source": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: verify release source."
+      "description": "After verifying a non-boundary source reference, check any frozen membership row before choosing the legacy or current release payload rules."
     },
     "write_projection_entry": {
       "owner": "runtime-state",
