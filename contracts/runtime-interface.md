@@ -1077,11 +1077,12 @@ pages under one identity may show the holdings of two evaluations. A moved decla
 ### Changing one instance while the Runtime runs
 
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
-`ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
-answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
-instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change` and
-(Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one change of no instance
-("The external runners" below). The Runtime
+`ApplyInstanceChange {config_sha256, part?, dry_run, with_paused_tasks?}`, a general instruction not
+on the `ui` list, answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind,
+instance_alias?, instance_id?, changed_members?, paused_tasks?}`, `kind` one of `unchanged`, `add`,
+`remove`, `change` and (Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one
+change of no instance ("The external runners" below, `with_paused_tasks` and `paused_tasks` too). The
+Runtime
 reads the file as its start reads its configuration (the same reader, assembly, adb requirement
 and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
 instance's alone, so a package of another instance broken on disk since the start is refused only
@@ -1381,7 +1382,17 @@ section only once it is in effect, so it runs under the old section, with the ch
 under the new one, never under both: one that names a removed runner ends `external_runner_unknown`
 before any layer of it runs, as one that names a runner never registered. From the first record on a
 failure is the Runtime's own and stops it, and its next start of the file reaches the state the
-apply would have left.
+apply would have left. **The tasks that waited for a runner** (External runners E4, since 0.12.192;
+[policy-suspension.md](policy-suspension.md), "A pair whose runs keep failing", *Released by its
+external runner*): with the section in effect, and before `command.validated`, the tasks that wait or
+are set aside over a run that ended for want of a runner the file registers, new or with another
+entry, are released, so the evaluation the change wakes may dispatch them; nothing is recorded of it,
+and a removal releases none. A task its own rule paused over such a run stays paused. An apply sent
+with `with_paused_tasks` `true` (`runtime-client` revision 40; `false`, its default, is not written)
+answers those as `paused_tasks`: `{instance_alias, task_id, external_runner}`, by task and then
+application, left out when there are none; `LiftTaskPause` takes the same task and application. A dry
+run and every other change answer none. The member goes to the client that asks for it alone: a
+request without it is answered byte for byte as under revision 39.
 
 **The client's receipt wait** (Workflow #513 B1-2 fix round 1, since 0.12.132; the coordinator's
 ruling 32; no revision changes). The runtime client waits for the receipt of a dry run 30 s and

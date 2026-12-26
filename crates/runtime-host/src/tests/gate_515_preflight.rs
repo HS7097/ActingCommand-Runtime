@@ -344,6 +344,7 @@ fn dry_run(host: &RuntimeHost, connection: u64) -> (RuntimeReceipt, Option<Outco
             config_sha256: SHA256.to_owned(),
             part: Some(PART.to_owned()),
             dry_run: true,
+            with_paused_tasks: false,
         },
         connection,
     );

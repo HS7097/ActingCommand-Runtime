@@ -21,6 +21,12 @@
 //!   facts with two checks: `config`, the new file is the one in use, and `external_runner`, the
 //!   entry in effect is the one written, or there is none after a removal. A check that fails ends
 //!   the operation `post_check_failed` naming it, the file kept.
+//! - **The tasks a pause still holds** (External runners E4; `contracts/policy-suspension.md`, "A pair
+//!   whose runs keep failing", *Released by its external runner*). A Runtime that takes a change
+//!   releases the tasks that only waited for a runner it registers; one a rule paused stays paused.
+//!   Every apply here, an undo's too, asks a Runtime that declares `runtime-client`
+//!   [`PAUSED_TASKS_REVISION`] for those ([`apply`]), and the answer names them ([`PAUSED_TASKS`]), a
+//!   person's to lift with `task lift`. Of an older one nothing is asked and nothing said of them.
 //! - **A refused apply** wrote nothing in the Runtime. The refusal is recorded first; then, unless
 //!   the Runtime uses the new file after all, the file from before is put back and the operation
 //!   ends `config_refused_by_target` caused by the refusal, for a runner a run uses
@@ -67,6 +73,11 @@ use std::path::Path;
 
 /// The `runtime-client` revision whose `ApplyInstanceChange` takes a change of the external runners.
 pub(crate) const APPLY_REVISION: u64 = 38;
+/// External runners E4: the `runtime-client` revision whose `ApplyInstanceChange` is asked for the
+/// tasks a pause still holds over a runner it registers.
+const PAUSED_TASKS_REVISION: u64 = 40;
+/// External runners E4: the member of the Runtime's answer, and of the command's, that names them.
+pub(crate) const PAUSED_TASKS: &str = "paused_tasks";
 /// The command of every outcome of an undo here.
 const UNDO: InstallLocation = InstallLocation::Undo;
 /// The check that the entry in effect is the one written.
@@ -145,6 +156,28 @@ pub(crate) fn dry_run(
                 .joined(CauseRelation::CausedBy, cause))
         }
     }
+}
+
+/// The apply of the configuration file whose hash is `config_sha256` by the Runtime of `state_root`,
+/// asked for the tasks a pause still holds when it answers them (module documentation).
+fn apply(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    config_sha256: &str,
+) -> Result<InstanceChange, ChangeFailed> {
+    let runtime = host.runtime();
+    if instance_change::declares(paths, PAUSED_TASKS_REVISION) {
+        runtime.apply_runner_change(state_root, config_sha256)
+    } else {
+        runtime.apply_instance_change(state_root, config_sha256, None, false)
+    }
+}
+
+/// The tasks the Runtime's answer in `record` (what the step `apply_change`, or an undo, recorded)
+/// says a pause still holds; none when it names none.
+pub(crate) fn paused_tasks(record: &Value) -> Option<Value> {
+    record.get(CHANGE)?.get(PAUSED_TASKS).cloned()
 }
 
 /// `config_refused_by_target` of `command` naming the file at `path`, caused by the Runtime's answer
@@ -272,11 +305,11 @@ fn send(
         None => answer,
         Some(evidence) => resumed(evidence.clone(), answer),
     };
-    let answered = operation.host().runtime().apply_instance_change(
+    let answered = apply(
+        operation.host(),
+        operation.paths(),
         state_root,
         &intent.config_sha256,
-        None,
-        false,
     );
     match answered {
         Ok(change) => {
@@ -570,7 +603,7 @@ pub(crate) fn undo_applied(
             .config(state_root, &root)
             .map_err(|cause| operation.interrupted(cause))
     };
-    let record = match runtime.apply_instance_change(state_root, &change.old, None, false) {
+    let record = match apply(host, operation.paths(), state_root, &change.old) {
         Ok(applied) => json!({"sent": true, CHANGE: applied}),
         Err(ChangeFailed::Refused(refused)) => {
             let refusal = envelope(&refused).map_err(|cause| operation.interrupted(cause))?;
@@ -631,7 +664,8 @@ fn took_back(journal: &Journal) -> bool {
 /// The undo's answer of the change `journal` records: the runner, what had been done to it, and
 /// whether a running Runtime took the file from before (`applied`; none runs otherwise, or none had
 /// taken the change). One that did still has the other runners that took effect with the change, which
-/// that file has too: they are named as the change's answer named them.
+/// that file has too: they are named as the change's answer named them; External runners E4: and so
+/// are the tasks a pause still holds over a runner that file registers again.
 pub(crate) fn undone(journal: &Journal) -> Value {
     let record = journal.inputs.get(RUNNER_INPUT);
     let recorded = |name: &str| record.and_then(|record| record.get(name)).cloned();
@@ -643,6 +677,9 @@ pub(crate) fn undone(journal: &Journal) -> Value {
     });
     if let Some(also) = recorded(ALSO).filter(|_| applied) {
         undone[ALSO] = also;
+    }
+    if let Some(paused) = journal.inputs.get(UNDO_APPLY).and_then(paused_tasks) {
+        undone[PAUSED_TASKS] = paused;
     }
     undone
 }
