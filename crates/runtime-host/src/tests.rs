@@ -124,6 +124,9 @@ mod gate_0122_pk1b;
 // A scheduled success its settlement rewrites as over its runtime budget leaves its pair no
 // outcome while the Runtime runs, as a restart does, so the next policy cycle is not fatal.
 mod gate_budget_rewrite;
+// LAT-A: a completed run is confirmed from the ledger once, with its outcome; no projection reads
+// the ledger for it again until the pair's run or its outcome in memory changes, or a restart.
+mod gate_lat_a;
 // ACT-1, ACT-2 (Workflow #407, register §1.250): the settled path and the gap a step is handed.
 mod gate_act1;
 // LOAD-3 (Workflow #407, register §1.260): a run's loading page rows under

@@ -30,6 +30,10 @@
 //! the form of `wakes`, the slowest first (the waits for the catalog store's memo and its reads of
 //! a generation's files named apart from the calls that made them); `none` when no call took any
 //! time. For a line of several cycles, the calls' sums.
+//!
+//! LAT-A: before it, `projection_outcome_reads` and `projection_outcome_reads_ms`, a part of
+//! `projection_ms` and no stretch of their own: how many completed runs the projection read from
+//! the ledger to confirm them, and what those reads took.
 
 use actingcommand_contract::EventType;
 use actingcommand_runtime_host::{
@@ -148,6 +152,7 @@ impl CycleSums {
              gates_held_ms={} cycle_inputs_ms={} policy_lock_wait_ms={} evaluation_setup_ms={} \
              no_progress_ms={} detection_preview_ms={} detection_preview_store_reads={} \
              explanation_ms={} after_held_ms={} capped_record_ms={} unattributed_ms={} \
+             projection_outcome_reads={} projection_outcome_reads_ms={} \
              evaluation_setup_slowest={setup_slowest}",
             self.last_seq,
             self.first_seq,
@@ -174,6 +179,8 @@ impl CycleSums {
             milliseconds(stretches.after_held_micros),
             milliseconds(stretches.capped_record_micros),
             milliseconds(self.unattributed_micros),
+            stretches.projection_outcome_reads,
+            milliseconds(stretches.projection_outcome_reads_micros),
         )
     }
 }
@@ -272,6 +279,14 @@ impl PolicyCycleLines {
             ),
             (&mut summed.gates_wait_micros, stretches.gates_wait_micros),
             (&mut summed.gates_held_micros, stretches.gates_held_micros),
+            (
+                &mut summed.projection_outcome_reads,
+                stretches.projection_outcome_reads,
+            ),
+            (
+                &mut summed.projection_outcome_reads_micros,
+                stretches.projection_outcome_reads_micros,
+            ),
             (
                 &mut summed.cycle_inputs_micros,
                 stretches.cycle_inputs_micros,
