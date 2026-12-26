@@ -6358,3 +6358,17 @@ tests = [
     "actingcommand-actinglab::package_offline::book_b6_d1_package_dry_run_lists_the_bookings_a_real_run_books",
 ]
 incident = ["#522 BOOK-B6"]
+
+# Workflow #515 S2a (contracts/backend-open-observation.md, "Stream backends and frame freshness" and "First actual capture in the opening request"), the session's worker over scripted backends (an input that takes 40 ms, a stream that holds a frame of before every input, a snapshot backend) on one clock the gate moves, which the session reads through its provider; nothing sleeps and every floor is asserted as its exact value: after a tap a capture without a frame, a monitor probe's and a Lab operation's, whose callers give no floor, are each asked with the moment the tap returned at, neither its start nor their own moment, and get the stream's next frame, never the one it held; so is a capture after the lease's input frames were forgotten, and a second tap moves the floor on; and an explicit open after a tap takes its first frame under the same floor. Without an input no floor stays none and a run's own floors arrive member for member, also after an input its backend refused before it sent anything; after one, a run's later moment is kept, an earlier one and a sequence alone are raised to the input's, the sequence kept. A snapshot backend tapped before each capture gives the frames, one new picture each, and the open reports of one never tapped. The report of an open the capture backend made itself inside a capture is kept on the frame after the kernel's own open, alone on a session already open, and on the failure when the memory admission refuses the frame, with the session's generation and its check as the backend made it. The scrcpy backend's stream (scripted, no device) asked twice with the one floor a session gives between two inputs, the input's moment and no sequence, on a still screen: the first capture resets and gets the new session's frame, the second, asked when another reset would be allowed, gets that same frame with no wait and no reset
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::scrcpy::tests::still_the_same_time_floor_asked_again_takes_its_frame_at_once_and_resets_no_more",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_every_capture_after_an_input_is_bounded_by_it_whoever_asked",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_an_explicit_open_after_an_input_is_bounded_by_it_too",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_without_an_input_the_callers_floor_goes_on_as_it_came",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_the_later_of_the_callers_floor_and_the_inputs_is_asked_for",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_a_snapshot_backend_answers_after_an_input_as_without_one",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_an_open_the_capture_backend_made_itself_is_kept",
+]
+incident = ["#515 S2a"]

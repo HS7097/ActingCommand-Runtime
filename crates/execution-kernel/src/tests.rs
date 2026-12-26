@@ -61,6 +61,13 @@ mod gate_463_g2;
 // frame drawn here.
 mod gate_522_c1;
 
+/// One instant for the crate's gates to count their own clocks' times from: an `Instant` has no
+/// other source than the system's, so it is taken here once; nothing is measured against it.
+pub(crate) fn counted_from() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
+}
+
 /// A scheduler-shaped step witness for driving the kernel's write entries directly.
 #[cfg(test)]
 fn step_witness() -> Arc<actingcommand_contract::FencedWrite> {
