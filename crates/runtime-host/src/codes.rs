@@ -4644,7 +4644,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// The instance's emulator does not run as the Runtime last read it (an emulator's
         /// instance; a handset has none).
         EmulatorOff => "emulator_off",
-        /// A device group of several: no member is known in front of the device.
+        /// A device group of several: what is in front of the device is not known. Since 0.12.189 a
+        /// front the Runtime left down has nothing to rest and no word.
         FrontUnknown => "front_unknown",
         /// A device group of several: another member is in front of the device (`idle_hold_alias`),
         /// and its own idle action rests nothing.
@@ -4658,7 +4659,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// The plan was evaluated before the last check that found the instance in use.
         PlanOutdated => "plan_outdated",
         /// A task is due (`task_id`; of the member `idle_hold_alias`): selected, or its trigger
-        /// true with no later time of its own named (`gate_code`, why it was not dispatched).
+        /// true with no later time of its own named (`gate_code`, why it was not dispatched). Since
+        /// 0.12.189, while work of the device is selected, only once it has stayed so for the
+        /// threshold.
         TaskDue => "task_due",
         /// A fact-refresh reading is due (`gate_code`, why it was not dispatched).
         ReadingDue => "reading_due",

@@ -12644,7 +12644,7 @@
           "description": "The instance's emulator does not run as the Runtime last read it (on, its endpoint bound); a handset has none and never reads so."
         },
         "front_unknown": {
-          "description": "A device group of several: no member is known in front of the device (after a start or a failed switch, until the next switch), so none rests. The record goes under the device's first member in id order whose idle action is return_home."
+          "description": "A device group of several: what is in front of the device is not known (after a start, after a switch that failed before its stops were done, or after a stop of the member in front that failed, until the next switch), so none rests. Since 0.12.189 a front the Runtime left down (it stopped the application in front, or the one it started failed: a switch that failed after its stops, the ladder's failed application restart, the stop at a maintenance page) has nothing to rest and gives no record. The record goes under the device's first member in id order whose idle action is return_home."
         },
         "other_in_front": {
           "description": "A device group of several: the member in front (idle_hold_alias) names an idle action that rests nothing, and the device rests only by its member in front. The record goes under the device's first member in id order whose idle action is return_home."
@@ -12659,7 +12659,7 @@
           "description": "The plan (on a device group of several, the earliest-evaluated member's, idle_hold_alias) was evaluated before the last idle check that found the instance in use; the next evaluation brings a plan that counts that work."
         },
         "task_due": {
-          "description": "The latest evaluation counts a task due (task_id; on a device group of several the member's, idle_hold_alias): it was selected, or its trigger is true and nothing that holds it names a later time. That is not always a task that can be dispatched now: gate_code (since 0.12.188) is the code it waits with. next_occurrence_unix_ms is the evaluation's time. Since 0.12.188 another member of the device whose every task that evaluation held for its instance's sake (instance_unavailable, instance_entry_blocked, activity_profile_missing) is not read, so its tasks give no such word."
+          "description": "The latest evaluation counts a task due (task_id; on a device group of several the member's, idle_hold_alias): it was selected, or its trigger is true and nothing that holds it names a later time. That is not always a task that can be dispatched now: gate_code (since 0.12.188) is the code it waits with. next_occurrence_unix_ms is the evaluation's time. Since 0.12.188 another member of the device whose every task that evaluation held for its instance's sake (instance_unavailable, instance_entry_blocked, activity_profile_missing) is not read, so its tasks give no such word. Since 0.12.189 a task due while that evaluation selected work of the instance or its device, whose dispatch takes it next, gives the word only once the instance has stayed free so for idle.return_home_min_gap_ms."
         },
         "reading_due": {
           "description": "A fact-refresh reading of the instance (or of such a member, idle_hold_alias) is due; gate_code (since 0.12.188) is the code it waits with. Another member whose instance is so held gives no such word either."

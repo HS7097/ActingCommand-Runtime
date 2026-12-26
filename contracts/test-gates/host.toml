@@ -7535,6 +7535,24 @@ tests = [
 ]
 incident = ["#526 rest undispatchable"]
 
+# gate_526_rest_quiet: Workflow #526 rest quiet (since 0.12.189; the coordinator's ruling of 12-26; contracts/runtime-config.md, "The idle section"; contracts/device-group.md, "The member in front"), a manual clock alone. Two records of a withheld rest are no longer made, and nothing of whether anything rests changes. A device of several whose front the Runtime left down rests nothing and says nothing: a switch that failed at its startup package, the ladder's application restart that failed, the stop at a maintenance page; once a member is in front again it rests; after a restart the front is not known and front_unknown is said as before; a switch that failed at its foreground read or a stop that failed leaves the front not known; a front down by the time a rest holds its key gives the rest up. A task that comes due as work of the device is selected adds no task_due, also beside another member's; one with nothing selected is recorded at once with its gate_code, and a selection never dispatched after the threshold.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p1_a_task_due_beside_a_selection_is_said_only_once_it_has_lasted",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p2_a_front_left_down_takes_no_step_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h1_a_failed_switch_leaves_nothing_to_rest_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h2_a_failed_application_restart_leaves_nothing_to_rest_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h3_an_application_stopped_at_a_maintenance_page_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h4_after_a_restart_the_front_is_unknown_again_and_says_so",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h5_only_what_the_runtime_stopped_or_failed_to_start_leaves_the_front_down",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h6_a_front_down_on_the_rests_key_gives_the_rest_up",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h7_a_task_that_comes_due_as_the_device_is_taken_adds_no_record",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h8_a_task_due_that_cannot_be_dispatched_is_recorded_at_once_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h9_a_task_selected_and_never_dispatched_is_recorded_after_the_threshold",
+]
+incident = ["#526 rest quiet"]
+
 # gate_signal_slow_s2: since 0.12.179 (actingd-config 60; contracts/performance-control.md, "Responsiveness input"), a signal the slow judgment holds slow on an emulator instance scores no host responsiveness for the controller until it recovers, on a fake clock (the monitor and the controller driven as the host's performance tick drives them, a tick every 2 s; quick ticks first, then the emulator instance A's taps slow beside B's quick taps, A's quick frames and a calm host probe). Before the judgment A's taps score and raise the controller to ShutdownRequested as before; from the judgment's own tick they score nothing, the controller comes down to Normal level by level and A's slow taps raise nothing more, also through a confirmed emulator start and its perf_signal_slow_unresolved; the spans stay in A's context and the summary's maximum (t1). After perf_signal_recovered A's taps score again: slow ones raise the controller at once (t2). With A's taps judged, A's frames (only the taps were judged), A's recognition and B's taps still score with their own values and raise it (t3). The host's own probe slow too: nothing is judged and A's taps raise and hold ShutdownRequested as before (t4). slow.exempt_host_score false: the judgment is made and the controller reads the same scores and makes the same transitions, tick by tick, as with no judgment of the taps at all (t5). A handset's slow taps, which never score, judge and raise nothing with the switch on or off (t6). The runtime-config half: tc_1 of perf_tests checks the two exempt_host_score keys and their defaults
 [[gate]]
 coverage = "Y"

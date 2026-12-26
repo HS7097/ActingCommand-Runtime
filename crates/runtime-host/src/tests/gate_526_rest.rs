@@ -339,8 +339,8 @@ fn sources(clock_at_ms: u64, variant: Variant) -> CatalogSources {
 /// `gate_ord1c`'s neutral startup package (an application entry): from any screen its one step
 /// restarts the instance's application, to `home`, which its recognition pack knows by pixel 0, the
 /// fake device's first frame (`AWAY` of `gate_373_nav3a`'s screens). Every run here runs it as its
-/// task too, and ends at once on that frame.
-fn startup_package(root: &TempDir) -> PathBuf {
+/// task too, and ends at once on that frame. Shared with `gate_526_rest_quiet`.
+pub(super) fn startup_package(root: &TempDir) -> PathBuf {
     let space = json!({"width": 16, "height": 9});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",

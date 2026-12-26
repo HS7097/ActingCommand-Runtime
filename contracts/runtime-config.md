@@ -1628,7 +1628,15 @@ action decided (a rest given up on its key opens it again). Once the instance ha
 `idle.return_home_min_gap_ms` in effect and a check decides no rest, one
 `instance_idle_rest_withheld` warning (`operation` `check_idle_instances`; a `device_state_observed`
 record under the instance and the same report line) names what held it, `idle_hold`; another comes
-in the same stretch only when the word changes. It carries `idle_action`, `at_unix_ms` (when the
+in the same stretch only when the word changes. Two cases say nothing (Workflow #526 rest quiet,
+since 0.12.189; the coordinator's ruling of 12-26), and neither rests anything. A device of several
+whose front the Runtime left down has nothing to rest: a switch that failed after its stops, the
+ladder's application restart that failed, the stop at a maintenance page, another stop, or a start
+that failed ([device-group.md](device-group.md), "The member in front"), until a switch or a start
+puts a member in front again. And a task due while the latest evaluation selected work of the
+instance or of its device, whose dispatch takes it next, gives no `task_due` before the instance
+has stayed free so for `idle.return_home_min_gap_ms` (a selection never dispatched does); a task
+due with nothing selected gives it at once. The record carries `idle_action`, `at_unix_ms` (when the
 stretch began), `next_occurrence_unix_ms` (the plan's next task or reading), `idle_hold_alias` (the
 member of a device of several the word is about), for `task_due` `task_id`, and since 0.12.188, for
 `task_due` and `reading_due`, `gate_code` (the code that task or reading waits with, the last reason
@@ -1639,14 +1647,14 @@ the check decides no rest, in the order it reads them: `paused` (a scheduling pa
 the global pause, or its resume's reconnect still waiting), `player_held` (a player holds the
 instance or a member of its device), `person_wait` (a person's wait), `fenced` (a resource fence of
 the instance or of a member), `blackout`, `emulator_off` (its emulator not running as the Runtime
-reads it), `front_unknown` (no member known in front), `other_in_front` (the member in front names
-an action that rests nothing), `no_plan`, `run_uncounted` (the plan does not count a run the policy
-dispatched), `plan_outdated` (the plan was evaluated before the last check that found the instance
-in use), `task_due`, `reading_due`, `next_work_close` (the next task or reading closer than the
-threshold), `device_cannot_rest` (a handset under `auto`), `handset_unready` (a handset that may not
-rest gave the stretch up), `failed_stop_hold` (the hold of a failed idle stop) and
-`abandoned_on_key` (a rest decided, given up on its key and decided again). The record changes
-nothing of whether or when the instance rests. No key is added.
+reads it), `front_unknown` (what is in front is not known, as after a start), `other_in_front`
+(the member in front names an action that rests nothing), `no_plan`, `run_uncounted` (the plan does
+not count a run the policy dispatched), `plan_outdated` (the plan was evaluated before the last
+check that found the instance in use), `task_due`, `reading_due`, `next_work_close` (the next task
+or reading closer than the threshold), `device_cannot_rest` (a handset under `auto`),
+`handset_unready` (a handset that may not rest gave the stretch up), `failed_stop_hold` (the hold of
+a failed idle stop) and `abandoned_on_key` (a rest decided, given up on its key and decided again).
+The record changes nothing of whether or when the instance rests. No key is added.
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle

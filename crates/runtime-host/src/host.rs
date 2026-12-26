@@ -8544,7 +8544,9 @@ struct HostShared {
     // host holds in front of each device of several, by device key, as the switch's own steps
     // left it (`switch.rs`, `HostShared::note_front`, its one writer). Memory only, never stored: a
     // start begins with none. A wrong entry is only a preference of the order within one device.
-    device_fronts: Mutex<BTreeMap<InstanceId, InstanceId>>,
+    // Workflow #526 rest quiet: or that the Runtime left it down, so the idle check tells that from
+    // a front that is not known (no entry).
+    device_fronts: Mutex<BTreeMap<InstanceId, switch::DeviceFront>>,
     // Slice #316-B4: the per-instance ladder window (each instance's stuck-recovery settings are
     // in the instance table).
     recovery_ladders: Mutex<BTreeMap<InstanceId, recovery_ladder::RecoveryLadderWindow>>,

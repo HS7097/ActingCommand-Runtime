@@ -245,6 +245,16 @@
 //!   before the first evaluation or while the latest does not count its last run. Once the latest
 //!   evaluation read on the key no longer holds the member so and counts work of it due, the rest is
 //!   given up there.
+//! - **When a withheld rest says nothing** (Workflow #526 rest quiet, 0.12.189; the coordinator's
+//!   ruling of 12-26; nothing of whether anything rests changes). A device whose front the Runtime
+//!   left down (`switch::DeviceFront::Down`: it stopped the application in front, or the one it
+//!   started failed) has nothing to rest: nothing rests on it, as before, and nothing is recorded,
+//!   until a switch or a start puts a member in front again (`MemberRest::Down`). One whose front is
+//!   not known, as after a start, still says `front_unknown`. And a task due on plans whose
+//!   evaluation selected work of the device (`IdleNotRun::selected`), whose dispatch takes the device
+//!   next, says nothing yet (`IdleView::work_selected`): only once the device has stayed free with
+//!   work selected for `idle.return_home_min_gap_ms` does it say `task_due`. A task due with nothing
+//!   of the device selected is recorded as before.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -254,6 +264,7 @@ use super::input::ApplicationKey;
 use super::lease::HostClaim;
 use super::resource_fence::UnconfirmedResources;
 use super::startup_package::{HostPackageRun, PendingStartupPackage};
+use super::switch::DeviceFront;
 use super::*;
 use crate::codes::{
     HostCode, HostLocation, IdleCode, IdleHold, IdleLocation, IdleWakeCause, ReliefCause,
@@ -775,7 +786,7 @@ impl HostShared {
         // of its device's members whose plans its rest reads together (fix round 1: itself and
         // every other member no scheduling pause holds, `plan_aliases`), and whether the device's
         // rest is its own now (`member_rest`), all read from memory.
-        let fronts = self.device_fronts()?;
+        let fronts = self.device_front_states()?;
         // Workflow #526 rest withheld: each configured instance's idle action in effect, by id,
         // which names the member of a device of several that records its withheld rest.
         let actions = configured
@@ -919,6 +930,15 @@ impl HostShared {
                     .collect::<Vec<_>>(),
                 _ => Vec::new(),
             };
+            // Workflow #526 rest quiet: whether the evaluation these plans come from selected work
+            // on one of them, whose dispatch takes the device next.
+            let work_selected = if in_front {
+                members_read
+                    .iter()
+                    .any(|&(member_alias, _, _)| not_run_of(member_alias).selected)
+            } else {
+                not_run_of(&alias).selected
+            };
             let (plan, run_uncounted) = if in_front {
                 let read = members_read
                     .iter()
@@ -955,6 +975,7 @@ impl HostShared {
                 member: member.map(|check| check.rest),
                 held_by,
                 rest_told_by_other: member.is_some_and(|check| check.told_by_other),
+                work_selected,
                 ..view
             };
             // #484 IDLE-W2: the task the plan counts due, which a wake for it names.
@@ -1851,17 +1872,18 @@ impl HostShared {
 
     /// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): whether the
     /// rest of the device of `instance_id`, a member of a device group of several, is its own now:
-    /// the host holds it in front of its device (`fronts`, [`Self::device_fronts`]) and no member of
-    /// the device is fenced ([`Self::resource_fenced`]) or held by a player (the scheduling pauses'
-    /// player hold); otherwise it is withheld, so is every member while the device has none in
-    /// front. Another member's pause withholds nothing (the member's own pause holds it as on any
+    /// the host holds it in front of its device (`fronts`, [`Self::device_front_states`]) and no
+    /// member of the device is fenced ([`Self::resource_fenced`]) or held by a player (the
+    /// scheduling pauses' player hold); otherwise it is withheld, so is every member while the
+    /// device has none in front (Workflow #526 rest quiet: `Down` on a front the Runtime left
+    /// down). Another member's pause withholds nothing (the member's own pause holds it as on any
     /// instance, `idle_view`; fix round 1: and the plan of a member so held is left out of the
     /// device's, `plan_aliases`). None for an instance alone on its device. Everything is read from
     /// memory: nothing reaches the device.
     fn member_rest(
         &self,
         instance_id: InstanceId,
-        fronts: &BTreeMap<InstanceId, InstanceId>,
+        fronts: &BTreeMap<InstanceId, DeviceFront>,
     ) -> RuntimeHostResult<Option<MemberRest>> {
         Ok(self
             .member_rest_held(instance_id, fronts)?
@@ -1873,10 +1895,12 @@ impl HostShared {
     /// device's rest when it is withheld ([`MemberHeld`]): no member known in front
     /// (`front_unknown`), another member in front (`other_in_front`, naming it), a member held by
     /// a player (`player_held`, the first in id order) or a member fenced (`fenced`, likewise).
+    /// Workflow #526 rest quiet (0.12.189, the coordinator's ruling of 12-26): a front the Runtime
+    /// left down withholds it with no word, since there is nothing to rest.
     fn member_rest_held(
         &self,
         instance_id: InstanceId,
-        fronts: &BTreeMap<InstanceId, InstanceId>,
+        fronts: &BTreeMap<InstanceId, DeviceFront>,
     ) -> RuntimeHostResult<MemberRestHeld> {
         let members = self.device_members(instance_id);
         if members.len() < 2 {
@@ -1886,11 +1910,12 @@ impl HostShared {
             Some((MemberRest::Withheld, Some((word, member))))
         };
         match fronts.get(&self.device_key(instance_id)) {
-            Some(front) if *front == instance_id => {}
-            Some(front) => {
+            Some(DeviceFront::Member(front)) if *front == instance_id => {}
+            Some(DeviceFront::Member(front)) => {
                 let front = self.registered_alias(*front)?;
                 return Ok(withheld(IdleHold::OtherInFront, front));
             }
+            Some(DeviceFront::Down) => return Ok(Some((MemberRest::Down, None))),
             None => return Ok(withheld(IdleHold::FrontUnknown, None)),
         }
         let aliases = lock(&self.registered_instances, IdleLocation::Check)?
@@ -1934,7 +1959,7 @@ impl HostShared {
     fn rest_told_by_other(
         &self,
         instance_id: InstanceId,
-        fronts: &BTreeMap<InstanceId, InstanceId>,
+        fronts: &BTreeMap<InstanceId, DeviceFront>,
         actions: &BTreeMap<InstanceId, IdleAction>,
     ) -> bool {
         let rests = |member: InstanceId| {
@@ -1943,7 +1968,7 @@ impl HostShared {
                 .is_some_and(|action| matches!(action, IdleAction::ReturnHome(_)))
         };
         let teller = match fronts.get(&self.device_key(instance_id)) {
-            Some(&front) if rests(front) => Some(front),
+            Some(&DeviceFront::Member(front)) if rests(front) => Some(front),
             _ => self
                 .device_members(instance_id)
                 .into_iter()
@@ -2349,9 +2374,12 @@ impl HostShared {
         let outdated = !self.idle_step_stands(pending)?;
         // Workflow #526 A3a: a member of a device of several is read again as its rest was
         // decided; one whose device's rest is no longer its own (another in front, or a member
-        // fenced or held by a player) leaves the device alone, as a pause that came meanwhile.
-        let withheld = self.member_rest(pending.instance_id, &self.device_fronts()?)?
-            == Some(MemberRest::Withheld);
+        // fenced or held by a player) leaves the device alone, as a pause that came meanwhile
+        // (Workflow #526 rest quiet: so does one whose device's front is down by now).
+        let withheld = matches!(
+            self.member_rest(pending.instance_id, &self.device_front_states()?)?,
+            Some(MemberRest::Withheld | MemberRest::Down)
+        );
         if paused || queued || outdated || withheld || self.fatal.is_shutdown_requested() {
             let kept = self.end_idle_action(pending, |planner| planner.abandoned(alias));
             let released = self.release_host_key(&key);
@@ -3397,6 +3425,31 @@ impl RuntimeHost {
         }))
     }
 
+    /// Workflow #526 rest quiet, tests: on the worker, when the next rest holds its key and before
+    /// it is checked there again, the application of `alias`, in front of its device, is noted
+    /// stopped, as a stop of it that ran meanwhile notes it (`HostShared::forget_front`).
+    pub(crate) fn front_down_on_idle_rest_key_for_test(
+        &self,
+        alias: &str,
+    ) -> RuntimeHostResult<()> {
+        let shared = std::sync::Arc::clone(self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                IdleLocation::Action,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?);
+        let instance_id = shared
+            .resolve_instance(alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        self.run_on_idle_rest_key_for_test(Box::new(move || {
+            shared
+                .forget_front(instance_id, super::switch::FrontLoss::Member)
+                .expect("the front left down");
+        }))
+    }
+
     /// IDLE-3 (#447), tests: the scheduler's latest plan of `alias` and whether it counts the end
     /// of every run the policy dispatched on the instance (`PolicyHost::idle_plan`,
     /// `PolicyHost::idle_runs_counted`), read under one policy guard as the idle check reads them.
@@ -3500,7 +3553,7 @@ impl RuntimeHost {
             .resolve_instance(alias)
             .map_err(|failure| *failure.error)?
             .instance_id();
-        shared.member_rest(instance_id, &shared.device_fronts()?)
+        shared.member_rest(instance_id, &shared.device_front_states()?)
     }
 
     /// Workflow #526 rest withheld, tests: [`Self::idle_member_rest_for_test`] with what withholds
@@ -3516,7 +3569,7 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?
             .instance_id();
         Ok(shared
-            .member_rest_held(instance_id, &shared.device_fronts()?)?
+            .member_rest_held(instance_id, &shared.device_front_states()?)?
             .and_then(|(_, held)| held))
     }
 
