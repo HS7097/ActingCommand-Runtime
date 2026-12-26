@@ -1214,9 +1214,11 @@ fn run_session(
                 );
                 // Workflow #515 S2a: only an input that was done bounds the captures after it. One
                 // its backend refused before it sent anything changed nothing on the screen, and
-                // after any other failure this worker takes no capture.
+                // after any other failure this worker takes no capture. The moment is the one the
+                // input returned at: a frame no older than that is all the bound promises, never
+                // that the frame shows what the input did ([`floor_after_input`]).
                 if result.is_ok() {
-                    last_input = Some(Instant::now());
+                    last_input = Some(provider.session_now());
                 }
                 drop(step);
                 let result = result
@@ -2047,10 +2049,17 @@ fn execute_input(
 /// Which moment, on which clock. `last_input` is read by the worker right after the input
 /// backend's call returned, so it is never earlier than the last contact that backend sent. That
 /// is the safe side: a floor a little late only asks for a newer frame, one too early would let a
-/// frame of before the input through. It is an [`Instant`], the host's monotonic clock: the clock
+/// frame of before the input through. It is read through
+/// [`ExecutionBackendProvider::session_now`], in production the host's monotonic clock: the clock
 /// a run reads its own floor on, and the one a stream backend stamps a frame's arrival with
 /// (`FrameStreamStamp::received_at`). When a frame was taken is on the device's clock, which is
 /// another one; bringing it to this clock is the stream backend's own work and is not done here.
+///
+/// What the floor promises: a frame no older than the moment the input returned, and nothing of
+/// the input's effect. A touch backend that writes its contacts into a pipe returns with no answer
+/// from the device, so the last contact can land a little after that moment, and the application
+/// draws what it does later still. A frame that meets the floor may therefore show the screen of
+/// before the effect; seeing the effect is for whoever recognizes the frames.
 ///
 /// Why no snapshot backend's result changes: its `capture_fresh` is its `capture_timed`, which
 /// reads no floor and acquires after the call, so after the input too, this one thread doing both

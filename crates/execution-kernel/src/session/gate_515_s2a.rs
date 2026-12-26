@@ -3,13 +3,17 @@
 //! Workflow #515 S2a (`contracts/backend-open-observation.md`, "Stream backends and frame
 //! freshness" and "First actual capture in the opening request"): the session's worker bounds every
 //! capture after an input by that input's completion, whoever asked for the capture, and keeps the
-//! opens a capture backend reports on its frame. The backends are scripted: the input reads the
-//! moment it was done as its last act, the stream holds a frame of before every input and stamps
-//! the next one when it is asked for one, and both write down what they were asked. Nothing sleeps
-//! or waits; instants of the one host clock are only compared with each other.
+//! opens a capture backend reports on its frame. The backends are scripted and run on one clock the
+//! gate moves: the session reads it through its provider (`session_now`), each input moves it on by
+//! the time it takes, and the stream holds a frame of before every input, stamps the next one on it
+//! when it is asked for one, and writes down every floor it was asked with. Nothing sleeps or waits
+//! and no floor comes from a real clock, so each is asserted as the exact value it has to be.
 
 use super::*;
 use crate::ExecutionKernel;
+// The instant every time here is counted from: the crate's tests' own (`tests::counted_from`),
+// taken once and never used to measure anything; this gate reads no clock of its own.
+use crate::tests::counted_from as origin;
 use actingcommand_contract::{
     BackendObservationStatus, BackendOpenEntry, BackendOpenReport, BackendOpenSource,
     IdentifierIssuer, InstanceId,
@@ -21,11 +25,28 @@ use actingcommand_device::{
 
 const ALIAS: &str = "node.a";
 
-/// What the scripted backends were asked and what they are to do next.
+/// How long a scripted input takes: it returns this much later than it started, so a moment read
+/// before the input is told apart from the one it returned at.
+const INPUT_TAKES_MS: u64 = 40;
+
+/// The instant the gate's clock reads `ms` milliseconds after its zero.
+fn at(ms: u64) -> Instant {
+    origin() + Duration::from_millis(ms)
+}
+
+/// A floor of `after_ms` on the gate's clock and of `after_sequence`.
+fn floor(after_ms: Option<u64>, after_sequence: Option<u64>) -> CaptureFloor {
+    CaptureFloor {
+        after: after_ms.map(at),
+        after_sequence,
+    }
+}
+
+/// The gate's clock, what the scripted backends were asked and what they are to do next.
 #[derive(Default)]
 struct Script {
-    /// When each input was done, read by the input itself as its last act.
-    inputs: Vec<Instant>,
+    /// The clock, in milliseconds. The test sets it and an input moves it on; nothing else does.
+    now_ms: u64,
     /// The next input is refused before anything is sent, as one its backend does not perform.
     refuse_input: bool,
     /// The floor each capture of the stream was asked with, in order.
@@ -47,7 +68,7 @@ impl ScriptedInput {
                     .with_input_unsupported(),
             );
         }
-        script.inputs.push(Instant::now());
+        script.now_ms += INPUT_TAKES_MS;
         Ok(())
     }
 }
@@ -135,7 +156,7 @@ impl CaptureBackend for ScriptedStream {
             self.latest = FrameStreamStamp {
                 sequence: self.latest.sequence + 1,
                 device_pts_us: 0,
-                received_at: Instant::now(),
+                received_at: at(script.now_ms),
             };
         }
         let mut frame = Frame::from_pixels(
@@ -192,8 +213,6 @@ struct ScriptedProvider {
     script: Arc<Mutex<Script>>,
     /// The instance's capture backend is the stream, else the snapshot backend.
     stream: bool,
-    /// When the stream's first frame arrived: before every input of the test.
-    first_frame: Instant,
 }
 
 impl ExecutionBackendProvider for ScriptedProvider {
@@ -221,12 +240,13 @@ impl ExecutionBackendProvider for ScriptedProvider {
         _memory: Option<&FrameMemoryBudget>,
     ) -> DeviceResult<OpenedBackend<Box<dyn CaptureBackend>>> {
         let backend: Box<dyn CaptureBackend> = if self.stream {
+            // Its first frame arrived at the clock's zero, before every input of a gate.
             Box::new(ScriptedStream {
                 script: Arc::clone(&self.script),
                 latest: FrameStreamStamp {
                     sequence: 1,
                     device_pts_us: 0,
-                    received_at: self.first_frame,
+                    received_at: at(0),
                 },
             })
         } else {
@@ -235,6 +255,10 @@ impl ExecutionBackendProvider for ScriptedProvider {
         let mut report = BackendOpenReport::unobserved(BackendOpenEntry::Capture);
         report.source = BackendOpenSource::Native;
         Ok(OpenedBackend::new(backend, report))
+    }
+
+    fn session_now(&self) -> Instant {
+        at(self.script.lock().expect("script").now_ms)
     }
 
     fn control_application(
@@ -270,12 +294,6 @@ fn budget() -> FrameMemoryBudget {
     FrameMemoryBudget::new(|| Ok(1 << 20))
 }
 
-/// One tap: the moment the input was done, by the input itself, and one after its answer came.
-struct Tapped {
-    done: Instant,
-    answered: Instant,
-}
-
 struct Bench {
     kernel: ExecutionKernel,
     script: Arc<Mutex<Script>>,
@@ -283,6 +301,7 @@ struct Bench {
 }
 
 impl Bench {
+    /// The clock at its zero, nothing opened yet.
     fn new(stream: bool) -> Self {
         let instance = *IdentifierIssuer::new()
             .expect("issuer")
@@ -295,7 +314,6 @@ impl Bench {
                 instance: ResolvedExecutionInstance::new(instance, "scripted"),
                 script: Arc::clone(&script),
                 stream,
-                first_frame: Instant::now(),
             })),
             script,
             instance,
@@ -307,13 +325,17 @@ impl Bench {
         self.script.lock().expect("script")
     }
 
-    fn tap(&self) -> Tapped {
+    /// Sets the clock to `ms`.
+    fn clock(&self, ms: u64) {
+        self.script().now_ms = ms;
+    }
+
+    /// One tap that starts at `ms`; it returns, the clock with it, [`INPUT_TAKES_MS`] later.
+    fn tap_from(&self, ms: u64) {
+        self.clock(ms);
         self.kernel
             .input(ALIAS, InputAction::Tap { x: 1, y: 2 }, step_witness())
             .expect("the tap");
-        let answered = Instant::now();
-        let done = *self.script().inputs.last().expect("the tap was done");
-        Tapped { done, answered }
     }
 
     fn capture(&self) -> Frame {
@@ -354,31 +376,18 @@ fn reports(observations: &[BackendOpenObservation]) -> Vec<BackendOpenReport> {
         .collect()
 }
 
-/// The backend was asked for a frame no older than `tapped`, and for no more than that.
-fn assert_bounded_by(tapped: &Tapped, floor: Option<CaptureFloor>, after_sequence: Option<u64>) {
-    let floor = floor.expect("a capture after an input has a floor");
-    let after = floor.after.expect("the floor names the input's moment");
-    assert!(
-        after >= tapped.done,
-        "the floor is earlier than the input's end"
-    );
-    assert!(
-        after <= tapped.answered,
-        "the floor is later than the input's answer"
-    );
-    assert_eq!(floor.after_sequence, after_sequence);
-}
-
 // The stream holds frame 1, of before every input. A capture before the tap gets it, with no floor.
-// After the tap a capture without a frame, a monitor probe's and a Lab operation's or an observe's,
-// none of whose callers gives a floor, are each asked with the tap's moment and get frame 2; so is
-// a capture once the lease that tapped ended. The second tap bounds the captures after it.
+// The tap starts at 100 and returns at 140; from 200 on a capture without a frame, a monitor
+// probe's and a Lab operation's or an observe's, none of whose callers gives a floor, are each asked
+// with 140, neither the tap's start nor their own moment, and get frame 2; so is a capture once the
+// lease that tapped ended. The second tap, returned at 340, bounds the capture after it.
 #[test]
 fn s2a_every_capture_after_an_input_is_bounded_by_it_whoever_asked() {
     let bench = Bench::new(true);
     assert_eq!(sequence(&bench.capture()), 1);
 
-    let tapped = bench.tap();
+    bench.tap_from(100);
+    bench.clock(200);
     let frame_id = *IdentifierIssuer::new()
         .expect("issuer")
         .mint_frame_id()
@@ -409,32 +418,37 @@ fn s2a_every_capture_after_an_input_is_bounded_by_it_whoever_asked() {
         .expect("the lease ends");
     assert_eq!(sequence(&bench.capture()), 2);
 
-    let floors = bench.floors();
-    assert_eq!(floors.len(), 5);
-    assert_eq!(floors[0], None);
-    for floor in &floors[1..] {
-        assert_bounded_by(&tapped, *floor, None);
-    }
+    let first_tap = Some(floor(Some(100 + INPUT_TAKES_MS), None));
+    assert_eq!(
+        bench.floors(),
+        [None, first_tap, first_tap, first_tap, first_tap]
+    );
 
-    let again = bench.tap();
+    bench.tap_from(300);
     assert_eq!(sequence(&bench.capture()), 3);
-    assert_bounded_by(&again, bench.floors()[5], None);
+    let second_tap = Some(floor(Some(300 + INPUT_TAKES_MS), None));
+    assert_eq!(
+        bench.floors(),
+        [None, first_tap, first_tap, first_tap, first_tap, second_tap]
+    );
     bench.close();
 }
 
 // The opens an instance's resume makes: the capture opened after a tap takes its first frame under
-// the tap's floor, as any capture.
+// the moment the tap returned at, as any capture.
 #[test]
 fn s2a_an_explicit_open_after_an_input_is_bounded_by_it_too() {
     let bench = Bench::new(true);
-    let tapped = bench.tap();
+    bench.tap_from(100);
+    bench.clock(200);
     bench
         .kernel
         .open_instance_backends(ALIAS, (), budget())
         .expect("the capture opens");
-    let floors = bench.floors();
-    assert_eq!(floors.len(), 1);
-    assert_bounded_by(&tapped, floors[0], None);
+    assert_eq!(
+        bench.floors(),
+        [Some(floor(Some(100 + INPUT_TAKES_MS), None))]
+    );
     bench.close();
 }
 
@@ -443,18 +457,14 @@ fn s2a_an_explicit_open_after_an_input_is_bounded_by_it_too() {
 #[test]
 fn s2a_without_an_input_the_callers_floor_goes_on_as_it_came() {
     let bench = Bench::new(true);
-    let polled = CaptureFloor {
-        after: None,
-        after_sequence: Some(1),
-    };
-    let own = CaptureFloor {
-        after: Some(Instant::now()),
-        after_sequence: Some(2),
-    };
+    let polled = floor(None, Some(1));
+    let own = floor(Some(10), Some(2));
+    bench.clock(20);
     bench.capture();
     bench.capture_at(polled);
     bench.capture_at(own);
 
+    bench.clock(100);
     bench.script().refuse_input = true;
     let refused = bench
         .kernel
@@ -469,38 +479,36 @@ fn s2a_without_an_input_the_callers_floor_goes_on_as_it_came() {
         )
         .expect_err("the input is refused");
     assert!(refused.input_refused_holding_nothing());
+    bench.clock(200);
     bench.capture();
 
     assert_eq!(bench.floors(), [None, Some(polled), Some(own), None]);
     bench.close();
 }
 
-// A run's own moment later than the session's arrives as the run gave it; an earlier one, and a
-// floor that names a sequence alone, are raised to the input's moment, the sequence kept.
+// The tap starts at 100 and returns at 140. A run's own moment one millisecond later arrives as the
+// run gave it; one of before the tap returned, and a floor that names a sequence alone, are raised to
+// 140, each with its own sequence kept.
 #[test]
 fn s2a_the_later_of_the_callers_floor_and_the_inputs_is_asked_for() {
     let bench = Bench::new(true);
-    let early = Instant::now();
-    let tapped = bench.tap();
-    let late = CaptureFloor {
-        after: Some(tapped.answered + Duration::from_secs(3_600)),
-        after_sequence: Some(7),
-    };
-    bench.capture_at(late);
-    bench.capture_at(CaptureFloor {
-        after: Some(early),
-        after_sequence: Some(1),
-    });
-    bench.capture_at(CaptureFloor {
-        after: None,
-        after_sequence: Some(2),
-    });
+    let started = 100;
+    let returned = started + INPUT_TAKES_MS;
+    bench.tap_from(started);
+    bench.clock(200);
+    let later = floor(Some(returned + 1), Some(7));
+    bench.capture_at(later);
+    bench.capture_at(floor(Some(started), Some(1)));
+    bench.capture_at(floor(None, Some(2)));
 
-    let floors = bench.floors();
-    assert_eq!(floors.len(), 3);
-    assert_eq!(floors[0], Some(late));
-    assert_bounded_by(&tapped, floors[1], Some(1));
-    assert_bounded_by(&tapped, floors[2], Some(2));
+    assert_eq!(
+        bench.floors(),
+        [
+            Some(later),
+            Some(floor(Some(returned), Some(1))),
+            Some(floor(Some(returned), Some(2))),
+        ]
+    );
     bench.close();
 }
 
@@ -512,7 +520,7 @@ fn s2a_a_snapshot_backend_answers_after_an_input_as_without_one() {
     let tapped = Bench::new(false);
     for picture in 1..=2_u8 {
         let plain = untouched.capture();
-        tapped.tap();
+        tapped.tap_from(100 * u64::from(picture));
         let after_tap = tapped.capture();
         assert_eq!(after_tap.pixels, vec![picture; 6]);
         assert_eq!(after_tap.pixels, plain.pixels);

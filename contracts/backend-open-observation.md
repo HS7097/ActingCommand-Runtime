@@ -386,8 +386,12 @@ own later `after` stays, and its `after_sequence` is passed on as it came. An in
 its backend refused before it sent anything does not count, and before the
 session's first input the caller's floor, or none, goes on unchanged. So on a
 stream backend a Lab capture after a tap no longer gets the picture of before the
-tap: on a still screen it can wait for one more frame (below), and it fails
-`capture_frame_stale` as a run's capture does when none comes.
+tap: on a still screen it can wait for one more frame (below). When none comes it
+fails as a run's capture does. The code the Lab reads is
+`capture_backend_operation_failed`; `capture_frame_stale`, below, is the device
+layer's own name for that failure and is no code of the outcome. The failure closes
+the instance's session, whoever asked for the capture, and the next capture opens a
+fresh one ([read-session-resource-close.md](read-session-resource-close.md)).
 
 A snapshot backend (`adb`, `droidcast_raw`, `nemu_ipc`, fixtures; Workflow #515
 ACIPB-WIRE: `acipb`, one single-frame command per frame) acquires after

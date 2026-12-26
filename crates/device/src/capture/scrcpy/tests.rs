@@ -915,6 +915,40 @@ fn still_a_still_screen_gets_exactly_one_reset_and_the_new_session_frame_passes_
     assert_eq!(sent, [RESET_VIDEO_TYPE]);
 }
 
+/// Workflow #515 S2a: a session bounds every capture after an input by it, so the usual floor
+/// names the input's moment and no sequence, the same one until the next input. On a still screen
+/// the first capture gets the frame its reset brought. Asked again with that floor, long after the
+/// interval that would allow another reset, a capture takes the same frame at once: it waits
+/// nothing and resets nothing.
+#[test]
+fn still_the_same_time_floor_asked_again_takes_its_frame_at_once_and_resets_no_more() {
+    let epoch = Instant::now();
+    let (slot, pump) = still_stream(epoch);
+    let input_completed = epoch + ms(100);
+    let clock = still_clock(input_completed);
+    let mut server = ScriptedServer::new(&slot, pump, &clock, new_session(epoch, STILL_VIDEO, 2));
+    let mut gate = ResetGate::default();
+    let floor = CaptureFloor {
+        after: Some(input_completed),
+        after_sequence: None,
+    };
+    let first = slot
+        .wait_fresh_or_reset(floor, FRESH_WAIT, MARGIN, &mut gate, &mut server, &clock)
+        .expect("the key frame of the new session");
+    assert_eq!(first.stamp().sequence, 2);
+
+    let asked_again = clock.now() + RESET_MIN_INTERVAL + FRESH_WAIT;
+    clock.now.set(asked_again);
+    let second = slot
+        .wait_fresh_or_reset(floor, FRESH_WAIT, MARGIN, &mut gate, &mut server, &clock)
+        .expect("the frame the first capture got");
+    assert_eq!(second.stamp(), first.stamp());
+    assert_eq!(clock.now(), asked_again, "it waited nothing");
+    let (resets, sent) = server.into_sent();
+    assert_eq!(resets, [input_completed + RESET_QUIET_WAIT]);
+    assert_eq!(sent, [RESET_VIDEO_TYPE]);
+}
+
 /// The frames a reset brings are judged as any other: the answer here is old on purpose. A
 /// frame that arrived before the input completed, or one that arrived after it but was encoded
 /// before it, is not delivered; the capture waits its whole wait, sends no second reset and
