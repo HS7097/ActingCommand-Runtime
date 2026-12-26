@@ -10287,7 +10287,7 @@
       "handling": "TBD"
     },
     "monitor_import_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -10307,7 +10307,7 @@
       "handling": "TBD"
     },
     "monitor_import_source_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -10347,7 +10347,7 @@
       "handling": "TBD"
     },
     "monitor_journal_too_large": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -19682,7 +19682,7 @@
       "handling": "TBD"
     },
     "scheduling_pause_fact_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",

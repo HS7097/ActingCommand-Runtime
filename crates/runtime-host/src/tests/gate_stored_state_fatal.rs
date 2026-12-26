@@ -5,13 +5,17 @@
 //! the disk, so the same root refuses every start after it, and the watchdog holds it instead of
 //! starting it again (`contracts/runtime-watchdog.md`, row 5′). One case of each kind of record:
 //! the release pointer's history, a state document's history, a frozen release member's
-//! projection entry, and the ledger's record of a release switch. Each root is refused twice,
+//! projection entry, the ledger's record of a release switch, the monitor journal the ledger
+//! recorded as imported, and the persisted scheduling pauses. Each root is refused twice,
 //! unchanged between the two starts.
 
 use super::*;
 use crate::events::RuntimeEvents;
 use actingcommand_contract::outcome::{Category, Detail};
-use actingcommand_contract::{AuditInput, ReleasePayloadDraft};
+use actingcommand_contract::{
+    AuditInput, FactScalar, MAX_MONITOR_IMPORT_BYTES, ReleasePayloadDraft, RuntimeFactRecord,
+    RuntimeFactScope,
+};
 use actingcommand_ledger::LedgerMaintenance;
 use actingcommand_runtime_database::{DatabaseLocation, MaintenanceLimits, RuntimeDatabase};
 
@@ -192,4 +196,43 @@ fn stored_d_a_release_switch_without_an_outcome_is_fatal() {
     ledger.close().expect("close the offline writer");
     drop(database);
     assert_every_start_is_refused_fatally(&stored, "release_transition_effect_unresolved");
+}
+
+/// The first start recorded the import of a root without a monitor journal. One that is there
+/// afterwards is not the one the ledger names, and one past the import's bound is never read.
+#[test]
+fn stored_e_a_monitor_journal_other_than_the_imported_one_is_fatal() {
+    let stored = stored_releases();
+    let journal = stored.root.path().join(MONITOR_FILE_NAME);
+    assert!(!journal.exists(), "the first start imported no journal");
+    fs::write(&journal, b"").expect("a journal after the import");
+    assert_every_start_is_refused_fatally(&stored, "monitor_import_source_conflict");
+    OpenOptions::new()
+        .write(true)
+        .open(&journal)
+        .and_then(|file| file.set_len(MAX_MONITOR_IMPORT_BYTES + 1))
+        .expect("a journal past the bound");
+    assert_every_start_is_refused_fatally(&stored, "monitor_journal_too_large");
+}
+
+/// A persisted pause without its reason: the start restores the pauses before it prepares any
+/// instance, and records nothing over a fact it cannot read.
+#[test]
+fn stored_f_a_scheduling_pause_fact_that_cannot_be_read_is_fatal() {
+    let stored = stored_releases();
+    let host = start(&stored.root, stored.instance).expect("a start before the damage");
+    host.record_runtime_fact_for_test(RuntimeFactRecord {
+        scope: RuntimeFactScope::Runtime,
+        key: "host.scheduling_pause".to_owned(),
+        value: ContractFactValue::RecordList(vec![BTreeMap::from([(
+            "scope".to_owned(),
+            FactScalar::String("global".to_owned()),
+        )])]),
+        observed_at_unix_ms: unix_ms_now().expect("the clock"),
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    })
+    .expect("the damaged pause fact");
+    host.close().expect("close the host");
+    assert_every_start_is_refused_fatally(&stored, "scheduling_pause_fact_invalid");
 }

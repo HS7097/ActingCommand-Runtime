@@ -654,10 +654,10 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `monitor_file_open_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file open failed. |
 | `monitor_file_read_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file read failed. |
 | `monitor_frame_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor frame identity missing. |
-| `monitor_import_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
-| `monitor_import_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
+| `monitor_import_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
+| `monitor_import_source_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
 | `monitor_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor instance unknown. |
-| `monitor_journal_too_large` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
+| `monitor_journal_too_large` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
 | `monitor_ledger_failure` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor ledger failure. |
 | `monitor_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor metadata failed. |
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor policy invalid. |
@@ -1230,7 +1230,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `scheduling_pause_epoch_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause epoch encode failed. |
 | `scheduling_pause_expired` | info | none | 0.12.169 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason)… |
 | `scheduling_pause_fact_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact clock overflow. |
-| `scheduling_pause_fact_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
+| `scheduling_pause_fact_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
 | `scheduling_pause_kept_at_shutdown` | info | none | 0.12.72 | active | pending | written | A person's instance pause (PauseScheduling of one instance, pause_mode stand) had not reached stage released when the Runtime was asked to stop within its… |
 | `scheduling_pause_lifted_by_resume` | info | none | 0.12.73 | active | pending | written | A person's instance pause (pause_mode stand) was still running its stages within its caller's time when a resume of the instance lifted it, which a stand pause… |
 | `scheduling_pause_lifted_not_quiet` | warning | none | 0.12.74 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) was lifted, all or nothing, without its instance… |

@@ -914,7 +914,7 @@ tests = [
 ]
 incident = ["#378 A6a"]
 
-# A start that meets stored release or state records at odds with each other refuses with a fatal top outcome (exit 2, held by the watchdog's row 5′), and the same root, unchanged, refuses its next start the same way: the active release pointer without its history row (release_pointer_history_missing), a state document without its history row (state_document_history_missing), a frozen release member without its projection entry (release_baseline_members_missing), and a release switch whose durable intent has no outcome in the ledger (release_transition_effect_unresolved)
+# A start that meets stored release or state records at odds with each other refuses with a fatal top outcome (exit 2, held by the watchdog's row 5′), and the same root, unchanged, refuses its next start the same way: the active release pointer without its history row (release_pointer_history_missing), a state document without its history row (state_document_history_missing), a frozen release member without its projection entry (release_baseline_members_missing), a release switch whose durable intent has no outcome in the ledger (release_transition_effect_unresolved), a monitor journal that is not the one the ledger recorded as imported (monitor_import_source_conflict) or passes the import's bound (monitor_journal_too_large), and a persisted scheduling pause without its reason (scheduling_pause_fact_invalid)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -922,6 +922,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_b_a_state_document_without_its_history_is_fatal",
     "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_c_a_frozen_release_member_without_its_projection_entry_is_fatal",
     "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_d_a_release_switch_without_an_outcome_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_e_a_monitor_journal_other_than_the_imported_one_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_f_a_scheduling_pause_fact_that_cannot_be_read_is_fatal",
+]
+incident = []
+
+# The request of a scheduled run of a composed procedure whose package's place no request can carry (a path with a NUL) is refused with standard_pack_root_unreadable carrying its required path, and its game, on the outcome actingd writes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::standard_pack_schedule::tests::a_place_no_run_request_can_carry_is_refused_with_its_game_and_path",
 ]
 incident = []
 
