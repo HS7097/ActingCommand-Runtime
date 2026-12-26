@@ -3372,6 +3372,18 @@ impl RuntimeHost {
             .check_idle(false, Some(plans), None, None)
     }
 
+    /// Workflow #513 B1-4 fix round 1, tests: whether the startup package of `instance_id` (`alias`)
+    /// waits queued behind a pause kept in `host.idle_state`, as an emulator start's hand-off keeps
+    /// it (`keep_startup_package`).
+    pub(crate) fn keep_startup_package_for_test(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+    ) -> RuntimeHostResult<()> {
+        self.shared_ref(HostLocation::ScheduleStartupPackage)?
+            .keep_startup_package(instance_id, alias)
+    }
+
     /// #484 IDLE-W2, tests: [`Self::check_idle_instances_for_test`] with `due_tasks` standing for
     /// the task each plan counts due, by alias (a wake for a due task names it).
     pub(crate) fn check_idle_instances_with_due_tasks_for_test(

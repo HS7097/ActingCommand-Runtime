@@ -302,6 +302,22 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513 B1-4 (`instance_edit.rs`): [`Self::take_applied_config`] of one instance's entry
+    /// changed: the configuration over the applied file in effect as an instruction puts one in
+    /// effect ([`Self::put_config_in_effect`], a resource book switch it turns noted with it), its
+    /// facts recorded first ([`Self::record_applied_config`]) and its readers told; the caller holds
+    /// `config_override_gate`. The instance's backends in effect are those before (the change is
+    /// refused otherwise), so none is touched.
+    pub(super) fn take_applied_config_of_change(
+        &self,
+        applied: EffectiveConfig,
+    ) -> RuntimeHostResult<()> {
+        self.put_config_in_effect(applied)?;
+        self.refresh_ladder_config()?;
+        self.refresh_ledger_scrub_rate()?;
+        self.refresh_stream_admit_chunk()
+    }
+
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
     /// `{owner_epoch, first_start, tagged_state}`, its owner epoch, whether it found no earlier
     /// start record (`first_start`: the root's first start, which writes no seeding marker, so the

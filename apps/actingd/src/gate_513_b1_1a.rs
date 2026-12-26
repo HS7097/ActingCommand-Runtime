@@ -1113,3 +1113,91 @@ fn e1_a4_a_row_bound_since_the_start_does_not_refuse_the_runners_and_is_not_take
         .unwrap_or_else(|refusal| panic!("E added: {}", refusal.problem().as_str()));
     assert_eq!(judged.kind, InstanceChangeKind::Add);
 }
+
+// ---- Workflow #513 B1-4 (one instance's entry changed) ----
+
+/// Workflow #513 B1-4: `in_use`'s file with `members` of its entry at `at` set.
+fn with_members(in_use: &InUse, at: usize, members: &[(&str, Value)]) -> Value {
+    let mut candidate = in_use.json();
+    for (member, value) in members {
+        candidate["instances"][at][*member] = value.clone();
+    }
+    candidate
+}
+
+// b1_4_a (contracts/runtime-interface.md, "A change of an entry"): A, a fixture, and the emulator D
+// bound by discovery are in use. Each member of D's entry a running Runtime does not take
+// (`instance_index`, `nemu_app_index`, `device_group`, a backend) changed alone, two of them beside
+// one it takes, and D's row of the policy are `unsupported_change` naming D and exactly those
+// members by path, so the file takes the restart path.
+#[test]
+fn b1_4_a_the_members_only_a_restart_takes_are_named_by_path() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), discovered(D, ids[1], 2)];
+    let in_use = in_use_of(ids, entries);
+    let path = |member: &str| format!("instances[{D}].{member}");
+    let index = ("instance_index", json!(3));
+    let clone = ("nemu_app_index", json!(0));
+    let group = ("device_group", json!(GROUP));
+    let capture = ("capture_backend", json!("nemu_ipc"));
+    let taken = ("stuck_recovery", json!(false));
+    for (ms, members, named) in [
+        (81, vec![index.clone()], vec![path("instance_index")]),
+        (82, vec![clone.clone()], vec![path("nemu_app_index")]),
+        (83, vec![group], vec![path("device_group")]),
+        (84, vec![capture], vec![path("capture_backend")]),
+        (
+            85,
+            vec![taken, clone, index],
+            vec![path("instance_index"), path("nemu_app_index")],
+        ),
+    ] {
+        let refusal = refused(in_use.judge(ms, &with_members(&in_use, 1, &members)));
+        assert_eq!(
+            refusal.problem(),
+            InstanceChangeProblem::UnsupportedChange,
+            "{ms}"
+        );
+        assert_eq!(refusal.alias(), Some(D), "{ms}");
+        assert_eq!(refusal.keys(), named, "{ms}");
+    }
+}
+
+// b1_4_b: of the same two, D's `application_id` changed is D's change, in a dry run and in an apply's
+// read alike, and the apply hands the host the application the file names; a change that leaves the
+// application as it is hands none. Each names the members that differ and whether the instance is to
+// be quiet for it.
+#[test]
+fn b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), discovered(D, ids[1], 2)];
+    let in_use = in_use_of(ids, entries);
+    let changed = "com.example.changed";
+    for (ms, members, application) in [
+        (86, vec![("stuck_recovery", json!(false))], None),
+        (87, vec![("application_id", json!(changed))], Some(changed)),
+    ] {
+        let candidate = with_members(&in_use, 1, &members);
+        let named = members
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>();
+        let judged = in_use
+            .judge(ms, &candidate)
+            .unwrap_or_else(|refusal| panic!("{ms}: {}", refusal.problem().as_str()));
+        assert_eq!(judged.kind, InstanceChangeKind::Change, "{ms}");
+        assert_eq!(judged.instance, Some((D.to_owned(), in_use.ids[1])), "{ms}");
+        assert_eq!(judged.changed_members, named, "{ms}");
+        let sha256 = write(&in_use.root.path().join(LIVE), &candidate);
+        let configuration = match in_use.reader.reassemble_configuration(&sha256, &[]) {
+            Ok(configuration) => configuration,
+            Err(refusal) => panic!("{ms}: the apply's read: {}", refusal.problem().as_str()),
+        };
+        assert_eq!(configuration.candidate.changed_members, named, "{ms}");
+        assert_eq!(configuration.application_id.as_deref(), application, "{ms}");
+        assert!(
+            configuration.added.is_none(),
+            "{ms}: no instance is registered"
+        );
+    }
+}

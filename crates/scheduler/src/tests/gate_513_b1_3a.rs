@@ -272,3 +272,52 @@ fn b1_3a_b_the_door_takes_out_the_routine_entries_and_waits_for_no_one() {
     assert_eq!(scheduler.queued_count(routine), 0);
     assert_all_retired(&requests_of(&issuer, &mut scheduler, routine, 5));
 }
+
+// Workflow #513 B1-4 (an instance's entry changed while the Runtime runs): an instance is quiet when
+// it holds no lease and nothing of it waits in its device's queue but the routine claims its pause
+// holds back (fix round 1: as a removal judges it; a change leaves them in their places): a request
+// of anyone else waiting there keeps it not quiet, beside a routine claim too. Another member's lease
+// or claim on the same device does not count. Asking changes nothing.
+#[test]
+fn b1_4_an_instance_is_quiet_without_a_lease_or_a_claim_of_its_own() {
+    let issuer = ids();
+    let mut scheduler =
+        SeedScheduler::new(epoch(&issuer), claim_config(), [], 0).expect("scheduler");
+    let (held, token) = held_instance(&issuer, &mut scheduler);
+    assert!(!scheduler.instance_is_quiet(held), "a lease");
+    scheduler
+        .release(request(&issuer), &token, connection(1), 3)
+        .expect("the lease ends");
+    assert!(scheduler.instance_is_quiet(held), "released");
+
+    let quiet = instance(&issuer);
+    assert!(scheduler.instance_is_quiet(quiet), "never seen");
+    for kind in [ClaimKind::SelfCheck, ClaimKind::ClientLease] {
+        let waiting = instance(&issuer);
+        queue(&issuer, &mut scheduler, waiting, ClaimKind::Ladder);
+        queue(&issuer, &mut scheduler, waiting, ClaimKind::StartupPackage);
+        assert!(scheduler.instance_is_quiet(waiting), "held back alone");
+        assert_eq!(scheduler.queued_count(waiting), 2, "left in their places");
+        queue(&issuer, &mut scheduler, waiting, kind);
+        assert!(!scheduler.instance_is_quiet(waiting), "{kind:?} waits");
+        assert!(!scheduler.instance_is_quiet(waiting), "asked again");
+    }
+
+    let mut members = [instance(&issuer), instance(&issuer)];
+    members.sort();
+    let [first, second] = members;
+    let mut grouped = SeedScheduler::new_for_devices(
+        epoch(&issuer),
+        claim_config(),
+        std::collections::BTreeMap::from([(first, first), (second, first)]),
+        [],
+        0,
+    )
+    .expect("a scheduler of one device");
+    queue(&issuer, &mut grouped, first, ClaimKind::SelfCheck);
+    assert!(!grouped.instance_is_quiet(first));
+    assert!(
+        grouped.instance_is_quiet(second),
+        "another member's claim does not count"
+    );
+}

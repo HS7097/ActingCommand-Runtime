@@ -211,6 +211,7 @@ impl Workbench {
                     host
                 },
                 added: added.then(|| AddedInstance::Registered(spec_of(ADDED, id))),
+                application_id: None,
             })
         }));
         let (receipt, outcome, _) = apply(&self.host, &sha256, None);

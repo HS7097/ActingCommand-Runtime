@@ -52,6 +52,7 @@ fn removes(state_root: &Path, ids: [InstanceId; 3], at: usize) -> AppliedConfigu
             .with_policy_inputs(policy(&[alias]))
             .with_config_manifest(manifest(&[id])),
         added: None,
+        application_id: None,
     }
 }
 
@@ -90,6 +91,7 @@ fn adds_c_after_a(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfigurati
             .with_policy_inputs(policy(&[A, C]))
             .with_config_manifest(manifest(&[ids[0], ids[2]])),
         added: Some(AddedInstance::Registered(spec_of(C, ids[2]))),
+        application_id: None,
     }
 }
 
@@ -1258,6 +1260,7 @@ fn b1_3a_11_the_suspension_of_a_game_no_instance_plays_any_more_leaves_with_it()
                 .with_config_selection(selection(REMOVED))
                 .with_instance_order(vec![a.to_owned()]),
                 added: None,
+                application_id: None,
             })
         })
     };
@@ -1624,6 +1627,7 @@ fn readds_b(state_root: &Path, ids: [InstanceId; 3]) -> AppliedConfiguration {
             .with_policy_inputs(policy(&[A, B]))
             .with_config_manifest(manifest(&[ids[0], ids[1]])),
         added: Some(AddedInstance::Registered(spec_of(B, ids[1]))),
+        application_id: None,
     }
 }
 

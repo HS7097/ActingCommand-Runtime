@@ -1,0 +1,616 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Workflow #513 B1-4 (`contracts/runtime-interface.md`, "A change of an entry"): the apply of an
+//! `ApplyInstanceChange` (`dry_run` false) whose file changes one instance's `instances[]` entry,
+//! its alias and id as they were, in members a running Runtime takes
+//! ([`actingcommand_contract::instance_member_change`]). The instance stays registered; no other
+//! instance is paused, stopped or touched, and nothing is paused globally. The standard is a start of
+//! the applied file: what the Runtime holds of the instance afterwards is what such a start would
+//! hold of it.
+//!
+//! - **The command** is the add's (`instance_add.rs`): the client's command record and
+//!   `command.received` first, a refusal `command.rejected` alone, a completed apply ended by
+//!   `command.validated`. The file is read by the add's own read; a change goes on here.
+//! - **What only a restart takes** (`HostShared::edit_refusal`, a dry run's check too), each
+//!   `unsupported_change` naming the instance and its members by path: a member that is not one of
+//!   those above; any change of a handset (the coordinator's ruling 40) or of an instance the
+//!   Runtime does not hold; the application of a member of a device group (its session closes under
+//!   the key of a device others share) or of an entry that has none; `start_paused` named `true`
+//!   while the first-start rule was not applied to the instance, since a start of that file would
+//!   pause it. And, once the instruction values are restored over the file ([`moved_backends`]), a
+//!   file over which the instance's touch or capture backend in effect is another one.
+//! - **Quiet** (`HostShared::instance_quiet`). A change of `application_id`, `recognition_package` or
+//!   `startup_package` is applied only on a quiet instance: paused at `released`, no client's reset
+//!   owed, no contained run, no policy run registered, and nothing of it holding its device or
+//!   waiting for it but the Runtime's own routine entries its pause holds back (a ladder, a startup
+//!   package). Fix round 1 (the coordinator's ruling): a removal's quiet, one definition: such an
+//!   entry is granted only once the pause ends, so an instance paused with one waiting would
+//!   otherwise never be quiet. A removal ends those entries. A change leaves a waiting startup claim
+//!   in its place, which runs the startup package the configuration names when it is granted
+//!   (`HostShared::run_startup_claim`; an entry that names none any more has its waiting claims
+//!   cancelled). A waiting ladder keeps its place only while the application stays (fix round 2):
+//!   its return-home rung is bound when it is admitted, to the failed run's own recovery package or
+//!   to the one of that run's game, so a changed application cancels every ladder of the instance
+//!   still to come, queued or held for later (`HostShared::drop_ladders_of_replaced_application`).
+//!   With the application as it was, that package is still the application's, a ladder with no
+//!   failed run takes its own from the startup package named when it climbs, the rungs that restart
+//!   the application or the emulator read the startup package named then, and no rung reads the
+//!   recognition package. Otherwise `instance_not_quiet`, nothing waited for and nothing changed. A
+//!   dry run never judges it; its answer's members say it (`InstanceChange::needs_quiet`). Every
+//!   other member is taken whatever the instance does: a run reads it at its next use of it, as
+//!   after an instruction. What the value of before settled stays settled, as after an instruction,
+//!   where a restart would settle it anew: a random delay already drawn for a due time (unless the
+//!   change turns the delay off), a stuck-recovery cool-down already running, the settings and the
+//!   profile of a ladder already admitted.
+//! - **A realtime takeover** (fix round 1; [`REALTIME_MEMBERS`]). A takeover declared realtime loads
+//!   its package once, with the template settings and the display rule of that moment, and judges by
+//!   it until it ends (`realtime.rs`, "The package in memory"), so a change of `execution`,
+//!   `display_layout` or `display_safe_area` meanwhile would not reach it. While the instance's
+//!   takeover is realtime ([`HostShared::realtime_takeover`]) such a change is `instance_not_quiet`,
+//!   `keys` those members and `hold_reason` the takeover's hold, nothing changed and the package it
+//!   judges by left alone; under a normal takeover, and once it was handed back or ended, they are
+//!   taken in place as ever.
+//! - **The application.** Its change takes the instance's admission guard, without waiting
+//!   (`instance_not_quiet` when it is held), and keeps it to the end, so nothing opens a session of
+//!   the instance meanwhile. After every other refusal the session it still holds is closed by the
+//!   close a pause's hand-back takes, on a dedicated lease, which passes the instance's own entries
+//!   that pause holds back; this is the one step that reaches the device. A close lease refused
+//!   (nothing closed, no fence), and a close that leaves its resources unconfirmed (recorded, and
+//!   the instance fenced, as the current rules say: the fence ends as any does, `resource_fence.rs`,
+//!   by a preparation whose self-check passes, a resume's reconnect or its own periodic recheck
+//!   among them, or with the process), refuse the change `instance_not_quiet` with that failure as
+//!   its cause; a close that failed with its resources confirmed released is recorded and the change
+//!   goes on. The backend table's entry then takes the new application
+//!   (`InstanceRegistry::set_application`), and the next session, a person's resume's reconnect
+//!   first, opens with it. The application itself is neither stopped nor started.
+//! - **The records**, those a start of the file writes: for a changed application the instance's
+//!   `runtime.instance_bound`, then the configuration facts (`config.subsystems`,
+//!   `config.selection`, the notes of its restored instruction values, `host.config_overrides` when
+//!   its rows changed, each `config.parameters.<fact section>` that changed). No record kind is new.
+//!   Then memory, each by its own lock: the configuration over the file in effect, the instance
+//!   table's record, the startup claims still queued cancelled when the entry names no startup
+//!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
+//!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
+//!   recognition binding, for a changed application the instance's ladders cancelled and then the
+//!   application itself; then the daemon's reader takes the file as the
+//!   configuration in use. From the first record on a failure is the Runtime's own
+//!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
+//!   was asked, and reaches the state the apply would have left.
+//! - **Lock order**: `instance_change_gate` -> (for an application, the instance's admission guard)
+//!   -> the configuration's gate -> the device's queue-order lock (the quiet, let go before anything
+//!   else) -> the close's own locks -> each lock of the records and of memory, one after the other.
+//!   Never the policy's lock: no evaluation reads its inputs from what changes here in one piece.
+
+use super::failure_scope::Contained;
+use super::instance_change::{CheckedCandidate, instance_change};
+use super::instance_remove::not_quiet;
+use super::resource_close::RetainedClose;
+use super::runtime_config::AppliedConfigFacts;
+use super::*;
+use crate::codes::InstanceChangeProblem;
+use actingcommand_contract::{
+    APPLICATION_ID_MEMBER, InstanceChangeKind, InstanceMemberChange, instance_member_change,
+};
+use actingcommand_runtime_config::{
+    CAPTURE_BACKEND, RECOGNITION_PACKAGE, START_PAUSED, TOUCH_BACKEND, instance_key,
+};
+
+/// Module documentation ("A realtime takeover"): the members a takeover declared realtime reads once,
+/// as it loads its package, each taken in place otherwise.
+const REALTIME_MEMBERS: [&str; 3] = ["display_layout", "display_safe_area", "execution"];
+
+/// The member of an entry that names its startup package.
+const STARTUP_PACKAGE_MEMBER: &str = "startup_package";
+
+/// What a change does to the instance's recognition binding.
+enum RecognitionEdit {
+    /// Its `recognition_package` does not differ.
+    Kept,
+    /// A start of the file keeps this binding, its marks read.
+    Bound(crate::fact_refresh::FactRefreshBinding),
+    /// A start of the file keeps none.
+    Unbound,
+}
+
+/// What an apply took before it closed or recorded anything (module documentation).
+struct EditPlan {
+    candidate: ReassembledCandidate,
+    host: RuntimeHostConfig,
+    alias: String,
+    instance_id: InstanceId,
+    registry: Arc<dyn crate::InstanceRegistry>,
+    registered: RegisteredInstance,
+    record: instance_table::InstanceRecord,
+    recognition: RecognitionEdit,
+    /// The new application, when it changes.
+    application_id: Option<String>,
+    /// Whether a changed member is taken only while the instance is quiet.
+    quiet: bool,
+}
+
+/// The refusal or the plan of a change; the outer error is the Runtime's own failure.
+type EditPlanned = Result<Result<EditPlan, InstanceChangeRefusal>, RequestFailure>;
+
+/// What the checks under the configuration's gate found, or the refusal; the outer error is the
+/// Runtime's own failure.
+type EditChecked =
+    Result<Result<(CheckedCandidate, AppliedConfigFacts), InstanceChangeRefusal>, RequestFailure>;
+
+/// The path of `member`, a changed member of `alias`'s part of the file, as a refusal names it.
+fn member_path(alias: &str, member: &str) -> String {
+    if member.contains('.') {
+        // The row of the policy's instances, which the reader names by its own path.
+        member.to_owned()
+    } else {
+        format!("instances[{alias}].{member}")
+    }
+}
+
+/// `unsupported_change` naming `alias` and `members` of its part of the file.
+fn unsupported(alias: &str, members: &[&str]) -> InstanceChangeRefusal {
+    InstanceChangeRefusal::new(InstanceChangeProblem::UnsupportedChange)
+        .with_alias(alias)
+        .with_keys(members.iter().map(|member| member_path(alias, member)))
+}
+
+/// Module documentation: the refusal of a changed instance whose touch or capture backend in effect
+/// over the file is not the one in effect now, naming each: this build switches backends by an
+/// instruction or at a start, never by an apply. `None` for any other candidate.
+pub(super) fn moved_backends(
+    candidate: &ReassembledCandidate,
+    checked: &CheckedCandidate,
+) -> Option<InstanceChangeRefusal> {
+    let (InstanceChangeKind::Change, Some((alias, instance_id))) =
+        (candidate.kind, &candidate.instance)
+    else {
+        return None;
+    };
+    let instance = crate::failure_identity::identifier_text(instance_id);
+    let moved = [TOUCH_BACKEND, CAPTURE_BACKEND]
+        .into_iter()
+        .filter(|member| {
+            let key = instance_key(&instance, member);
+            checked.current.value(&key) != checked.over.value(&key)
+        })
+        .collect::<Vec<_>>();
+    (!moved.is_empty()).then(|| unsupported(alias, &moved))
+}
+
+impl HostShared {
+    /// Module documentation: the change of `alias`'s entry a dry run answers and an apply makes
+    /// only in the members, and of the instances, this Runtime takes without a restart; `None` when
+    /// it takes `candidate`.
+    pub(super) fn edit_refusal(
+        &self,
+        candidate: &ReassembledCandidate,
+        alias: &str,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<InstanceChangeRefusal>> {
+        let members = candidate
+            .changed_members
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let restart = members
+            .iter()
+            .copied()
+            .filter(|member| instance_member_change(member).is_none())
+            .collect::<Vec<_>>();
+        if members.is_empty() || !restart.is_empty() {
+            return Ok(Some(unsupported(alias, &restart)));
+        }
+        {
+            let registered = lock(
+                &self.registered_instances,
+                HostLocation::ApplyInstanceChange,
+            )?;
+            let held = registered
+                .get(&instance_id)
+                .filter(|instance| instance.instance_alias == alias);
+            let handset = held.is_some_and(|instance| {
+                instance
+                    .bound_adb_endpoint()
+                    .and_then(ResolvedAdbEndpoint::handset)
+                    .is_some()
+            });
+            if held.is_none() || handset {
+                return Ok(Some(unsupported(alias, &members)));
+            }
+        }
+        if candidate.changes(APPLICATION_ID_MEMBER)
+            && (self.in_device_group(instance_id)?
+                || self.execution()?.assigned_application_id(alias).is_none())
+        {
+            return Ok(Some(unsupported(alias, &[APPLICATION_ID_MEMBER])));
+        }
+        if candidate.changes(START_PAUSED)
+            && declares_start_paused(&candidate.manifest, instance_id)
+            && !self.start_pause_applied_names(instance_id)?
+        {
+            return Ok(Some(unsupported(alias, &[START_PAUSED])));
+        }
+        Ok(None)
+    }
+
+    /// Workflow #513 B1-4 (module documentation): the apply of a change of one instance's entry, on
+    /// the file the apply read (`applied`) and the backend table that takes the change (`registry`),
+    /// under the command's `links` and the instance change gate the caller holds. A refusal is
+    /// Denied `instance_change_refused` with its `command.rejected` and records and changes nothing
+    /// else; a completed apply answers the change (`dry_run` false) with `command.validated` as its
+    /// terminal.
+    pub(super) fn apply_changed_instance(
+        &self,
+        links: EventLinksDraft,
+        applied: AppliedConfiguration,
+        registry: Arc<dyn crate::InstanceRegistry>,
+        config_sha256: &str,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let plan = match self.plan_changed_instance(applied, registry)? {
+            Ok(plan) => plan,
+            Err(refused) => return Err(self.refuse_instance_change(links, refused)),
+        };
+        // Only a changed application takes the guard, which is never waited for.
+        let instance_guard = match plan.application_id {
+            Some(_) => Some(self.instance_guard(plan.instance_id)?),
+            None => None,
+        };
+        let admission = match instance_guard.as_ref().map(|guard| guard.try_lock()) {
+            None => None,
+            Some(Ok(admission)) => Some(admission),
+            Some(Err(std::sync::TryLockError::WouldBlock)) => {
+                return Err(self.refuse_instance_change(links, not_quiet(&plan.alias)));
+            }
+            Some(Err(std::sync::TryLockError::Poisoned(_))) => {
+                return Err(RequestFailure::poison_without_terminal(lock_poison_error(
+                    HostLocation::LockInstanceAdmission,
+                )));
+            }
+        };
+        // Held to the end: no instruction commits between the checks and the configuration in
+        // effect over the file.
+        let config_gate = lock(
+            &self.config_override_gate,
+            HostLocation::ApplyInstanceChange,
+        )?;
+        let (checked, facts) =
+            match self.check_changed_instance(&plan, admission.as_ref(), &links)? {
+                Ok(passed) => passed,
+                Err(refused) => {
+                    drop(config_gate);
+                    drop(admission);
+                    return Err(self.refuse_instance_change(links, refused));
+                }
+            };
+        // From here on every failure is the Runtime's own.
+        if plan.application_id.is_some() {
+            super::lifecycle::append_instance_binding_event(
+                &self.ledger,
+                &self.events,
+                &plan.registered,
+            )?;
+            #[cfg(test)]
+            self.stop_apply_after_for_test(ApplyStep::Bound)?;
+        }
+        self.record_applied_config(facts, &checked.notes)?;
+        #[cfg(test)]
+        self.stop_apply_after_for_test(ApplyStep::Configured)?;
+        let change = instance_change(plan.candidate.clone(), false);
+        self.edit_instance_memory(plan, checked)?;
+        #[cfg(test)]
+        self.stop_apply_after_for_test(ApplyStep::InEffect)?;
+        let adopted = self
+            .instance_reassembler
+            .as_ref()
+            .is_some_and(|reassembler| reassembler.adopt(config_sha256));
+        if !adopted {
+            return Err(RequestFailure::poison_without_terminal(
+                RuntimeHostError::fatal(
+                    HostCode::RuntimeComponentNotPrepared,
+                    HostLocation::ApplyInstanceChange,
+                    RuntimeErrorCode::RuntimeHalted,
+                ),
+            ));
+        }
+        #[cfg(test)]
+        self.stop_apply_after_for_test(ApplyStep::Adopted)?;
+        drop(config_gate);
+        drop(admission);
+        let event = self.append_event(
+            EventSeverity::Info,
+            EventSource::Runtime,
+            OriginModule::Runtime,
+            EventActor::Runtime,
+            links,
+            CommandPayloadDraft::validated(
+                EventAction::RuntimeAction,
+                EffectDisposition::Performed,
+                AuditInput::new(),
+            ),
+        )?;
+        // A setting or a package of the instance changed: the policy driver evaluates again.
+        self.policy_wakes
+            .raise_change(event.event_type(), PolicyTrigger::FactsChanged);
+        Ok(OperationSuccess {
+            state: RuntimeReceiptState::Completed,
+            terminal: Some(terminal(&event)),
+            result: RuntimeResult::InstanceChangeApplied { change },
+            failure_outcome: None,
+        })
+    }
+
+    /// The refusals of a change that need no guard, and what its records and memory take: the
+    /// change this Runtime makes, the dry run's checks, the start's settings of the instance
+    /// resolved against its registration (a start's refusal of one is `candidate_invalid`) and its
+    /// changed recognition binding's marks read. Nothing is written.
+    fn plan_changed_instance(
+        &self,
+        applied: AppliedConfiguration,
+        registry: Arc<dyn crate::InstanceRegistry>,
+    ) -> EditPlanned {
+        let AppliedConfiguration {
+            candidate,
+            host,
+            added,
+            application_id,
+        } = applied;
+        let Some((alias, instance_id)) = candidate.instance.clone() else {
+            return Ok(Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::UnsupportedChange,
+            )));
+        };
+        if added.is_some() {
+            return Ok(Err(unsupported(&alias, &[])));
+        }
+        if let Some(refused) = self.edit_refusal(&candidate, &alias, instance_id)? {
+            return Ok(Err(refused));
+        }
+        let invalid = |cause: Option<Outcome>| {
+            let refused = InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
+                .with_alias(&alias);
+            Ok(Err(match cause {
+                Some(cause) => refused.caused_by(cause),
+                None => refused,
+            }))
+        };
+        // The reader names the application exactly when it is among the members that differ.
+        if candidate.changes(APPLICATION_ID_MEMBER) != application_id.is_some() {
+            return invalid(None);
+        }
+        // The dry run's checks; they are made again under the configuration's gate.
+        let target = crate::failure_identity::identifier_text(&instance_id);
+        if let Err(refused) = self.check_over_candidate(&candidate, Some(target.as_str()))? {
+            return Ok(Err(refused));
+        }
+        let registered = lock(
+            &self.registered_instances,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .get(&instance_id)
+        .cloned()
+        .ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::ApplyInstanceChange,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })?;
+        let record = match super::instance_add::added_instance_record(&host, &registered) {
+            Ok(record) => record,
+            Err(error) => return invalid(Some(error.outcome())),
+        };
+        let recognition = if candidate.changes(RECOGNITION_PACKAGE) {
+            match host.recognition_packages.get(&alias) {
+                Some(path) => {
+                    RecognitionEdit::Bound(crate::fact_refresh::read_binding(&alias, path))
+                }
+                None => RecognitionEdit::Unbound,
+            }
+        } else {
+            RecognitionEdit::Kept
+        };
+        let quiet = candidate
+            .changed_members
+            .iter()
+            .any(|member| instance_member_change(member) == Some(InstanceMemberChange::Quiet));
+        Ok(Ok(EditPlan {
+            candidate,
+            host,
+            alias,
+            instance_id,
+            registry,
+            registered,
+            record,
+            recognition,
+            application_id,
+            quiet,
+        }))
+    }
+
+    /// The refusals of a change under the configuration's gate, which the caller holds with (for a
+    /// changed application) the instance's guard (`admission`): the dry run's checks once more, the
+    /// backends in effect, every configuration fact the apply records as the ledger takes it
+    /// (`candidate_invalid`, the record's refusal its cause), the instance's quiet when a changed
+    /// member needs it, and last, for a changed application, its session closed.
+    fn check_changed_instance(
+        &self,
+        plan: &EditPlan,
+        admission: Option<&MutexGuard<'_, ()>>,
+        links: &EventLinksDraft,
+    ) -> EditChecked {
+        let target = crate::failure_identity::identifier_text(&plan.instance_id);
+        let checked = match self.check_over_candidate(&plan.candidate, Some(target.as_str()))? {
+            Ok(checked) => checked,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        if let Some(refused) = moved_backends(&plan.candidate, &checked) {
+            return Ok(Err(refused));
+        }
+        let facts = Self::applied_config_facts(
+            &plan.candidate.manifest,
+            plan.host.config_selection.as_ref(),
+            &checked.current,
+            &checked.over,
+        );
+        if let Some(cause) = facts.refusal() {
+            return Ok(Err(InstanceChangeRefusal::new(
+                InstanceChangeProblem::CandidateInvalid,
+            )
+            .with_alias(&plan.alias)
+            .caused_by(cause)));
+        }
+        if let Some(refused) = self.realtime_refusal(plan)? {
+            return Ok(Err(refused));
+        }
+        if plan.quiet && !self.instance_quiet(&plan.alias, plan.instance_id)? {
+            return Ok(Err(not_quiet(&plan.alias)));
+        }
+        if let Some(admission) = admission
+            && let Some(refused) = self.close_before_application(plan, links.clone(), admission)?
+        {
+            return Ok(Err(refused));
+        }
+        Ok(Ok((checked, facts)))
+    }
+
+    /// Module documentation ("A realtime takeover"): the refusal of a change of [`REALTIME_MEMBERS`]
+    /// while the instance's takeover is realtime; `None` for any other change and any other
+    /// instance.
+    fn realtime_refusal(
+        &self,
+        plan: &EditPlan,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let kept = plan
+            .candidate
+            .changed_members
+            .iter()
+            .filter(|member| REALTIME_MEMBERS.contains(&member.as_str()))
+            .map(|member| member_path(&plan.alias, member))
+            .collect::<Vec<_>>();
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .realtime_takeover(&plan.alias)?
+            .map(|hold| not_quiet(&plan.alias).with_keys(kept).held_by(hold)))
+    }
+
+    /// Module documentation ("Quiet"): whether nothing of `instance_id` (`alias`) runs, holds its
+    /// device or waits for it but what its pause holds back, judged in one step under the
+    /// queue-order lock of its device, which every request takes as it queues or is granted there.
+    /// Nothing is waited for or changed.
+    fn instance_quiet(&self, alias: &str, instance_id: InstanceId) -> Result<bool, RequestFailure> {
+        let order_lock = self.queue_order_lock(instance_id)?;
+        let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
+        Ok(self.released_with_no_run(alias, instance_id)?
+            && lock(&self.scheduler, HostLocation::ApplyInstanceChange)?
+                .instance_is_quiet(instance_id))
+    }
+
+    /// Module documentation ("The application"): the session the quiet instance of `plan` still holds
+    /// closed under its admission guard (`admission`), nothing when it holds none. Fix round 1: as a
+    /// pause's hand-back closes it, so the entries of the instance its pause holds back, which its
+    /// quiet lets wait, are not ahead of the close lease. `Some`: the refusal of the change, nothing
+    /// of it recorded.
+    fn close_before_application(
+        &self,
+        plan: &EditPlan,
+        links: EventLinksDraft,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let closed = self.close_retained_instance_with(
+            plan.instance_id,
+            links.clone(),
+            false,
+            LeaseReleaseReason::InstancePaused,
+            true,
+            admission,
+        )?;
+        let close_error = match closed {
+            RetainedClose::Ran(Ok(())) => return Ok(None),
+            RetainedClose::Ran(Err(close_error)) => close_error,
+            RetainedClose::LeaseRefused(error) => {
+                return Ok(Some(not_quiet(&plan.alias).caused_by(error.outcome())));
+            }
+        };
+        let Some(unconfirmed) = self.settle_retained_close_failure(
+            HostLocation::ApplyInstanceChange,
+            plan.instance_id,
+            &close_error,
+        )?
+        else {
+            return Ok(None);
+        };
+        match self.contain_failure(unconfirmed, Some(plan.instance_id), links)? {
+            Contained::Latched(error) => Err(RequestFailure::poison_without_terminal(error)),
+            Contained::Fenced(error) | Contained::Failed(error) => {
+                Ok(Some(not_quiet(&plan.alias).caused_by(error.outcome())))
+            }
+        }
+    }
+
+    /// The memory of a change (module documentation), each by its own lock; every failure is the
+    /// Runtime's own.
+    fn edit_instance_memory(
+        &self,
+        plan: EditPlan,
+        checked: CheckedCandidate,
+    ) -> RuntimeHostResult<()> {
+        let startup_taken_away =
+            plan.candidate.changes(STARTUP_PACKAGE_MEMBER) && plan.record.startup_package.is_none();
+        let EditPlan {
+            host,
+            alias,
+            instance_id,
+            registry,
+            record,
+            recognition,
+            application_id,
+            ..
+        } = plan;
+        self.take_applied_config_of_change(checked.over)?;
+        self.replace_instance_record_live(instance_id, record)?;
+        // Fix round 1: a claim that waited behind the pause has nothing to run any more; one the
+        // entry still names a package for runs that package when it is granted
+        // (`run_startup_claim`).
+        if startup_taken_away {
+            self.cancel_queued_startup_claims(instance_id)
+                .map_err(|failure| *failure.error)?;
+        }
+        // A start of an entry that does not declare the member leaves nothing to apply at the
+        // release of its pause.
+        if !host.start_paused.contains(&instance_id) {
+            lock(
+                &self.start_pause_unapplied,
+                HostLocation::ApplyInstanceChange,
+            )?
+            .remove(&instance_id);
+        }
+        match recognition {
+            RecognitionEdit::Kept => {}
+            RecognitionEdit::Bound(binding) => {
+                self.insert_fact_refresh_binding(alias.clone(), binding)?;
+            }
+            RecognitionEdit::Unbound => self.remove_fact_refresh_binding(&alias)?,
+        }
+        let Some(application_id) = application_id else {
+            return Ok(());
+        };
+        // Fix round 2: a ladder that waited behind the pause may be bound to a return-home package
+        // of the application before.
+        self.drop_ladders_of_replaced_application(instance_id)?;
+        registry.set_application(&alias, instance_id, &application_id)
+    }
+}
+
+/// Whether the file's entry of `instance_id` declares `start_paused` `true`, as its manifest's row
+/// says.
+fn declares_start_paused(manifest: &RuntimeConfigManifest, instance_id: InstanceId) -> bool {
+    let key = instance_key(
+        &crate::failure_identity::identifier_text(&instance_id),
+        START_PAUSED,
+    );
+    manifest
+        .parameters
+        .iter()
+        .any(|row| row.key == key && row.value == FactScalar::Boolean(true))
+}

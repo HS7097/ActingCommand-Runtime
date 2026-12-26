@@ -3333,6 +3333,58 @@ tests = [
 ]
 incident = ["#513 B1-3b"]
 
+# Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), the daemon's reader on real files: of a file whose emulator instance bound by discovery changes instance_index, nemu_app_index, device_group or capture_backend, alone or beside a member taken in place, the change is unsupported_change naming the instance and exactly those members by path (a); its application_id changed is its change in a dry run and an apply's read, which hands the host the new application, and another member's change hands none (b).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_4_a_the_members_only_a_restart_takes_are_named_by_path",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_4_b_a_changed_application_is_handed_over_and_no_other_change_hands_one",
+]
+incident = ["#513 B1-4"]
+
+# Workflow #513 B1-4 (contracts/runtime-interface.md, "A change of an entry"), through the daemon's own reader, assembly and backend table, on real files, two fixture instances: start_paused false, stuck_recovery, its cool-down, recovery_ladder_profile, start_emulator, idle, scheduling, execution, display_safe_area and display_layout, each added to one entry in turn: the dry run answers that one member and records nothing, the apply answers it and records the file's rows, and the host closed and started from the file holds the same configuration facts, pauses and first-start pauses. Two entries changed at once and an entry beside a top-level key are not_single_instance, start_paused true on a running instance unsupported_change, in a dry run and an apply alike, nothing changed. Red without the slice: every apply of a changed entry is unsupported_change. No device.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_4::b1_4_actingd_each_member_taken_in_place_leaves_what_a_restart_of_the_file_holds",
+    "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_4::b1_4_actingd_a_change_beside_another_and_a_first_start_pause_are_refused",
+]
+incident = ["#513 B1-4"]
+
+# Workflow #513 B1-4 (contracts/install-cli.md, "Replacing the configuration without a restart"), the Lab's rescue module on fake roots whose Runtime manifest declares runtime-client [12, 21] and a fake Runtime that answers ApplyInstanceChange as scripted: config replace of a file answered as one instance's change in a member taken in place asks the dry run and the apply alone, pauses nothing and restarts nothing; one config_replace journal (stage_file, swap_file, apply_change with change true), the file in place, the replaced one kept, no part left, the run-time instructions compared and as they were (t1). With a member that needs quiet that instance alone is paused before the apply and resumed after it, another party's pause of the other instance kept (pause, stage_file, swap_file, apply_change, release_hold; t2). A dry run refused not_single_instance or unsupported_change, or not known, or answered as another kind of change (the external runners alone, an instance added, one removed), restarts as before with the refusal's keys in restart_keys, nothing applied, one operation and no part left (t3). An apply refused instance_not_quiet puts the file back and hands the pause back, no restart (t4); one refused unsupported_change hands the pause back before the restart's close and goes on to the restart (t5). An apply with no answer keeps the file, the pause and the journal; op resume applies again, holding the instance again first when its pause was lifted, or only checks when the file is in use, then hands the pause back (t6). undo while the Runtime runs on the file is change_applied naming config restore of the kept file, nothing moved, and puts the file back once no Runtime runs (t7). Red without the slice: config replace always restarts. No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t1_a_change_is_applied_without_a_hold_or_a_restart",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t2_a_change_that_needs_quiet_holds_its_instance_alone",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t3_a_file_that_is_no_such_change_restarts_and_names_its_keys",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t4_an_apply_refused_not_quiet_puts_the_file_back_and_hands_its_pause_back",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t5_an_apply_refused_unsupported_restarts_with_nothing_of_the_hold_left",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t6_op_resume_applies_and_hands_the_pause_back",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t7_undo_takes_the_file_back_only_while_the_runtime_does_not_run_on_it",
+]
+incident = ["#513 B1-4"]
+
+# Workflow #513 B1-4 fix round 1 (the independent review of 12-26; contracts/install-cli.md, "Replacing the configuration without a restart"), on the same fake roots. A change that needs its instance quiet while another party holds it with a deadline, a takeover's hold or another tool's: runtime_stop_failed caused by scheduling_pause_held_until_deadline with the instance, the reason and the deadline, the dry run alone asked, nothing held, journalled, swapped or restarted, next naming the takeover's handback (for the takeover's only) and the command again (t8). A change in place the Runtime refuses for its realtime takeover (hold_reason): config_refused_by_target, the file put back, the same next (t9). An instruction the applied file drops, in place, with the instance held first, and found by op resume of an apply with no answer: post_check_failed with failed_checks instructions and the key in instructions.dropped, the file in place, no restart, the held one's own hold kept with its release-hold named (t10). config restore of the kept file takes the same path (t11). A live file another hand changed since the command read it is config_base_changed, that file left as it is and nothing held or journalled (t12). Red without the round: t8 has no next, t9 likewise, t10 ends done and names nothing, t12 is refused by the Runtime after the swap and leaves the operation unfinished; t11 holds before it too (a gate that was missing). No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t8_a_hold_with_a_deadline_refuses_the_change_and_names_the_way_on",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t9_a_change_a_realtime_takeover_refuses_names_its_hand_back",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t10_an_instruction_the_file_drops_fails_the_checks_and_is_named",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t11_config_restore_takes_the_same_path",
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t12_a_live_file_another_hand_changed_refuses_before_anything_is_swapped",
+]
+incident = ["#513 B1-4"]
+
+# Workflow #513 B1-4 fix round 2 (the second review of 12-26; contracts/install-cli.md, "Replacing the configuration without a restart"), on the same fake roots. While the file is applied, in place, with the instance held first, and by an apply with no answer whose effect op resume finds, others clear one instruction of another instance, set another of it and change one of no instance: the checks pass, the record's instructions row holds the changed instance's own alone and nothing dropped, the operation's own hold is handed back and nothing restarts (t13). Red without the round: post_check_failed with an empty dropped, the held one left paused. No device, no sleep.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_513_b1_4::b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file",
+]
+incident = ["#513 B1-4"]
+
 # Workflow #392 V5b (0.12.139; the coordinator's rulings of 12-06, item 9; contracts/runtime-config.md, "Template variants", "Offline"; contracts/package-reference.md, "Template variants"; contracts/lab-operations.json, the parameter template_variants and package check's output), actinglab on synthetic neutral packages and saved frames, no Runtime: every offline reading of a saved frame that judges templates takes --template-variants (MCP template_variants), an instance's template variants, and reads the package as it is prepared for such an instance. 8 x 8 checkerboards each searched in exactly its own 8 x 8: on a frame whose badge only handset_a holds, recognize and is-visible miss it without the option and see it with handset_a, with handset_a,tablet_b and with absent_c,handset_a, not with tablet_b,handset_a (the first name that holds an image decides); the mark handset_a does not hold is read from its own image; detect-page, current-page and observe see the page that forbids the badge without it and the page that requires it with handset_a, and ensure --dry-run finds the instance there; layout probe, searching the whole frame, finds the badge's image best at the mark (the package's own badge is the mark's picture) without it and at the badge with handset_a. The eleven rows (observe, do, ensure, wait on their --scene paths, recognize, is-visible, detect-page, current-page, tap-target, navigate, layout probe) answer template_variants only when given, recognize otherwise the same, and the MCP face takes the member; a capital on each row is validation_failed not_recognised, five names out_of_range (1 to 4), a name twice repeated, an empty name not_recognised, four names taken, the --capture forms refuse it conflicting. package check answers template_variants {templates 2, handset_a covers 1, tablet_b covers 2} for a package with two variants, the members it answered before and no template_variants without them, and a variant image of another size is package_invalid naming package_template_variant_invalid, size_differs and the image's path.
 [[gate]]
 coverage = "Y"

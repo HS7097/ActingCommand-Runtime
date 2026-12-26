@@ -118,7 +118,7 @@ struct RemovePlan {
 type RemovePlanned = Result<Result<RemovePlan, InstanceChangeRefusal>, RequestFailure>;
 
 /// `instance_not_quiet` naming `alias`.
-fn not_quiet(alias: &str) -> InstanceChangeRefusal {
+pub(super) fn not_quiet(alias: &str) -> InstanceChangeRefusal {
     InstanceChangeRefusal::new(InstanceChangeProblem::InstanceNotQuiet).with_alias(alias)
 }
 
@@ -297,6 +297,7 @@ impl HostShared {
             candidate,
             host,
             added,
+            ..
         } = applied;
         let Some((alias, instance_id)) = candidate.instance.clone() else {
             return Ok(Err(InstanceChangeRefusal::new(
@@ -377,19 +378,7 @@ impl HostShared {
         let at = HostLocation::ApplyInstanceChange;
         let order_lock = self.queue_order_lock(instance_id)?;
         let _order = lock(&order_lock, HostLocation::LockInstanceQueueOrder)?;
-        {
-            let pauses = lock(&self.scheduling_pause, at)?;
-            let released = pauses
-                .instance_state(alias)
-                .is_some_and(|pause| pause.stage == InstancePauseStage::Released);
-            if !released || pauses.awaits_client_reset(alias) {
-                return Ok(None);
-            }
-        }
-        let contained = lock(&self.contained_runs, at)?
-            .values()
-            .any(|control| control.instance_id == instance_id);
-        if contained || self.policy_run_registered(instance_id)? {
+        if !self.released_with_no_run(alias, instance_id)? {
             return Ok(None);
         }
         // Nothing opens a session without a lease of the device, and none is granted from here on.
@@ -408,6 +397,31 @@ impl HostShared {
         };
         self.end_retired_entries(dropped).map_err(stopping)?;
         Ok(Some(needs_close))
+    }
+
+    /// Whether `instance_id` (`alias`) is paused at stage `released` with no client's reset owed, no
+    /// contained run and no policy run registered (held by its worker or left for the
+    /// reconciliation): the host's half of an instance's quiet, a removal's and (Workflow #513 B1-4)
+    /// a change's. The caller holds the queue-order lock of its device; each lock here is taken alone.
+    pub(super) fn released_with_no_run(
+        &self,
+        alias: &str,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<bool> {
+        let at = HostLocation::ApplyInstanceChange;
+        {
+            let pauses = lock(&self.scheduling_pause, at)?;
+            let released = pauses
+                .instance_state(alias)
+                .is_some_and(|pause| pause.stage == InstancePauseStage::Released);
+            if !released || pauses.awaits_client_reset(alias) {
+                return Ok(false);
+            }
+        }
+        let contained = lock(&self.contained_runs, at)?
+            .values()
+            .any(|control| control.instance_id == instance_id);
+        Ok(!contained && !self.policy_run_registered(instance_id)?)
     }
 
     /// The coordinator's ruling 83: each routine entry a removal's door took out of its device's

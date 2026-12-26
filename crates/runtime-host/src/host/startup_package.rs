@@ -393,6 +393,11 @@ impl HostShared {
     /// on the claim's key, then the key is released if the run did not take it over. W2-B
     /// (0.12.26): granted, the package waits no longer, so `host.idle_state` keeps it no longer
     /// (`forget_startup_package`) before it runs: a restart after this does not run it twice.
+    /// Workflow #513 B1-4 fix round 1: the package that runs is the one the configuration names for
+    /// the instance now: a claim that waited behind a pause while the instance's entry was changed
+    /// (`instance_edit.rs`) runs the new one, as the claim a restart queues again would. With none
+    /// named any more nothing runs (the apply that took it away cancelled the claims still queued,
+    /// `cancel_queued_startup_claims`; this is one granted meanwhile).
     pub(super) fn run_startup_claim(
         &self,
         pending: &PendingStartupPackage,
@@ -400,8 +405,16 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let ran = self
             .forget_startup_package(pending.instance_id)
-            .and_then(|()| self.run_package_on_key(pending, &mut key, None))
-            .and_then(|run| {
+            .and_then(|()| self.startup_package(pending.instance_id))
+            .and_then(|named| {
+                let Some(request) = named else {
+                    return Ok(());
+                };
+                let pending = PendingStartupPackage {
+                    request,
+                    ..pending.clone()
+                };
+                let run = self.run_package_on_key(&pending, &mut key, None)?;
                 // #486 ASLEEP-2 (register §1.506, ruling 3): a startup package that ran to its end
                 // started the instance's application, so a wake after `close_app` that queued it
                 // binds the next close until a scheduled run admitted on the instance answers it.

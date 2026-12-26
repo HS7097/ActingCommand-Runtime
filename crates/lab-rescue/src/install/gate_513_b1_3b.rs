@@ -71,14 +71,14 @@ const GAME: &str = "neutral-game";
 const SERVER: &str = "neutral-server";
 const HOST_ID: &str = "neutral.host";
 /// The instance the tests remove, and the other one (PAUSE-EXPIRY fix round 2: `gate_pause_expiry`
-/// removes it too).
+/// removes it too; Workflow #513 B1-4: `gate_513_b1_4` changes it, with this file's helpers).
 pub(super) const TARGET: &str = "neutral.a";
-const OTHER: &str = "neutral.b";
-const ID_A: &str = "instance_0000000000000000000000000000000a";
-const ID_B: &str = "instance_0000000000000000000000000000000b";
+pub(super) const OTHER: &str = "neutral.b";
+pub(super) const ID_A: &str = "instance_0000000000000000000000000000000a";
+pub(super) const ID_B: &str = "instance_0000000000000000000000000000000b";
 /// The removal's pause reason, and another party's.
 const REMOVING: &str = "instance.removing";
-const PERSON: &str = "neutral.person";
+pub(super) const PERSON: &str = "neutral.person";
 /// The `runtime-client` range of a Runtime that applies a change, and of one before it.
 pub(super) const APPLIES: [u64; 2] = [12, 21];
 const BEFORE: [u64; 2] = [12, 20];
@@ -106,7 +106,7 @@ fn row(alias: &str) -> Value {
 }
 
 /// The hash of the root's configuration file, as a request names it.
-fn file_hash(root: &Path) -> String {
+pub(super) fn file_hash(root: &Path) -> String {
     let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
     format!("sha256:{}", sha256_hex(&bytes))
 }
@@ -160,7 +160,7 @@ pub(super) fn running(base: &Path, name: &str, host: &FakeHost, client: [u64; 2]
 }
 
 /// The rescue row `name` with `params` on `root`, as [`WORD`]; its one line and exit code.
-fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Value, u8) {
+pub(super) fn rescue_line(host: &FakeHost, root: &Path, name: &str, params: Value) -> (Value, u8) {
     let config = root.join("actingd.config.json");
     let state_root = actingcommand_lab_ops::locate::configured_state_root(&config)
         .expect("the configured state root");
@@ -190,16 +190,16 @@ pub(super) fn remove(host: &FakeHost, root: &Path) -> (Value, u8) {
     remove_alias(host, root, TARGET)
 }
 
-fn top_code(line: &Value) -> &str {
+pub(super) fn top_code(line: &Value) -> &str {
     line["outcome"]["code"].as_str().unwrap_or_default()
 }
 
-fn top_value<'a>(line: &'a Value, key: &str) -> &'a Value {
+pub(super) fn top_value<'a>(line: &'a Value, key: &str) -> &'a Value {
     &line["outcome"]["values"][key]
 }
 
 /// The outcome of `code` in `outcome` or in a link below it.
-fn link_of<'a>(outcome: &'a Value, code: &str) -> Option<&'a Value> {
+pub(super) fn link_of<'a>(outcome: &'a Value, code: &str) -> Option<&'a Value> {
     if outcome["code"] == code {
         return Some(outcome);
     }
@@ -210,7 +210,7 @@ fn link_of<'a>(outcome: &'a Value, code: &str) -> Option<&'a Value> {
 }
 
 /// Every journal of the root, by operation id.
-fn journals(root: &Path) -> Vec<(String, Value)> {
+pub(super) fn journals(root: &Path) -> Vec<(String, Value)> {
     let directory = root.join("install").join("operations");
     let Ok(entries) = fs::read_dir(&directory) else {
         return Vec::new();
@@ -232,7 +232,7 @@ fn journals(root: &Path) -> Vec<(String, Value)> {
 }
 
 /// The journals written since `before`.
-fn new_journals(root: &Path, before: &[(String, Value)]) -> Vec<(String, Value)> {
+pub(super) fn new_journals(root: &Path, before: &[(String, Value)]) -> Vec<(String, Value)> {
     journals(root)
         .into_iter()
         .filter(|(id, _)| !before.iter().any(|(known, _)| known == id))
@@ -240,7 +240,7 @@ fn new_journals(root: &Path, before: &[(String, Value)]) -> Vec<(String, Value)>
 }
 
 /// The journal `id` of the root as it is now.
-fn journal_of(root: &Path, id: &str) -> Value {
+pub(super) fn journal_of(root: &Path, id: &str) -> Value {
     journals(root)
         .into_iter()
         .find(|(known, _)| known == id)
@@ -249,7 +249,7 @@ fn journal_of(root: &Path, id: &str) -> Value {
 }
 
 /// Each step of a journal: its kind and its state, in order.
-fn step_kinds(journal: &Value) -> Vec<(&str, &str)> {
+pub(super) fn step_kinds(journal: &Value) -> Vec<(&str, &str)> {
     journal["steps"]
         .as_array()
         .expect("the steps")
@@ -264,7 +264,7 @@ fn step_kinds(journal: &Value) -> Vec<(&str, &str)> {
 }
 
 /// The step of `kind` of a journal.
-fn step_of<'a>(journal: &'a Value, kind: &str) -> &'a Value {
+pub(super) fn step_of<'a>(journal: &'a Value, kind: &str) -> &'a Value {
     journal["steps"]
         .as_array()
         .expect("the steps")
@@ -279,7 +279,7 @@ fn calls(host: &FakeHost) -> Vec<String> {
 }
 
 /// The words of each request asked, its hash left out.
-fn request_words(host: &FakeHost) -> Vec<String> {
+pub(super) fn request_words(host: &FakeHost) -> Vec<String> {
     calls(host)
         .iter()
         .map(|call| {
@@ -291,7 +291,7 @@ fn request_words(host: &FakeHost) -> Vec<String> {
 }
 
 /// The configuration file's document.
-fn config_of(root: &Path) -> Value {
+pub(super) fn config_of(root: &Path) -> Value {
     serde_json::from_slice(&fs::read(root.join("actingd.config.json")).expect("the configuration"))
         .expect("JSON")
 }
@@ -311,7 +311,7 @@ fn without(config: &Value, alias: &str) -> Value {
 }
 
 /// The names of the steps of an answer, in order.
-fn step_names(line: &Value) -> Vec<&str> {
+pub(super) fn step_names(line: &Value) -> Vec<&str> {
     line["steps"]
         .as_array()
         .expect("the steps")
@@ -321,7 +321,7 @@ fn step_names(line: &Value) -> Vec<&str> {
 }
 
 /// The step `name` of an answer.
-fn step_named<'a>(line: &'a Value, name: &str) -> &'a Value {
+pub(super) fn step_named<'a>(line: &'a Value, name: &str) -> &'a Value {
     line["steps"]
         .as_array()
         .expect("the steps")
@@ -331,7 +331,7 @@ fn step_named<'a>(line: &'a Value, name: &str) -> &'a Value {
 }
 
 /// Whether an operation is unfinished on the root.
-fn unfinished(root: &Path) -> bool {
+pub(super) fn unfinished(root: &Path) -> bool {
     root.join("install").join("current.json").exists()
 }
 

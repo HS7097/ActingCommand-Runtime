@@ -107,7 +107,9 @@
 //! alias, and taken out for a request's time; a request of another row, a row written again, a
 //! normal declaration and a missing hold drop it, and the next judgement loads it again from the
 //! root (so after a restart), with the instance's settings of that moment: until then a change of
-//! the instance's template allowance, variants or display rule does not reach it. A load for a row
+//! the instance's template allowance, variants or display rule does not reach it (Workflow #513 B1-4
+//! fix round 1: a change of the instance's entry in one of those members is refused while its
+//! takeover is realtime, `HostShared::realtime_takeover`). A load for a row
 //! that does not find the package the row names (the declaration of its server now naming another,
 //! or the package read declaring another id) refuses the judgement, `realtime_declaration_invalid`
 //! (`package_changed`, S3 item 6): the agent declares again. It is a cache, never state; the last
@@ -560,6 +562,31 @@ impl HostShared {
             .realtime_hold_rows()?
             .into_iter()
             .find(|row| row.instance_alias == alias && row.hold == *hold))
+    }
+
+    /// Workflow #513 B1-4 fix round 1 (`instance_edit.rs`, "A realtime takeover"): the reason of the
+    /// hold of the realtime takeover `alias` is under now, its pause and its row read as every action
+    /// reads them; `None` when its takeover is normal, its hold has gone, or nobody took it over.
+    pub(super) fn realtime_takeover(
+        &self,
+        alias: &str,
+    ) -> Result<Option<SchedulingPauseReason>, RequestFailure> {
+        let seen = {
+            let pauses = lock(&self.scheduling_pause, OPERATION)?;
+            seen_pause(&pauses, alias)
+        };
+        let Some((reason, Some(due_unix_ms))) = seen else {
+            return Ok(None);
+        };
+        Ok(self
+            .realtime_row(
+                alias,
+                &Hold {
+                    reason,
+                    due_unix_ms,
+                },
+            )?
+            .map(|row| row.hold.reason))
     }
 
     /// Declares the takeover of `alias` under `hold` realtime: the declaration of its game and
@@ -1903,5 +1930,35 @@ impl Judging<'_> {
         let returned = self.host.monotonic_ms()?;
         self.declared.last_press = Some((press, returned));
         Ok(returned)
+    }
+}
+
+/// Workflow #513 B1-4 fix round 1, tests only.
+#[cfg(test)]
+impl RuntimeHost {
+    /// The takeover of `alias` under the hold of `hold_reason` written realtime, or (`realtime`
+    /// false) normal, as a declaration writes its row: no declaration is read, no package loaded
+    /// and nothing judged.
+    pub(crate) fn write_realtime_takeover_for_test(
+        &self,
+        alias: &str,
+        hold_reason: &SchedulingPauseReason,
+        realtime: bool,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(OPERATION)?;
+        let hold = shared
+            .require_realtime_hold(alias, hold_reason)
+            .map_err(|failure| *failure.error)?;
+        let row = realtime.then(|| HoldRow {
+            instance_alias: alias.to_owned(),
+            hold: hold.clone(),
+            game: "fixture-game-a".to_owned(),
+            server: "fixture-server-a".to_owned(),
+            package_id: "fixture.realtime".to_owned(),
+            since_unix_ms: 1,
+        });
+        shared
+            .write_realtime_holds(alias, &hold, row)
+            .map_err(|failure| *failure.error)
     }
 }

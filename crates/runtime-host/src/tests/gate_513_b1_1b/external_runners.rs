@@ -105,6 +105,7 @@ impl RunnersReader {
                 .with_config_selection(selection(CHANGED))
                 .with_config_manifest(manifest),
             added: None,
+            application_id: None,
         }
     }
 }

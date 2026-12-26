@@ -1147,8 +1147,9 @@ it with the dry run's steps and checks. It applies one change: one emulator or f
 (Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
 `host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
-B1-3a, since 0.12.137) one removed, as "A removal" below says; anything else (a change of an entry,
-no change, an iOS handset, an Android handset the file binds to no device) is
+B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
+0.12.191) one whose entry changed, as "A change of an entry" below says; anything else (no change,
+an iOS handset, an Android handset the file binds to no device) is
 `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
@@ -1280,14 +1281,78 @@ store, the ledger's history and the decision memory are not touched, as a restar
 them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
 of the removed one, a fence included, comes with it.
 
+**A change of an entry** (Workflow #513 B1-4, since 0.12.191; no revision changes, no record kind
+is new). An apply whose file differs from the configuration in use by members of one instance's
+entry, its alias and id as they were, changes the instance where it is: it stays registered, no
+other instance is paused, stopped or touched, nothing is paused globally, and what the Runtime holds
+of it afterwards is what a start of the file would hold, but for what the value of before had settled
+already, which stays as after an instruction and which a start would settle anew: a random delay
+already drawn for a due time (unless the change turns the delay off), a stuck-recovery cool-down
+already running, the settings and the profile of a ladder already admitted, and, of a resource book
+turned off, the keys booked meanwhile, unknown until they are read
+([runtime-config.md](runtime-config.md)). A setting changed starts nothing by itself: an emulator
+whose `start_emulator` turned true is started when the emulator watch next finds it stopped (with
+the watch off, not before the next start), not at once as a start does. The members fall in three
+groups:
+
+- taken whatever the instance does, a run reading each at its next use: `start_paused`,
+  `resource_package`, `start_emulator`, `stuck_recovery`, `stuck_recovery_cooldown_secs`,
+  `recovery_ladder_profile`, `scheduling`, `execution`, `idle`, `display_layout`,
+  `display_safe_area`; but while a takeover of the instance is realtime (`RealtimeControl`),
+  `execution`, `display_layout` and `display_safe_area` are `instance_not_quiet` naming it, `keys`
+  those members and `hold_reason` the takeover's hold: the takeover judges by the package it loaded
+  with the settings of before until it ends, which a change neither reaches nor touches (one declared
+  realtime at the very moment of such a change may load the settings of before too). Once it is
+  normal, handed back or past its deadline they are taken as ever;
+- taken only while the instance is quiet: `application_id`, `recognition_package`,
+  `startup_package`. Quiet is a removal's quiet: paused at `released`, no client's reset owed, no
+  contained run, no policy run registered, no lease of it and nothing of it waiting in its device's
+  queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
+  A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
+  it is cancelled when the change leaves it none. A waiting ladder keeps its place unless
+  `application_id` changes: its return-home rung was bound to a package of the failed run's
+  application when it was admitted, so a changed application cancels every recovery of the instance
+  still to come, as a restart keeps none: a queued ladder (`recovery_ladder_suppressed`
+  `admission_denied`), one held for a cool-down's end, an unavailable instance's probe or an entry
+  block, which ends (each `cooldown` once more), and a resource fence left without its ladder waits for
+  a person with its rechecks. A changed `startup_package` or `recognition_package` alone cancels none:
+  a ladder reads the startup package when it climbs and never the recognition package. Any pause
+  at `released` counts, a takeover's too: whoever asks the change looks to whose it is, as the Lab
+  does. Otherwise the apply is `instance_not_quiet` naming it, nothing waited for and nothing
+  changed. A dry run never judges quiet, nor whether a takeover is realtime;
+- taken by a restart alone, `unsupported_change` naming the instance and each such member by path
+  (`keys`), in a dry run and an apply alike: every other member (`instance_index`, `device`,
+  `device_group`, `touch_backend`, `capture_backend`, `nemu_app_index`, the adb and tool members), the
+  instance's `policy.facts.instances` row, any member of a handset's entry, `application_id` of a
+  member of a device group, and `start_paused` named `true` while the first-start rule was never
+  applied to the instance (a start of the file would pause it). A file that leaves its two backends as
+  they are but over which the backends in effect would be others is refused so too.
+
+A changed `application_id` takes the instance's admission guard, without waiting
+(`instance_not_quiet`), and closes the session the instance still holds, on a dedicated close lease,
+as a pause's hand-back does: the one step of a change that reaches a device, after every other
+refusal and before any record; an entry the pause holds back is not ahead of that lease. A lease
+refused (nothing closed, no fence), and a close that leaves its resources unconfirmed (recorded, the
+instance fenced), refuse the change `instance_not_quiet` with that failure as its cause. That fence
+ends as every fence does: the instance's next preparation whose self-check passes lifts it, the
+reconnect of the pause's end or the fence's own periodic recheck
+(`recovery_ladder.fence_recheck`) among them, and a restart keeps none. The next session, a person's
+resume's reconnect first, opens with the new application; the application itself is neither stopped
+nor started. Then the records a start of the file writes: the
+instance's `runtime.instance_bound` for a changed application, then the configuration facts of the
+file that changed; then memory, the file in use, and `command.validated`. From the first record on a
+failure is the Runtime's own and stops it, and its next start of the file reaches the state the apply
+would have left.
+
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
 `not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
 `unsupported_change`, `discovery_failed`, `instance_not_quiet`, `external_runner_in_use`) and, as
 the problem names them, `alias`, `keys` (the key
 paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
-a change would reach; for `external_runner_in_use` those whose runs use the runner) and `generation` (an installed Runtime's); a dry run's refusal records
-nothing. A failure of the Runtime's own while it
+a change would reach; for `external_runner_in_use` those whose runs use the runner), `generation`
+(an installed Runtime's) and `hold_reason` (the hold of the realtime takeover in the way, "A change
+of an entry"); a dry run's refusal records nothing. A failure of the Runtime's own while it
 judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
 fails the request as any request's own failure does.
 

@@ -516,6 +516,20 @@ impl<'h> Operation<'h> {
         self.write()
     }
 
+    /// Workflow #513 B1-4 fix round 1: records S0's run-time instructions alone, as a changed entry's
+    /// apply reads them just before it is sent: what its check after the apply compares. What S0
+    /// holds of a hold's start stays as it is.
+    pub(crate) fn record_s0_instructions(&mut self, instructions: Value) -> Result<(), Outcome> {
+        let s0 = self.journal.s0.get_or_insert(S0 {
+            head: None,
+            epoch: None,
+            pauses: None,
+            instructions: None,
+        });
+        s0.instructions = Some(instructions);
+        self.write()
+    }
+
     /// Workflow #421 INST-2: every step from `from` on that has not begun is done without
     /// running, its evidence `{"skipped": why}` (the planned steps an automatic rollback
     /// replaces).

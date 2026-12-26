@@ -1207,8 +1207,9 @@ impl HostShared {
     /// among them) and the daemon start's preparation of a physical instance
     /// (`ClaimKind::DaemonStartPreparation`, `prepare_physical_instance_on_start`). #480 PG-2b:
     /// with `hand_back`, the lease is the close lease of the instance's own pause handing its
-    /// device back (`close_retained_instance_with`, whose one caller with `hand_back` is
-    /// `release_paused_instance`, fix round 1); while that pause holds the
+    /// device back (`close_retained_instance_with`, whose callers with `hand_back` are
+    /// `release_paused_instance`, fix round 1, and, Workflow #513 B1-4, the change of a paused
+    /// instance's application, `close_before_application`); while that pause holds the
     /// instance, the entries of the instance it holds back (its routine entries: a startup package,
     /// a ladder's claim) are not ahead of the lease either (`PauseHandBack`): none of them can be
     /// granted while the pause holds, they keep their place, and after the resume they are granted
@@ -1444,12 +1445,13 @@ impl HostShared {
 
     /// [`Self::close_retained_instance_while_guarded`], with `hand_back` the caller's word that
     /// the close is an instance pause's hand-back (#480 PG-2b fix round 1, the review's point:
-    /// said by its one caller, `release_paused_instance`, no longer read from `release_reason`):
-    /// the dedicated close lease it grants then passes the instance's own entries that pause
-    /// holds back (`grant_dedicated_instance_lease`). #480 PG-2c fix round 1: a close lease that is
-    /// refused (a holder of the instance's key when no lease may be reused, or the scheduler's
-    /// refusal of its preparation that is not fatal) is told apart from every other failure
-    /// (`RetainedClose::LeaseRefused`): nothing was closed and nothing written to the ledger.
+    /// said by its caller, `release_paused_instance`, no longer read from `release_reason`; Workflow
+    /// #513 B1-4: or `close_before_application`, whose close under an instance's pause at `released`
+    /// is the same): the dedicated close lease it grants then passes the instance's own entries that
+    /// pause holds back (`grant_dedicated_instance_lease`). #480 PG-2c fix round 1: a close lease
+    /// that is refused (a holder of the instance's key when no lease may be reused, or the
+    /// scheduler's refusal of its preparation that is not fatal) is told apart from every other
+    /// failure (`RetainedClose::LeaseRefused`): nothing was closed and nothing written to the ledger.
     pub(super) fn close_retained_instance_with(
         &self,
         instance_id: InstanceId,

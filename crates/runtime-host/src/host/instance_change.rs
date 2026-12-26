@@ -9,7 +9,10 @@
 //! A dry run is not refused because the instance is not quiet: only an apply judges that. Workflow
 //! #501 E1: a file that differs in the section `external_runners` alone is a change too, of no
 //! instance; its apply is `runner_change.rs`'s, and a dry run answers it as any change, without
-//! judging whether a run uses a runner it changes.
+//! judging whether a run uses a runner it changes. Workflow #513 B1-4: and of one instance's entry
+//! changed (`instance_edit.rs`), in the members a running Runtime takes
+//! ([`actingcommand_contract::instance_member_change`]); a dry run answers it with the members that
+//! differ, or refuses it `unsupported_change` naming what only a restart takes, and judges no quiet.
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
@@ -46,6 +49,8 @@
 //!   bad would send every later change of an instance to the restart path. For a change of the
 //!   external runners that row and the parameter row `external_runners` are the change itself and
 //!   may differ, one side without them included; every other subsystem and row must be as it is.
+//!   Workflow #513 B1-4: likewise the row `recognition_packages` for a change of an instance's
+//!   `recognition_package`: it is there once an entry names one and on once a start keeps one.
 //!   Workflow #515 CONFIG-PREFLIGHT: last, each configuration fact an apply
 //!   of the file records over those rows (`HostShared::applied_config_facts`) must be one the
 //!   ledger takes (`candidate_invalid`, the record's refusal its cause: for a record list past its
@@ -73,8 +78,14 @@
 
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
-use actingcommand_contract::{InstanceChange, InstanceChangeKind};
-use actingcommand_runtime_config::{EXTERNAL_RUNNERS, EffectiveConfig, RestoreNote};
+use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_runtime_config::{
+    EXTERNAL_RUNNERS, EffectiveConfig, RECOGNITION_PACKAGE, RestoreNote,
+};
+
+/// Workflow #513 B1-4: the subsystem row of the recognition packages, as the daemon's manifest names
+/// it (added only for a file that names one, on when the start keeps one).
+const RECOGNITION_PACKAGES_SUBSYSTEM: &str = "recognition_packages";
 
 /// The rows the manifest derives from the number of entries, which a change of one instance may
 /// change (actingd's manifest).
@@ -104,6 +115,15 @@ pub struct ReassembledCandidate {
     pub added_binding: Option<(String, String)>,
 }
 
+impl ReassembledCandidate {
+    /// Workflow #513 B1-4: whether the change is of one instance's entry and `member` is among the
+    /// members that differ.
+    pub(super) fn changes(&self, member: &str) -> bool {
+        self.kind == InstanceChangeKind::Change
+            && self.changed_members.iter().any(|changed| changed == member)
+    }
+}
+
 /// Workflow #513 B1-1b: an instance bound by discovery as the Runtime holds it, which an added
 /// instance may not share undeclared (a start refuses two entries outside one device group on one
 /// emulator, `undeclared_shared_device`): its alias, its MuMu index and its bound endpoint (host
@@ -121,6 +141,9 @@ pub struct AppliedConfiguration {
     pub candidate: ReassembledCandidate,
     pub host: RuntimeHostConfig,
     pub added: Option<AddedInstance>,
+    /// Workflow #513 B1-4: the application the file's entry of a changed instance names, when its
+    /// `application_id` is among the members that differ; `None` for every other change.
+    pub application_id: Option<String>,
 }
 
 /// Workflow #513 B1-1b: the registration of an instance an apply adds, as a start registers it.
@@ -148,8 +171,9 @@ pub trait DeferredInstanceRegistration: Send {
 
 /// Why the daemon's reader, or the host, refused a change (module documentation): the problem,
 /// the instance it is about, the key paths or configuration keys it names, the other instances it
-/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from, and
-/// the refusal behind it.
+/// would reach, (Workflow #513 B1-1b) the installation's generation the Runtime runs from,
+/// (Workflow #513 B1-4 fix round 1) the hold of the realtime takeover in the way, and the refusal
+/// behind it.
 #[derive(Debug, Clone)]
 pub struct InstanceChangeRefusal {
     problem: InstanceChangeProblem,
@@ -157,6 +181,8 @@ pub struct InstanceChangeRefusal {
     keys: Vec<String>,
     aliases: Vec<String>,
     generation: Option<u64>,
+    // Boxed, so the refusal stays below clippy's `result_large_err` size.
+    hold_reason: Option<Box<SchedulingPauseReason>>,
     cause: Option<Outcome>,
 }
 
@@ -168,6 +194,7 @@ impl InstanceChangeRefusal {
             keys: Vec::new(),
             aliases: Vec::new(),
             generation: None,
+            hold_reason: None,
             cause: None,
         }
     }
@@ -228,6 +255,13 @@ impl InstanceChangeRefusal {
         self
     }
 
+    /// Workflow #513 B1-4 fix round 1: the refusal of a change the instance's realtime takeover
+    /// stands in the way of, naming the reason of its hold (`instance_not_quiet`).
+    pub(super) fn held_by(mut self, hold_reason: SchedulingPauseReason) -> Self {
+        self.hold_reason = Some(Box::new(hold_reason));
+        self
+    }
+
     /// The refusal with the refusal behind it.
     pub fn caused_by(mut self, cause: Outcome) -> Self {
         self.cause = Some(cause);
@@ -242,6 +276,7 @@ impl InstanceChangeRefusal {
             keys,
             aliases,
             generation,
+            hold_reason,
             cause,
         } = self;
         let error = RuntimeHostError::request(
@@ -262,6 +297,10 @@ impl InstanceChangeRefusal {
             };
             let outcome = match generation {
                 Some(generation) => outcome.generation(generation),
+                None => outcome,
+            };
+            let outcome = match &hold_reason {
+                Some(hold_reason) => outcome.hold_reason(hold_reason.as_str()),
                 None => outcome,
             };
             if aliases.is_empty() {
@@ -299,7 +338,9 @@ pub trait InstanceReassembler: Send + Sync {
     /// candidate) as the start reads it, its sha256 `config_sha256`, and judges it against the
     /// configuration in use with the same steps as [`Self::reassemble_candidate`]; for an instance
     /// added, hands over what a start of the file hands the host and the instance's registration
-    /// ([`AppliedConfiguration`]). `discovered`: the instances the Runtime holds bound by
+    /// ([`AppliedConfiguration`]); Workflow #513 B1-4: for one changed, what a start hands the host
+    /// and the application its entry names, when that differs. `discovered`: the instances the
+    /// Runtime holds bound by
     /// discovery. Reads only; the reader takes the file as the configuration in use at
     /// [`Self::adopt`]. A reader that applies nothing refuses (`unsupported_change`).
     fn reassemble_configuration(
@@ -451,6 +492,13 @@ impl HostShared {
         {
             return Err(refused.denied());
         }
+        // Workflow #513 B1-4: a change this Runtime does not make in place, likewise.
+        if candidate.kind == InstanceChangeKind::Change
+            && let Some((alias, instance_id)) = &candidate.instance
+            && let Some(refused) = self.edit_refusal(&candidate, alias, *instance_id)?
+        {
+            return Err(refused.denied());
+        }
         let target = candidate
             .instance
             .as_ref()
@@ -458,6 +506,9 @@ impl HostShared {
         let checked = self
             .check_over_candidate(&candidate, target.as_deref())?
             .map_err(InstanceChangeRefusal::denied)?;
+        if let Some(refused) = super::instance_edit::moved_backends(&candidate, &checked) {
+            return Err(refused.denied());
+        }
         // Workflow #515 CONFIG-PREFLIGHT: the configuration facts an apply of the file would record
         // (a start of it records the same), checked as the apply checks them before it writes
         // anything, so the dry run refuses what the apply would.
@@ -541,8 +592,13 @@ impl HostShared {
         // Workflow #501 E1 (module documentation): the two rows a change of the external runners is
         // of, which may differ for it and for no other change.
         let runners_change = candidate.kind == InstanceChangeKind::ExternalRunners;
+        // Workflow #513 B1-4 (module documentation): and the row a changed recognition package is of.
+        let recognition_change = candidate.changes(RECOGNITION_PACKAGE);
         let mut subsystems = differing_subsystems(&now, &candidate.manifest);
-        subsystems.retain(|name| !(runners_change && name == EXTERNAL_RUNNERS));
+        subsystems.retain(|name| {
+            !(runners_change && name == EXTERNAL_RUNNERS)
+                && !(recognition_change && name == RECOGNITION_PACKAGES_SUBSYSTEM)
+        });
         if !subsystems.is_empty() {
             return Ok(Err(InstanceChangeRefusal::new(
                 InstanceChangeProblem::SubsystemsChanged,

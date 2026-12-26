@@ -42,7 +42,11 @@
 //!   instance's change either (`not_single_instance`, the key `instances` or
 //!   `policy.facts.instances`): moved, or moved and changed.
 //! - **What is not made** (`unsupported_change`): a change of a handset's entry, a changed
-//!   `instance_id`, and a private binding row that differs. Workflow #513 B1-H1 (the coordinator's
+//!   `instance_id`, and a private binding row that differs. Workflow #513 B1-4: of a changed
+//!   instance, any member a running Runtime does not take
+//!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
+//!   device group, its two backends, its adb and tool settings, its policy row), all of them named by
+//!   path (`keys`), so the file takes the restart path. Workflow #513 B1-H1 (the coordinator's
 //!   rulings of 12-05): but an Android handset added is made (an iOS handset's add, and a
 //!   handset's change or removal, are not), and the rows are compared by alias, outside the one
 //!   instance's alias: each other alias's row equal (a file not read, without a handset, binds
@@ -82,7 +86,9 @@
 //!   it and the instance's registration as the start registers it: an explicit or fixture entry's
 //!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
 //!   outside one device group, is the start's refusal: `candidate_invalid`), or an entry bound by
-//!   discovery to complete from the host's discovery by the start's own resolution.
+//!   discovery to complete from the host's discovery by the start's own resolution. Workflow #513
+//!   B1-4: for an instance changed, what a start of the file hands it and, when the entry's
+//!   `application_id` differs, the one the file names.
 //! - **The external runners** (Workflow #501 E1; `contracts/runtime-config.md`, "External
 //!   runners"). When no instance's part differs and the two canonical forms are equal without their
 //!   section `external_runners`, the change is that section's (`InstanceChangeKind::ExternalRunners`),
@@ -98,8 +104,8 @@
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose, InstanceChangeKind,
-    InstanceId,
+    APPLICATION_ID_MEMBER, DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose,
+    InstanceChangeKind, InstanceId, instance_member_change,
 };
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
@@ -330,16 +336,22 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
                 _ => false,
             };
             if !made {
-                return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_alias(alias));
-            }
-            if change
-                .changed_members
-                .iter()
-                .any(|member| member == INSTANCE_ID)
-            {
                 return Err(refusal(InstanceChangeProblem::UnsupportedChange)
                     .with_alias(alias)
-                    .with_keys(key_path(&entry_path(alias), INSTANCE_ID)));
+                    .with_keys(member_paths(alias, &change.changed_members)));
+            }
+            // Workflow #513 B1-4 (module documentation): the members only a restart takes, the
+            // `instance_id` among them.
+            let restart = change
+                .changed_members
+                .iter()
+                .filter(|member| instance_member_change(member).is_none())
+                .cloned()
+                .collect::<Vec<_>>();
+            if !restart.is_empty() {
+                return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+                    .with_alias(alias)
+                    .with_keys(member_paths(alias, &restart)));
             }
             // The id of an added instance is the candidate's; of any other, the file's in use.
             let source = match change.kind {
@@ -589,6 +601,18 @@ impl InstanceReassembler for ConfigReassembler {
         let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use.canonical)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
+        // Workflow #513 B1-4: the application a changed entry names, when it differs.
+        let application_id = match &change.alias {
+            Some(alias)
+                if change
+                    .changed_members
+                    .iter()
+                    .any(|member| member == APPLICATION_ID_MEMBER) =>
+            {
+                entry_application_id(&candidate.canonical, alias)
+            }
+            _ => None,
+        };
         let next = if change.kind == InstanceChangeKind::ExternalRunners {
             Taken::Canonical(candidate.canonical)
         } else {
@@ -628,6 +652,7 @@ impl InstanceReassembler for ConfigReassembler {
             },
             host: finished.host,
             added,
+            application_id,
         })
     }
 
@@ -658,6 +683,17 @@ fn entry_instance_id(canonical: &Value, alias: &str) -> Result<InstanceId, Insta
         .and_then(|entry| entry.get(INSTANCE_ID))
         .and_then(|id| serde_json::from_value::<InstanceId>(id.clone()).ok())
         .ok_or_else(|| refusal(InstanceChangeProblem::CandidateInvalid))
+}
+
+/// Workflow #513 B1-4: the `application_id` of `alias`'s entry in `canonical`, as the entry names
+/// it; `None` for an entry that names none.
+fn entry_application_id(canonical: &Value, alias: &str) -> Option<String> {
+    entries(canonical)
+        .iter()
+        .find(|entry| entry_alias(entry) == Some(alias))
+        .and_then(|entry| entry.get(APPLICATION_ID_MEMBER))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 /// Two entries of one alias or of one instance id, which a start's registry refuses
@@ -937,6 +973,21 @@ fn key_path(path: &str, key: &str) -> Option<String> {
 /// The path of `alias`'s entry.
 fn entry_path(alias: &str) -> String {
     format!("{INSTANCES}[{alias}]")
+}
+
+/// Workflow #513 B1-4: the paths of `members`, changed members of `alias`'s part of the file: each
+/// of its entry's below the entry, the row of the policy's instances by the list's own path.
+fn member_paths(alias: &str, members: &[String]) -> Vec<String> {
+    members
+        .iter()
+        .filter_map(|member| {
+            if member == POLICY_ROWS_PATH {
+                Some(member.clone())
+            } else {
+                key_path(&entry_path(alias), member)
+            }
+        })
+        .collect()
 }
 
 /// The key paths where `before` and `after` differ, in order, each once: an object by its

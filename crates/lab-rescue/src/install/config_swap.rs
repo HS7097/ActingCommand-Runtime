@@ -24,10 +24,17 @@
 //! and no close or start: the pause step, the files, then the apply ([`REMOVED_INPUT`]); once its
 //! target is held, the live file must still be the one the candidate was composed from
 //! ([`base_moved`]).
+//!
+//! Workflow #513 B1-4 (`contracts/install-cli.md`, "Replacing the configuration without a restart"):
+//! `config replace` and `config restore` of a file that changes one instance's entry in members the
+//! running Runtime takes: one `config_replace` operation with no close or start ([`CHANGED_INPUT`]):
+//! the files, then the apply; with a member that needs the instance quiet, the hold of that one
+//! instance first and its release after the apply.
 
 use super::deploy::HoldStart;
 use super::files;
 use super::host::Host;
+use super::instance_change::ApplyKind;
 use super::journal::{self, Opening, Operation, PlannedStep, Previous, StepKind, StepState};
 use super::manifest::Half;
 use super::plan::Loaded;
@@ -246,10 +253,13 @@ pub(crate) fn candidate(
 /// step `apply_change`, `super::instance_change`), with no hold. Workflow #513 B1-H2: an Android
 /// handset's apply comes after both swaps, the binding file's first ([`BindingsSwap`]). Workflow
 /// #513 B1-3b: `instance remove`'s, its input [`REMOVED_INPUT`] and `added` the removed instance's
-/// record, applied after the pause step of its hold (no close, no start).
+/// record, applied after the pause step of its hold (no close, no start). Workflow #513 B1-4: a
+/// changed entry's, its input [`CHANGED_INPUT`] and `added` the record of the change; and the part of
+/// a file `config replace` puts in place on the restart path, staged for its dry run, which records
+/// no input of its own (`None`).
 pub(crate) struct Staged {
     pub(crate) part: String,
-    pub(crate) input: &'static str,
+    pub(crate) input: Option<&'static str>,
     pub(crate) added: Value,
     pub(crate) bindings: Option<BindingsSwap>,
     pub(crate) apply: bool,
@@ -409,8 +419,11 @@ pub(crate) fn instructions_refusal(
 ) -> Result<Option<Outcome>, Outcome> {
     let journal = operation.journal();
     // Workflow #513 B1-3b: `instance remove`'s operation is applied by the running Runtime, which
-    // judges the file itself.
-    if journal.kind != OperationKind::ConfigReplace || journal.inputs.get(REMOVED_INPUT).is_some() {
+    // judges the file itself. Workflow #513 B1-4: a changed entry's too.
+    let applied = [REMOVED_INPUT, CHANGED_INPUT]
+        .iter()
+        .any(|input| journal.inputs.get(*input).is_some());
+    if journal.kind != OperationKind::ConfigReplace || applied {
         return Ok(None);
     }
     // The instance `instance add` added or `instance device` changed; Workflow #515
@@ -570,6 +583,11 @@ pub(crate) const DEVICE_INPUT: &str = "instance_device";
 /// Workflow #513 B1-3b: the input of a `config_replace` journal that records the instance
 /// `instance remove` removed (`super::instance_remove::Removed::value`).
 pub(crate) const REMOVED_INPUT: &str = "instance_remove";
+/// Workflow #513 B1-4: the input of a `config_replace` journal that records the change of one
+/// instance's entry a running Runtime was asked to apply: its `alias` and `instance_id`, the
+/// `changed_members` the Runtime's dry run named, whether the instance is held first (`quiet`) and
+/// then the hold's `pause_reason`.
+pub(crate) const CHANGED_INPUT: &str = "instance_change";
 /// External runners E3: the input of a `config_replace` journal that records the change of an
 /// external runner's entry (`super::runner_edit::Composed::record`).
 pub(crate) const RUNNER_INPUT: &str = "external_runner";
@@ -637,7 +655,7 @@ impl BindingsPlan {
 }
 
 /// The input of a `config_replace` journal that names the file the swap keeps the live one as.
-const BACKUP_INPUT: &str = "backup";
+pub(crate) const BACKUP_INPUT: &str = "backup";
 
 /// Workflow #453 S3 fix 1 (the coordinator's answer 3): whether the `config_replace` `operation`
 /// began while no Runtime answered (`config replace`, `config restore` or `instance add` while the
@@ -695,7 +713,8 @@ pub(crate) fn stopped_target(
 /// Workflow #479 INST-H: with `bindings`, the binding file's part staged after the configuration's,
 /// and its swap before or after the configuration's by the plan's order. Workflow #513 B1-3b: an
 /// apply with a hold (`instance remove`'s, [`REMOVED_INPUT`]) has the pause step first, then the
-/// files and the apply, and no close, start or checks after a start.
+/// files and the apply, and no close, start or checks after a start. Workflow #513 B1-4: a changed
+/// entry's ([`CHANGED_INPUT`]) alike, and with a hold its release after the apply.
 fn steps(
     candidate: &Candidate,
     commit: Option<&str>,
@@ -709,7 +728,9 @@ fn steps(
         |staged| staged.part.clone(),
     );
     let kept = format!("{CONFIG_FILE}.prev-{ms}");
-    let removes = staged.is_some_and(|staged| staged.apply && staged.input == REMOVED_INPUT);
+    let applies = staged
+        .filter(|staged| staged.apply)
+        .map(|staged| ApplyKind::of(staged.input));
     let mut steps: Vec<PlannedStep> = Vec::new();
     if let Some((begun, loaded)) = hold {
         steps.push((
@@ -721,7 +742,7 @@ fn steps(
                 loaded.settings.stop_drain_timeout_ms,
             ),
         ));
-        if !removes {
+        if applies.is_none() {
             steps.push((
                 StepKind::Close,
                 "runtime".to_owned(),
@@ -766,7 +787,7 @@ fn steps(
     // Workflow #513 B1-2: the apply of the added instance, after the swaps, naming the
     // configuration's swap (put back when the Runtime refuses the change). Workflow #513 B1-H2:
     // and the binding file's, when there is one (put back after it).
-    if let Some(staged) = staged.filter(|staged| staged.apply) {
+    if let (Some(staged), Some(kind)) = (staged, applies) {
         let swap_of = |configuration: bool| {
             steps
                 .iter()
@@ -777,19 +798,28 @@ fn steps(
         };
         let swap = swap_of(true).unwrap_or(steps.len());
         let bindings_swap = swap_of(false);
-        steps.push(if staged.input == RUNNER_INPUT {
+        steps.push(if staged.input == Some(RUNNER_INPUT) {
             // External runners E3: the change of the external runners, of no instance.
             super::runner_change::planned(candidate, &staged.added, swap)
         } else {
-            super::instance_change::planned(candidate, &staged.added, swap, bindings_swap, removes)
+            super::instance_change::planned(candidate, &staged.added, swap, bindings_swap, kind)
         });
     }
     // The hold stays after the checks: the module reads `alive` first, then releases it. Workflow
-    // #513 B1-3b: a removal's hold goes with the instance its apply removes.
-    if hold.is_some() && !removes {
-        let commit = json!({"commit": commit});
-        steps.push((StepKind::Start, "runtime".to_owned(), commit.clone()));
-        steps.push((StepKind::PostCheck, "runtime".to_owned(), commit));
+    // #513 B1-3b: a removal's hold goes with the instance its apply removes. Workflow #513 B1-4: a
+    // change's is handed back once its apply is checked.
+    match (hold, applies) {
+        (Some(_), None) => {
+            let commit = json!({"commit": commit});
+            steps.push((StepKind::Start, "runtime".to_owned(), commit.clone()));
+            steps.push((StepKind::PostCheck, "runtime".to_owned(), commit));
+        }
+        (Some((begun, _)), Some(ApplyKind::Change)) => steps.push((
+            StepKind::ReleaseHold,
+            "runtime".to_owned(),
+            super::hold::ReleaseIntent::value(&begun.hold.reason, false),
+        )),
+        (Some(_) | None, _) => {}
     }
     steps
 }
@@ -817,8 +847,10 @@ pub(crate) fn open<'h>(
         "hold": hold.map(|begun| begun.hold.reason.clone()),
         "known_pauses": hold.map(|begun| begun.hold.known.clone()),
     });
-    if let Some(staged) = staged {
-        inputs[staged.input] = staged.added.clone();
+    if let Some(staged) = staged
+        && let Some(input) = staged.input
+    {
+        inputs[input] = staged.added.clone();
     }
     // Workflow #479 INST-H: the binding file's part and the file it replaces, read before the
     // operation opens.

@@ -1416,6 +1416,56 @@ restore` ([lab-operations.json](lab-operations.json)).
     (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
     add` of the alias again of an ended one: a new instance, what the fact store keeps by the
     alias still there.
+  - **Replacing the configuration without a restart** (Workflow #513 B1-4, since 0.12.191).
+    `config replace <file>` and `config restore <backup>` have two paths. Once check-config passed
+    the file, with a Runtime running whose manifest declares `runtime-client` 21 or later, the file
+    is staged beside the live one and the Runtime is asked for its dry run (`ApplyInstanceChange`;
+    [runtime-interface.md](runtime-interface.md), "A change of an entry"), nothing held yet.
+    **Answered as one instance's entry changed**, the file is applied without a restart: under the
+    writer lock, while the live file is still the one the command read (`config_base_changed`
+    otherwise, nothing held or swapped), one `config_replace` journal (input `instance_change`:
+    `alias`, `instance_id`, `changed_members`, `quiet`) of `stage_file`, `swap_file` and
+    `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
+    `config.selection` the new file's hash (`config`) and the instance's run-time instructions as
+    they were (`instructions`, below). No instance is paused, unless a changed member needs the
+    instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
+    first (`pause`, the command's own reason; another party's pause of it kept and none set) and
+    released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
+    held), `apply`; the answer's `changed` is the journal's input. **The instructions** compared
+    are those on the changed instance's own keys, the ones the file can drop or supersede: each that
+    S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
+    instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is
+    no fault of the file's and fails nothing (nobody sets one while a Runtime is restarted, so the
+    post-start check compares them all). One the file drops or supersedes (a `config set` of a
+    key the file now names) ends the command `post_check_failed` with `failed_checks` naming
+    `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
+    and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
+    file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
+    again (`config set` of the key).
+    **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
+    refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
+    `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
+    instance is given no other application or package under the hands of who holds it, and the
+    Runtime is not restarted for it either. This is unlike the path with a restart, which every such
+    file took until 0.12.190 and which borrows that pause. `next` names the way on: `handback` of the
+    takeover whose hold it is, by whoever took the instance over (`handback <instance> --takeover
+    <id>`; absent for another tool's hold, which ends at its deadline), then `config_replace`, the
+    command again. The same two are named when the Runtime refuses the apply because the takeover is
+    realtime (`instance_not_quiet` with `hold_reason`: `execution`, `display_layout` or
+    `display_safe_area` changed), the file put back. **Every other answer**, an instance
+    added or removed so, `external_runners` (which the rows of "Changing one external runner" change
+    without one), no change, a refusal and no answer among them, takes the path with a restart as
+    "The Lab's rescue module" says it; the step `dry_run` carries the Runtime's answer, or its
+    refusal and in `restart_keys` the keys it names.
+    A refused apply is recorded, then the file put back, then the operation's own pause handed back;
+    it ends with the refusal (`instance_not_quiet` among them: ask again once what kept it is over;
+    a ladder or a startup package its pause holds back keeps nothing waiting), but one refused
+    `unsupported_change` with nothing left held goes on to the restart in the same call. An apply
+    with no answer leaves the file and the pause (`next` names `op resume`, which checks a file in
+    use, and otherwise holds the instance again when nothing holds it and sends the apply once more).
+    `undo` puts the file back before the apply is sent, or once no Runtime runs; while the Runtime
+    runs on the new file, or the apply was sent, it is `change_applied`, `next` naming `op resume` of
+    an unfinished operation and `config restore` of the kept file of an ended one.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -1826,7 +1876,9 @@ The rescue face:
   before anything changes, then stops with hold, stages it as `actingd.config.json.new-<ms>.part`,
   swaps it in with the replaced file kept as `actingd.config.json.prev-<ms>`, starts, waits for
   `alive` and releases (the file's content is never printed, only its SHA-256); `config restore
-  <prev>` does the same with a kept `.prev-<ms>`. Workflow #515 CONFIG-PREFLIGHT: in the hold,
+  <prev>` does the same with a kept `.prev-<ms>`. Workflow #513 B1-4: a file that changes one
+  instance's entry in what a running Runtime takes is applied without any of that ("Replacing the
+  configuration without a restart", above). Workflow #515 CONFIG-PREFLIGHT: in the hold,
   after its pause and before the close, both hand the running Runtime's `host.config_overrides`
   rows, when it holds any, to the live build's check-config with the file (`--instructions`, as
   "What device drives an instance" says for `instance device`). Fix round 1: the file handed over
@@ -2820,7 +2872,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 | `start` (INST-2) | stopped | unlocked | taken (or already held) + `run.lock` | configuration passes check-config |
 | `stop` (INST-2) | running | — | not taken alone; taken inside an update | its guards |
 | `new` (INST-6; the rescue row, Workflow #453 S4) | — (never started) | — | created | the root and the state root absent or empty folders; the build verifies; I ∩ R for `actingd-config` |
-| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3) | running (stop with hold), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens; running, the state disk at the soft line before the hold (#503 INST-DISK) |
+| the rescue module's `config replace`, `config restore` (LAB-3; Workflow #453 S3; Workflow #513 B1-4) | running (stop with hold; or, when its dry run takes one instance's entry changed, applied without a restart), or stopped: no actingd under the root | unlocked when stopped | taken | the file passes the live build's check-config; stopped judged under the writer lock before the operation opens; running, on the path with a restart, the state disk at the soft line before the hold (#503 INST-DISK) |
 | the rescue module's `instance add` (INST-5; Workflow #453 S3; Workflow #513 B1-2) | running (stop with hold; the new instance paused after the start; or, when its dry run takes the one instance added, applied without a restart), or stopped: no actingd under the root (the new entry declares `start_paused`) | unlocked when stopped | taken | stopped judged before the candidate is written and again under the writer lock; the candidate passes the live build's check-config; on the path with a restart, the state disk at the soft line before the hold (#503 INST-DISK; `instance device` too) |
 
 ### Locks and the watchdog

@@ -220,7 +220,8 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
                 Some(next) => Answer::new(refusal).with("next", next),
                 None => Err(refusal),
             };
-        } else if super::instance_change::removes(operation.journal()) {
+        } else if super::instance_change::holds_target(operation.journal()) {
+            // Workflow #513 B1-4: and a change's whose operation held its instance first.
             removal = Some(state_root);
         }
         Some(lock)

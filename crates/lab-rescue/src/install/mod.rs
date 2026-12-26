@@ -287,6 +287,11 @@ mod gate_513_b1_h2;
 // without a restart: its refusals, its hold of one instance, `op resume` and `undo`.
 #[cfg(test)]
 mod gate_513_b1_3b;
+// Test-only: Workflow #513 B1-4, the rescue module's `config replace` of a file that changes one
+// instance's entry applied by a running Runtime without a restart, its way back to the restart, `op
+// resume` and `undo`.
+#[cfg(test)]
+mod gate_513_b1_4;
 // Test-only: Workflow #437 AG-2, the rescue module's `instance add` and `instance device` of an
 // Android handset in a device group: the first member without a restart, every other on the
 // restart path, `op resume` and `undo` between its two swaps.

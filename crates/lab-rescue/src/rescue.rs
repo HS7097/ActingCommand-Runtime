@@ -62,6 +62,12 @@
 //!   of the Runtime's status (`crate::install::instance_change`). What the Runtime takes only with a
 //!   restart, and a Runtime stopped or one that does not serve the request, is refused with
 //!   nothing held or swapped, `next` naming `config replace` of the candidate.
+//! - **`config replace` without a restart** (Workflow #513 B1-4; `contracts/install-cli.md`,
+//!   "Replacing the configuration without a restart"; `config restore` alike): a running Runtime that
+//!   applies a change is asked, before anything is held, what the file changes; one instance's entry
+//!   changed in members it takes is swapped in and applied ([`hot_change`]), that instance alone
+//!   held first when a member needs it quiet; everything else restarts as before, the step
+//!   `dry_run` naming the keys that need it.
 //! - **The binding** (Workflow #434 LAB-6S2-B1; §2.4, §4.3). A request the module sends to a
 //!   running Runtime keeps the CLI envelope `actingctl install`'s requests carry
 //!   (`crate::install::runtime`), and its connection binds the Lab channel with the module's word,
@@ -129,7 +135,9 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
-use actingcommand_contract::{INSTALL_SELECTION_PATH, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    INSTALL_SELECTION_PATH, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
@@ -1779,7 +1787,11 @@ fn bindings_swap(staged: devices::StagedBindings, first: bool) -> config_swap::B
 /// coordinator's rulings of 12-05, 42, 51 and 53): an Android handset's candidate takes the same
 /// dry run; the hot path gets the writer lock taken for its binding file and the binding file's
 /// part ([`HotInputs`]), and on its way back to the restart path that same pair of parts is
-/// committed here, in this path's order (the configuration first).
+/// committed here, in this path's order (the configuration first). Workflow #513 B1-4: the file of
+/// `config replace` and `config restore` is asked of such a Runtime too, staged as the part of the
+/// swap (`install::instance_change::dry_run_replace`): one instance's entry changed takes the hot
+/// path ([`hot_change`]), everything else, an apply refused `unsupported_change` with the file put
+/// back too, the path above with that part.
 fn commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -1858,6 +1870,35 @@ fn commit(
                 steps.push(step("dry_run", &refused, Value::Null));
             }
         }
+    }
+    // Workflow #513 B1-4: the file of `config replace` or `config restore`, staged beside the live one
+    // for its dry run. A Runtime that declares less is not asked, and one not running has nothing to
+    // apply.
+    let mut staged_part = None;
+    if commit.adding.is_none()
+        && instance_change::applies(paths)
+        && running(context, loaded, command)?
+    {
+        let part = instance_add::stage(context.host, paths, &files::read_all(&candidate.path)?)?;
+        match instance_change::dry_run_replace(context.host, loaded, &candidate, &part) {
+            instance_change::ReplaceDryRun::Applies(change) => {
+                steps.push(step("dry_run", &install::done(command), json!(change)));
+                let inputs = HotChange {
+                    candidate: &candidate,
+                    part: &part,
+                    change: &change,
+                };
+                if let Some(exit) = hot_change(context, paths, loaded, commit, &inputs, &mut steps)?
+                {
+                    return Ok(exit);
+                }
+            }
+            instance_change::ReplaceDryRun::Restart(outcome, result) => {
+                let outcome = outcome.unwrap_or_else(|| install::done(command));
+                steps.push(step("dry_run", &outcome, result));
+            }
+        }
+        staged_part = Some(part);
     }
     let _lock = match early_lock {
         Some(lock) => lock,
@@ -1953,13 +1994,24 @@ fn commit(
     if let Some(swap) = &bindings {
         config_swap::bindings_as_staged(swap, command)?;
     }
-    let staged = commit.adding.map(|adding| config_swap::Staged {
-        part: adding.part.clone(),
-        input: adding.input,
-        added: adding.record.clone(),
-        bindings,
-        apply: false,
-    });
+    let staged = match commit.adding {
+        Some(adding) => Some(config_swap::Staged {
+            part: adding.part.clone(),
+            input: Some(adding.input),
+            added: adding.record.clone(),
+            bindings,
+            apply: false,
+        }),
+        // Workflow #513 B1-4: the part staged for the dry run is the swap's own, so no copy of it
+        // stays.
+        None => staged_part.map(|part| config_swap::Staged {
+            part,
+            input: None,
+            added: Value::Null,
+            bindings: None,
+            apply: false,
+        }),
+    };
     let operation = config_swap::open(
         context.host,
         paths,
@@ -2127,7 +2179,7 @@ fn hot(
     }
     let staged = config_swap::Staged {
         part: adding.part.clone(),
-        input: adding.input,
+        input: Some(adding.input),
         added: adding.record.clone(),
         // Ruling 42: on this path the binding file goes first.
         bindings: inputs.bindings.map(|swap| config_swap::BindingsSwap {
@@ -2442,7 +2494,7 @@ fn refused_with_way_out(
 /// set), then one `config_replace` operation: its pause step (which refuses a live file changed
 /// since the candidate was composed, `config_base_changed`, and hands its pause back), the swap,
 /// and the step `apply_change` (`instance_change`: the apply, its refusal and its checks). Its
-/// answer has the steps `check_config`, `dry_run`, `pause` and `apply` ([`removal_steps`]); an
+/// answer has the steps `check_config`, `dry_run`, `pause` and `apply` ([`applied_steps`]); an
 /// apply with no answer leaves the file and the pause, `next` naming `op resume` (ruling 92).
 fn remove_commit(
     context: &Context<'_>,
@@ -2517,7 +2569,7 @@ fn remove_commit(
     };
     let staged = config_swap::Staged {
         part: part.to_owned(),
-        input: config_swap::REMOVED_INPUT,
+        input: Some(config_swap::REMOVED_INPUT),
         added: record,
         bindings: None,
         apply: true,
@@ -2537,7 +2589,14 @@ fn remove_commit(
         // Ruling 92: no answer settles the apply: the file and the pause stay, the journal is
         // unfinished, for `op resume`.
         Err(failure) => {
-            removal_steps(context, paths, &operation_id, &failure, None, &mut steps);
+            applied_steps(
+                context,
+                paths,
+                REMOVE,
+                &operation_id,
+                (&failure, None),
+                &mut steps,
+            );
             let mut members = Map::new();
             add_next(
                 &mut members,
@@ -2547,12 +2606,12 @@ fn remove_commit(
             return Ok(composite_exit(context, steps, failure, members));
         }
     };
-    removal_steps(
+    applied_steps(
         context,
         paths,
+        REMOVE,
         &operation_id,
-        &applied.outcome,
-        Some(&applied),
+        (&applied.outcome, Some(&applied)),
         &mut steps,
     );
     if stops(&applied) {
@@ -2577,20 +2636,214 @@ fn remove_commit(
     Ok(composite_exit(context, steps, done, members))
 }
 
-/// Workflow #513 B1-3b (ruling 96): the steps of `instance remove`'s operation `operation_id` its
-/// answer lists after `check_config` and `dry_run`, in `instance add`'s shape: `pause` once the
-/// hold's pause step began (done, or `outcome` where the operation ended in it; its state and what
-/// it recorded: the instance held, its drain, its own pause), then `apply` once the step
-/// `apply_change` began (the operation's answer `answered`, in the module's words, or its failure
-/// `outcome`, with what that step recorded as `evidence`). A journal that cannot be read adds none.
-fn removal_steps(
+/// Workflow #513 B1-4: what [`hot_change`] commits: the candidate, its part beside the live file
+/// (staged for the dry run) and the change the running Runtime's dry run answered.
+struct HotChange<'a> {
+    candidate: &'a config_swap::Candidate,
+    part: &'a str,
+    change: &'a InstanceChange,
+}
+
+/// Workflow #513 B1-4 (`contracts/install-cli.md`, "Replacing the configuration without a restart"):
+/// the hot path of `config replace` and `config restore`, once the running Runtime's dry run took the
+/// file as one instance's entry changed. Under the writer lock, while the live file is still the one
+/// the command read (`config_base_changed` otherwise, before anything is held or swapped; fix round
+/// 1), one `config_replace` operation with no close and no start: when a changed member needs the
+/// instance quiet, the hold of that one instance (`place`'s hold of some instances: another party's
+/// pause of it is kept and none is set, no other instance is held, no global pause), then the file
+/// swapped in (the live one kept as `.prev-<ms>`), the apply of its hash with its checks
+/// (`install::instance_change`) and the hold's release. Another party's pause of it with a deadline (a
+/// takeover) refuses the command before anything is held or swapped, `next` the way on from it. The
+/// steps so far gain `pause` and `apply` ([`applied_steps`]). `None` when the Runtime refused the
+/// apply `unsupported_change`, the file is put back and nothing of the hold stays: the caller's
+/// restart path follows; every other end is the command's answer, an apply with no answer naming `op
+/// resume`.
+fn hot_change(
     context: &Context<'_>,
     paths: &Paths,
+    loaded: &Loaded,
+    commit: &Commit<'_>,
+    hot: &HotChange<'_>,
+    steps: &mut Vec<Value>,
+) -> Result<Option<Exit>, Outcome> {
+    let command = commit.command;
+    let alias = hot.change.instance_alias.clone().unwrap_or_default();
+    let quiet = hot.change.needs_quiet();
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+    journal::refuse_unfinished(command, paths)?;
+    // Fix round 1: only onto the live file the file was judged against, as `instance add` commits:
+    // another hand's change since would only be found by the Runtime once swapped over.
+    if let Err(refusal) = config_swap::base_unchanged(paths, hot.candidate, command) {
+        return Ok(Some(composite_exit(
+            context,
+            std::mem::take(steps),
+            refusal,
+            Map::new(),
+        )));
+    }
+    let again = || instance_change::replace_with(&hot.candidate.path);
+    let begun = if quiet {
+        let hold = HoldInputs {
+            reason: hold_reason(context, commit.word)?,
+            known: BTreeMap::new(),
+            only: Some(vec![alias.clone()]),
+            global: false,
+        };
+        // The Runtime runs on, so another party's pause of the instance that ends by a deadline of
+        // its own is refused as a removal refuses it (`Refuse`): the instance is not given another
+        // application or package under the hands of who holds it. Fix round 1 (the coordinator's
+        // ruling): nor is the Runtime restarted for it, though a restart would borrow that pause;
+        // the refusal names the hold and `next` the way on from it (`instance_change::way_on`).
+        match deploy::hold_start(
+            context.host,
+            paths,
+            loaded,
+            command,
+            &hold,
+            false,
+            &[],
+            context.face(),
+            DeadlinePauses::Refuse,
+        ) {
+            Ok(Ok(begun)) => Some(begun),
+            Ok(Err(answer)) => {
+                return Ok(Some(stopped(context, std::mem::take(steps), answer)));
+            }
+            Err(refusal) => {
+                let mut members = Map::new();
+                if !instance_change::way_on(&mut members, &refusal, again()) {
+                    return Err(refusal);
+                }
+                return Ok(Some(composite_exit(
+                    context,
+                    std::mem::take(steps),
+                    refusal,
+                    members,
+                )));
+            }
+        }
+    } else {
+        None
+    };
+    let mut record = json!({
+        "alias": alias,
+        "instance_id": hot.change.instance_id,
+        "changed_members": hot.change.changed_members,
+        "quiet": quiet,
+    });
+    if let Some(begun) = &begun {
+        record["pause_reason"] = json!(begun.hold.reason);
+    }
+    let staged = config_swap::Staged {
+        part: hot.part.to_owned(),
+        input: Some(config_swap::CHANGED_INPUT),
+        added: record.clone(),
+        bindings: None,
+        apply: true,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        hot.candidate,
+        begun.as_ref(),
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let mut applied = match update::run(operation, loaded, update::Entered::Continued) {
+        Ok(applied) => applied,
+        // No answer settles the apply (or the operation stopped elsewhere): the file and the pause
+        // stay as they are, the journal unfinished, for `op resume`.
+        Err(failure) => {
+            applied_steps(
+                context,
+                paths,
+                command,
+                &operation_id,
+                (&failure, None),
+                steps,
+            );
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "resume",
+                json!(["op", "resume", operation_id]),
+            );
+            return Ok(Some(composite_exit(
+                context,
+                std::mem::take(steps),
+                failure,
+                members,
+            )));
+        }
+    };
+    applied_steps(
+        context,
+        paths,
+        command,
+        &operation_id,
+        (&applied.outcome, Some(&applied)),
+        steps,
+    );
+    if stops(&applied) {
+        let evidence = instance_change::applied(context.host, paths, &operation_id);
+        // The restart path holds every instance itself: nothing of this hold may stay under it.
+        let nothing_held = begun.is_none() || deploy::handed_back(&applied.members);
+        if nothing_held && instance_change::restarts(&applied.outcome, &evidence) {
+            return Ok(None);
+        }
+        // Fix round 1: another party's hold set between the hold's reads and its pause step refuses
+        // the operation there: the same way on.
+        instance_change::way_on(&mut applied.members, &applied.outcome, again());
+        return Ok(Some(stopped(context, std::mem::take(steps), applied)));
+    }
+    let done = install::done(command)
+        .install_operation_id(operation_id)
+        .installation_changed(true)
+        .alias(alias)
+        .link(CauseRelation::Related, applied.outcome.clone());
+    let mut members = Map::new();
+    members.insert(
+        "backup".to_owned(),
+        applied
+            .members
+            .get("backup")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    members.insert("runtime_running".to_owned(), Value::Bool(true));
+    members.insert("changed".to_owned(), record);
+    for member in ["hold", "next"] {
+        if let Some(value) = applied.members.get(member) {
+            members.insert(member.to_owned(), value.clone());
+        }
+    }
+    Ok(Some(composite_exit(
+        context,
+        std::mem::take(steps),
+        done,
+        members,
+    )))
+}
+
+/// Workflow #513 B1-3b (ruling 96): the steps of `instance remove`'s operation `operation_id` its
+/// answer lists after `check_config` and `dry_run`, in `instance add`'s shape: `pause` once the
+/// hold's pause step began (done, or the operation's outcome where it ended in it; its state and
+/// what it recorded: the instance held, its drain, its own pause), then `apply` once the step
+/// `apply_change` began (the operation's answer, in the module's words, or its failure, with what
+/// that step recorded as `evidence`). `ended` is the operation's outcome and, when it answered, its
+/// answer. A journal that cannot be read adds none. Workflow #513 B1-4: and of a changed entry's
+/// ([`hot_change`]), `command` the command of both.
+fn applied_steps(
+    context: &Context<'_>,
+    paths: &Paths,
+    command: InstallLocation,
     operation_id: &str,
-    outcome: &Outcome,
-    answered: Option<&Answer>,
+    ended: (&Outcome, Option<&Answer>),
     steps: &mut Vec<Value>,
 ) {
+    let (outcome, answered) = ended;
     let Ok(operation) = Operation::load(context.host, paths, operation_id, InstallLocation::Status)
     else {
         return;
@@ -2604,7 +2857,7 @@ fn removal_steps(
     };
     if let Some(paused) = began(StepKind::Pause) {
         let ended = if paused.state == StepState::Done {
-            install::done(instance_remove::REMOVE)
+            install::done(command)
         } else {
             outcome.clone()
         };
@@ -2780,7 +3033,7 @@ fn runner_commit(
     }
     let staged = config_swap::Staged {
         part,
-        input: config_swap::RUNNER_INPUT,
+        input: Some(config_swap::RUNNER_INPUT),
         added: record,
         bindings: None,
         apply: live,
