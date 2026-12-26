@@ -4544,6 +4544,35 @@ the admission record. Not behind the switch.
   whatever happened. The line's `wakes` counts `perf.summary` only for a summary that woke the
   driver.
 
+## The line of the requests' times
+
+Since 0.12.189 (the coordinator's rulings of 12-26). Not behind the switch. Beside the line of a
+cycle, one line of the daemon's stdout a minute says what the clients' requests took, by request
+kind; nothing in the ledger, nothing stored, no answer changed. A minute without a request writes
+none, and the minute the daemon stops in writes none. It carries the kinds' names and numbers alone:
+
+    actingd request_timing window_ms=60043 Status=count:12,total_ms:9.120,total_max_ms:1.604 GoalView=count:2,lock_wait_ms:3811.204,lock_wait_max_ms:2904.118,own_ms:3702.310,own_max_ms:1901.552,total_max_ms:4805.670
+
+- **What is counted.** Every request the Runtime began to handle since the last line, whatever its
+  answer, under its kind (the request table's names, in its order), in the minute its handling
+  ended. A request refused before its handling (an invalid one, one the console's channel may not
+  send, any while the Runtime is stopped) and one sent again and answered from its connection's
+  memory are not. `window_ms` is the time the line stands for. At most one entry a kind is kept,
+  however many requests came, and a kind's longest time is its own: a request that waits by design
+  (a run, a subscription) stretches no other kind's.
+- **The whole time** (`total_max_ms` the longest; `total_ms` the sum, for the kinds whose waits are
+  not timed) runs from the request's dispatch to its answer. Left out are the request's wait behind
+  an earlier one of the same connection, its reading and the writing of its receipt.
+- **The waits** (`lock_wait_ms` the sum, `lock_wait_max_ms` the longest of one request) are timed
+  for `ScheduleExplanation`, `PackScheduleView`, `GoalView`, `GoalPageView` and `PoolView`: the
+  waits for the scheduler workbench's state, the policy outcome gate, the policy, the fact write
+  gate and, for the goal page's `needs`, `items` and `lines`, the fact store, added up within the
+  request. `own_ms` and `own_max_ms` are the request's whole time less its waits; a wait for any
+  other lock is in them.
+- **Every other kind** has `count`, `total_ms` and `total_max_ms` alone: how much of its time was
+  waiting is not known, and the line says so by giving no such member. `EditGoal` is one of them,
+  though it reads the goal page as `GoalView` does: its write's own wait is not timed.
+
 ## Evaluation failures
 
 ISO-PE (#419, 0.12.28; production v0.12.26 on 10-29 11:19, where one

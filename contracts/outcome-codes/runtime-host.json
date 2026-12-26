@@ -439,6 +439,7 @@
       "uncertain": false,
       "values": {
         "artifact_id": "required",
+        "entry": "optional",
         "io_kind": "optional",
         "os_error": "optional",
         "operation": "optional",
@@ -509,6 +510,7 @@
       "uncertain": false,
       "values": {
         "artifact_id": "required",
+        "entry": "optional",
         "io_kind": "optional",
         "os_error": "optional",
         "operation": "optional",
@@ -529,7 +531,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -559,7 +561,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -6751,7 +6753,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6791,7 +6793,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6811,7 +6813,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -6839,7 +6841,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6859,7 +6861,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -7991,7 +7993,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -11601,7 +11603,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -15882,12 +15884,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure operation mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The dispatch intent names an operation different from the one bound to its procedure. It does not pass manifest validation.",
+      "common_causes": "The procedure resolves, but its declared operation and the intent disagree.",
+      "handling": "Compare the operation in the policy and trusted manifest. Align them and let policy reevaluate before admitting a new dispatch."
     },
     "procedure_reason_chain_identity_mismatch": {
       "category": "error",
@@ -15942,12 +15944,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure yield points mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The intent's operation matches its procedure, but its ordered yield points differ from the trusted binding. Validation stops before dispatch.",
+      "common_causes": "The intent may omit a declared point or list the same points in another order.",
+      "handling": "Compare the full ordered lists in policy and manifest. Correct the declaration and reevaluate before admission."
     },
     "project_decision_count_overflow": {
       "category": "error",
@@ -16022,12 +16024,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project interface v1 requires v3.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host denied a V1 project read because older decisions remain or several decisions made the reply too large for V1.",
+      "common_causes": "The decision query reports more history, or a response with more than one decision exceeds the size bound.",
+      "handling": "Negotiate V3 and follow its decision cursors. Do not treat the refusal as an empty history."
     },
     "project_interface_v2_requires_v3": {
       "category": "error",
@@ -16042,12 +16044,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project interface v2 requires v3.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host denied a V2 project read that needs V3 pagination, supplied a cursor or exceeded the reply limit with multiple decisions.",
+      "common_causes": "The query supplied a cursor or found older history; a multi-decision reply may also require trimming.",
+      "handling": "Negotiate V3 and read successive pages against the same snapshot. Do not count a denied read as the last page."
     },
     "project_snapshot_position_mismatch": {
       "category": "error",
@@ -16102,12 +16104,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal active catalog changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Promotion found an active catalog matching neither the proposal base nor the prepared target. It stopped before checking approvals.",
+      "common_causes": "Another generation may have become active since the proposal was prepared.",
+      "handling": "Read the active generation and rebase the proposal if needed. Recheck the preview and approvals before promotion."
     },
     "proposal_active_catalog_unavailable": {
       "category": "error",
@@ -16122,12 +16124,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal active catalog unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Promotion prepared a target but found no active generation to compare with the base and target. It did not activate the proposal.",
+      "common_causes": "The stored base exists, but policy has no current generation at the promotion check.",
+      "handling": "Verify the active catalog and stored base. Restore the intended active generation through catalog controls before reconsidering promotion."
     },
     "proposal_approval_missing": {
       "category": "error",
@@ -16182,12 +16184,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal base catalog changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Proposal preparation found a hash or version mismatch with the catalog supplied as its base. It stopped before transforming any documents.",
+      "common_causes": "Preview uses the active generation; promotion checks the generation loaded for the proposed base.",
+      "handling": "Compare both base identifiers with the relevant generation. Rebuild the proposal from matching sources and verify its preview before promotion."
     },
     "proposal_base_catalog_unavailable": {
       "category": "error",
@@ -16202,12 +16204,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal base catalog unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not obtain a usable catalog base for preview or promotion. Preparation did not start.",
+      "common_causes": "Preview has no active generation, or the generation loaded for promotion has no source documents.",
+      "handling": "Check the active generation for preview or the stored base sources for promotion. Use the scheduler workbench for composed catalogs."
     },
     "proposal_base_document_invalid": {
       "category": "error",
@@ -16242,12 +16244,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal base sources unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Proposal compilation halted the host because the active generation lacked standalone catalog sources. No preview was produced.",
+      "common_causes": "A composed generation can be active without retaining standalone source documents.",
+      "handling": "Check host_halted if available. After restart verify the active generation and its source mode. Use the composition workflow for a composed catalog instead of repeating this request."
     },
     "proposal_catalog_compile_failed": {
       "category": "error",
@@ -16262,12 +16264,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal catalog compile failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy compiler rejected the catalog produced by a template or declaration diff. No ready preview or activation followed.",
+      "common_causes": "The transformed documents may violate catalog rules or contain inconsistent cross-references.",
+      "handling": "Validate the candidate documents together. Correct the template arguments or patch set and compile a fresh preview before promotion."
     },
     "proposal_catalog_shape_invalid": {
       "category": "error",
@@ -16282,12 +16284,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal catalog shape invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted while versioning a template because a base document lacked a usable catalog object. Nothing was activated.",
+      "common_causes": "The tasks, pools, activity or timeline document did not expose its catalog metadata as an object.",
+      "handling": "Check host_halted if present. After restart verify the loaded base sources and their catalog metadata against the reader before preparing a new preview."
     },
     "proposal_document_encode_failed": {
       "category": "error",
@@ -16322,12 +16324,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch index invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A proposal patch uses an invalid array index while locating a parent or editing the final element. The candidate was not applied.",
+      "common_causes": "A token has a leading zero in a multi-character index or cannot be parsed as a machine-sized unsigned integer.",
+      "handling": "Use decimal indices without padding. Reserve the dash for appending at the final step of an array addition, then preview again."
     },
     "proposal_patch_parent_invalid": {
       "category": "error",
@@ -16342,12 +16344,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch parent invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The patch found the final parent, but that value cannot contain an object member or array element. The candidate was not applied.",
+      "common_causes": "The parent resolves to a scalar or JSON null after earlier edits.",
+      "handling": "Inspect the document after preceding patches. Select a container or correct the prior change, then preview the full diff."
     },
     "proposal_patch_parent_missing": {
       "category": "error",
@@ -16362,12 +16364,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch parent missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The patch could not traverse an intermediate path component to reach the target's parent. The host stopped preparing the diff.",
+      "common_causes": "An intermediate key or array element is absent, or traversal must continue through a scalar.",
+      "handling": "Check each parent against the base and preceding patches. Create the required structure first or correct the path before preview."
     },
     "proposal_patch_path_invalid": {
       "category": "error",
@@ -16402,12 +16404,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch target conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A patch operation conflicts with the selected member's presence or the array's current length. The diff stopped before activation.",
+      "common_causes": "An object add targets an existing key, a replace or removal misses its target, or an array insertion would leave a gap.",
+      "handling": "Reconstruct the candidate through preceding edits. Use add for absent keys, replace for existing ones and valid array bounds for each operation."
     },
     "proposal_patch_value_invalid": {
       "category": "error",
@@ -16482,12 +16484,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal promotion invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host refused direct promotion under a composed schedule or halted while validating the assembled promotion. Neither path activated the proposal.",
+      "common_causes": "The scheduler owns catalog composition, or the assembled approval set fails the promotion contract, for example by exceeding 64 entries.",
+      "handling": "Check the schedule mode and approval records. Use the composition workflow for a composed schedule. If host_halted is true, verify the active generation and approval set after restart before reconsidering promotion."
     },
     "proposal_report_unverified": {
       "category": "error",
@@ -16502,12 +16504,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal report unverified.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Preview or promotion found no matching verification event for a referenced report in the ledger view. It stopped before preparing the proposal.",
+      "common_causes": "A report reference may be absent from verified records or differ from the recorded artifact under the same identity.",
+      "handling": "Check the complete report reference against verified artifacts. Use a matching verified report and confirm it is readable before continuing."
     },
     "proposal_requires_human_specification": {
       "category": "error",
@@ -16522,12 +16524,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal requires human specification.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Promotion stopped because a language extension needs a human specification. Its preview supplies no deployable catalog.",
+      "common_causes": "Preparation classified the extension for human review instead of producing ready sources.",
+      "handling": "Review the requested extension and specify the required behavior. Only promote a supported proposal with a ready preview and matching approvals."
     },
     "proposal_target_hash_missing": {
       "category": "error",
@@ -16562,12 +16564,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal target version mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The candidate compiled, but its catalog version differs from the target version in the proposal. No ready preview was produced.",
+      "common_causes": "A declaration diff may leave a consistent catalog at a version other than the proposed target.",
+      "handling": "Check the proposed target against version metadata in all affected documents. Align them and compile the preview again before promotion."
     },
     "proposal_task_identity_conflict": {
       "category": "error",
@@ -16622,12 +16624,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal template approval missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A class A promotion has plan approval but lacks an active grant for the exact base catalog. No activation followed.",
+      "common_causes": "No authority-granting catalog decision matches both the base hash and version.",
+      "handling": "Verify the template's base and obtain its catalog approval in addition to the plan grant. Recheck both before promotion."
     },
     "proposal_template_shape_invalid": {
       "category": "error",
@@ -16662,12 +16664,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal template unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No task in the base matches the template identifier requested for instantiation. The host did not create the proposed task.",
+      "common_causes": "The proposal may name a task from a different base generation or use a nonexistent template identifier.",
+      "handling": "Check task identifiers in the exact proposal base. Select an existing template and review the updated preview."
     },
     "queue_grant_terminal_missing": {
       "category": "error",
@@ -16682,12 +16684,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queue grant terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a queued lease grant had a token but no matching transfer or grant record.",
+      "common_causes": "An existing grant or poll returned a token whose terminal could not be found in the ledger.",
+      "handling": "Reconcile request_id, the lease and both event types. After restart verify current ownership and terminal history before submitting or cancelling any claim."
     },
     "queued_request_collision": {
       "category": "error",
@@ -16702,12 +16704,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request collision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted when registering a queued request replaced another context under the same identity. Queue records may already exist.",
+      "common_causes": "A client queue entry, claim or handoff attempted to register an identity already present in memory.",
+      "handling": "Compare request_id, queue events and claim ownership. Verify recovered queue and lease state after restart before any new submission."
     },
     "queued_request_connection_mismatch": {
       "category": "error",
@@ -16722,12 +16724,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request connection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a queued request context belonged to a different connection. A terminal may already have been recorded.",
+      "common_causes": "The connection stored with the request differs from the one required at lookup or removal.",
+      "handling": "Match request_id to the original connection and cancellation or expiry records. After restart verify ownership and queue state before further action."
     },
     "queued_request_context_invalid": {
       "category": "error",
@@ -16762,12 +16764,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request context missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find an expected queued request context and raised a global failure. The queue may already have advanced.",
+      "common_causes": "A cancellation, cleanup or grant lookup could not retrieve the request from the context map.",
+      "handling": "Reconcile request_id with queue, grant and terminal events. Verify restored ownership and pending work after restart before another request."
     },
     "queued_request_identity_mismatch": {
       "category": "error",
@@ -16782,12 +16784,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a repeated queue request did not match the existing context for its identity.",
+      "common_causes": "The request contents, resolved instance or connection changed while the same request identity was in use.",
+      "handling": "Compare the original request and connection with the queued records. After restart reconcile that work before issuing a distinct request."
     },
     "queued_request_instance_mismatch": {
       "category": "error",
@@ -16802,12 +16804,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request instance mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a queued lease and its request context named different instances.",
+      "common_causes": "A context retrieved or removed for the correct connection did not match the queue's instance binding.",
+      "handling": "Compare the queued request and lease records for both instances. Verify the recovered queue and ownership after restart before issuing further control."
     },
     "readonly_capability_issue_failed": {
       "category": "error",
@@ -16822,12 +16824,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports readonly capability issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because it could not issue a read-only capture capability. This frame was not acquired.",
+      "common_causes": "Capability issuance failed for the current owner epoch and instance after capture admission.",
+      "handling": "Check the issuer and ownership state. After restart verify the active owner and any frames already stored before requesting missing observations."
     },
     "readonly_observation_invalid": {
       "category": "error",
@@ -16842,12 +16844,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports readonly observation invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host persisted a frame but could not form a valid read-only observation from it. This observation failed without fencing the instance.",
+      "common_causes": "A dimension was zero or the projected artifact failed the capture-frame, PNG, reference, redaction or size requirements.",
+      "handling": "Check frame dimensions and the stored artifact reference against observation limits. Preserve existing captures; do not count this as a recognition miss."
     },
     "recovery_android_not_booted": {
       "category": "error",
@@ -16862,12 +16864,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery android not booted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After emulator Start reported running, recovery ran out of readiness time without confirming a resumed Android activity.",
+      "common_causes": "The boot probe never returned a resumed activity, or ADB remained unavailable until no retry fit the window.",
+      "handling": "Check the existing emulator, ADB reachability and resumed activity. Inspect the ladder outcome before requesting another restart."
     },
     "recovery_application_stop_request_invalid": {
       "category": "error",
@@ -16922,12 +16924,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder adb not ready.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An ADB entry check failed before recovery could proceed with an application stop or return-home package.",
+      "common_causes": "The bounded baseline probe returned an error without an unconfirmed cleanup report.",
+      "handling": "Check ADB availability and the recorded rung disposition. Let the ladder apply its skip or failure rule; check prior actions before intervening."
     },
     "recovery_ladder_claim_request_invalid": {
       "category": "error",
@@ -16982,12 +16984,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder instance missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery could not find a required registered instance and raised a global host failure. A ladder claim may already exist.",
+      "common_causes": "The instance was missing when the host prepared recovery, renewed its admission or began climbing.",
+      "handling": "Inspect the registry, ladder and lease records. After restart verify the instance binding, ownership and prior recovery actions before allowing more work."
     },
     "recovery_ladder_package_missing": {
       "category": "error",
@@ -17394,7 +17396,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -17422,12 +17424,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports request terminal event duplicated.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because more than one terminal matched a request lookup. It could not reconstruct a unique result.",
+      "common_causes": "Multiple queue events matched the request, or multiple transfer or grant events matched the request and lease.",
+      "handling": "Inspect all matching events and reconcile ownership. After restart check the current queue and lease state before making a new request."
     },
     "request_terminal_event_missing": {
       "category": "error",
@@ -17442,12 +17444,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports request terminal event missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a repeated queue request matched a stored context but had no matching queue record.",
+      "common_causes": "The request lookup found no queued terminal for the existing request identity.",
+      "handling": "Reconcile request_id with the recorded queue and any later grants. After restart verify current ownership before resubmitting or cancelling work."
     },
     "resource_close_instance_missing": {
       "category": "error",
@@ -17462,12 +17464,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports resource close instance missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find the registered instance needed for an internal lease. The acquisition stopped before scheduling and can halt the host.",
+      "common_causes": "The registry lacks the instance required for session closure, preparation or removal.",
+      "handling": "Check host status, the instance registry and any removal already underway. After restart reconcile session ownership and removal state before further control."
     },
     "resource_target_view_instance_unconfigured": {
       "category": "error",
@@ -19485,7 +19487,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -24310,7 +24312,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "optional",
         "file": "optional",
@@ -25961,7 +25963,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "ios_input_problem": "required",
         "acib_problem": "optional",
@@ -26622,7 +26624,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "pack_operation_id": "required",
         "external_runner": "required",
@@ -27021,7 +27023,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "required",
         "count": "required"
@@ -27065,7 +27067,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "required",
         "realtime_press": "required",

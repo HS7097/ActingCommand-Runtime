@@ -917,6 +917,9 @@ mod gate_526_rest_withheld;
 // itself, keep the device from resting; the record of a withheld rest names the code the work waits
 // with.
 mod gate_526_rest_undispatchable;
+// The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
+// the reads that wait behind a policy cycle how much was waiting for a lock.
+mod gate_request_timing;
 // Idle plan first slice (0.12.181, the coordinator's ruling of 12-20): on an instance that can sleep
 // or rest, a decision its cooldown defers wakes the plan at the cooldown's end; elsewhere as before.
 mod gate_idle_cool_plan;

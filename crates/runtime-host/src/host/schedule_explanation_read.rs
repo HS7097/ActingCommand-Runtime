@@ -5,6 +5,7 @@
 //! policy host keeps in memory (`crate::schedule_explanation`). Like a status read it reads and
 //! appends nothing in the ledger.
 
+use super::request_timing::lock_for_read;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 
@@ -23,7 +24,7 @@ impl HostShared {
         if let Some(instance_alias) = instance {
             self.resolve_instance(instance_alias)?;
         }
-        let explanation = lock(self.policy()?, HostLocation::ReadScheduleExplanation)?
+        let explanation = lock_for_read(self.policy()?, HostLocation::ReadScheduleExplanation)?
             .schedule_explanation(instance, candidates);
         let result = RuntimeResult::ScheduleExplanation {
             explanation: Box::new(explanation),

@@ -29,6 +29,7 @@ use actingcommand_ledger::{FrameRetentionClass, OpenRun};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
+mod gate_378_kept_entry;
 mod gate_411_e3;
 mod gate_503_fr1;
 mod gate_diag_evict;

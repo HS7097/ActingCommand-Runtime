@@ -166,7 +166,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -726,7 +726,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -3466,7 +3466,7 @@
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",

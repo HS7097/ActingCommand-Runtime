@@ -699,7 +699,7 @@ fn root_tables() -> Value {
 /// The game root below `packs` (`gate_455_rr4b1`'s): its bundle, its `schedule.json` with the one
 /// rule (due at every evaluation, producing the pool, whose valuation names its step and its
 /// importance), the package and [`root_tables`].
-fn place_game_root(packs: &Path) {
+pub(super) fn place_game_root(packs: &Path) {
     let game = packs.join(GAME_A);
     super::gate_rl1b::write_json(
         &game.join("bundle.json"),
@@ -737,7 +737,7 @@ fn place_game_root(packs: &Path) {
 
 /// The two instances of the game on its one server, each with its reading of the pool
 /// (`resource.primary`): 10, a minute before the fixture's time (`gate_455_rr4b1`'s).
-fn root_inputs() -> EvaluationFacts {
+pub(super) fn root_inputs() -> EvaluationFacts {
     let mut inputs = policy_facts();
     inputs.outcomes.clear();
     inputs.instances = [INSTANCE_A, INSTANCE_B]
