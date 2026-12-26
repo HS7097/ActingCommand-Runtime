@@ -16,6 +16,11 @@
 //!   scheduler workbench's table, judged over each whole game root). #503 PLACE-R (register
 //!   §1.569): it is built again at the next evaluation after a check of the scheduler workbench
 //!   that found the files of a game in use's packages changed, the catalogue activated or not.
+//!   REMEDY-FILES: the table keeps, taken before it reads them, the list of the files of every
+//!   package location it was built from ([`PackageFiles`]: path, length, modification time).
+//!   Where a round, a stop or a client update has it looked at once per interval, that list is
+//!   compared first, and the packages are read again only when it differs, when a location cannot
+//!   be listed or when the table holds a package it could not read.
 //! - **The state** (§7.8): the outcome key each settled run of a task that declares a remedy
 //!   ended on (read from its terminal's `scheduling_disposition` whether or not the catalog
 //!   references it), the `signal:remedy:` planning signals already recorded and the stops no
@@ -42,14 +47,17 @@ use actingcommand_policy::{
     RemedyTableRemedy, ScopeSelector, TaskSpec, VariablePackage, VariableTable, VariableTableTask,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io};
 
 /// The `signal_id` prefix of the remedy planning signals (`signal:remedy:<kind>:<hex>`).
 pub(crate) const SIGNAL_PREFIX: &str = "signal:remedy:";
 /// The instance label the table reads a package under: its declarations do not depend on one.
 const DECLARATIONS_LABEL: &str = "remedy-table";
-/// How long the table may read one package's declarations.
+/// How long the table may read one package's declarations; REMEDY-FILES: and how long one listing
+/// of the files of all its package locations may take ([`PackageFiles`]).
 const DECLARATIONS_BUDGET: Duration = Duration::from_secs(60);
 /// Workflow #442 REM-1: how many catalog tasks without a package location the developer line
 /// `actingd remedy_table unbound` names; it counts the rest. A bound of one log line, not a
@@ -58,8 +66,8 @@ const UNBOUND_TASKS_NAMED: usize = 10;
 
 /// What the evaluation and the admission check read of the configuration (model §5.2): the
 /// switch, the requests per layer and round, the choice rows in effect per instance alias, and
-/// the least time between two rebuilds of the table while a round is open or a stop is recorded
-/// (`scheduling.suspension.lift_check_min_interval_ms`).
+/// the least time between two looks at the table's packages while a round is open or a stop is
+/// recorded (`scheduling.suspension.lift_check_min_interval_ms`; [`RemedyState::table_due`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemedyContext {
     pub(crate) enabled: bool,
@@ -105,6 +113,97 @@ impl UnreadablePackage {
     }
 }
 
+/// REMEDY-FILES: the files of one package location: each file's path below it (empty for a
+/// location that is itself a file, a container), with its length and modification time.
+type FileListing = BTreeMap<PathBuf, (u64, SystemTime)>;
+
+/// REMEDY-FILES: the listing of `location`, unless `deadline` passes first. A directory is walked
+/// whole, as the package reader reads it; no file is opened: a directory's own listing gives each
+/// file's length and time. A link is listed as it is and never followed (the reader refuses a
+/// package that holds one).
+fn list_files(location: &Path, deadline: Instant) -> io::Result<FileListing> {
+    let in_time = || {
+        if Instant::now() < deadline {
+            Ok(())
+        } else {
+            Err(io::Error::from(io::ErrorKind::TimedOut))
+        }
+    };
+    in_time()?;
+    let metadata = fs::metadata(location)?;
+    let mut files = FileListing::new();
+    if !metadata.is_dir() {
+        files.insert(PathBuf::new(), (metadata.len(), metadata.modified()?));
+        return Ok(files);
+    }
+    let mut pending = vec![PathBuf::new()];
+    while let Some(directory) = pending.pop() {
+        in_time()?;
+        for entry in fs::read_dir(location.join(&directory))? {
+            let entry = entry?;
+            let path = directory.join(entry.file_name());
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                pending.push(path);
+            } else {
+                files.insert(path, (metadata.len(), metadata.modified()?));
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// REMEDY-FILES (`contracts/remedies.md` section 7.1): the files of every package location a table
+/// was built from, by location, listed before the build read any of them, so a file that changes
+/// while they are read differs at the next comparison. `None` for a location that could not be
+/// listed: the next comparison lists it again, and says so when it still cannot. Memory only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PackageFiles(BTreeMap<String, Option<FileListing>>);
+
+impl PackageFiles {
+    /// The files of `locations` as they are now, all of them listed by `deadline`.
+    fn list<'a>(locations: impl Iterator<Item = &'a str>, deadline: Instant) -> Self {
+        Self(
+            locations
+                .map(|location| {
+                    let files = list_files(Path::new(location), deadline).ok();
+                    (location.to_owned(), files)
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether a location's files are not the ones listed here (a file more or less, another
+    /// length or modification time), or cannot be listed by `deadline`, which one developer line
+    /// says (Fail Loud): either has the table built again.
+    fn changed(&self, deadline: Instant) -> bool {
+        self.0.iter().any(
+            |(location, listed)| match list_files(Path::new(location), deadline) {
+                Ok(files) => listed.as_ref() != Some(&files),
+                Err(error) => {
+                    println!(
+                        "actingd remedy_table unlisted error_kind={:?} os_error={} path={location}",
+                        error.kind(),
+                        error
+                            .raw_os_error()
+                            .map_or_else(|| "none".to_owned(), |code| code.to_string()),
+                    );
+                    true
+                }
+            },
+        )
+    }
+}
+
+/// REMEDY-FILES, tests only: how many tables were taken into effect, and how many times the
+/// interval had the table's packages' files compared.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TableCounts {
+    pub(crate) built: u64,
+    pub(crate) compared: u64,
+}
+
 /// The table of one catalog generation, as built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuiltTable {
@@ -129,7 +228,12 @@ pub(crate) struct BuiltTable {
     /// task declares no remedy and provides nothing.
     unbound_tasks: Vec<String>,
     catalog_hash: String,
-    built_at_unix_ms: u64,
+    /// REMEDY-FILES: the files of the package locations it was built from, listed before they were
+    /// read; shared, as the goal page takes a copy of the table.
+    files: Arc<PackageFiles>,
+    /// When it was built, or since then its packages' files were last compared with `files`: the
+    /// interval of [`RemedyState::table_due`] runs from here.
+    compared_at_unix_ms: u64,
     /// Workflow #463 V2 (`contracts/package-variables.md`, "The run"): the variables the bound
     /// packages declare, read by the same scan, with each game's root check run once for this
     /// table ([`VariableTable::build`]). Memory only; dropped with the table. Fix round 1: what a
@@ -302,7 +406,8 @@ impl BuiltTable {
 /// location that cannot be read contributes nothing and is listed. Then the cycles over tasks are
 /// refused edge by edge, and the findings are collected over `instances`. Workflow #442 REM-1: a
 /// task whose procedure has no package location is listed too, and the table keeps the digest of
-/// `manifest` (none without one).
+/// `manifest` (none without one). REMEDY-FILES: the files of every location are listed first, then
+/// read.
 pub(crate) fn build_table(
     catalog: &CompiledCatalog,
     manifest: Option<&ProcedureManifest>,
@@ -321,6 +426,10 @@ pub(crate) fn build_table(
             None => unbound_tasks.push(task.id.clone()),
         }
     }
+    let files = PackageFiles::list(
+        locations.keys().copied(),
+        Instant::now() + DECLARATIONS_BUDGET,
+    );
     let mut declared = BTreeMap::<&str, RemedyDeclarations>::new();
     let mut unreadable = Vec::new();
     for (path, bound) in &locations {
@@ -424,7 +533,8 @@ pub(crate) fn build_table(
         located_tasks: tasks.len().saturating_sub(unbound_tasks.len()),
         unbound_tasks,
         catalog_hash: catalog.catalog_hash().to_owned(),
-        built_at_unix_ms,
+        files: Arc::new(files),
+        compared_at_unix_ms: built_at_unix_ms,
         variables,
         files_changed: false,
         instances: instance_identities(instances),
@@ -880,9 +990,18 @@ pub(crate) struct RemedyState {
     /// Workflow #513 B1-1b: the instances the policy inputs name since an instance was added
     /// while the Runtime runs (`None` before any): a table built over others is built again.
     instances_in_effect: Option<BTreeSet<InstanceIdentity>>,
+    /// REMEDY-FILES, tests only ([`TableCounts`]).
+    #[cfg(test)]
+    counts: TableCounts,
 }
 
 impl RemedyState {
+    /// REMEDY-FILES, tests only ([`TableCounts`]).
+    #[cfg(test)]
+    pub(crate) fn table_counts(&self) -> TableCounts {
+        self.counts
+    }
+
     pub(crate) fn table(&self) -> Option<&BuiltTable> {
         self.table.as_ref()
     }
@@ -894,6 +1013,10 @@ impl RemedyState {
     /// did not have is written as a developer line (Fail Loud: a remedy nothing can serve, or a
     /// package the table could not read, is never silent).
     pub(crate) fn set_table(&mut self, table: BuiltTable) {
+        #[cfg(test)]
+        {
+            self.counts.built += 1;
+        }
         println!("{}", table.summary_line());
         if let Some(line) = table.unbound_line() {
             println!("{line}");
@@ -937,20 +1060,26 @@ impl RemedyState {
     /// found the packages' files changed since it was built ([`Self::note_package_files_changed`]),
     /// so a placement that changes a package and not the catalogue is read at once; or, while a
     /// round is open or a stop is recorded, at most once per `interval_ms` (a package fixed in place
-    /// is seen without a restart, as the suspension lift checks see it). Workflow #513 B1-1b (the
+    /// is seen without a restart, as the suspension lift checks see it). REMEDY-FILES: that interval
+    /// alone builds nothing: the files of the packages the table was built from are listed again and
+    /// compared with those it keeps ([`PackageFiles::changed`]), and it is built when they differ or
+    /// a location cannot be listed; when they are the same the interval runs again from now. A table
+    /// that holds a package it could not read is built at every interval, so a read that failed for
+    /// a reason no file shows is made again. The comparison is made here, under the policy's lock,
+    /// in the evaluation's `remedy_table` call, as a build is. Workflow #513 B1-1b (the
     /// coordinator's ruling): or an instance was added while the Runtime runs since it was built
     /// ([`Self::note_instances_changed`]), or it was built over other instances than the policy
     /// inputs name since one was (an evaluation whose inputs were read before the change built
     /// it), so the table and its variable table are built over the instances in effect.
     pub(crate) fn table_due(
-        &self,
+        &mut self,
         catalog_hash: &str,
         manifest_digest: Option<&str>,
         now_unix_ms: u64,
         interval_ms: u64,
         update_pending: bool,
     ) -> bool {
-        match &self.table {
+        match &mut self.table {
             None => true,
             Some(table) if table.catalog_hash != catalog_hash => true,
             Some(table) if table.manifest_digest.as_deref() != manifest_digest => true,
@@ -965,10 +1094,22 @@ impl RemedyState {
                 true
             }
             Some(table) => {
-                // UPD-1 (design §4.2): an instance that waits for its client update rebuilds the
-                // table at the same interval, so a store update package placed in place counts.
-                (self.active || !self.stops.is_empty() || update_pending)
-                    && now_unix_ms.saturating_sub(table.built_at_unix_ms) >= interval_ms
+                // UPD-1 (design §4.2): an instance that waits for its client update has the table
+                // looked at at the same interval, so a store update package placed in place counts.
+                let interval_passed = (self.active || !self.stops.is_empty() || update_pending)
+                    && now_unix_ms.saturating_sub(table.compared_at_unix_ms) >= interval_ms;
+                if !interval_passed {
+                    return false;
+                }
+                if !table.unreadable.is_empty() {
+                    return true;
+                }
+                #[cfg(test)]
+                {
+                    self.counts.compared += 1;
+                }
+                table.compared_at_unix_ms = now_unix_ms;
+                table.files.changed(Instant::now() + DECLARATIONS_BUDGET)
             }
         }
     }

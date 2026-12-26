@@ -520,9 +520,14 @@ priority offset on its task.
 
 Built at start and when a catalog is activated; rebuilt at once when the procedure manifest in
 place is not the one the table was built from (the table keeps that manifest's digest, or that
-there was none); rebuilt at most once per `scheduling.suspension.lift_check_min_interval_ms` while
-a round is open or a stop is recorded, so a package fixed in place is seen without a restart; and,
-once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. #503 PLACE-R (since
+there was none); rebuilt, while a round is open, a stop is recorded or an instance waits for its
+client update, when `scheduling.suspension.lift_check_min_interval_ms` has passed since the build
+or the last comparison and the packages' files differ from those it was built from (the files of
+each package location, by path, length and modification time, listed before the build read them),
+or a location's files cannot be listed, or the table holds a package it could not read; and,
+once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. So a package fixed in place
+is seen without a restart, by the length or the modification time the fix changes: a change that
+keeps both is not seen until the table is rebuilt for another reason. #503 PLACE-R (since
 0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode also at the first
 evaluation after a check of the scheduler workbench that found the files of a game in use's
 packages changed, the check that releases that game's entry pairs
@@ -577,7 +582,9 @@ provider tasks and the tasks without a package location. When some task has none
 names the first ten in catalog order and counts the rest (`actingd remedy_table unbound
 tasks=<id>,<id> more=<n>`): such a task declares no remedy, so its blocked results open no round.
 A finding and an unreadable package the previous table did not have are each one more line
-(`actingd remedy_table finding …`, `actingd remedy_table unreadable …`). These lines are not
+(`actingd remedy_table finding …`, `actingd remedy_table unreadable …`). A package location whose
+files cannot be listed at the interval is one line each time (`actingd remedy_table unlisted
+error_kind=… os_error=… path=…`), and the table is built again. These lines are not
 records: nothing in the ledger changes.
 
 ### 7.2 Inputs to the evaluator

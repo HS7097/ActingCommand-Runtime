@@ -7239,6 +7239,19 @@ impl RuntimeHost {
         Ok(lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?.remedy_table_for_test())
     }
 
+    /// REMEDY-FILES, test only: how many remedy tables were built and how many times the interval
+    /// had their packages' files compared.
+    #[cfg(test)]
+    pub(crate) fn remedy_table_counts_for_test(
+        &self,
+    ) -> RuntimeHostResult<crate::remedy::TableCounts> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        Ok(
+            lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?
+                .remedy_table_counts_for_test(),
+        )
+    }
+
     /// Workflow #422 LN-4, test only: the decision memory the policy host holds, as value
     /// records; the same rebuilt by today's replay of every dispatch event; and the size of the
     /// dispatch journal.

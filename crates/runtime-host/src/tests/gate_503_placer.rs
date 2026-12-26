@@ -17,6 +17,14 @@
 // the value does not resolve); a recognition package whose marks could not be read at one check
 // is read again at the next.
 //
+// REMEDY-FILES (contracts/remedies.md section 7.1; the tests `placer_f*`): while a stop is
+// recorded, the interval `scheduling.suspension.lift_check_min_interval_ms` has the remedy table
+// built again only when a file of the packages it was built from differs from what the build found
+// (a file more or less, another length or modification time); the workbench's mark has it built at
+// once as before. The fixture is the round's, its remedy without a package default, so its blocked
+// result stops for a person; the workbench compares the packages' two declaration files, whose
+// bytes and times these tests leave as they are but where they say so.
+//
 // A neutral fixture: one game root on disk in composer mode over a manual Runtime clock and one
 // fake instance, the packages `gate_442_rem1`'s writer's, the declaration files' modification
 // times set by the test (no sleep, no clock read). The provider's package provides `cap_x` with
@@ -32,13 +40,16 @@ use super::gate_rl1b::{
     GAME_A, POOL_A, SERVER_A, bundle, pool, profiles, resources, rule, write_json,
 };
 use super::*;
+use crate::remedy::TableCounts;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, GoalRemedyParameter, GoalView,
     RuntimeConfigManifest, RuntimeScheduleExplanation, ScheduleExplanationInstance,
 };
 use actingcommand_policy::PolicyEvaluation;
-use actingcommand_runtime_config::scheduling::REMEDY_CHOICES;
+use actingcommand_runtime_config::scheduling::{
+    REMEDY_CHOICES, SUSPENSION_LIFT_CHECK_MIN_INTERVAL_MS,
+};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,6 +71,7 @@ const OPTIONS: [&str; 3] = ["opt_1", "opt_2", "opt_3"];
 
 const PARAMETERS: &str = "policy_dispatch_parameters";
 const UNCHOSEN: &str = "policy_remedy_unchosen";
+const REQUESTED: &str = "policy_remedy_requested";
 const VIEWED: &str = "request_goal_view_completed";
 /// Fix round 1: the provider's dispatch by its own rule withheld at position 8a.
 const WITHHELD: &str = "policy_remedy_parameter_invalid";
@@ -195,6 +207,20 @@ fn place_game_root(packs: &Path, rules: Rules) {
         set_declaration_times(&blocked, at(0));
     }
     place_sink(&game, &OPTIONS, "opt_1", at(0));
+}
+
+/// REMEDY-FILES: writes the blocked rule's package in its directory of the game root `game`, its
+/// remedy without a package default or with `cap_x` as one. The default stands in the package's
+/// task document alone, which it makes longer; the bytes and the times of the two declaration
+/// files the workbench compares are always the same.
+fn place_blocked(game: &Path, with_default: bool) {
+    let mut remedy = json!({"need": NEED, "capabilities": [CAPABILITY]});
+    if with_default {
+        remedy["default"] = json!([CAPABILITY]);
+    }
+    let directory = game.join(BLOCKED_TASK);
+    write_package(&directory, BLOCKED_TASK, Some(remedy), None);
+    set_declaration_times(&directory, at(0));
 }
 
 /// The fixture's facts: the one instance bound to game A on server A, able to run the Runtime's
@@ -487,6 +513,14 @@ impl Scene {
             .expect("the remedy table")
     }
 
+    /// REMEDY-FILES: how many remedy tables were built, and how many times the interval had their
+    /// packages' files compared.
+    fn counts(&self) -> TableCounts {
+        self.host
+            .remedy_table_counts_for_test()
+            .expect("the policy host")
+    }
+
     /// The hash of the active catalogue.
     fn catalog_hash(&self) -> String {
         self.host
@@ -542,6 +576,51 @@ impl Scene {
 
     fn close(self) {
         self.host.close().expect("close the composer-mode host");
+    }
+}
+
+/// REMEDY-FILES: a scene with a recorded stop: the blocked rule's package, its remedy without a
+/// default, ran at the fixture's time and ended blocked, and the evaluation two seconds later
+/// stopped its round for a person. The remedy table was built once, at the fixture's time. The
+/// blocked run is answered beside it.
+fn stopped_scene(parameters: Vec<ConfigParameter>) -> (Scene, Box<PolicyRunContext>) {
+    let scene = Scene::start_with(Rules::Round, false, parameters);
+    place_blocked(&scene.game(), false);
+    let blocked = scene.evaluate_and_run(POLICY_NOW_UNIX_MS, 7, BLOCKED_TASK, PAGE_B);
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 2_000, 8));
+    (scene, blocked)
+}
+
+/// REMEDY-FILES: in `evaluation` the blocked task waits with its round's stop and nothing is
+/// dispatched.
+fn assert_stopped(evaluation: &PolicyEvaluation) {
+    assert!(
+        dispatched(evaluation, BLOCKED_TASK).is_none(),
+        "{evaluation:#?}"
+    );
+    assert!(
+        dispatched(evaluation, SINK_TASK).is_none(),
+        "{evaluation:#?}"
+    );
+    let reasons = decision_reasons(evaluation, BLOCKED_TASK);
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.code().as_str() == UNCHOSEN),
+        "{reasons:?}"
+    );
+}
+
+/// REMEDY-FILES: when the instance may run its next dispatch after the run of `context`.
+fn next_eligible(context: &PolicyRunContext) -> u64 {
+    context.admission().activity.next_eligible_unix_ms
+}
+
+/// REMEDY-FILES: `counts` with `built` more tables built and `compared` more comparisons.
+fn more(counts: TableCounts, built: u64, compared: u64) -> TableCounts {
+    TableCounts {
+        built: counts.built + built,
+        compared: counts.compared + compared,
     }
 }
 
@@ -980,5 +1059,105 @@ fn placer_h8_a_binding_that_could_not_be_read_is_read_again_at_the_next_check() 
     let binding = scene.binding();
     assert_eq!(binding.path, package, "the binding keeps its location");
     assert_eq!(binding.marks, read, "read again at the next check");
+    scene.close();
+}
+
+// REMEDY-FILES, the first gate: a stop is recorded and no file changes. At each interval the files
+// are compared, once, and the table is not built again; the interval runs from the last
+// comparison, so an evaluation between two of them compares nothing. The stop stays.
+#[test]
+fn placer_f1_at_the_interval_unchanged_files_are_compared_and_the_table_is_kept() {
+    let (scene, _) = stopped_scene(Vec::new());
+    let start = scene.counts();
+    for (seconds, seed, compared) in [(58, 9, 0), (60, 10, 1), (90, 11, 1), (120, 12, 2)] {
+        assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + seconds * 1_000, seed));
+        assert_eq!(
+            scene.counts(),
+            more(start, 0, compared),
+            "{seconds} s after the build"
+        );
+    }
+    scene.close();
+}
+
+// REMEDY-FILES: a stop is recorded and the blocked package's task document alone is changed in
+// place: its remedy gains a default. The two files the workbench compares are as they were, so it
+// marks nothing. Before the interval the stop stands and nothing is read; the first evaluation
+// past it compares the files, builds the table again and lifts the stop (the remedy's inputs are
+// others), so the blocked task follows its own rule; blocked again, its round requests the
+// provider by the package's new default.
+#[test]
+fn placer_f2_a_changed_task_document_is_read_at_the_interval_and_the_stop_follows_it() {
+    let (scene, blocked) = stopped_scene(Vec::new());
+    let start = scene.counts();
+    place_blocked(&scene.game(), true);
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 30_000, 9));
+    assert_eq!(scene.counts(), start, "before the interval");
+
+    let past = next_eligible(&blocked).max(POLICY_NOW_UNIX_MS + INTERVAL_MS);
+    let again = scene.evaluate_and_run(past, 10, BLOCKED_TASK, PAGE_B);
+    assert_eq!(scene.counts(), more(start, 1, 1), "compared, then built");
+
+    let requesting = scene.evaluate(next_eligible(&again), 11);
+    let (_, chain) = dispatched(&requesting, SINK_TASK)
+        .unwrap_or_else(|| panic!("the round requests its remedy: {requesting:#?}"));
+    let requested = chain
+        .reasons
+        .iter()
+        .map(|reason| &reason.outcome)
+        .find(|outcome| outcome.code().as_str() == REQUESTED)
+        .unwrap_or_else(|| panic!("a request: {chain:?}"));
+    assert_eq!(text(requested, "decision_id"), Some(again.decision_id()));
+    assert_eq!(text(requested, "remedy_source"), Some("package"));
+    scene.close();
+}
+
+// REMEDY-FILES: a stop is recorded and a package gains a file, then loses it, its other files as
+// they were: each has the table built again at the next interval, and an interval between them
+// that finds nothing changed keeps it.
+#[test]
+fn placer_f3_a_file_more_or_less_in_a_package_has_the_table_built_at_the_interval() {
+    let (scene, _) = stopped_scene(Vec::new());
+    let start = scene.counts();
+    let added = scene
+        .game()
+        .join(SINK_TASK)
+        .join("resources")
+        .join("notes.txt");
+    fs::write(&added, b"a note").expect("add a file to the package");
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 9));
+    assert_eq!(scene.counts(), more(start, 1, 1), "a file more");
+    assert!(
+        scene.table().unreadable.is_empty(),
+        "the package with the file still reads"
+    );
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 2 * INTERVAL_MS, 10));
+    assert_eq!(scene.counts(), more(start, 1, 2), "nothing changed since");
+    fs::remove_file(&added).expect("take the file out again");
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 3 * INTERVAL_MS, 11));
+    assert_eq!(scene.counts(), more(start, 2, 3), "a file less");
+    scene.close();
+}
+
+// REMEDY-FILES: the workbench's mark is as before. A stop is recorded and the interval is an hour;
+// the provider's package is placed again with a fourth option. The evaluation of the workbench's
+// next check, a minute after the build, builds the table at once, with no comparison, and the goal
+// page lists the four options.
+#[test]
+fn placer_f4_the_workbenchs_mark_has_the_table_built_before_the_interval() {
+    let (scene, _) = stopped_scene(vec![ConfigParameter {
+        key: SUSPENSION_LIFT_CHECK_MIN_INTERVAL_MS.to_owned(),
+        value: FactScalar::DurationMs(3_600_000),
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    }]);
+    let start = scene.counts();
+    let options = ["opt_1", "opt_2", "opt_3", "opt_4"];
+    place_sink(&scene.game(), &options, "opt_4", at(10));
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 58_000, 9));
+    assert_eq!(scene.counts(), start, "before the workbench's check");
+    scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 10);
+    assert_eq!(scene.counts(), more(start, 1, 0), "built by the mark alone");
+    assert_eq!(sink_parameter(&scene.view()).options, strings(&options));
     scene.close();
 }
