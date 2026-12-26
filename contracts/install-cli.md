@@ -371,7 +371,12 @@ stopped, and until INST-3 it leaves the configuration alone.
   `actinglab-mcp.exe` is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
   `running.renamed_helpers` (absent when none runs), never in `running.renamed`, so it asks no MCP
   client to reconnect. It rests on one premise, read from the helper's own source: each of its
-  commands ends by its own deadline (`--timeout-ms`, which every caller gives). A `.part` of
+  commands ends by its own deadline (`--timeout-ms`, which every caller gives). LAB-DECOUPLE (since
+  0.12.190): a running `actinglab.exe` or `actingledger.exe` does not refuse either; each is
+  renamed aside the same way and runs on to its own end on the old file, listed in
+  `running.renamed_lab` (absent when none runs; the program that plans is in `running.renamed_own`,
+  "Running images"). While a Runtime answers, any other actingd under the root refuses
+  `running_image_blocks` ("An actingd that is not the Runtime"). A `.part` of
   another operation under `runtime\` or `tools\` refuses `foreign_part` (`path`).
 - **State disk** (#503 INST-DISK, since 0.12.132). With `--preview`, the plan of an apply with
   `--stop`, the free space of the state root's volume is held to the configuration's soft line
@@ -630,7 +635,9 @@ judges against.
   watchdog judges it), or none found, is the caveat `stop_terminal_unconfirmed` (the Runtime is
   gone all the same). S0's ledger head is then read with the live build's reader
   (`ledger_head_unreadable` otherwise) and the running state checked again (`runtime_running`,
-  `owner_lock_held`). The upgrade state (`install-control` 2) is not used: no build ships it.
+  `owner_lock_held`; the closed Runtime known by its process id, the close's evidence `pid`, and any
+  other actingd waited for: "An actingd that is not the Runtime"). The upgrade state
+  (`install-control` 2) is not used: no build ships it.
   `stop` answers done (`installation_changed: false`) with `s0`, `held` and `next` (the
   `install start` form: the Runtime is down, so `release-hold`, which needs a running Runtime,
   is no next step; the hold is released from the start's result), and the caveat
@@ -646,8 +653,9 @@ judges against.
   answer of the family: a Runtime that is down, or may be going down, gets `start` and never
   `release-hold`. This build still names `release-hold` beside `install start` there
   (`hold_kept`).
-- **Start**: no live owner, no actingd under the root, the configuration passes the check-config
-  of `runtime\` (`config_refused_by_target`); guard `adb`; `writer.lock` and
+- **Start**: no live owner, no actingd under the root (an update's or a rollback's own start goes on
+  beside one that is no Runtime: "An actingd that is not the Runtime"), the configuration passes the
+  check-config of `runtime\` (`config_refused_by_target`); guard `adb`; `writer.lock` and
   `<root>\watchdog\run.lock` held; before every attempt the `memory` guard, read again every
   500 ms until it passes within `install.start.memory_wait_ms` (attempt 1 then refuses
   `guard_failed` before any spawn; `install start --ack-guard memory` passes it, a stop's or
@@ -702,7 +710,8 @@ judges against.
   with `update plan … --preview` while the Runtime runs (the plan document does not hold the
   running state, so the ids agree); apply recomputes it as a preview, refuses a running image that
   would change and may not be renamed (`running_image_blocks`; INSTALL-BUSY: a running helper
-  `acib.exe`, whoever started it, is renamed aside and never refused), takes `writer.lock` before the
+  `acib.exe`, whoever started it, is renamed aside and never refused, nor, since 0.12.190, is a
+  running `actinglab.exe` or `actingledger.exe`), takes `writer.lock` before the
   hold and keeps it to the end, evaluates the guards (`foreign_pauses`, `schedule_near` (listed
   only), `adb`, and with `--start` `memory`, where the working set of the running Runtime, which
   the stop releases, counts as available), and journals one operation: `pause`, `close`, the
@@ -711,7 +720,8 @@ judges against.
   the update's done (with `start`, `post_check` and `hold`), its caveats as `note` links
   (`idle_wakes_rederived` whether or not the hold was released). A
   composite refused before its first file step resumes what its hold paused, as `stop` does; one
-  refused after the close names `install start` in `next`.
+  refused after the close names `install start` in `next`, but one refused there for an actingd that
+  is not the Runtime starts the Runtime again itself ("An actingd that is not the Runtime").
 - **The automatic rollback** (decision 74 A; only a composite update with `--start`, only between
   the new start and the resume). A fail-class post-start check that fails, or a new start that
   ends without readiness (an exit; not `start_timeout`, the stall rule's), journals the rollback's
@@ -735,7 +745,9 @@ judges against.
   one that finds none judges the gate now, as above but after the close; then, also in a rollback
   resumed past its gate, no owner lock held and no actingd running under
   the root, as `undo` checks (re-review S2 N4; otherwise `install_operation_interrupted` with
-  `runtime_running` or `owner_lock_held`, the operation left unfinished for `install resume`),
+  `runtime_running` or `owner_lock_held`, the operation left unfinished for `install resume`; since
+  0.12.190 waited for first, and a running Lab program's child does not stop it: "An actingd that is
+  not the Runtime"),
   then every file step of the operation is reversed as `undo` reverses it, every displaced file
   kept, the previous build verified in place and `state.json` rewritten), `start` and `post_check` of
   the previous build, and `release_hold` when its checks passed (otherwise the hold stays and the
@@ -809,7 +821,9 @@ judges against.
   path, mcp_serve}]`, the running processes under the root that serve MCP (an `mcp-serve`
   command line, or since 0.12.57 the image `actinglab-mcp.exe`, "Running images") whose image an
   update renamed aside (`<file>.old-<ms>`); their clients reconnect, except an MCP entry's child,
-  which its entry switches.
+  which its entry switches. Since 0.12.190 `lab_on_old_images`, rows of the same form, lists the
+  running `actinglab.exe` and `actingledger.exe` images an update renamed aside: a resident
+  `actinglab serve --stdio` there answers from the build before until it is started again.
 
 ### The post-start checks (INST-2)
 
@@ -1786,9 +1800,10 @@ The rescue face:
   `actingctl_resume_global`).
 - **Its own running image.** The module runs from `<root>\tools\actinglab.exe`, which an update
   replaces: the image of the process that plans (matched by its process id) is renamed aside as
-  `actinglab-mcp.exe` is and runs on (`running.renamed_own` in the plan); any other running
-  `actinglab.exe` under the root still refuses `running_image_blocks` (an MCP server or another
-  CLI run of it: close it first).
+  `actinglab-mcp.exe` is and runs on (`running.renamed_own` in the plan). Since 0.12.190
+  (LAB-DECOUPLE) so is any other running `actinglab.exe` under the root (an MCP server's child or
+  another CLI run), listed in `running.renamed_lab`: nothing has to be closed first. Until then it
+  refused `running_image_blocks`.
 - **Guards report.** Every row of "Guards" below is evaluated and none
   refuses: a row that fails or is not evaluated is noted with the warning `install_caveat_noted`,
   `install_caveat` `guard_failed` and the rows as `install_guards`, and the journal keeps the rows.
@@ -2563,10 +2578,10 @@ The rescue face:
   `installation` is `null` and `check_config` holds that outcome. **Without the switch it starts
   no process and its answer is byte for byte what it was before S12.** With the switch while
   `install status` names an unfinished operation, the answer is the status without the member and
-  no process is started: the update path counts any actingd under the root as a running Runtime
-  (the stopped rule, the plan's running images), and a background operation's answer tells its
-  caller to follow it with `op status`, so a check-config started then could make the operation's
-  stop answer `runtime_running` or its plan count one Runtime too many; the answer's own
+  no process is started: the update path refuses or waits for any actingd under the root
+  (the stopped rule, the plan's running images, "An actingd that is not the Runtime"), and a
+  background operation's answer tells its caller to follow it with `op status`, so a check-config
+  started then could refuse the operation or keep its Runtime closed longer; the answer's own
   `unfinished` says why the member is not there. Read only.
 - **Until LAB-6** a request the module sends to a running Runtime goes on the CLI channel with the
   CLI envelope, as `actingctl install`'s do.
@@ -2654,7 +2669,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
-| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image) and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
+| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image), (INSTALL-BUSY) the helper `acib.exe` and (since 0.12.190) `actinglab.exe` and `actingledger.exe`; a running `adb.exe` never changes |
 | with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
@@ -2720,8 +2735,51 @@ client to reconnect (the coordinator's ruling of 2026-11-12). The rows keep thei
 `path`, `mcp_serve`): `path` names the program. The Lab's rescue module (LAB-3 fix 1): the image
 of the
 process that plans, matched by its process id (`<root>\tools\actinglab.exe` running the module),
-is renamed aside the same way and listed as `running.renamed_own`; another running
-`actinglab.exe` still refuses. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
+is renamed aside the same way and listed as `running.renamed_own`.
+
+LAB-DECOUPLE (since 0.12.190; the coordinator's ruling 3 of 2026-12-26): every other running
+`actinglab.exe` and every running `actingledger.exe`, in `tools\` or `runtime\`, by its file name
+and whoever started it, is renamed aside the same way and runs on to its own end on the old file,
+listed as `running.renamed_lab` in the plan, never with the MCP servers: no caveat, no
+`mcp_clients_reconnect`. `prune` leaves a renamed file its process still runs (`prune_item_held`),
+and a later update removes it once the process has ended. What such a process opens beside its
+program after the swap is the new build's file: a `resource verify` that began before the swap and
+reads its manifest after it answers `resource_verify_tools_mismatch`. It speaks its own build's
+requests to the Runtime it finds: a connection to the Runtime that was closed fails with it (another
+owner epoch is `runtime_owner_epoch_changed`), a request the new one cannot decode ends the
+connection without a receipt, and an answer the old program cannot decode is refused
+([component-interfaces.md](component-interfaces.md), "Bump rule"). Two operations that change the
+installation still exclude each other by `writer.lock` and `current.json`, not by their images.
+
+**An actingd that is not the Runtime** (LAB-DECOUPLE fix 1, since 0.12.190). `check-config`, `record
+draft`, `diagnose`, `vision check` and other Lab commands run `runtime\actingcommand-actingd.exe` as a
+child of their own for a short while. The Runtime is the process that holds the owner lock, as the
+Runtime that answers names it, with what it started; any other actingd under the root is such a child,
+never known by its file name alone:
+
+- *The plan* lists it in `running.blocked` with its `parent_pid` and, when the parent runs under the
+  root, its `parent_path`, and a deploy or rollback refuses `running_image_blocks` (`path`, `pid`)
+  before anything is paused. Run it again once the child ended.
+- *After the close*, one that started since the plan is waited for, looked at every 500 ms, at most
+  `install.stop.shutdown_wait_ms`, once per operation. When it stays, a composite update or rollback
+  with `--start` changes no file: the close's evidence records it (`beside`), the steps not begun are
+  `{"skipped": "rollback"}`, and the automatic rollback's own steps `start`, `post_check` and
+  `release_hold` (`rollback: true`) start the build that ran again beside it, check it and hand the
+  hold back; no gate is judged, since the build is the same. The command ends refused
+  `running_image_blocks` (`path`, `pid`, `install_operation_id`), or `processes_unreadable` when the
+  processes could not be read for that long, with `blocked_by` (the rows of `beside`), `rollback {to,
+  start, post_check, released}` and `replaced`, `added` and `verified` 0; a return whose start or
+  release is refused ends with that refusal, this one its `related` link. Every other operation that
+  closes the Runtime (`stop`, one without `--start`, `config replace` and its kind) waits the same and
+  then ends `runtime_running`, as before.
+- *A start of an update or a rollback* waits the same (once the operation waited it out, it looks
+  once) and goes on beside what stays, its evidence's `beside`: the owner lock, checked before every
+  attempt, keeps two Runtimes apart.
+- *An automatic rollback* is not refused by its gate for it, and reverses the files beside the child
+  of a Lab program running under the root; any other actingd that stays leaves the reversal unfinished,
+  as before.
+
+INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
 `tools\` or `runtime\`, by its file name and whoever started it (the Runtime starts one per
 screenshot, touch and application command of an iOS handset, the Lab one per listing), is renamed
 aside as an `actinglab-mcp.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
@@ -3509,6 +3567,11 @@ the fragment registers, names the command.
   `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
   handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
   no code, location or key is new.
+- **LAB-DECOUPLE** (since 0.12.190; "Running images"): the plan's `running.renamed_lab` (rows as
+  `running.renamed`'s); no code, location or key is new. Fix 1 ("An actingd that is not the
+  Runtime"): the existing `running_image_blocks` for one (`running.blocked`'s row with `parent_pid`
+  and `parent_path`), the answer's `blocked_by`, and `install status`'s `lab_on_old_images`; no code,
+  location or key is new.
 - **Workflow #515 START-ROLLBACK** ("The return to the replaced configuration"): a
   `config_replace` operation's return whose every step ran answers `install_refusal`
   `config_rolled_back` (fix round 1; `install_operation_id`, caused by the new start's

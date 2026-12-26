@@ -13,16 +13,22 @@
 //! attempt up to `install.start.attempts`, a fatal one does not; one still not ready at its
 //! deadline is `start_timeout` and is left running (the stall rule: ending a process is the
 //! person's decision).
+//!
+//! LAB-DECOUPLE fix 1 (0.12.190; `contracts/install-cli.md`, "An actingd that is not the Runtime"):
+//! once an operation closed the Runtime, an actingd under the root is told from that Runtime by its
+//! process id, and any other one (a Lab command's short-lived child) is waited for
+//! ([`others_ended`]). The start of an update or a rollback then goes on beside one that stays: the
+//! owner lock, checked before every attempt, is what keeps two Runtimes apart.
 
 use super::guards::{self, GuardResult};
-use super::host::Host;
+use super::host::{Blocked, Host};
 use super::plan::Loaded;
 use super::state::Paths;
 use crate::codes::{ActingctlCode, InstallGuard, InstallLocation, InstallRefusal};
 use crate::watchdog::decide::{CLOCK_SLACK_MS, LiveOwner, OwnerLock};
 use crate::watchdog::observe;
 use crate::watchdog::start::{StartedState, Target};
-use actingcommand_contract::outcome::{Category, IoOp, Outcome};
+use actingcommand_contract::outcome::{Category, Detail, IoOp, Outcome};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -55,20 +61,27 @@ pub(crate) struct Launched {
     /// row a start went on past after its wait (the row as the journal keeps it); `None` when the
     /// guard passed or `actingctl install` started.
     pub(crate) memory_noted: Option<Value>,
+    /// LAB-DECOUPLE fix 1: what the start went on beside ([`Beside::value`]); `None` when no other
+    /// actingd ran under the root, or the start refuses one.
+    pub(crate) beside: Option<Value>,
 }
 
 /// How a start judges its `memory` guard: the acknowledgments `actingctl install start
 /// --ack-guard` gave, and (Workflow #434 LAB-3, the rescue module) whether the guard only
-/// reports: the start waits up to `install.start.memory_wait_ms`, then goes on.
+/// reports: the start waits up to `install.start.memory_wait_ms`, then goes on. LAB-DECOUPLE fix 1:
+/// and what it does with an actingd under the root while the owner lock is free: `None` refuses it at
+/// once ([`refuse_running`]); `Some` waits that many milliseconds for it before the first attempt,
+/// then goes on beside it.
 pub(crate) struct Guarding<'a> {
     pub(crate) acked: &'a [String],
     pub(crate) report: bool,
+    pub(crate) beside_wait_ms: Option<u64>,
 }
 
 impl Launched {
     /// The start step's evidence.
     pub(crate) fn evidence(&self, commit: &str) -> Value {
-        json!({
+        let mut evidence = json!({
             "commit": commit,
             "at_unix_ms": self.spawn_at_unix_ms,
             "log": super::files::plain(&self.log),
@@ -83,7 +96,59 @@ impl Launched {
             "attempts": self.attempts,
             "samples": self.samples,
             "stalled": self.stalled,
-        })
+        });
+        if let Some(beside) = &self.beside {
+            evidence[BESIDE] = beside.clone();
+        }
+        evidence
+    }
+}
+
+/// LAB-DECOUPLE fix 1: the member of a close's, a reversal's or a start's evidence that says what
+/// still ran under the root beside the closed Runtime once the wait for it was over.
+pub(crate) const BESIDE: &str = "beside";
+
+/// LAB-DECOUPLE fix 1: what [`others_ended`] found at the end of its wait.
+#[derive(Debug)]
+pub(crate) enum Beside {
+    /// The actingd under the root that are not the Runtime closed, at least one.
+    Daemons(Vec<Blocked>),
+    /// The processes under the root could not be read: the probe's failure.
+    Unread(Outcome),
+}
+
+impl Beside {
+    /// The [`BESIDE`] of a step's evidence: the actingd as the plan's `running.blocked` lists them,
+    /// or the `failure` of the probe.
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Self::Daemons(daemons) => json!(daemons),
+            Self::Unread(cause) => {
+                json!({"failure": crate::cli_line::warning_value(cause, Detail::Full)})
+            }
+        }
+    }
+
+    /// The refusal of a step that does not go on beside it, as [`refuse_running`] refuses the same:
+    /// `runtime_running` naming the first actingd, or `processes_unreadable`.
+    pub(crate) fn refusal(&self, operation: InstallLocation) -> Outcome {
+        match self {
+            Self::Daemons(daemons) => daemons.iter().take(1).fold(
+                super::refusal(operation, InstallRefusal::RuntimeRunning),
+                |refusal, daemon| refusal.path(&daemon.image.path).pid(daemon.image.pid),
+            ),
+            Self::Unread(cause) => super::refusal(operation, InstallRefusal::ProcessesUnreadable)
+                .caused_by(cause.clone()),
+        }
+    }
+
+    /// Whether every one of them is a child of a Lab program running under the root
+    /// ([`Blocked::started_by_lab`]).
+    pub(crate) fn only_lab_children(&self) -> bool {
+        match self {
+            Self::Daemons(daemons) => daemons.iter().all(Blocked::started_by_lab),
+            Self::Unread(_) => false,
+        }
     }
 }
 
@@ -114,17 +179,66 @@ pub(crate) fn refuse_running(
         return Err(super::refusal(operation, InstallRefusal::OwnerLockHeld).path(state_root));
     }
     let images = host.processes_under(&paths.root).map_err(unreadable)?;
-    if let Some(image) = images.iter().find(|image| {
-        image
-            .path
-            .to_ascii_lowercase()
-            .ends_with(&format!("\\{}", super::programs::DAEMON))
-    }) {
+    if let Some(image) = images.iter().find(|image| image.is_daemon()) {
         return Err(super::refusal(operation, InstallRefusal::RuntimeRunning)
             .path(&image.path)
             .pid(image.pid));
     }
     Ok(())
+}
+
+/// LAB-DECOUPLE fix 1: the check that nothing of the Runtime an operation closed still runs, by its
+/// process id (`closed`; `None` when the operation closed none it could name). An actingd under the
+/// root that is another process, or a process list that cannot be read, is looked at again every 500
+/// ms until it is gone or `wait_ms` have passed: `Ok(None)` when no actingd runs, else what is still
+/// there, for the caller to decide. The error is a Runtime's: the state root's owner lock held (at
+/// once), an owner journal that cannot be read, or the closed Runtime's own process still there at the
+/// end (`runtime_running`). The clock is read only when something is there.
+pub(crate) fn others_ended(
+    host: &dyn Host,
+    paths: &Paths,
+    state_root: &Path,
+    operation: InstallLocation,
+    closed: Option<u32>,
+    wait_ms: u64,
+) -> Result<Option<Beside>, Outcome> {
+    let mut until = None;
+    loop {
+        let (lock, _) = observe::owner_journal(state_root).map_err(|cause| {
+            super::refusal(operation, InstallRefusal::ProcessesUnreadable).caused_by(cause)
+        })?;
+        if lock == OwnerLock::Locked {
+            return Err(super::refusal(operation, InstallRefusal::OwnerLockHeld).path(state_root));
+        }
+        let mut leaving = None;
+        let beside = match host.processes_under(&paths.root) {
+            Ok(images) => {
+                let mut daemons = Vec::new();
+                for image in images.iter().filter(|image| image.is_daemon()) {
+                    if Some(image.pid) == closed {
+                        leaving = Some(image.clone());
+                    } else {
+                        daemons.push(Blocked::daemon(image.clone(), &images));
+                    }
+                }
+                (!daemons.is_empty()).then_some(Beside::Daemons(daemons))
+            }
+            Err(cause) => Some(Beside::Unread(cause)),
+        };
+        if leaving.is_none() && beside.is_none() {
+            return Ok(None);
+        }
+        let now = host.now_unix_ms();
+        if now >= *until.get_or_insert(now.saturating_add(wait_ms)) {
+            return match leaving {
+                Some(image) => Err(super::refusal(operation, InstallRefusal::RuntimeRunning)
+                    .path(&image.path)
+                    .pid(image.pid)),
+                None => Ok(beside),
+            };
+        }
+        host.pause_ms(READY_POLL_MS);
+    }
 }
 
 /// Starts the root's Runtime as the module documentation says. `progress` is called with the
@@ -164,6 +278,7 @@ pub(crate) fn start(
         samples: Vec::new(),
         stalled: false,
         memory_noted: None,
+        beside: None,
     };
     let memory_acked = acked.iter().any(|ack| ack == InstallGuard::Memory.as_str());
     for attempt in 1..=settings.start_attempts {
@@ -205,7 +320,16 @@ pub(crate) fn start(
             progress(&launched.evidence(commit))?;
             return Ok(launched);
         }
-        refuse_running(host, paths, &loaded.state_root, operation)?;
+        match guarding.beside_wait_ms {
+            None => refuse_running(host, paths, &loaded.state_root, operation)?,
+            // LAB-DECOUPLE fix 1: the wait is the first attempt's; a later one looks once.
+            Some(wait_ms) => {
+                let wait_ms = if attempt == 1 { wait_ms } else { 0 };
+                launched.beside =
+                    others_ended(host, paths, &loaded.state_root, operation, None, wait_ms)?
+                        .map(|beside| beside.value());
+            }
+        }
         super::files::create_dir_all(&directory)?;
         let run_lock = crate::watchdog::hold_run_lock(
             &directory,

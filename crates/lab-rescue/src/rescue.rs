@@ -405,11 +405,11 @@ const UNFINISHED_MEMBER: &str = "unfinished";
 /// ([`state_root_installation`]), which runs the live build's check-config. Without the switch it
 /// starts no process and answers exactly what it answered before the slice. With it, while
 /// `install status` names an unfinished operation, the answer is the status without the member,
-/// and no process is started: the update path counts any actingd under the root as a running
-/// Runtime (`install::launch::refuse_running`, the plan's running images), so a check-config
-/// started while an operation runs, which its answer tells the caller to follow with `op status`,
-/// could make its stop or its plan see a Runtime; the answer's own `unfinished` says why the member
-/// is not there. `actingctl install status` is unchanged.
+/// and no process is started: the update path refuses or waits for any actingd under the root
+/// (`install::launch::refuse_running` and `others_ended`, the plan's running images), so a
+/// check-config started while an operation runs, which its answer tells the caller to follow with `op
+/// status`, could refuse it or keep its Runtime closed longer; the answer's own `unfinished` says why
+/// the member is not there. `actingctl install status` is unchanged.
 fn op_status(context: &Context<'_>, handed: &'static Handed, params: &Map<String, Value>) -> Exit {
     if !switch(
         rescue_reads::handing(handed, params),
