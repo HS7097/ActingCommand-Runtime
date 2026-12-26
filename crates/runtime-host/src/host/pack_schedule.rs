@@ -19,6 +19,7 @@
 
 use super::facts::{FactPublication, FactPublicationPurpose};
 use super::planning::planning_request_failure;
+use super::request_timing::lock_for_read;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::pack_schedule::{self, Layers, PACK_SCHEDULE_FACT_KEY, Row};
@@ -160,7 +161,7 @@ impl HostShared {
             .cloned();
         let manifest = lock(&self.procedure_manifest, VIEW_OPERATION)?.clone();
         let (catalog, cached) = {
-            let policy = lock(self.policy()?, VIEW_OPERATION)?;
+            let policy = lock_for_read(self.policy()?, VIEW_OPERATION)?;
             (policy.active_loaded(), policy.task_packages())
         };
         let now = self.clock.sample()?.unix_ms;
@@ -201,7 +202,7 @@ impl HostShared {
             });
         }
         let lists = {
-            let _gate = lock(&self.fact_write_gate, VIEW_OPERATION)?;
+            let _gate = lock_for_read(&self.fact_write_gate, VIEW_OPERATION)?;
             self.synchronize_fact_store_under_gate()?;
             let facts = lock(&self.facts, VIEW_OPERATION)?;
             scopes

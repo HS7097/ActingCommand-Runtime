@@ -12,9 +12,9 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `artifact_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact hash mismatch. |
 | `artifact_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact issue failed. |
 | `artifact_issuer_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact issuer failed. |
-| `artifact_kept_walk_failed` | error | none | 0.11.5 | active | pending | written | A read found no file at a frame's object key and could not list the kept folders below the state root's kept folder to look for the frame there: a listing… |
+| `artifact_kept_walk_failed` | error | none | 0.11.5 | active | settled | written | The store could not scan the kept frame folders for a lookup or listing. |
 | `artifact_path_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact path invalid. |
-| `artifact_publish_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact publish failed. |
+| `artifact_publish_failed` | error | none | 0.12.0 | active | settled | written | The store attempted a rename for publication or rollback and the filesystem reported failure. |
 | `artifact_quarantine_failed` | error | none | 0.12.123 | active | pending | written | #503 SEAL-KEEP: the store could not keep the staging file of a stream whose seal read back other bytes than it wrote; a secondary cause of that… |
 | `artifact_read_allocation_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact read allocation failed. |
 | `artifact_read_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact read budget exceeded. |
@@ -26,32 +26,32 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `artifact_use_lock_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact use lock missing. |
 | `artifact_writer_poisoned` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact writer poisoned. |
 | `capacity_admission_already_installed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports capacity admission already installed. |
-| `capture_pipeline_not_paused` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports capture pipeline not paused. |
+| `capture_pipeline_not_paused` | error | none | 0.12.0 | active | settled | written | The skip counter would reject an update while capture is not paused. |
 | `capture_pipeline_paused` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports capture pipeline paused. |
 | `duplicate_frame_index` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports duplicate frame index. |
 | `evidence_archive_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive hash mismatch. |
 | `evidence_archive_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive invalid. |
-| `evidence_archive_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive mismatch. |
-| `evidence_archive_publish_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive publish failed. |
-| `evidence_archive_read_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive read failed. |
+| `evidence_archive_mismatch` | error | none | 0.12.0 | active | settled | written | The exporter would reject a changed ZIP manifest or a stored archive differing from the published ZIP. |
+| `evidence_archive_publish_failed` | error | none | 0.12.0 | active | settled | written | The exporter would report a hard-link failure other than AlreadyExists. |
+| `evidence_archive_read_failed` | error | none | 0.12.0 | active | settled | written | The offline verifier could not read the evidence ZIP or finish reading an opened member. |
 | `evidence_archive_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive sync failed. |
 | `evidence_archive_write_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence archive write failed. |
 | `evidence_artifact_evicted` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact evicted. |
 | `evidence_artifact_eviction_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact eviction failed. |
-| `evidence_artifact_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact invalid. |
+| `evidence_artifact_invalid` | error | none | 0.12.0 | active | settled | written | A non-frame reference would fail the screenshot builder's kind check. |
 | `evidence_artifact_pending_eviction` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact pending eviction. |
-| `evidence_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence cleanup failed. |
+| `evidence_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The exporter would add a cleanup error if it could not remove a staging ZIP or roll back the linked output. |
 | `evidence_content_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence content hash mismatch. |
-| `evidence_count_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence count mismatch. |
+| `evidence_count_mismatch` | error | none | 0.12.0 | active | settled | written | The manifest's artifact total differs from its screenshot count, or its pin total differs from its pin list or the sum of counts by reason. |
 | `evidence_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence count overflow. |
 | `evidence_entry_collision` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry collision. |
-| `evidence_entry_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry hash mismatch. |
+| `evidence_entry_hash_mismatch` | error | none | 0.12.0 | active | settled | written | During offline verification a ZIP member was present but its byte length or SHA-256 differed from its manifest entry. |
 | `evidence_entry_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry missing. |
 | `evidence_entry_path_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry path invalid. |
 | `evidence_entry_set_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry set mismatch. |
 | `evidence_event_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence event invalid. |
-| `evidence_json_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence json invalid. |
-| `evidence_ledger_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence ledger invalid. |
+| `evidence_json_invalid` | error | none | 0.12.0 | active | settled | written | The document builder would reject a result or diagnostic value it could not encode as a JSON object. |
+| `evidence_ledger_invalid` | error | none | 0.12.0 | active | settled | written | Offline replay could not parse the event stream or reconcile its sequence, links or endpoints with the manifest. |
 | `evidence_ledger_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence ledger missing. |
 | `evidence_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence manifest invalid. |
 | `evidence_manifest_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence manifest missing. |
@@ -62,13 +62,13 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `evidence_pinned_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence pinned mismatch. |
 | `evidence_retention_observation_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence retention observation invalid. |
 | `evidence_screenshot_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence screenshot invalid. |
-| `evidence_screenshot_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence screenshot missing. |
-| `evidence_summary_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence summary invalid. |
+| `evidence_screenshot_missing` | error | none | 0.12.0 | active | settled | written | Offline replay found a screenshot whose archive path had no corresponding entry in the manifest's digest list. |
+| `evidence_summary_invalid` | error | none | 0.12.0 | active | settled | written | The document builder would reject blank or NUL-containing summary text. |
 | `evidence_temp_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence temp cleanup failed. |
 | `evidence_temp_exhausted` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence temp exhausted. |
-| `evidence_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence terminal invalid. |
+| `evidence_terminal_invalid` | error | none | 0.12.0 | active | settled | written | Offline replay could not find the manifest's exact task terminal receipt among the projected ledger events. |
 | `frame_material_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame material hash mismatch. |
-| `frame_material_unavailable` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame material unavailable. |
+| `frame_material_unavailable` | error | none | 0.12.0 | active | settled | written | A frame operation would reject missing original material, a thumbnail or a backing reference. |
 | `frame_spill_material_pending` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame spill material pending. |
 | `frame_store_budget_floor_applied` | warning | none | 0.12.12 | active | pending | written | The frame store's memory sample left a budget below the floor after the OS reserve (zero included: available or total memory at or below os_reserve_bytes), so… |
 | `frame_store_device` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame store device. |
@@ -79,8 +79,8 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `frame_store_usage` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame store usage. |
 | `frame_store_watermarks_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame store watermarks invalid. |
 | `invalid_frame_store_config` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports invalid frame store config. |
-| `invalid_pressure_skip` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports invalid pressure skip. |
+| `invalid_pressure_skip` | error | none | 0.12.0 | active | settled | written | The pressure-skip counter would reject zero intervals while paused. |
 | `missing_frame_context` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports missing frame context. |
-| `screenshot_directory_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports screenshot directory failed. |
+| `screenshot_directory_failed` | error | none | 0.12.0 | active | settled | written | The directory-backed naming helper would fail if it could not create its screenshot directory. |
 | `screenshot_name_exhausted` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports screenshot name exhausted. |
 | `sha256_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports sha256 invalid. |

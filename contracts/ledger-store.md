@@ -1332,10 +1332,10 @@ writer keeps no frame facts and answers no frame view.
   reported once per process by its own code, `frame_retention_counter_failed` (`entry`,
   `io_kind`, `os_error`). A removed or moved frame whose use lock could not be deleted
   counts as removed or moved, and its lock is reported once per object per process by its
-  own code, `frame_retention_lock_remove_failed` (`artifact_id`, `io_kind`, `os_error`);
-  the lock stays. Only a fatal ledger error, including a failed append of such a Warning
-  and a record that fails its authentication, stops the Runtime; a failed statement of the
-  query never does, nor does a held file.
+  own code, `frame_retention_lock_remove_failed` (`artifact_id`, `io_kind`, `os_error`; for a
+  removed kept frame, `entry` too); the lock stays. Only a fatal ledger error, including a
+  failed append of such a Warning and a record that fails its authentication, stops the
+  Runtime; a failed statement of the query never does, nor does a held file.
 
 ### Moved-frame reads (Workflow #375 R5d)
 

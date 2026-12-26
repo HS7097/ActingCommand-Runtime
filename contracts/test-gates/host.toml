@@ -5550,6 +5550,19 @@ tests = [
 ]
 incident = ["#503 CYC-1"]
 
+# gate_request_timing: the line of the requests' times (since 0.12.189; contracts/scheduling/README.md, "The line of the requests' times"), no assertion on the machine's clock and no sleep. The sums alone, on given milliseconds: a minute's line names each kind once in the request table's order with its count and, for a kind whose locks are timed, the sum and the longest of its waits and of its own work and its longest whole time, for any other (Status, a run of ten minutes, EditGoal, whose page read waited) the sum and the longest of its whole time (t1); no line before the minute or for a minute without a request, each line starts the sums again and its window at the last minute's end (t2); one entry a kind however many requests (t3). A composer-mode host over gate_pool_view's game root before its first cycle, the reads handled on the test's thread as a connection's thread handles them, time passing on that thread's lap clock: a ScheduleExplanation, 600 s passing in its wait for its one lock (the policy), has them in lock_wait_ms and total_max_ms and not in own_ms, and 600 s passing before the wait in own_ms and not in lock_wait_ms (h1); a delay in the wait for each lock: the waits of one request add up to one delay for ScheduleExplanation (the policy), two for PackScheduleView, four for PoolView, GoalView and the goal page's records (the workbench's state, the outcome gate, the policy, the fact write gate) and three for its needs (the workbench's state, the policy, the fact store), none in its own work (h2). Through a connection: each handled request counted by its kind, a refused one too, one answered from the connection's cache not again, Status with no lock member (h3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t1_a_line_sums_the_minutes_requests_by_kind",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t2_each_line_starts_again_and_a_minute_without_a_request_has_none",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t3_one_entry_a_kind_however_many_requests",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h1_a_locks_wait_is_the_locks_and_the_time_before_it_the_reads_own",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h3_a_connections_requests_are_counted_by_kind",
+]
+incident = []
+
 # FR-1 (#503; register §1.527; brief rd-1123/brief-503-fr1.md): a frame retention pass costs what is due. On the fake ledger query of the cleaner's tests, whose statements W, C, L and K record what each was asked: a second pass over an unchanged store runs W and one C only, no L and no K (T1); a kept frame is asked about at its maximum age and removed then, or when C names a read confirmation of it, and not before; a kept file a person removed is forgotten at the next pass start with no statement; a kept file the ledger does not know is looked at once (T2); a running frame an open run holds is not asked about while the run stays open, even when a record closes its capture, and is at the first pass after the run ended; one no open run holds is asked about when C names a close of its capture; the line names the open runs, the oldest and its age, and counts the frames left waiting (T3); a live frame L gives no row is asked about at two pass starts ten minutes apart, then no more (T4)
 [[gate]]
 coverage = "Y"
@@ -7189,6 +7202,15 @@ tests = [
     "actingcommand-runtime-config::lib::gate_diag_evict::diag_evict_the_age_has_no_default_is_settable_within_its_range_and_refused_outside_it",
 ]
 incident = ["DIAG-EVICT"]
+
+# gate_378_kept_entry (Workflow #378, the value tables of two frame cleaner codes; contracts/ledger-store.md, "Frame cleaner"): on real files, a confirmed kept frame whose file cannot be removed warns frame_retention_remove_failed, and one removed whose use lock another program holds without delete sharing warns frame_retention_lock_remove_failed, each once; the record form of each, which a test build checks against the embedded catalog, holds the kept folder relative to the state root as entry
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_kept_frame_that_cannot_be_removed_is_recorded_with_its_folder",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_use_lock_left_after_a_kept_frame_is_recorded_with_its_folder",
+]
+incident = ["#378"]
 
 # Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-config.md, "Records"; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the configuration and the host: twelve instances rendered over the shipped defaults file pass their checks and their manifest's, their rows together past a record's bound, each instance's fact its own rows alone within it (c1); a key of one instance is checked with the instance section whole and records that instance's fact alone, exactly the fact whose rows changed (c2); a section key that is the default of every instance's key records the section's fact and every instance's, another key of the section the section's alone (c3); a start of eleven instances, each with two keys whose default is none in its entry and an instruction on a third, over a ledger holding the one config.parameters.instance of a build before the split, restores the instructions, ends its configuration stage, records each instance's own fact with its own rows (the instruction's among them) within the bound, their rows together past it, and records the old fact empty (h1); an instruction on one instance's key records that instance's fact alone between its command's receipt and validation, one on the section key that is every instance's default the section's and every instance's (h2); a record list past its bound, through the host's one writer, is refused runtime_fact_record_list_too_large with operation record_runtime_fact, fact_key, count 257 and limit_count 256, and nothing is recorded (h3). The HS-1 assembly test, renamed for the fact sections it asserts (each device instance's rows its own fact section instance.<instance id>, none the instance section whole; its retirement in ci/retired-gates.toml)
 [[gate]]
