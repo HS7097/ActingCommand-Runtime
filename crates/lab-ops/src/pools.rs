@@ -13,6 +13,10 @@
 //! ([`asks_book`]); of any other the view is the one every revision answers, without `book_in_use`.
 //! When the Runtime's revisions could not be learnt the answer says why as its warning
 //! ([`PoolsRead::unlearnt`]).
+//!
+//! BOOK-B5-2 (the same rulings): `goals`, `goals get` and `targets` name pools and show their
+//! readings, never the book. After such an answer the view is read once more, with the book, and
+//! what it says of the pools the answer names is put beside the answer ([`books_beside`]).
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -21,13 +25,19 @@ use crate::runtime_facts;
 use actingcommand_contract::PoolView;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// The member that marks an answer cut to the caller's budget.
 pub const TRUNCATED: &str = "pools_truncated";
 /// The `runtime-client` revision from which a Runtime answers `PoolView.with_book`.
 pub const BOOK_REVISION: u64 = 39;
+/// BOOK-B5-2: the member beside an answer that names pools: by pool, what the application's resource
+/// book says of it (`PoolViewBook`) with the reading it stands beside (`reading`).
+pub const BOOKS: &str = "pool_books";
+/// BOOK-B5-2: the member that says the Runtime's view left out a pool the answer names.
+pub const BOOKS_TRUNCATED: &str = "pool_books_truncated";
 /// The member that holds the pools.
 const POOLS: &str = "pools";
 /// The member that holds a line's warnings.
@@ -92,6 +102,74 @@ pub fn within_budget(
         cut_to_fit(&mut answer, budget.fits);
     }
     Ok(answer)
+}
+
+/// BOOK-B5-2: puts beside `members`, the answer of a row about the instance `alias`, what the
+/// application's resource book says of the pools the answer names (`named`), as `PoolView` with the
+/// book answers it now: [`BOOKS`], only the pools that have a book, and no member when none has. The
+/// two reads are apart in time, so each keeps its own: `reading` is the view's (`current`,
+/// `observed_at_unix_ms`) with when the view was read (`read_at_unix_ms`), and a difference from the
+/// answer's own is no fault.
+///
+/// Nothing is read for an answer that names no pool, nor of a Runtime that does not answer the book
+/// ([`asks_book`]). When that cannot be learnt, or the read fails, the answer stays as it is and its
+/// warning is why: no book beside it then means nothing. While the scheduler reads the book, a named
+/// pool the view left out past its bound (`pools_total`) is said too ([`BOOKS_TRUNCATED`]).
+pub fn books_beside(
+    client: &RuntimeClient,
+    alias: &str,
+    root: Result<PathBuf, Outcome>,
+    named: &BTreeSet<&str>,
+    members: &mut Map<String, Value>,
+) -> Result<(), serde_json::Error> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    let read = match asks_book(root) {
+        Ok(false) => return Ok(()),
+        Ok(true) => client
+            .pool_view_with_book(alias)
+            .map_err(|error| error.outcome()),
+        Err(why) => Err(why),
+    };
+    let view = match read {
+        Ok(view) => view,
+        Err(why) => {
+            members.insert(WARNINGS.to_owned(), json!([cli_line::warning(&why)]));
+            return Ok(());
+        }
+    };
+    let mut books = Map::new();
+    for row in view
+        .pools
+        .iter()
+        .filter(|row| named.contains(row.pool.as_str()))
+    {
+        let Some(book) = row.book else { continue };
+        let mut said = cli_line::members(serde_json::to_value(book)?, "book");
+        said.insert(
+            "reading".to_owned(),
+            json!({
+                "current": row.current,
+                "observed_at_unix_ms": row.observed_at_unix_ms,
+                "read_at_unix_ms": view.read_at_unix_ms,
+            }),
+        );
+        books.insert(row.pool.clone(), Value::Object(said));
+    }
+    if !books.is_empty() {
+        members.insert(BOOKS.to_owned(), Value::Object(books));
+    }
+    let cut = usize::try_from(view.pools_total).is_ok_and(|total| total > view.pools.len());
+    if cut
+        && view.book_in_use == Some(true)
+        && named
+            .iter()
+            .any(|pool| view.pools.iter().all(|row| row.pool != *pool))
+    {
+        members.insert(BOOKS_TRUNCATED.to_owned(), json!(true));
+    }
+    Ok(())
 }
 
 /// Cuts the fewest pools, from the last backwards, after which `fits` takes `answer`, and marks a

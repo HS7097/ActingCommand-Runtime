@@ -891,6 +891,10 @@ impl EvaluatedNeeds {
     }
 }
 
+/// Workflow #522 BOOK-B4a-2: how the text of a reason ends whose holding is the booked value of the
+/// instance's resource book. BOOK-B5-2: a target's own text ends so too.
+pub(crate) const HELD_BY_BOOK: &str = " held_source=book";
+
 /// `goal_records_need` (info) of the pool `pool_id` on a candidate its stacked goal covers: what
 /// the characters need of it (`needed`), the stock its stored goal asks (`stock`, 0 without one),
 /// its holding (`held`), how much of the holding goes to the characters (`to_characters`, the
@@ -928,7 +932,7 @@ pub(crate) fn need_reason(
         detail.push_str(&format!(" made={made}"));
     }
     if held_by_book && numbers.held.is_ok() {
-        detail.push_str(" held_source=book");
+        detail.push_str(HELD_BY_BOOK);
     }
     DecisionReason {
         outcome: Outcome::new(PolicyCode::GoalRecordsNeed).pool_id(pool_id),

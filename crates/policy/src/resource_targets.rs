@@ -54,8 +54,8 @@ use crate::evaluator::{
     with_amount_source, with_gain_unread, with_values,
 };
 use crate::record_needs::{
-    GoalNeedTaken, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed, PoolNeedKind,
-    RecordNeeds, need_reason, not_stacked_reason,
+    GoalNeedTaken, HELD_BY_BOOK, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed,
+    PoolNeedKind, RecordNeeds, need_reason, not_stacked_reason,
 };
 use crate::source::{CatalogDocumentSource, SourceMap, parse_document};
 use crate::{
@@ -2987,6 +2987,8 @@ pub(crate) enum TargetEffect {
         mode: TargetMode,
         /// SS-6: the target's pool, whose gap a dispatch of the task hands its run as 0.
         resource: String,
+        /// Workflow #522 BOOK-B5-2: whether `current` is the pool's key's booked value.
+        held_by_book: bool,
     },
     Applied(Box<AppliedTarget>),
     /// What an active v2 policy adds to the candidate (Workflow #335 S2b); every candidate of
@@ -3214,6 +3216,18 @@ pub(crate) struct AppliedTarget {
     per_run: u128,
     useful: u128,
     best_useful: u128,
+    /// Workflow #522 BOOK-B5-2: whether `current` is the pool's key's booked value.
+    held_by_book: bool,
+}
+
+/// Workflow #522 BOOK-B5-2: `text`, a target's own text, which says at its end that the holding it
+/// names came from the instance's resource book when it did (`held_by_book`), as
+/// `goal_records_need` does; else `text` as it is.
+fn with_held_source(mut text: String, held_by_book: bool) -> String {
+    if held_by_book {
+        text.push_str(HELD_BY_BOOK);
+    }
+    text
 }
 
 impl TargetEffect {
@@ -3233,7 +3247,8 @@ impl TargetEffect {
     }
 
     /// The target-level reason: applied, satisfied, pending or unmapped, each with its
-    /// `resource_target_id`.
+    /// `resource_target_id`. Workflow #522 BOOK-B5-2: an applied or a satisfied one says last when
+    /// its `current` came from the resource book ([`with_held_source`]).
     fn target_reason(&self) -> Option<DecisionReason> {
         let (code, id, detail) = match self {
             Self::None
@@ -3269,41 +3284,48 @@ impl TargetEffect {
                 current,
                 at_least,
                 mode,
+                held_by_book,
                 ..
             } => (
                 PolicyCode::ResourceTargetSatisfied,
                 id,
-                format!(
-                    "policy={policy_sha256} applied_at={applied_at_unix_ms} current={current} at_least={at_least} gap=0 mode={}{}",
-                    mode_name(*mode),
-                    if *mode == TargetMode::Override {
-                        "; override released"
-                    } else {
-                        ""
-                    }
+                with_held_source(
+                    format!(
+                        "policy={policy_sha256} applied_at={applied_at_unix_ms} current={current} at_least={at_least} gap=0 mode={}{}",
+                        mode_name(*mode),
+                        if *mode == TargetMode::Override {
+                            "; override released"
+                        } else {
+                            ""
+                        }
+                    ),
+                    *held_by_book,
                 ),
             ),
             Self::Applied(applied) => (
                 PolicyCode::ResourceTargetApplied,
                 &applied.id,
-                format!(
-                    "policy={} applied_at={} resource={} fact_key={} mode={} current={} at_least={} gap={} scale={} importance={} weight={} per_run={} useful={} best_useful={} task_target={}{}",
-                    applied.policy_sha256,
-                    applied.applied_at_unix_ms,
-                    applied.resource,
-                    applied.fact_key,
-                    mode_name(applied.mode),
-                    applied.current,
-                    applied.at_least,
-                    applied.gap,
-                    applied.scale,
-                    applied.importance_milli,
-                    applied.weight_milli,
-                    quantity_units(applied.per_run),
-                    quantity_units(applied.useful),
-                    quantity_units(applied.best_useful),
-                    applied.task_target_milli,
-                    if applied.capped { " capped" } else { "" }
+                with_held_source(
+                    format!(
+                        "policy={} applied_at={} resource={} fact_key={} mode={} current={} at_least={} gap={} scale={} importance={} weight={} per_run={} useful={} best_useful={} task_target={}{}",
+                        applied.policy_sha256,
+                        applied.applied_at_unix_ms,
+                        applied.resource,
+                        applied.fact_key,
+                        mode_name(applied.mode),
+                        applied.current,
+                        applied.at_least,
+                        applied.gap,
+                        applied.scale,
+                        applied.importance_milli,
+                        applied.weight_milli,
+                        quantity_units(applied.per_run),
+                        quantity_units(applied.useful),
+                        quantity_units(applied.best_useful),
+                        applied.task_target_milli,
+                        if applied.capped { " capped" } else { "" }
+                    ),
+                    applied.held_by_book,
                 ),
             ),
         };
@@ -3556,10 +3578,12 @@ impl ResolvedTargetV2<'_> {
 
     /// The target's `resource_targets` item; #455 RR3b: an applied one on a pool that writes
     /// `goal_tiers` names its two parts after it, `gap` and `gap_weight` staying the totals.
+    /// Workflow #522 BOOK-B5-2: last, when the holding came from the resource book, that it did
+    /// ([`with_held_source`]).
     fn item(&self) -> String {
         let (id, pool) = (&self.target.id, &self.pool.id);
         let TargetCondition::AtLeast { amount: at_least } = self.target.condition;
-        match self.status {
+        let text = match self.status {
             TargetStatus::Applied {
                 current,
                 gap,
@@ -3597,7 +3621,8 @@ impl ResolvedTargetV2<'_> {
             TargetStatus::Unresolved { why } => {
                 format!("{id}@{pool}:unresolved why={why} gap_weight=0")
             }
-        }
+        };
+        with_held_source(text, self.held_by_book)
     }
 }
 
@@ -4374,7 +4399,7 @@ fn target_effects(
         return Ok(());
     }
     let TargetCondition::AtLeast { amount: at_least } = target.condition;
-    let (current, inventory_expires_at_unix_ms) = match unless_unread(
+    let (current, inventory_expires_at_unix_ms, held_by_book) = match unless_unread(
         observe_target(projected_facts, given, instance, pool, &fact_key, time),
         pool,
         unread,
@@ -4395,8 +4420,9 @@ fn target_effects(
         TargetObservation::Known {
             current,
             fresh_until_unix_ms,
+            booked,
             ..
-        } => (current, fresh_until_unix_ms),
+        } => (current, fresh_until_unix_ms, booked),
     };
     let gap = at_least.saturating_sub(current.unsigned_abs());
     if gap == 0 {
@@ -4411,6 +4437,7 @@ fn target_effects(
                     at_least,
                     mode: target.apply.mode,
                     resource: pool.id.clone(),
+                    held_by_book,
                 },
             );
         }
@@ -4462,6 +4489,7 @@ fn target_effects(
                 per_run,
                 useful,
                 best_useful,
+                held_by_book,
             })),
         );
     }

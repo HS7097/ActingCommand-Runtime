@@ -914,7 +914,9 @@ fn t10_a_probe_is_owed_again_once_its_row_stopped() {
 // order's dispatch, the line in effect and the asleep instance's wait for a pool's trigger line; so
 // does the basis reading of a held pair. A decision whose trigger or feedback stop read a booked value
 // lists the keys. A need's reason ends with `held_source=book`. The same rounds without the row carry
-// none of it.
+// none of it. BOOK-B5-2: a target's own text ends so too, short of its amount and met, of a v3 record
+// and of a v1 one: with the row it is the text a reading of the row's value gives and that end,
+// nothing else.
 #[test]
 fn t11_the_reasons_say_what_came_from_the_book() {
     let cases = [
@@ -1073,6 +1075,36 @@ fn t11_the_reasons_say_what_came_from_the_book() {
             "held=200 "
         };
         assert!(said.contains(holding), "{said}");
+    }
+
+    // A target's own text: of a goal of 300 short of it, of one of 100 met.
+    for (at_least, older_code) in [
+        (300, PolicyCode::ResourceTargetApplied),
+        (100, PolicyCode::ResourceTargetSatisfied),
+    ] {
+        let newer = goal_document(vec![goal("stock", GOAL, at_least)]);
+        let older = v1_document("stock", GOAL, at_least, "task_p");
+        for (document, code) in [(newer, PolicyCode::ResourceTargets), (older, older_code)] {
+            let said = |reading: i64, row: Option<GivenBookState>| {
+                let mut aimed = World::new(vec![producer(100)]);
+                aimed.goals = Some(stored(&aimed.catalog, &document));
+                aimed.read(GOAL_KEY, reading);
+                if let Some(row) = row {
+                    aimed.book(GOAL_KEY, row);
+                }
+                let evaluation = aimed.evaluate();
+                reason(decision(&evaluation, "task_p", A), code)
+                    .detail
+                    .clone()
+            };
+            let read = said(110, None);
+            assert!(read.contains("current=110 "), "{read}");
+            assert!(!read.contains("held_source"), "{read}");
+            assert_eq!(
+                said(200, Some(in_force(110, 110))),
+                format!("{read} held_source=book")
+            );
+        }
     }
 }
 
@@ -2005,15 +2037,40 @@ fn goal(id: &str, pool: &str, at_least: u64) -> Value {
     })
 }
 
-/// `instance-a`'s v3 goal record of `targets`, checked against `compiled` and stored as the formal
-/// entry stores it for a Lab connection, two hours before NOW.
+/// `instance-a`'s v3 goal record of `targets`, as [`stored`] gives it.
 fn goal_record(compiled: &CompiledCatalog, targets: Vec<Value>) -> ObservedFact {
-    let document = json!({
+    stored(compiled, &goal_document(targets))
+}
+
+/// The v3 document of `targets` for `instance-a`.
+fn goal_document(targets: Vec<Value>) -> Value {
+    json!({
         "schema_version": "actingcommand.resource-targets.v3",
         "instance": A,
         "targets": targets
-    });
-    let parsed = parse_resource_targets(&serde_json::to_vec(&document).expect("document bytes"))
+    })
+}
+
+/// The v1 document of the target `id` of `at_least` on `pool` for `instance-a`, naming `task_id`
+/// alone, valid for a day.
+fn v1_document(id: &str, pool: &str, at_least: u64, task_id: &str) -> Value {
+    let mut target = goal(id, pool, at_least);
+    target["scale"] = json!(10);
+    target["importance_milli"] = json!(1000);
+    target["rule"] = json!("shortfall_linear");
+    target["tasks"] = json!([task_id]);
+    json!({
+        "schema_version": "actingcommand.resource-targets.v1",
+        "instance": A,
+        "valid_until_unix_ms": NOW + DAY_MS,
+        "targets": [target]
+    })
+}
+
+/// The record `document` writes, checked against `compiled` and stored as the formal entry stores it
+/// for a Lab connection, two hours before NOW.
+fn stored(compiled: &CompiledCatalog, document: &Value) -> ObservedFact {
+    let parsed = parse_resource_targets(&serde_json::to_vec(document).expect("document bytes"))
         .unwrap_or_else(|error| panic!("the goal parses: {error:?}"));
     let set_at = NOW - 2 * HOUR_MS;
     let bare = facts_of(&[A], Vec::new(), Vec::new());

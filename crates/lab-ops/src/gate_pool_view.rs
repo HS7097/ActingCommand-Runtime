@@ -9,16 +9,23 @@
 //!
 //! Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5): the row asks what the
 //! application's resource book says only of a Runtime whose manifest declares `runtime-client` 39, on
-//! the runtime client's scripted Runtime.
+//! the runtime client's scripted Runtime. BOOK-B5-2 (the same rulings): the rows `goals`, `goals
+//! get` and `targets` put what it says of the pools their answers name beside those answers.
 
 use crate::budget::{self, Budget};
 use crate::codes::ActingctlCode;
+use crate::core_ops;
+use crate::core_reads::Params;
 use crate::front;
 use crate::pools::{self, PoolsRead, TRUNCATED};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    PoolBookState, PoolCapacitySource, PoolReadingSource, PoolView, PoolViewBook, PoolViewCapacity,
-    PoolViewRow, RuntimeOperation, RuntimeResult,
+    GoalDeclarationRead, GoalDeclarationState, GoalEntryType, GoalResourceState, GoalView,
+    GoalViewEntry, IdentifierIssuer, NotTargetableResource, OwnerEpoch, PoolBookState,
+    PoolCapacitySource, PoolReadingSource, PoolView, PoolViewBook, PoolViewCapacity, PoolViewRow,
+    ResourceTargetObservation, ResourceTargetView, ResourceTargetsRejectionReason,
+    RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeErrorProjection, RuntimeInstanceStatus,
+    RuntimeOperation, RuntimeReceiptState, RuntimeResult, TargetableResource,
 };
 use actingcommand_runtime_client::RuntimeClient;
 use actingcommand_runtime_client::test_support::{
@@ -26,6 +33,7 @@ use actingcommand_runtime_client::test_support::{
 };
 use serde_json::{Value, json};
 use std::fs;
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 /// The pool `pool.fixture_<index>`, read from its fact, of constant capacity 100.
@@ -263,5 +271,346 @@ fn pools_b1_the_book_is_asked_only_of_a_runtime_that_answers_it() {
         assert_eq!(cut[TRUNCATED], json!(true), "{case}");
         assert_eq!(cut.get("warnings"), warnings.as_ref(), "{case}");
         assert_eq!(cut.get("book_in_use"), answer.get("book_in_use"), "{case}");
+    }
+}
+
+// ---- BOOK-B5-2: `goals`, `goals get` and `targets` ----
+
+/// The instance of the answers below.
+const ALIAS: &str = "fixture-instance-a";
+
+/// The Runtime's status, listing [`ALIAS`] alone.
+fn status_of(owner_epoch: OwnerEpoch) -> RuntimeControlPlaneStatus {
+    let instance_id = *IdentifierIssuer::new()
+        .expect("identifier issuer")
+        .mint_instance_id()
+        .expect("an instance id")
+        .transport();
+    let instance = RuntimeInstanceStatus::new(ALIAS, instance_id, false, 0, false, false, false)
+        .expect("an instance's status");
+    RuntimeControlPlaneStatus::new(owner_epoch, vec![instance]).expect("the scripted status")
+}
+
+/// What an answer shows of a pool: `current`, read when [`row`]'s reading was.
+fn observed(current: i64) -> ResourceTargetObservation {
+    ResourceTargetObservation {
+        current: Some(current),
+        observed_at_unix_ms: Some(1_000),
+        pending: None,
+    }
+}
+
+/// The target view of an instance that can target the pools 0 and 1 and not the pool 2. The pool 1
+/// read 2 when it was answered, one more than the pool view reads after it.
+fn target_view() -> ResourceTargetView {
+    let targetable = [0, 2]
+        .into_iter()
+        .enumerate()
+        .map(|(index, current)| TargetableResource {
+            resource: row(index).pool,
+            fact_key: format!("resource.fixture_{index:02}"),
+            producing_tasks: vec!["fixture.task".to_owned()],
+            default_scale: Some(1),
+            default_importance_milli: Some(1_000),
+            scale_required: false,
+            importance_required: false,
+            observation: observed(current),
+        })
+        .collect();
+    ResourceTargetView {
+        instance_alias: ALIAS.to_owned(),
+        policy_instance: ALIAS.to_owned(),
+        evaluated_at_unix_ms: 900_000,
+        as_of_ledger_position: 41,
+        catalog_hash: Some(format!("sha256:{}", "c".repeat(64))),
+        targetable,
+        not_targetable: vec![NotTargetableResource {
+            resource: row(2).pool,
+            reason: ResourceTargetsRejectionReason::UnmappedTask,
+        }],
+        active: None,
+        stale_schema: None,
+    }
+}
+
+/// The goal page beside [`target_view`]: the resource entries `coins` on the pool 0 and `stock` on
+/// the pool 1, and the variable `pick`, which names no pool.
+fn goal_page() -> GoalView {
+    let entry = |name: &str, index: usize, current: i64| {
+        let mut entry = GoalViewEntry::new(name, GoalEntryType::Resource, true);
+        entry.resource = Some(GoalResourceState {
+            pool: row(index).pool,
+            target_id: None,
+            observation: Some(observed(current)),
+            gap: None,
+        });
+        entry
+    };
+    GoalView {
+        instance_alias: ALIAS.to_owned(),
+        game_id: "neutral".to_owned(),
+        version: 0,
+        declaration: GoalDeclarationState {
+            state: GoalDeclarationRead::Accepted,
+            sha256: None,
+            standard_pack_problem: None,
+            json_pointer: None,
+            path: None,
+            io_kind: None,
+        },
+        entries: vec![
+            entry("coins", 0, 0),
+            entry("stock", 1, 2),
+            GoalViewEntry::new("pick", GoalEntryType::Variable, false),
+        ],
+        orphans: Vec::new(),
+        remedy_parameters: Vec::new(),
+        other_targets: Vec::new(),
+        targets: Box::new(target_view()),
+    }
+}
+
+/// What the scripted Runtime does with the read after the answer.
+#[derive(Clone)]
+enum Second {
+    /// None may come.
+    Unasked,
+    /// The pool view with the book.
+    View(PoolView),
+    /// A refusal.
+    Refused,
+}
+
+/// What stands beside the answer the row gave before.
+enum Beside {
+    Nothing,
+    /// This member, for an answer that names the pool 1.
+    Member(&'static str, Value),
+    /// This code as the one warning.
+    Warning(&'static str),
+}
+
+/// The line of the row `name` with `params` over a Runtime scripted to answer the status, the
+/// row's own read and `second`, `root` the program root as it was located; and the pool views the
+/// Runtime was asked.
+fn row_line(
+    (name, params): (&str, &Value),
+    root: Result<PathBuf, Outcome>,
+    second: Second,
+) -> (Value, Vec<Value>) {
+    let state = TempDir::new().expect("tempdir");
+    let runtime = ScriptedRuntime::start(state.path(), |owner_epoch| {
+        let connection = ScriptedConnection::new()
+            .request(move |request| {
+                let status = status_of(owner_epoch);
+                ScriptedAnswer::completed(request, RuntimeResult::Status { status })
+            })
+            .request(|request| {
+                let result = match request.operation() {
+                    RuntimeOperation::ResourceTargetView { .. } => {
+                        RuntimeResult::ResourceTargetView {
+                            view: Box::new(target_view()),
+                        }
+                    }
+                    RuntimeOperation::GoalView { .. } => RuntimeResult::GoalViewed {
+                        view: Box::new(goal_page()),
+                    },
+                    other => panic!("the row's own read, not {other:?}"),
+                };
+                ScriptedAnswer::completed(request, result)
+            });
+        vec![match second {
+            Second::Unasked => connection,
+            Second::View(view) => connection.request(move |request| {
+                ScriptedAnswer::completed(
+                    request,
+                    RuntimeResult::PoolViewed {
+                        view: Box::new(view),
+                    },
+                )
+            }),
+            Second::Refused => connection.request(|request| {
+                let refusal = RuntimeErrorProjection::new(RuntimeErrorCode::LeaseBusy, false);
+                ScriptedAnswer::failed(
+                    request,
+                    RuntimeReceiptState::Denied,
+                    refusal.receipt_outcome(None, None),
+                )
+            }),
+        }]
+    });
+    let client = RuntimeClient::connect(front::client_config(state.path()))
+        .expect("connect to the scripted Runtime");
+    let params = params.as_object().expect("parameters are an object");
+    let params = Params::of(name, params);
+    let answered = match name {
+        "targets" => core_ops::targets_view(params, &client, root),
+        "goals" => core_ops::goals_view(params, &client, root),
+        _ => core_ops::goals_get(params, &client, root),
+    };
+    let exit = answered.unwrap_or_else(|refused| panic!("{name}: {:?}", refused.line));
+    assert_eq!(exit.code, 0, "{name}");
+    drop(client);
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "{name}");
+    let views = record.connections[0]
+        .requests
+        .iter()
+        .map(|request| request.operation())
+        .filter(|operation| matches!(operation, RuntimeOperation::PoolView { .. }))
+        .map(|operation| serde_json::to_value(operation).expect("the request encodes"))
+        .collect();
+    (exit.line.expect("the line encodes"), views)
+}
+
+// goals_b1. `targets`, `goals` and `goals get` answer as they did, and beside the answer what the
+// resource book says of the pools it names. A Runtime of 38 is read once, and its answer is the view,
+// the page or the entry alone. Of one of 39 the pool view is read after it, with the book. The pool 1,
+// which the answers name, has a book: it stands beside them by its name, with that second read's own
+// reading and times, though the answer's reading was another; the pool 3, which has one too and which
+// no answer names, does not. `goals get` of an entry on another pool, a book in use without a row and
+// the switch off (over a view that left pools out) give the line of 38, byte for byte; an entry that
+// names no pool is not followed by a read. While the book is in use a named pool the view left out is
+// said. When the second read is refused, and when no program root says which Runtime it is, the answer
+// is whole and its one warning is why.
+#[test]
+fn goals_b1_the_books_of_the_pools_named_stand_beside_the_answer() {
+    let temp = TempDir::new().expect("tempdir");
+    let root = |max: u64| {
+        let root = temp.path().join(format!("up-to-{max}"));
+        fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
+        let manifest = json!({"interfaces": {
+            "schema_version": "actingcommand.component-interfaces.v1",
+            "speaks": {"runtime-client": [18, max]}
+        }});
+        fs::write(
+            root.join("runtime").join("BUILD-MANIFEST.json"),
+            manifest.to_string(),
+        )
+        .expect("a manifest");
+        root
+    };
+    let (old, new) = (root(38), root(39));
+    let viewed = |count: usize, in_use: bool| {
+        let mut view = view(count);
+        view.pools_total = 4;
+        view.book_in_use = Some(in_use);
+        view
+    };
+    let mut booked = viewed(4, true);
+    let book = answered(true).pools[1].book;
+    (booked.pools[1].book, booked.pools[3].book) = (book, book);
+    let mut books = json!({});
+    books[row(1).pool] = json!({
+        "state": "in_force",
+        "current": 4,
+        "unconfirmed_gain": true,
+        "base_observed_at_unix_ms": 1_000,
+        "as_of_unix_ms": 2_000,
+        "runs": 3,
+        "reading": {
+            "current": 1,
+            "observed_at_unix_ms": 1_000,
+            "read_at_unix_ms": 1_000_000
+        }
+    });
+    let unlocated = Outcome::new(ActingctlCode::InstallRootUnresolved);
+    let cases = [
+        (
+            "a book in use without a row",
+            Ok(new.clone()),
+            Second::View(viewed(4, true)),
+            Beside::Nothing,
+        ),
+        (
+            "the switch off",
+            Ok(new.clone()),
+            Second::View(viewed(1, false)),
+            Beside::Nothing,
+        ),
+        (
+            "a book",
+            Ok(new.clone()),
+            Second::View(booked),
+            Beside::Member("pool_books", books),
+        ),
+        (
+            "a view cut",
+            Ok(new.clone()),
+            Second::View(viewed(1, true)),
+            Beside::Member("pool_books_truncated", json!(true)),
+        ),
+        (
+            "a refusal",
+            Ok(new),
+            Second::Refused,
+            Beside::Warning("lease_busy"),
+        ),
+        (
+            "no root",
+            Err(unlocated),
+            Second::Unasked,
+            Beside::Warning("install_root_unresolved"),
+        ),
+    ];
+
+    let page = goal_page();
+    let got = |index: usize| {
+        json!({
+            "instance_alias": ALIAS,
+            "version": 0,
+            "declaration": page.declaration,
+            "entry": page.entries[index]
+        })
+    };
+    let whole = json!({"instance": ALIAS});
+    let get = |name: &str| json!({"instance": ALIAS, "name": name});
+    // The row, its parameters, the answer it gave before, and whether it names a pool and the pool 1.
+    for (name, params, before, names, names_booked) in [
+        ("targets", whole.clone(), json!(target_view()), true, true),
+        ("goals", whole, json!(page), true, true),
+        ("goals get", get("stock"), got(1), true, true),
+        ("goals get", get("coins"), got(0), true, false),
+        ("goals get", get("pick"), got(2), false, false),
+    ] {
+        let (line, views) = row_line((name, &params), Ok(old.clone()), Second::Unasked);
+        assert!(views.is_empty(), "{params}: a Runtime of 38 is read once");
+        let mut plain = before;
+        plain["outcome"] = line["outcome"].clone();
+        assert_eq!(line, plain, "{name} {params}");
+        let plain = line;
+
+        for (case, root, second, beside) in &cases {
+            let case = format!("{name} {params}: {case}");
+            let second = if names {
+                second.clone()
+            } else {
+                Second::Unasked
+            };
+            let asked = match &second {
+                Second::Unasked => Vec::new(),
+                _ => vec![json!({
+                    "operation": "pool_view",
+                    "instance_alias": ALIAS,
+                    "with_book": true
+                })],
+            };
+            let (line, views) = row_line((name, &params), root.clone(), second);
+            assert_eq!(views, asked, "{case}");
+            let mut expected = plain.clone();
+            match beside {
+                Beside::Member(member, value) if names_booked => {
+                    expected[*member] = value.clone();
+                }
+                Beside::Warning(code) if names => {
+                    let warnings = line["warnings"].as_array().expect("a list of warnings");
+                    assert_eq!(warnings.len(), 1, "{case}");
+                    assert_eq!(warnings[0]["outcome"]["code"], *code, "{case}");
+                    expected["warnings"] = line["warnings"].clone();
+                }
+                _ => assert_eq!(line.to_string(), plain.to_string(), "{case}"),
+            }
+            assert_eq!(line, expected, "{case}");
+        }
     }
 }
