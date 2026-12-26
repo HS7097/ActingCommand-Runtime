@@ -3,10 +3,10 @@
 // The console's live view, slice S6 (since 0.12.190; contracts/live-view.md, "The managed stream";
 // contracts/actingd-check-config.md, what the check noted): check-config of a configuration whose
 // `live_view.display_stream.instances` names an alias no entry has, an emulator, a simulation and
-// a handset passes, and notes `live_view_stream_instance_unusable`, a warning, for each of the
-// three that never get a stream, in the list's order, with why; the emulator is noted by nothing,
-// and neither is a configuration that does not name the list. The ids, aliases, paths and keys are
-// made up.
+// a handset passes, and notes `config_live_view_stream_instance_unusable`, a warning, for each of
+// the three that never get a stream, in the list's order, with why; the emulator is noted by
+// nothing, and neither is a configuration that does not name the list. The ids, aliases, paths and
+// keys are made up.
 
 use super::device_binding::write_private_file_for_test;
 use super::*;
@@ -110,7 +110,7 @@ fn unusable(extra: Value) -> Vec<Value> {
         .iter()
         .filter(|link| link.relation().as_str() == "note")
         .map(|link| link.outcome())
-        .filter(|note| note.code().as_str() == "live_view_stream_instance_unusable")
+        .filter(|note| note.code().as_str() == "config_live_view_stream_instance_unusable")
         .map(|note| {
             assert_eq!(note.category(), Category::Warning);
             Value::Object(note.values().clone())

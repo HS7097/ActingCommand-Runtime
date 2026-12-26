@@ -60,7 +60,7 @@ actingcommand_contract::outcome_codes! {
         /// `config_key` (`live_view.display_stream.instances`) does nothing: no application has
         /// that alias, or its application is on no emulator (`config_value_problem`). Nothing is
         /// refused; a `note` of `check-config` and a daemon line.
-        LiveViewStreamInstanceUnusable => "live_view_stream_instance_unusable": warning / none,
+        ConfigLiveViewStreamInstanceUnusable => "config_live_view_stream_instance_unusable": warning / none,
     }
 }
 

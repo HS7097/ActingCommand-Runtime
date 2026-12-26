@@ -99,8 +99,9 @@ const SHORT_RETRY_MS: u64 = 1_000;
 const LINGER_MS: u64 = 5_000;
 /// Another application, on `ALIAS`'s device or on one of its own.
 const OTHER: &str = "node.b";
-/// The most a wait of the gate lasts, longer than any working keeper needs.
-const LONG: Duration = Duration::from_secs(30);
+/// The most a wait of the gate lasts, longer than any working keeper needs, and than the Runtime's
+/// stop of an emulator waits for a stream's close (5 seconds). A wait that outlasts it fails.
+const GATE_WAIT: Duration = Duration::from_secs(30);
 
 /// One step the fake emulator's streams took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +187,7 @@ impl FakeDisplays {
         let (script, waited) = self
             .script
             .1
-            .wait_timeout_while(self.script(), LONG, |script| !wanted(&script.steps))
+            .wait_timeout_while(self.script(), GATE_WAIT, |script| !wanted(&script.steps))
             .expect("fake displays");
         assert!(!waited.timed_out(), "the steps came: {:?}", script.steps);
     }
@@ -300,7 +301,7 @@ impl DisplayStream for FakeOwner {
             .displays
             .script
             .1
-            .wait_timeout_while(script, LONG, |script| {
+            .wait_timeout_while(script, GATE_WAIT, |script| {
                 script.holding_close || script.closes_begun < script.together
             })
             .expect("fake displays");
@@ -1702,9 +1703,16 @@ fn s6_h20_the_runtimes_own_stop_and_start_close_the_stream_first_and_open_it_onc
         let held = HeldStop::of(&managed.state);
         let control = scope.spawn(|| managed.control(EmulatorInstanceAction::Stop, 4_641));
         reached
-            .recv_timeout(LONG)
+            .recv_timeout(GATE_WAIT)
             .expect("the Stop reaches the emulator");
-        // Closed before the Stop was sent, the emulator still read as running.
+        // Closed before the Stop was sent: looked at first, since the check below would wait for a
+        // close still under way. The emulator is still read as running.
+        assert_eq!(
+            managed.displays.closes(),
+            1,
+            "{:?}",
+            managed.displays.steps()
+        );
         closed_and_none_opened();
         drop(held);
         control.join().expect("the control's thread")
@@ -1724,9 +1732,11 @@ fn s6_h20_the_runtimes_own_stop_and_start_close_the_stream_first_and_open_it_onc
         *managed.state.open_hold.lock().expect("fake open hold") = Some((prepares, goes_on));
         let control = scope.spawn(|| managed.control(EmulatorInstanceAction::Start, 4_642));
         preparing
-            .recv_timeout(LONG)
+            .recv_timeout(GATE_WAIT)
             .expect("the Start prepares the device");
-        // Read as running again, its Start not over.
+        // The Start bound the emulator's port, with which it is read as running again; it is not
+        // over.
+        assert!(managed.state.emulator.bound_port().is_some());
         closed_and_none_opened();
         go_on.send(()).expect("the device's open goes on");
         control.join().expect("the control's thread")
@@ -1949,7 +1959,10 @@ fn s6_h25_a_list_entry_that_does_nothing_is_a_warning_at_the_start_and_when_the_
     let told = || {
         let lines = managed.log.lines();
         for line in &lines {
-            assert_eq!(line.code().as_str(), "live_view_stream_instance_unusable");
+            assert_eq!(
+                line.code().as_str(),
+                "config_live_view_stream_instance_unusable"
+            );
             assert_eq!(line.category(), Category::Warning);
         }
         lines.iter().map(values).collect::<Vec<_>>()

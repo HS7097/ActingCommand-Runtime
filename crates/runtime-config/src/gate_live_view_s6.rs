@@ -272,7 +272,7 @@ fn s6_c4_an_entry_that_never_gets_a_stream_is_a_warning_with_why_and_the_list_pa
     for warning in &warnings {
         assert_eq!(
             warning.code().as_str(),
-            "live_view_stream_instance_unusable"
+            "config_live_view_stream_instance_unusable"
         );
         assert_eq!(warning.category(), Category::Warning);
     }

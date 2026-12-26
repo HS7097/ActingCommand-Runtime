@@ -10,12 +10,12 @@ by hand. The [summary](README.md) says what each column means. 13 codes.
 | `blackout_config_invalid` | error | none | 0.12.0 | active | settled | written | A blackout entry or one of its schedule constraints failed validation. |
 | `config_key_not_settable` | error | none | 0.12.0 | active | settled | written | A settings instruction targeted a key that is known but not settable through this path. |
 | `config_key_unknown` | error | none | 0.12.0 | active | settled | written | The configuration lookup could not resolve a key in the applicable manifest, settings table or instance scope. |
+| `config_live_view_stream_instance_unusable` | warning | none | 0.12.190 | active | pending | written | An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: no stream for the console's live views is ever opened for it… |
 | `config_override_base_changed` | warning | none | 0.12.0 | active | settled | written | Restoration retained an instruction over an implicit default that differs from the default recorded with that instruction. |
 | `config_override_dropped` | warning | none | 0.12.0 | active | settled | written | A saved run-time instruction cannot be restored. |
 | `config_override_superseded` | info | none | 0.12.0 | active | settled | written | A file setting takes precedence over a saved run-time instruction during restoration. |
 | `config_value_invalid` | error | none | 0.12.0 | active | settled | written | A value, key combination or derived setting failed a configuration check. |
 | `external_runner_unavailable` | warning | none | 0.12.165 | active | settled | written | A declared external runner did not pass its file availability or integrity check. |
-| `live_view_stream_instance_unusable` | warning | none | 0.12.190 | active | pending | written | An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: no stream for the console's live views is ever opened for it… |
 | `perf_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance settings failed validation of the complete section. |
 | `recovery_ladder_code_unclassified` | warning | none | 0.12.0 | active | settled | written | The recovery ladder encountered a spelling it could not classify from the embedded outcome catalog. |
 | `recovery_ladder_config_invalid` | error | none | 0.12.0 | active | settled | written | The recovery ladder configuration failed its whole-section checks. |

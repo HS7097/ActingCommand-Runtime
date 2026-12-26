@@ -1366,8 +1366,8 @@ pub trait RuntimeDaemonReporter: Send + Sync {
     /// `live_view_stream_failed`, `live_view_stream_unconfirmed`): the application's alias, a
     /// failure's code and step, and numbers; nothing of a frame and no device. Since 0.12.190 also
     /// an entry of `live_view.display_stream.instances` that does nothing, at the start and when an
-    /// instruction sets the list (`live_view_stream_instance_unusable`). Nothing is recorded or
-    /// latched.
+    /// instruction sets the list (`config_live_view_stream_instance_unusable`). Nothing is recorded
+    /// or latched.
     fn live_view_stream(&self, _outcome: &Outcome) {}
 }
 

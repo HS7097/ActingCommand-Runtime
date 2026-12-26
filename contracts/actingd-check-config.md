@@ -701,8 +701,8 @@ What the check noted is not a member of `report`: each is one `note` link of
   values `external_runner`, `external_runner_file`, `state`) per external runner
   whose program or a file is missing, unreadable or of another digest, in
   identifier order (see "External runners");
-- since 0.12.190: one `live_view_stream_instance_unusable` (warning, values
-  `config_key` `live_view.display_stream.instances`, `alias` the entry,
+- since 0.12.190: one `config_live_view_stream_instance_unusable` (warning,
+  values `config_key` `live_view.display_stream.instances`, `alias` the entry,
   `config_value_problem` `instance_unknown` or `emulator_required`) per entry of
   the file's list that does nothing, in the list's order
   ([live-view.md](live-view.md), "The managed stream");

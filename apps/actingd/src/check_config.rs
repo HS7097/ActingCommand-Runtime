@@ -1215,9 +1215,9 @@ fn summarize(
 
 /// The console's live view, S6 (since 0.12.190; `contracts/live-view.md`, "The managed stream"):
 /// the entries of the file's `live_view.display_stream.instances` that do nothing, one
-/// `live_view_stream_instance_unusable` each, never a refusal, judged as the start judges the list
-/// in effect: an application of the device registry that is no handset is on an emulator, running
-/// or not.
+/// `config_live_view_stream_instance_unusable` each, never a refusal, judged as the start judges
+/// the list in effect: an application of the device registry that is no handset is on an emulator,
+/// running or not.
 fn live_view_stream_notes(checked: &CheckedAssembly) -> Result<Vec<Outcome>, Refusal> {
     let stream = actingcommand_runtime_config::EffectiveConfig::from_manifest(&checked.manifest)
         .and_then(|effective| effective.live_view())

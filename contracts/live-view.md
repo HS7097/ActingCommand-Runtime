@@ -120,9 +120,9 @@ stream only the views read, and the work goes on with its own backend.
   says whether its emulator is on, and nothing is tried while the Runtime itself starts or stops it.
 - **A list entry that does nothing** (since 0.12.190): one no application has, or whose application
   is on a handset or is a simulation. The configuration is taken as it is; `check-config` notes
-  `live_view_stream_instance_unusable` (warning: `config_key`, `alias`, `config_value_problem`
-  `instance_unknown` or `emulator_required`), and the daemon's log has the same line at each start
-  and when an instruction sets the list.
+  `config_live_view_stream_instance_unusable` (warning: `config_key`, `alias`,
+  `config_value_problem` `instance_unknown` or `emulator_required`), and the daemon's log has the
+  same line at each start and when an instruction sets the list.
 - **None for now.** An emulator that stopped, or an application removed, a moment before the Runtime
   reads so has no endpoint to open: that is no failure. It has no line, the views show the words of
   an emulator that is off, and it is asked again `retry_ms` later, or at once after the emulator was

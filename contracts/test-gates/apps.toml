@@ -1154,7 +1154,7 @@ tests = [
 ]
 incident = ["#453 S2"]
 
-# gate_live_view_s6 (check-config; since 0.12.190; contracts/live-view.md, "The managed stream"; contracts/actingd-check-config.md): check-config of a configuration of an emulator addressed by its port, a simulation and a bound iOS handset whose live_view.display_stream.instances names an alias no entry has and the three passes with exit status 0, and notes one live_view_stream_instance_unusable warning for each but the emulator, in the list's order (config_key, alias, config_value_problem: instance_unknown for the alias, emulator_required for the simulation and the handset); without the list it notes none. Before 0.12.190 it notes nothing.
+# gate_live_view_s6 (check-config; since 0.12.190; contracts/live-view.md, "The managed stream"; contracts/actingd-check-config.md): check-config of a configuration of an emulator addressed by its port, a simulation and a bound iOS handset whose live_view.display_stream.instances names an alias no entry has and the three passes with exit status 0, and notes one config_live_view_stream_instance_unusable warning for each but the emulator, in the list's order (config_key, alias, config_value_problem: instance_unknown for the alias, emulator_required for the simulation and the handset); without the list it notes none. Before 0.12.190 it notes nothing.
 [[gate]]
 coverage = "Y"
 tests = [

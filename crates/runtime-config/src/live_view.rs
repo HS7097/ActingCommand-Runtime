@@ -261,7 +261,7 @@ pub struct LiveViewDisplayStream {
 
 impl LiveViewDisplayStream {
     /// The entries of `instances` that never get a stream, each as its warning
-    /// `live_view_stream_instance_unusable`, in the list's order: one no application has
+    /// `config_live_view_stream_instance_unusable`, in the list's order: one no application has
     /// (`instance_unknown`) and one whose application is on no emulator (`emulator_required`).
     /// `on_emulator` answers whether the application of an alias is on an emulator, running or
     /// not, and `None` for an alias no application has. The list stays as it is.
@@ -275,7 +275,7 @@ impl LiveViewDisplayStream {
                     Some(true) => return None,
                 };
                 Some(
-                    Outcome::new(ConfigCode::LiveViewStreamInstanceUnusable)
+                    Outcome::new(ConfigCode::ConfigLiveViewStreamInstanceUnusable)
                         .config_key(DISPLAY_STREAM_INSTANCES)
                         .alias(alias)
                         .config_value_problem(problem),
