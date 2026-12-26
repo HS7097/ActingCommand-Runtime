@@ -1407,7 +1407,7 @@ impl HostShared {
     /// `scheduling.remedy.enabled` and `.max_per_round`, each instance's choice rows in effect
     /// (its own `instance.<id>.scheduling.remedy.choices` when it sets one, otherwise the
     /// section's list), and `scheduling.suspension.lift_check_min_interval_ms`, the least time
-    /// between two rebuilds of the remedy table while a round is open or a stop is recorded.
+    /// between two looks at the remedy table's packages while a round is open or a stop is recorded.
     /// With no instance there is nothing to plan.
     pub(super) fn remedy_context(
         &self,

@@ -4928,6 +4928,8 @@ impl PolicyHost {
         // the first evaluation under it, and again at most once per interval while a round is
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
         // so a store update package placed in place is known as one at the next interval.
+        // REMEDY-FILES: at the interval only when its packages' files differ from those it was
+        // built from, or it holds a package it could not read (`RemedyState::table_due`).
         // Workflow #442 REM-1: and at once when the procedure manifest of this evaluation is not
         // the one the table was built from. #503 PLACE-R (register §1.569): and at once after a
         // check of the scheduler workbench found the packages' files changed.
@@ -6787,6 +6789,23 @@ impl PolicyHost {
     #[cfg(test)]
     pub(crate) fn remedy_table_for_test(&self) -> Option<crate::remedy::BuiltTable> {
         self.remedies.table().cloned()
+    }
+
+    /// REMEDY-FILES, test only: how many remedy tables were built and how many times the interval
+    /// had their packages' files compared.
+    #[cfg(test)]
+    pub(crate) fn remedy_table_counts_for_test(&self) -> crate::remedy::TableCounts {
+        self.remedies.table_counts()
+    }
+
+    /// REMEDY-FILES, test only: how long each later comparison of the remedy table's packages'
+    /// files may take; `None`: what it may in the product.
+    #[cfg(test)]
+    pub(crate) fn set_remedy_comparison_budget_for_test(
+        &mut self,
+        budget: Option<std::time::Duration>,
+    ) {
+        self.remedies.set_comparison_budget(budget);
     }
 
     pub(crate) fn validate_dispatch(
