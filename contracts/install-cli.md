@@ -371,7 +371,11 @@ stopped, and until INST-3 it leaves the configuration alone.
   `actinglab-mcp.exe` is, by the swap's own rename, and runs on to its end on the old file: the plan lists it in
   `running.renamed_helpers` (absent when none runs), never in `running.renamed`, so it asks no MCP
   client to reconnect. It rests on one premise, read from the helper's own source: each of its
-  commands ends by its own deadline (`--timeout-ms`, which every caller gives). A `.part` of
+  commands ends by its own deadline (`--timeout-ms`, which every caller gives). LAB-DECOUPLE (since
+  0.12.190): a running `actinglab.exe` or `actingledger.exe` does not refuse either; each is
+  renamed aside the same way and runs on to its own end on the old file, listed in
+  `running.renamed_lab` (absent when none runs; the program that plans is in `running.renamed_own`,
+  "Running images"). A `.part` of
   another operation under `runtime\` or `tools\` refuses `foreign_part` (`path`).
 - **State disk** (#503 INST-DISK, since 0.12.132). With `--preview`, the plan of an apply with
   `--stop`, the free space of the state root's volume is held to the configuration's soft line
@@ -700,7 +704,8 @@ judges against.
   with `update plan … --preview` while the Runtime runs (the plan document does not hold the
   running state, so the ids agree); apply recomputes it as a preview, refuses a running image that
   would change and may not be renamed (`running_image_blocks`; INSTALL-BUSY: a running helper
-  `acib.exe`, whoever started it, is renamed aside and never refused), takes `writer.lock` before the
+  `acib.exe`, whoever started it, is renamed aside and never refused, nor, since 0.12.190, is a
+  running `actinglab.exe` or `actingledger.exe`), takes `writer.lock` before the
   hold and keeps it to the end, evaluates the guards (`foreign_pauses`, `schedule_near` (listed
   only), `adb`, and with `--start` `memory`, where the working set of the running Runtime, which
   the stop releases, counts as available), and journals one operation: `pause`, `close`, the
@@ -1756,9 +1761,10 @@ The rescue face:
   `actingctl_resume_global`).
 - **Its own running image.** The module runs from `<root>\tools\actinglab.exe`, which an update
   replaces: the image of the process that plans (matched by its process id) is renamed aside as
-  `actinglab-mcp.exe` is and runs on (`running.renamed_own` in the plan); any other running
-  `actinglab.exe` under the root still refuses `running_image_blocks` (an MCP server or another
-  CLI run of it: close it first).
+  `actinglab-mcp.exe` is and runs on (`running.renamed_own` in the plan). Since 0.12.190
+  (LAB-DECOUPLE) so is any other running `actinglab.exe` under the root (an MCP server's child or
+  another CLI run), listed in `running.renamed_lab`: nothing has to be closed first. Until then it
+  refused `running_image_blocks`.
 - **Guards report.** Every row of "Guards" below is evaluated and none
   refuses: a row that fails or is not evaluated is noted with the warning `install_caveat_noted`,
   `install_caveat` `guard_failed` and the rows as `install_guards`, and the journal keeps the rows.
@@ -2624,7 +2630,7 @@ A root has no U\*: the update and rollback plans and the rollback gate's part 1 
 
 | Command | Runtime | owner.lock | writer.lock | Other |
 |---|---|---|---|---|
-| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image) and (INSTALL-BUSY) the helper `acib.exe`; a running `adb.exe` never changes |
+| `update` / `rollback apply` without `--stop` | stopped: no actingd under the root | unlocked | taken | no unfinished operation; no `.part` of another operation; no running image that would change but `actinglab-mcp.exe` (and the planning module's own image), (INSTALL-BUSY) the helper `acib.exe` and (since 0.12.190) `actinglab.exe` and `actingledger.exe`; a running `adb.exe` never changes |
 | with `--stop` (INST-2) | running (stop is step 3) | — | taken before the hold | as above after the stop; before the hold, the state disk at the soft line (#503 INST-DISK) |
 | `config commit apply` (INST-3) | stopped, or `--while-running` | — | taken | candidate base = live |
 | `pack place` (INST-4) | any (cold when stopped; `--hot` when running) | — | taken | hot: its guards |
@@ -2690,8 +2696,23 @@ client to reconnect (the coordinator's ruling of 2026-11-12). The rows keep thei
 `path`, `mcp_serve`): `path` names the program. The Lab's rescue module (LAB-3 fix 1): the image
 of the
 process that plans, matched by its process id (`<root>\tools\actinglab.exe` running the module),
-is renamed aside the same way and listed as `running.renamed_own`; another running
-`actinglab.exe` still refuses. INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
+is renamed aside the same way and listed as `running.renamed_own`.
+
+LAB-DECOUPLE (since 0.12.190; the coordinator's ruling 3 of 2026-12-26): every other running
+`actinglab.exe` and every running `actingledger.exe`, in `tools\` or `runtime\`, by its file name
+and whoever started it, is renamed aside the same way and runs on to its own end on the old file,
+listed as `running.renamed_lab` in the plan, never with the MCP servers: no caveat, no
+`mcp_clients_reconnect`. `prune` leaves a renamed file its process still runs (`prune_item_held`),
+and a later update removes it once the process has ended. What such a process opens beside its
+program after the swap is the new build's file: a `resource verify` that began before the swap and
+reads its manifest after it answers `resource_verify_tools_mismatch`. It speaks its own build's
+requests to the Runtime it finds: a connection to the Runtime that was closed fails with it (another
+owner epoch is `runtime_owner_epoch_changed`), a request the new one cannot decode ends the
+connection without a receipt, and an answer the old program cannot decode is refused
+([component-interfaces.md](component-interfaces.md), "Bump rule"). Two operations that change the
+installation still exclude each other by `writer.lock` and `current.json`, not by their images.
+
+INSTALL-BUSY (the short-lived helpers): an `acib.exe` image, in
 `tools\` or `runtime\`, by its file name and whoever started it (the Runtime starts one per
 screenshot, touch and application command of an iOS handset, the Lab one per listing), is renamed
 aside as an `actinglab-mcp.exe` image is and listed as `running.renamed_helpers`, never with the MCP servers: no
@@ -3479,6 +3500,8 @@ the fragment registers, names the command.
   `runtime_not_running` (`alias`) only for a resume no Runtime answered, every other pause not
   handed back a `related` link; the plan's `running.renamed_helpers` (rows as `running.renamed`'s);
   no code, location or key is new.
+- **LAB-DECOUPLE** (since 0.12.190; "Running images"): the plan's `running.renamed_lab` (rows as
+  `running.renamed`'s); no code, location or key is new.
 - **Workflow #515 START-ROLLBACK** ("The return to the replaced configuration"): a
   `config_replace` operation's return whose every step ran answers `install_refusal`
   `config_rolled_back` (fix round 1; `install_operation_id`, caused by the new start's

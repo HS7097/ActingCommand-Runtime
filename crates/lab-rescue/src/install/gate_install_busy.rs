@@ -663,9 +663,11 @@ fn ib_ih_adb_and_any_other_running_image_still_block() {
         )
     };
 
+    // The other image is one no list of renamable images names (LAB-DECOUPLE, 0.12.190: the ledger
+    // reader, which this test ran before, is renamed aside now).
     for (relative, pid) in [
         ("tools/platform-tools/adb.exe", 61_u32),
-        ("tools/actingledger.exe", 51),
+        ("runtime/actingctl.exe", 51),
     ] {
         host.processes
             .replace(vec![helper.clone(), image(&root, relative, pid)]);

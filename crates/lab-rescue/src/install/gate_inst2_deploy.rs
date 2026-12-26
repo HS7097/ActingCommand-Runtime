@@ -969,12 +969,13 @@ fn inst2_d_7b_a_running_image_met_before_the_close_fails_the_gate_and_closes_not
     );
     let id = operation_id(&stopped);
     assert_eq!(rollback_close(&journal_of(&root, &id))["state"], "planned");
-    // A ledger reader runs from the new build's `tools\` (a file the rollback changes; not
-    // `actingctl.exe`, so it may not be renamed).
+    // A program runs from the new build's `runtime\`: a file the rollback changes, and none that may
+    // be renamed (since LAB-7 `actingctl.exe` is not, and since LAB-DECOUPLE, 0.12.190, the ledger
+    // reader this test ran before is).
     let plain = super::files::plain(&fs::canonicalize(&root).expect("the canonical root"));
     host.processes.borrow_mut().push(RunningImage {
         pid: 7_778,
-        path: format!("{plain}\\tools\\actingledger.exe"),
+        path: format!("{plain}\\runtime\\actingctl.exe"),
         mcp_serve: false,
         parent_pid: None,
     });

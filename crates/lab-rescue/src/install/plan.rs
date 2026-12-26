@@ -34,9 +34,9 @@ pub(crate) const STATE_ROOT_MEMBER: &str = "state_root";
 const DEFAULTS_FILE: &str = "actingd.defaults.json";
 /// The images that may be renamed aside while they run, by file name, in `tools\` and `runtime\`
 /// alike: Workflow #434 LAB-5G6 (the coordinator's ruling 5 on board #434), the Lab's MCP server
-/// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` is not one of them.
-/// Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept running, left the list
-/// with the program; no build after it carries one to replace.
+/// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` serves no MCP client and is
+/// one of [`LAB_IMAGES`]. Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept
+/// running, left the list with the program; no build after it carries one to replace.
 const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// INSTALL-BUSY (the coordinator's IH1 of 12-14): the short-lived helpers the Runtime and the Lab
 /// start, one process per command, by file name, in `tools\` and `runtime\` alike: the iOS bridge
@@ -45,6 +45,12 @@ const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
 /// them.
 const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
+/// LAB-DECOUPLE (since 0.12.190; the coordinator's ruling 3 of 2026-12-26): the Lab's program and
+/// the ledger reader, by file name, in `tools\` and `runtime\` alike. One running that is not the
+/// program that plans (`renamed_own`) is renamed aside as `actinglab-mcp.exe` is and runs on to its
+/// own end on the old file, so a query, an offline check, a recording or a ledger read never keeps
+/// an install waiting. Neither serves MCP to a client that would have to reconnect.
+const LAB_IMAGES: [&str; 2] = ["actinglab.exe", "actingledger.exe"];
 /// #411 P49 (MCP-ENTRY review L9): the MCP entries' images (`<root>\mcp-entry\g<N>\`), one
 /// program per generation: `actingcommand-mcp-entry.exe` (`g1`) and, Workflow #434 LAB-5G6 (the
 /// coordinator's ruling of 2026-11-12 on board #434), `actingcommand-mcp-entry-g2.exe` (`g2`).
@@ -147,8 +153,8 @@ pub(crate) struct Running {
     pub(crate) renamed: Vec<RunningImage>,
     /// Workflow #434 LAB-3 fix 1: the image of the process that plans, when it would change and
     /// is not `actingctl.exe` (the Lab's rescue module run from `<root>\tools\actinglab.exe`):
-    /// renamed aside as `actingctl.exe` is, and running on; matched by its process id, so any other
-    /// running `actinglab.exe` still blocks. Absent from `actingctl install`'s answers.
+    /// renamed aside as `actingctl.exe` is, and running on; matched by its process id: any other
+    /// running `actinglab.exe` is in `renamed_lab`. Absent from `actingctl install`'s answers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_own: Vec<RunningImage>,
     /// INSTALL-BUSY (IH1): running short-lived helpers (`HELPER_IMAGES`) that would change: renamed
@@ -156,6 +162,12 @@ pub(crate) struct Running {
     /// `renamed`, which names the MCP servers whose clients reconnect. Absent when none runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_helpers: Vec<RunningImage>,
+    /// LAB-DECOUPLE: the running `actinglab.exe` and `actingledger.exe` images (`LAB_IMAGES`) that
+    /// would change, but the program's own that plans: renamed aside as `actinglab-mcp.exe` is, each
+    /// running on to its own end on the old file; not in `renamed`, which names the MCP servers
+    /// whose clients reconnect. Absent when none runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) renamed_lab: Vec<RunningImage>,
     /// Running images that would change and may not be renamed (`adb.exe` among them).
     pub(crate) blocked: Vec<RunningImage>,
     /// #411 P49 (MCP-ENTRY review L9): the pids of the MCP entries running under the root
@@ -1008,6 +1020,10 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside as actinglab-mcp.exe
             // is (actingctl.exe was, until LAB-7).
             running.renamed_own.push(image);
+        } else if LAB_IMAGES.contains(&name.as_str()) {
+            // LAB-DECOUPLE: another run of the Lab's program or a ledger reader, renamed aside by the
+            // swap's own rename.
+            running.renamed_lab.push(image);
         } else {
             running.blocked.push(image);
         }

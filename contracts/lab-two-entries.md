@@ -598,7 +598,8 @@ no registration names them until the owner registers a client with the second en
 placing that entry in `<root>\mcp-entry\g2\` stays the manual step above; no installer code writes
 under `<root>\mcp-entry\`. A running `actinglab-mcp.exe` never blocks a deploy that replaces its
 file: it is renamed aside by its file name ([install-cli.md](install-cli.md), "Running
-images"); a running `actinglab.exe` other than the process that plans still blocks.
+images"); nor, since 0.12.190, does a running `actinglab.exe`, the process that plans or another,
+or a running `actingledger.exe`: each runs on to its end on its old file.
 
 ### 8.2 `actinglab serve --stdio`
 
