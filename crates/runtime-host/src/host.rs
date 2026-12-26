@@ -4614,6 +4614,19 @@ impl RuntimeHost {
         .outcome_key_snapshot()
     }
 
+    /// LATENCY-B, test only: how often this host read outcome keys out of a catalog.
+    #[cfg(test)]
+    pub(crate) fn policy_outcome_key_walks_for_test(&self) -> RuntimeHostResult<u64> {
+        let shared = self.shared_ref(
+            crate::codes::test_spellings::TestLocation::PolicyOutcomeKeySnapshotForTest,
+        )?;
+        lock(
+            shared.policy()?,
+            crate::codes::test_spellings::TestLocation::PolicyOutcomeKeySnapshotForTest,
+        )?
+        .outcome_key_walks_for_test()
+    }
+
     #[cfg(test)]
     pub(crate) fn pause_policy_outcome_transition_for_test(
         &self,

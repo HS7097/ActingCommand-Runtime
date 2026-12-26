@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A page of an evaluation batch was not evaluated because the batch request failed validation before any page ran.",
-      "common_causes": "The batch request failed its check before any page ran: the recognition pack declares no coordinate_space, or the frame's width and height are not the coordinate_space's.",
-      "handling": "These pages are only the consequence; the batch's own cause names the failed check. Compare the frame's size with the pack's coordinate_space: a pack without one, or with the wrong one, is the pack author's to fix."
+      "description": "The detector skipped this page because the batch failed its scene check before any page ran.",
+      "common_causes": "The recognition pack has no coordinate space, or the scene differs from it in width or height.",
+      "handling": "Check the batch failure and compare both scene dimensions with the selected pack. Correct the declaration or scene before evaluating again. Count no skipped page as a miss."
     },
     "batch_terminated": {
       "category": "warning",

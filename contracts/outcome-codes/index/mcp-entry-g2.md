@@ -6,9 +6,9 @@ hand. The [summary](README.md) says what each column means. 6 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `mcp_entry_child_unavailable` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_child_unavailable` | pending | written | Retired (Workflow #434 LAB-7): the MCP entry's first generation (apps/mcp-entry) is deleted with its child actingctl mcp-serve, and its codes are kept here,… |
-| `mcp_entry_g2_child_unavailable` | error | none | 0.12.57 | active | pending | written | The second-generation MCP entry could not start or reach an actinglab-mcp child for this request, which was not sent. |
-| `mcp_entry_g2_outcome_unknown` | error | none | 0.12.57 | active | pending | written | The second-generation MCP entry's child ended while this request was in flight, so whether it ran is unknown; the entry never sends it again, and the next… |
-| `mcp_entry_g2_usage_invalid` | error | none | 0.12.57 | active | pending | written | The second-generation MCP entry was started without --root, with an unknown flag or client, or without the -- that ends its own words. |
-| `mcp_entry_outcome_unknown` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_outcome_unknown` | pending | written | Retired (Workflow #434 LAB-7): the MCP entry's first generation (apps/mcp-entry) is deleted with its child actingctl mcp-serve, and its codes are kept here,… |
-| `mcp_entry_usage_invalid` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_usage_invalid` | pending | written | Retired (Workflow #434 LAB-7): the MCP entry's first generation (apps/mcp-entry) is deleted, and its codes are kept here, with the generation that replaces it. |
+| `mcp_entry_child_unavailable` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_child_unavailable` | settled | written | The first-generation MCP entry could not complete handoff of a request to its actingctl child. |
+| `mcp_entry_g2_child_unavailable` | error | none | 0.12.57 | active | settled | written | The second-generation MCP entry could not complete handoff to its child. |
+| `mcp_entry_g2_outcome_unknown` | error | none | 0.12.57 | active | settled | written | The second-generation MCP entry lost its current child while a request was still in flight. |
+| `mcp_entry_g2_usage_invalid` | error | none | 0.12.57 | active | settled | written | The second-generation MCP entry rejected its startup arguments before starting the proxy or forwarding requests. |
+| `mcp_entry_outcome_unknown` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_outcome_unknown` | settled | written | The first-generation MCP entry lost its child before matching a reply to an outstanding request. |
+| `mcp_entry_usage_invalid` | error | none | 0.12.18 | retired, replaced by `mcp_entry_g2_usage_invalid` | settled | written | The first-generation MCP entry rejected its launch arguments before starting the proxy. |
