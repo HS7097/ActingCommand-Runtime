@@ -920,12 +920,14 @@ impl HostShared {
                 config_sha256,
                 part,
                 dry_run,
+                with_paused_tasks,
             } => self.apply_instance_change(
                 request,
                 validated,
                 config_sha256,
                 part.as_deref(),
                 *dry_run,
+                *with_paused_tasks,
             ),
             // Workflow #392 (`runtime-client` 22; `standard_pack.rs`): how the frame gate judges a
             // frame of a size on an instance, read from the configuration and the game root's

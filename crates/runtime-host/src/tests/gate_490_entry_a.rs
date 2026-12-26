@@ -5879,6 +5879,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
             observed_at_unix_ms: failed_at,
             exempt: false,
             packages: String::new(),
+            runner: None,
         },
         PacingRule {
             window_end,
@@ -5945,6 +5946,7 @@ fn ladder_hold_t7_the_hold_keeps_its_pair_alone_and_outlasts_the_activity_window
             observed_at_unix_ms: failed_at,
             exempt: false,
             packages: String::new(),
+            runner: None,
         },
         PacingRule {
             window_end,
@@ -6137,6 +6139,7 @@ fn counted_failure(decision_id: &str, at: u64) -> crate::failure_pacing::PacedSe
         observed_at_unix_ms: at,
         exempt: false,
         packages: String::new(),
+        runner: None,
     }
 }
 

@@ -52,7 +52,10 @@
 //!   set aside again (and said again), the count against it at its threshold, only by a failure
 //!   after another scheduled run succeeded on its instance since the release
 //!   (`FailurePair::succeeded_at_release`); before that its failures wait as its count in a row
-//!   says.
+//!   says. External runners E4: an external runner registered, new or with another entry, releases so
+//!   each pair that waits or is set aside and whose latest failure is that this very runner was not
+//!   registered or a file of it was not the registered one ([`unusable_runner`],
+//!   [`FailurePairs::release_of_runners`]), and no other.
 //! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
 //!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
 //!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
@@ -78,13 +81,14 @@
 
 use crate::codes::HostCode;
 use crate::failure_identity::FailureIdentity;
+use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CodeStr, Outcome};
 use actingcommand_contract::{
     InstanceId, PolicyExecutionEventData, PolicyExecutionOutcome, PolicyFailureDisposition,
 };
 use actingcommand_policy::{CandidateEligibility, DecisionReason};
 use actingcommand_runtime_config::UnavailableProbeConfig;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the policy knows of a settled scheduled run's dispatch and task, which its pair reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub(crate) enum PacedSettlement {
         /// SETASIDE-KEEP: the packages its failure identity names ([`FailureIdentity::packages`];
         /// empty for a record without one).
         packages: String,
+        /// External runners E4: the external runner it ended over ([`unusable_runner`]).
+        runner: Option<String>,
     },
     /// A failure whose disposition pauses the pair: the pair starts from nothing.
     Paused,
@@ -150,11 +156,27 @@ impl PacedSettlement {
                             .and_then(FailureIdentity::parse)
                             .map(|identity| identity.packages())
                             .unwrap_or_default(),
+                        runner: unusable_runner(&failure.outcome).map(str::to_owned),
                     }
                 }
             }
         }
     }
+}
+
+/// External runners E4: the external runner a run that failed with `outcome` could not use as it was
+/// registered: one that was not registered (`external_runner_unknown`), or whose program or a file of
+/// it was not the registered one (`external_runner_hash_mismatch`). `None` for every other failure,
+/// every other end of an external step included.
+pub(crate) fn unusable_runner(outcome: &Outcome) -> Option<&str> {
+    if !outcome.is(SharedCode::ExternalRunnerUnknown)
+        && !outcome.is(SharedCode::ExternalRunnerHashMismatch)
+    {
+        return None;
+    }
+    outcome
+        .value("external_runner")
+        .and_then(serde_json::Value::as_str)
 }
 
 /// One pair whose latest scheduled runs failed, as the host keeps it.
@@ -169,6 +191,8 @@ pub(crate) struct FailurePair {
     pub(crate) decision_id: String,
     pub(crate) failure_code: CodeStr,
     pub(crate) observed_at_unix_ms: u64,
+    /// External runners E4: the external runner the latest failure ended over ([`unusable_runner`]).
+    pub(crate) runner: Option<String>,
     /// Its failures in a row in the window, and the time before which it is not dispatched on its
     /// instance (`0` after the first).
     pub(crate) in_a_row: u32,
@@ -318,6 +342,7 @@ impl FailurePairs {
                 observed_at_unix_ms,
                 exempt,
                 packages,
+                runner,
             } => {
                 let succeeded = self.succeeded.get(&instance_id).copied().unwrap_or(0);
                 // Fix round 2 (F2): a failure settled at or after the end of the window its
@@ -366,6 +391,7 @@ impl FailurePairs {
                     decision_id,
                     failure_code,
                     observed_at_unix_ms,
+                    runner,
                     in_a_row,
                     until_unix_ms,
                     succeeded,
@@ -459,6 +485,25 @@ impl FailurePairs {
                 PairChange::Gone => false,
             }
         });
+    }
+
+    /// External runners E4: the external runners `runners` were registered, new or with another
+    /// entry: each pair that waits or is set aside and whose latest failure ended over one of them is
+    /// released with its evidence ([`FailurePair::release`]), one whose wait has just run out as well;
+    /// every other pair stays as it is.
+    pub(crate) fn release_of_runners(&mut self, runners: &BTreeSet<String>) {
+        let succeeded = &self.succeeded;
+        for ((instance_id, _), pair) in &mut self.pairs {
+            let held = pair.until_unix_ms > 0 || pair.set_aside;
+            if held
+                && pair
+                    .runner
+                    .as_ref()
+                    .is_some_and(|runner| runners.contains(runner))
+            {
+                pair.release(succeeded.get(instance_id).copied().unwrap_or(0));
+            }
+        }
     }
 
     /// The pairs, by instance and catalog task.

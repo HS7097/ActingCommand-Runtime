@@ -23,7 +23,9 @@ use actingcommand_contract::{
     SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
-use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
+use actingcommand_runtime_client::{
+    ClientCode, RuntimeClient, RuntimeClientError, SchedulingPauseAnswer,
+};
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -303,6 +305,15 @@ impl ChangeFailed {
     }
 }
 
+/// Workflow #513 B1-2 fix round 1 (ruling 38): the client's failure `error` of an
+/// `ApplyInstanceChange`, taken by [`ChangeFailed::of`].
+fn change_failed(error: &RuntimeClientError, dry_run: bool) -> ChangeFailed {
+    let denied = error
+        .received_receipt()
+        .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
+    ChangeFailed::of(denied, error.outcome(), dry_run)
+}
+
 /// External runners E2: the most pages of runs ([`MAX_QUERY_RUNS_ROWS`] each, newest first) one
 /// read of the runners' newest runs asks: five hundred runs, so that a person's list never reads a
 /// week of a busy Runtime's runs.
@@ -576,6 +587,14 @@ pub(crate) trait RuntimeLink {
         config_sha256: &str,
         part: Option<&str>,
         dry_run: bool,
+    ) -> Result<InstanceChange, ChangeFailed>;
+    /// External runners E4 (`runtime-client` 40): the apply of [`Self::apply_instance_change`] that
+    /// also asks for the tasks a pause still holds over a runner it registers
+    /// (`InstanceChange::paused_tasks`).
+    fn apply_runner_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
     ) -> Result<InstanceChange, ChangeFailed>;
     /// External runners E2: the newest run of each of `runners` among the runs that began from
     /// `since_unix_ms` on (`QueryRuns`, `runtime-client` 32; [`ExternalRunsSeen`]).
@@ -956,13 +975,18 @@ impl RuntimeLink for SystemRuntime {
         let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
         client
             .apply_instance_change(config_sha256, part, dry_run)
-            .map_err(|error| {
-                // Fix round 1 (ruling 38): taken by `ChangeFailed::of`.
-                let denied = error
-                    .received_receipt()
-                    .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
-                ChangeFailed::of(denied, error.outcome(), dry_run)
-            })
+            .map_err(|error| change_failed(&error, dry_run))
+    }
+
+    fn apply_runner_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        let client = connect(state_root, self.initiator).map_err(ChangeFailed::Unknown)?;
+        client
+            .apply_instance_change_with_paused_tasks(config_sha256)
+            .map_err(|error| change_failed(&error, false))
     }
 
     fn external_runs(

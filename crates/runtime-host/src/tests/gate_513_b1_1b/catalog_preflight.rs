@@ -64,6 +64,7 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>) {
             config_sha256: CANDIDATE.to_owned(),
             part: Some(PART.to_owned()),
             dry_run: true,
+            with_paused_tasks: false,
         },
     );
     assert_eq!(head(host), head_before, "nothing is recorded: {receipt:?}");
@@ -194,6 +195,7 @@ fn catalog_preflight_1_a_dry_run_whose_instance_the_workbench_could_not_compose_
                 instance_alias: Some(ADDED.to_owned()),
                 instance_id: Some(added),
                 changed_members: Vec::new(),
+                paused_tasks: Vec::new(),
             },
         })
     );

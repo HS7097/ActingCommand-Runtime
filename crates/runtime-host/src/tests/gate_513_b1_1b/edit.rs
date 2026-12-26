@@ -541,6 +541,7 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>, RequestId) {
             config_sha256: CHANGED.to_owned(),
             part: Some(PART.to_owned()),
             dry_run: true,
+            with_paused_tasks: false,
         },
     )
 }

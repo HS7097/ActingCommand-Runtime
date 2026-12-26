@@ -4605,3 +4605,19 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5; contracts/component-interfaces.md, the runtime-client row of revision 39: the request member PoolView.with_book and the answer's book_in_use and book, declared [18, 39])"
 reason = "Renamed: the name gave the range [18, 38] and the row of revision 38, while the test asserts the declaration [18, 39] and the rows of revision 25 (its floor 18) and 39 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_39_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 39], the row of revision 25 says min is 18 and the row of revision 39 declares [18, 39]."
+
+# External runners E4 (0.12.192): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 40]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_39"
+ruling = "External runners E4 (the coordinator's rulings of 12-26 on adding and removing external runners, question 9; contracts/component-interfaces.md, the runtime-client row of revision 40: the request member ApplyInstanceChange.with_paused_tasks and the answer's paused_tasks, declared [18, 40])"
+reason = "Renamed: the name gave the range [18, 39] the build declared since Workflow #522 BOOK-B5-1, while the test asserts [18, 40] (runtime-client max 40), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_40, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 40]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_39_and_its_rows_say_so"
+ruling = "External runners E4 (the coordinator's rulings of 12-26 on adding and removing external runners, question 9; contracts/component-interfaces.md, the runtime-client row of revision 40: the request member ApplyInstanceChange.with_paused_tasks and the answer's paused_tasks, declared [18, 40])"
+reason = "Renamed: the name gave the range [18, 39] and the row of revision 39, while the test asserts the declaration [18, 40] and the rows of revision 25 (its floor 18) and 40 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_40_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 40], the row of revision 25 says min is 18 and the row of revision 40 declares [18, 40]."

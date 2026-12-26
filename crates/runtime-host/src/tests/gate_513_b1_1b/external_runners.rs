@@ -12,10 +12,21 @@
 // folder that nothing opens but the runners' check; their names and the runners' are made up. Where
 // a test holds a run at its device's open, the scope that asserts meanwhile owns the sender that lets
 // the open go on, so an assertion that fails ends the run too and the test does not wait for ever.
+// External runners E4 (`contracts/policy-suspension.md`, "A pair whose runs keep failing", *Released
+// by its external runner*): (8) and (9) are of that same policy fixture's instance under a manual
+// Runtime clock, its tasks due at every evaluation in the activity window of `gate_372k2`; each run is
+// evaluated, admitted and settled at once as the test says, with the outcome the kernel gives a run
+// that ended for want of its runner. No program, no device is reached and nothing sleeps.
 
+use super::super::gate_372k2::{SlotTask, at, slot_sources};
 use super::super::instance_workers::{admit_ladder_run, wait_until};
 use super::*;
+use crate::codes::HostCode;
+use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage};
 use actingcommand_contract::codes::SharedCode;
+use actingcommand_contract::outcome::FileState;
+use actingcommand_contract::{InstanceChange, RunnerPausedTask};
+use actingcommand_policy::PolicyEvaluation;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_scheduler::ClaimKind;
 
@@ -224,6 +235,7 @@ fn assert_changed(receipt: &RuntimeReceipt, changed: &[&str], dry_run: bool) {
                 instance_alias: None,
                 instance_id: None,
                 changed_members: members(changed),
+                paused_tasks: Vec::new(),
             },
         })
     );
@@ -414,6 +426,18 @@ fn hold_next_open(state: &FakeState) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
     (opening, release)
 }
 
+/// The file of the policy fixture's one instance, its ladder off, with the section `section`.
+fn policy_file(id: InstanceId, section: &Value) -> RuntimeConfigManifest {
+    let mut without = manifest(&[id]);
+    for row in &mut without.parameters {
+        if row.key == instance_key(&id_text(id), STUCK_RECOVERY) {
+            row.value = FactScalar::Boolean(false);
+            row.source = ConfigParameterSource::Explicit;
+        }
+    }
+    with_runners(without, section)
+}
+
 /// One change of the runners: the file's section, the runners that differ and those in effect after.
 type Step<'a> = (Option<Value>, &'a [&'a str], &'a [&'a str]);
 
@@ -532,6 +556,7 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
                     config_sha256: CHANGED.to_owned(),
                     part: Some(PART.to_owned()),
                     dry_run: true,
+                    with_paused_tasks: false,
                 },
             );
             assert_changed(&checked, &[ONE], true);
@@ -803,6 +828,7 @@ fn e1_5_a_change_of_the_runners_frees_their_own_rows_alone() {
                     config_sha256: CHANGED.to_owned(),
                     part: dry_run.then(|| PART.to_owned()),
                     dry_run,
+                    with_paused_tasks: false,
                 },
             );
             assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
@@ -892,16 +918,7 @@ fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
     let state = Arc::new(FakeState::default());
     stays_at_home(&state);
     let package = external_package(&root);
-    let file = |section: &Value| {
-        let mut without = manifest(&[id]);
-        for row in &mut without.parameters {
-            if row.key == instance_key(&id_text(id), STUCK_RECOVERY) {
-                row.value = FactScalar::Boolean(false);
-                row.source = ConfigParameterSource::Explicit;
-            }
-        }
-        with_runners(without, section)
-    };
+    let file = |section: &Value| policy_file(id, section);
     let one = runner(&programs, "one.bin", "lent");
     let one_again = runner(&programs, "one-again.bin", "lent");
     let bench = start_file(
@@ -938,4 +955,391 @@ fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
     assert_ne!(code, RUNNER_UNKNOWN, "its runner stayed");
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+/// The tasks of (8) and (9).
+const WAITS: &str = "fixture.waits";
+const WAITS_FOR_TWO: &str = "fixture.waits_for_two";
+const WAITS_OTHERWISE: &str = "fixture.waits_otherwise";
+const PAUSED: &str = "fixture.paused";
+const PAUSED_OTHERWISE: &str = "fixture.paused_otherwise";
+/// The wait a second failure in a row sets (`scheduling.unavailable_probe`, shipped).
+const FIRST_WAIT_MS: u64 = 60_000;
+
+/// The catalog of `tasks`, the first ranked highest, each due at every evaluation (which asks the host
+/// of every task ranked before the one it dispatches, and of none after it). A failure is rerun
+/// without a backoff; a task whose `bool` is set is paused by its own rule at its first failure.
+fn runner_tasks(tasks: &[(&'static str, bool)]) -> CatalogSources {
+    let slots = tasks
+        .iter()
+        .zip((1..=100_u32).rev())
+        .map(|(&(id, _), priority)| SlotTask {
+            id,
+            priority,
+            trigger: json!({
+                "kind": "clock",
+                "schedule": {
+                    "kind": "interval",
+                    "clock_source": {"kind": "local"},
+                    "every_ms": 1,
+                    "anchor_ms": 0
+                }
+            }),
+            daily_limit: 20,
+        })
+        .collect::<Vec<_>>();
+    let mut catalog = slot_sources(1, &slots, None);
+    let mut document: Value =
+        serde_json::from_slice(&catalog.tasks.bytes).expect("the task fixture");
+    let written = document["tasks"].as_array_mut().expect("the tasks");
+    for (task, (_, pauses)) in written.iter_mut().zip(tasks) {
+        task["on_failure"] = json!({
+            "action": "continue",
+            "retry_limit": 1,
+            "retry_backoff_ms": 0,
+            "escalation_threshold": if *pauses { 1 } else { 3 }
+        });
+    }
+    catalog.tasks.bytes = serde_json::to_vec_pretty(&document).expect("the task bytes");
+    catalog
+}
+
+/// A start of `root` at `unix_ms` running the file of the policy fixture's one instance with the
+/// section `section`, whose hash is `sha256`; and its Runtime clock.
+fn start_policy(
+    root: &TempDir,
+    id: InstanceId,
+    section: &Value,
+    sha256: &str,
+    unix_ms: u64,
+) -> (RunnersBench, Arc<ManualRuntimeClock>) {
+    let clock = Arc::new(ManualRuntimeClock::new(unix_ms, 0));
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    let settings = config(root)
+        .with_policy_inputs(PolicyInputSnapshot::new(facts, policy_resources()))
+        .with_runtime_clock(clock.clone())
+        .with_config_selection(selection(sha256));
+    let state = Arc::new(FakeState::default());
+    let bench = start_file(
+        root,
+        FakeProvider::one(POLICY_INSTANCE_ALIAS, id, state),
+        settings,
+        policy_file(id, section),
+    );
+    (bench, clock)
+}
+
+/// One evaluation at `unix_ms`, the Runtime clock moved there.
+fn evaluate_at(host: &RuntimeHost, clock: &ManualRuntimeClock, unix_ms: u64) -> PolicyEvaluation {
+    clock.set_unix_ms(unix_ms);
+    let sample_capacity = host.capacity_sampler_for_test().expect("capacity owner");
+    sample_capacity().expect("capacity sample");
+    let mut facts = policy_facts();
+    facts.outcomes.clear();
+    host.evaluate_policy_cycle_with_test_inputs(
+        &facts,
+        &policy_resources(),
+        EvaluationTime {
+            unix_ms,
+            monotonic_ms: unix_ms,
+        },
+        7,
+        PolicyTrigger::Recovery,
+    )
+    .expect("the policy cycle")
+    .evaluation
+    .expect("an evaluated cycle")
+}
+
+/// The tasks `evaluation` dispatches.
+fn dispatched(evaluation: &PolicyEvaluation) -> Vec<&str> {
+    evaluation
+        .dispatch_intents
+        .iter()
+        .map(|intent| intent.task_id.as_str())
+        .collect()
+}
+
+/// Whether a reason of `task_id` in `evaluation` has the code `code`.
+fn has_reason(evaluation: &PolicyEvaluation, task_id: &str, code: HostCode) -> bool {
+    evaluation
+        .decisions
+        .iter()
+        .filter(|decision| decision.task_id == task_id)
+        .flat_map(|decision| decision.reasons.iter())
+        .any(|reason| reason.outcome.is(code))
+}
+
+/// Each of `runs`, a second after the one before from `from` on: the evaluation dispatches that task
+/// and no other, and its run is admitted and settled as a recoverable failure with that outcome, its
+/// identity unique to it, its lease ended. Returns when the last one was settled.
+fn fail_runs(
+    host: &RuntimeHost,
+    clock: &ManualRuntimeClock,
+    from: u64,
+    runs: Vec<(&str, Outcome)>,
+) -> u64 {
+    let mut now = from;
+    for (index, (task_id, outcome)) in runs.into_iter().enumerate() {
+        now += 1_000;
+        let evaluation = evaluate_at(host, clock, now);
+        assert_eq!(dispatched(&evaluation), [task_id], "{index}");
+        let intent = &evaluation.dispatch_intents[0];
+        let reasons = evaluation
+            .reason_chains
+            .iter()
+            .find(|chain| chain.id == intent.reason_chain_id)
+            .expect("the dispatch's reason chain");
+        if index == 0 {
+            record_policy_approval(host, intent);
+        }
+        let PolicyDispatchAdmission::Granted { context } = host
+            .admit_policy_dispatch(intent, reasons, &policy_context(host, intent))
+            .expect("the admission")
+        else {
+            panic!("{index}: {task_id} is granted");
+        };
+        let identity = FailureIdentity {
+            base: outcome.code().as_str().to_owned(),
+            key: "0".repeat(12),
+            main: IdentityPackage {
+                id_hash: "0a1b2c3d".to_owned(),
+                hash: "x".to_owned(),
+            },
+            layers: Vec::new(),
+            frame: IdentityFrame::unique(&intent.decision_id),
+        };
+        let input = PolicyExecutionInput::Failed {
+            outcome,
+            failure_identity: Some(identity.encode()),
+            class: PolicyFailureClass::Recoverable,
+        };
+        host.record_policy_dispatch_outcome(&intent.decision_id, &input)
+            .expect("the settlement");
+        host.release_policy_dispatch_lease_for_test(&context)
+            .expect("end the dispatch's lease");
+    }
+    now
+}
+
+/// What ends a run whose package names `runner` while it is not registered.
+fn unregistered(runner: &str) -> Outcome {
+    Outcome::new(SharedCode::ExternalRunnerUnknown)
+        .pack_operation_id("run")
+        .external_runner(runner)
+}
+
+/// What ends a run whose package names `runner` while its program is not the registered one.
+fn mismatched(runner: &str) -> Outcome {
+    Outcome::new(SharedCode::ExternalRunnerHashMismatch)
+        .pack_operation_id("run")
+        .external_runner(runner)
+        .external_runner_file(0_usize)
+        .state(FileState::Sha256Mismatch)
+}
+
+/// The change an apply that asks for the tasks still paused answers.
+#[track_caller]
+fn applied_asking(host: &RuntimeHost) -> InstanceChange {
+    let (receipt, _, _) = ask(
+        host,
+        RuntimeOperation::ApplyInstanceChange {
+            config_sha256: CHANGED.to_owned(),
+            part: None,
+            dry_run: false,
+            with_paused_tasks: true,
+        },
+    );
+    let Some(RuntimeResult::InstanceChangeApplied { change }) = receipt.result() else {
+        panic!("the apply completes: {receipt:?}");
+    };
+    assert!(change.is_well_formed(), "{change:?}");
+    change.clone()
+}
+
+/// The pair of `task_id`: its failures in a row, those against it, the time before which it is not
+/// dispatched and whether it is set aside.
+fn pair(host: &RuntimeHost, task_id: &str) -> Option<(u32, u32, u64, bool)> {
+    host.failure_pair_for_test(POLICY_INSTANCE_ALIAS, task_id)
+        .expect("the pair")
+}
+
+// (8) With no runner registered, five tasks fail: PAUSED once over ONE and PAUSED_OTHERWISE once on a
+// page no package knows, each paused by its own rule; WAITS_FOR_TWO twice over TWO, WAITS_OTHERWISE
+// twice on such a page and WAITS twice over ONE, each then waiting a minute. Nothing is dispatched. ONE
+// is registered: WAITS alone is released, its failures in a row kept, and the next evaluation, a
+// second later and long before the minute's end, dispatches it; the two others wait on as they did,
+// and PAUSED stays paused, the one task the answer names. A restart of the applied file holds it
+// paused as well.
+#[test]
+fn e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_those_a_rule_paused() {
+    let root = TempDir::new().expect("tempdir");
+    let programs = TempDir::new().expect("tempdir");
+    let id = instance_id();
+    let (bench, clock) = start_policy(&root, id, &json!({}), IN_USE, at(1, 7, 0));
+    let host = &bench.host;
+    host.activate_policy_catalog(&runner_tasks(&[
+        (PAUSED, true),
+        (PAUSED_OTHERWISE, true),
+        (WAITS_FOR_TWO, false),
+        (WAITS_OTHERWISE, false),
+        (WAITS, false),
+    ]))
+    .expect("activate the catalog");
+    let unknown_page = || Outcome::new(SharedCode::ContainedTaskPageUnknown);
+    let now = fail_runs(
+        host,
+        &clock,
+        at(1, 7, 0),
+        vec![
+            (PAUSED, unregistered(ONE)),
+            (PAUSED_OTHERWISE, unknown_page()),
+            (WAITS_FOR_TWO, unregistered(TWO)),
+            (WAITS_FOR_TWO, unregistered(TWO)),
+            (WAITS_OTHERWISE, unknown_page()),
+            (WAITS_OTHERWISE, unknown_page()),
+            (WAITS, unregistered(ONE)),
+            (WAITS, unregistered(ONE)),
+        ],
+    );
+    let others = [WAITS_FOR_TWO, WAITS_OTHERWISE].map(|task| pair(host, task));
+    for (waits, second_failure_at) in [
+        (others[0], now - 4_000),
+        (others[1], now - 2_000),
+        (pair(host, WAITS), now),
+    ] {
+        assert_eq!(
+            waits,
+            Some((2, 0, second_failure_at + FIRST_WAIT_MS, false))
+        );
+    }
+    let held = evaluate_at(host, &clock, now + 1_000);
+    assert!(dispatched(&held).is_empty(), "{held:#?}");
+
+    let registered = json!({ONE: runner(&programs, "one.bin", "lent")});
+    bench.reader.answer(policy_file(id, &registered), &[ONE]);
+    let change = applied_asking(host);
+    assert_eq!(change.changed_members, members(&[ONE]));
+    assert_eq!(
+        change.paused_tasks,
+        [RunnerPausedTask {
+            instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+            task_id: PAUSED.to_owned(),
+            external_runner: ONE.to_owned(),
+        }]
+    );
+    assert_eq!(pair(host, WAITS), Some((2, 0, 0, false)), "released");
+    assert_eq!(
+        [WAITS_FOR_TWO, WAITS_OTHERWISE].map(|task| pair(host, task)),
+        others,
+        "no other pair is touched"
+    );
+    let free = evaluate_at(host, &clock, now + 2_000);
+    assert_eq!(dispatched(&free), [WAITS], "{free:#?}");
+    for task in [WAITS_FOR_TWO, WAITS_OTHERWISE] {
+        assert!(
+            has_reason(&free, task, HostCode::InstanceTaskFailureWaiting),
+            "{task}: {free:#?}"
+        );
+    }
+    for task in [PAUSED, PAUSED_OTHERWISE] {
+        assert!(
+            has_reason(&free, task, HostCode::PolicyTaskPaused),
+            "{task}: {free:#?}"
+        );
+    }
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+
+    let (restarted, clock) = start_policy(&root, id, &registered, CHANGED, now + 3_000);
+    let host = &restarted.host;
+    let again = evaluate_at(host, &clock, now + 4_000);
+    for task in [PAUSED, PAUSED_OTHERWISE] {
+        assert!(
+            has_reason(&again, task, HostCode::PolicyTaskPaused),
+            "{task}: {again:#?}"
+        );
+    }
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    restarted.host.close().expect("close the restarted host");
+}
+
+// (9) With ONE and TWO registered, WAITS fails twice over ONE and WAITS_FOR_TWO twice over TWO, a
+// file of each not the registered one, and each waits a minute. A label given to ONE, which no run
+// reads, releases nothing. ONE removed and TWO given another program in one file: the pair over TWO is
+// released and the one over ONE waits on, as a removal releases nothing. ONE registered again releases
+// that one, and the other stays as it was left. No task is paused, so no answer names one. The next
+// evaluation dispatches WAITS, the first in rank, and so does the first one after a restart of the
+// applied file.
+#[test]
+fn e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_waited_for_it() {
+    let root = TempDir::new().expect("tempdir");
+    let programs = TempDir::new().expect("tempdir");
+    let id = instance_id();
+    let one = runner(&programs, "one.bin", "lent");
+    let two = runner(&programs, "two.bin", "lent");
+    let two_again = runner(&programs, "two-again.bin", "lent");
+    let mut shown = one.clone();
+    shown["label"] = json!("Neutral one");
+    let section = json!({ONE: one, TWO: two});
+    let (bench, clock) = start_policy(&root, id, &section, IN_USE, at(1, 7, 0));
+    let host = &bench.host;
+    host.activate_policy_catalog(&runner_tasks(&[(WAITS, false), (WAITS_FOR_TWO, false)]))
+        .expect("activate the catalog");
+    let now = fail_runs(
+        host,
+        &clock,
+        at(1, 7, 0),
+        vec![
+            (WAITS, mismatched(ONE)),
+            (WAITS, mismatched(ONE)),
+            (WAITS_FOR_TWO, mismatched(TWO)),
+            (WAITS_FOR_TWO, mismatched(TWO)),
+        ],
+    );
+    let over_one = Some((2, 0, now - 2_000 + FIRST_WAIT_MS, false));
+    let over_two = Some((2, 0, now + FIRST_WAIT_MS, false));
+    let released = Some((2, 0, 0, false));
+    let steps: [(&str, Value, &[&str], _, _); 3] = [
+        (
+            "a label",
+            json!({ONE: shown, TWO: two}),
+            &[ONE],
+            over_one,
+            over_two,
+        ),
+        (
+            "ONE removed, TWO replaced",
+            json!({TWO: two_again}),
+            &[ONE, TWO],
+            over_one,
+            released,
+        ),
+        (
+            "ONE registered again",
+            json!({ONE: one, TWO: two_again}),
+            &[ONE],
+            released,
+            released,
+        ),
+    ];
+    for (second, (label, section, changed, waits, waits_for_two)) in (1_u64..).zip(steps) {
+        clock.set_unix_ms(now + second * 1_000);
+        bench.reader.answer(policy_file(id, &section), changed);
+        let change = applied_asking(host);
+        assert!(change.paused_tasks.is_empty(), "{label}: {change:?}");
+        assert_eq!(pair(host, WAITS), waits, "{label}");
+        assert_eq!(pair(host, WAITS_FOR_TWO), waits_for_two, "{label}");
+    }
+    let free = evaluate_at(host, &clock, now + 4_000);
+    assert_eq!(dispatched(&free), [WAITS], "{free:#?}");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
+
+    let in_use = json!({ONE: one, TWO: two_again});
+    let (restarted, clock) = start_policy(&root, id, &in_use, CHANGED, now + 5_000);
+    let again = evaluate_at(&restarted.host, &clock, now + 6_000);
+    assert_eq!(dispatched(&again), [WAITS], "{again:#?}");
+    restarted.host.close().expect("close the restarted host");
 }
