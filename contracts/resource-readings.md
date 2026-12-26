@@ -798,7 +798,7 @@ reads the book.
   still writes nothing. An input no run sent and a takeover read the
   instance's book and stop there unless it holds a row in force (the second fix round's ruling
   16).
-- **The Lab's checks** (Workflow #522 BOOK-B6, since 0.12.189). `actinglab standard-pack check` and
+- **The Lab's checks** (Workflow #522 BOOK-B6, since 0.12.190). `actinglab standard-pack check` and
   `package bundle --schedule` answer `resource_bookings`, every booking the packages declare, each
   entry as written beside its `package_id`: `{package_id, id, fact_key, direction, amount, per,
   on_outcomes, max_runs}`, in the registry's order and then the package's; the member is absent when
