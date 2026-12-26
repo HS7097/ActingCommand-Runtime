@@ -3066,7 +3066,12 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   parameters (`config.parameters.top_level`, the row's value; an apply's record too) and into
   `check-config`'s report
   (`config_manifest`): every path, digest and argument of every runner. Put no secret (a password,
-  a token, a key) in `args` or anywhere else in the section.
+  a token, a key) in `args` or anywhere else in the section. That record, with every other
+  top-level key in it, fits one snapshot part of the Runtime's facts (524288 bytes,
+  [runtime-fact-store.md](runtime-fact-store.md), "Records"), so a runner names the few files it
+  reads as code or configuration, not a whole folder of resources: past it a start, check-config
+  and the dry run of a change refuse the configuration `runtime_fact_snapshot_payload_too_large`
+  with `fact_key` `config.parameters.top_level`, `actual_bytes` and `limit_bytes`.
 - **A runner.** Its identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`. `program` and each
   `files[].path` are absolute; each `sha256` may be left out (the owner's direction of 12-14: a
   digest never holds up an update of a program or of what it reads; such a file is only checked
@@ -3181,7 +3186,7 @@ All changes or none:
 | the key is in the key table (a per-instance key of a configured instance); a key whose default is `none` counts whether or not the file writes it, once its instance (a per-instance key) or its section (an exact key) is in the configuration (Workflow #429 R-1, since 0.12.31) | `config_key_unknown` |
 | the key is settable | `config_key_not_settable` |
 | the value has the key's type and range, and is one an instruction may set (not `performance.pacing.mode` `full`, Workflow #429 R-2, since 0.12.31: `out_of_range`); no key is named twice; the changed sections pass their whole-section check (#402 HS-1: an instance's backends, "Backends" above; Workflow #429 R-3, since 0.12.39: an instance's `start_emulator`, "Starting an instance's emulator" above; #428 SCHED-C1e, since 0.12.54: an instance's `scheduling.pool_lines`, and the pools a value of it names are pools the active generation gives the instance with a declared valuation, "Pool lines for one instance" above) | `config_value_invalid` (`config_value_problem`: `wrong_type`, `out_of_range`, `repeated_key`, `section_check`, `backend_kind_unsupported`, `backend_pair_required`, `discovery_binding_required`; `range_min`, `range_max` for a bounded key) |
-| (Workflow #515 CONFIG-PREFLIGHT; last, before anything is recorded or switched) each record the change writes is one the ledger takes: the whole new `host.config_overrides` (one row per instruction value, at most 256), then each `config.parameters.<fact section>` it records again | the record's refusal: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key` (the record), `count` and `limit_count` (its rows against 256, or the fields of its widest row against 64) |
+| (Workflow #515 CONFIG-PREFLIGHT; last, before anything is recorded or switched) each record the change writes is one the ledger takes: the whole new `host.config_overrides` (one row per instruction value, at most 256), then each `config.parameters.<fact section>` it records again | the record's refusal: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key` (the record), `count` and `limit_count` (its rows against 256, or the fields of its widest row against 64); for a record of more bytes than one snapshot part carries `runtime_fact_snapshot_payload_too_large` with `fact_key`, `actual_bytes` and `limit_bytes` (524288) |
 
 #402 HS-2 (since 0.12.39): a request that passes these checks and changes an instance's backends
 in effect switches the device first and commits only once the new backends opened, with

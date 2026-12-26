@@ -64,6 +64,11 @@ struct TestClient {
 }
 
 impl TestClient {
+    /// The read timeout a connection starts with: a plain request's receipt.
+    const READ_TIMEOUT: Duration = Duration::from_secs(2);
+    /// #71: the read timeout of a contained run's receipt, which comes when the run ends.
+    const RUN_RECEIPT_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
     fn connect(host: &RuntimeHost) -> Self {
         let mut client =
             Self::connect_address(host.runtime_info().socket_addr().expect("runtime address"));
@@ -74,7 +79,7 @@ impl TestClient {
     fn connect_address(address: std::net::SocketAddr) -> Self {
         let stream = TcpStream::connect(address).expect("connect runtime");
         stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
+            .set_read_timeout(Some(Self::READ_TIMEOUT))
             .expect("read timeout");
         stream
             .set_write_timeout(Some(Duration::from_secs(2)))
@@ -87,10 +92,33 @@ impl TestClient {
         }
     }
 
+    /// Gives every later read of this connection, whatever the request, the budget of a run's
+    /// receipt instead of `READ_TIMEOUT`. A run sent with [`Self::send`] or [`Self::send_result`]
+    /// has that budget without this call; it is for the other requests whose receipt can take
+    /// longer (a queued command, a stop) and for a test that reads its frames itself.
     fn set_receipt_read_timeout(&self) {
         self.stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
+            .set_read_timeout(Some(Self::RUN_RECEIPT_READ_TIMEOUT))
             .expect("receipt timeout");
+    }
+
+    /// Raises the read timeout to a run's budget when `request` starts a contained run, and
+    /// returns the connection's own timeout, to be put back once the receipt is read. `None`,
+    /// with nothing changed, for any other request and for a connection that already waits as
+    /// long: a longer wait a test set itself is never shortened.
+    fn raise_read_timeout_for_run(&self, request: &RuntimeRequest) -> Option<Duration> {
+        if !matches!(
+            request.operation(),
+            RuntimeOperation::RunContainedTask { .. } | RuntimeOperation::RunInstanceTask { .. }
+        ) {
+            return None;
+        }
+        let own = self.stream.read_timeout().expect("own read timeout")?;
+        if own >= Self::RUN_RECEIPT_READ_TIMEOUT {
+            return None;
+        }
+        self.set_receipt_read_timeout();
+        Some(own)
     }
 
     fn request(&self, operation: RuntimeOperation) -> RuntimeRequest {
@@ -178,6 +206,7 @@ impl TestClient {
     }
 
     fn send_result(&mut self, request: &RuntimeRequest) -> RuntimeHostResult<RuntimeReceipt> {
+        let own_read_timeout = self.raise_read_timeout_for_run(request);
         let mut read_branch = "not_read";
         let result = (|| {
             write_frame(&mut self.stream, request, DEFAULT_RUNTIME_MAX_FRAME_BYTES)?;
@@ -200,6 +229,12 @@ impl TestClient {
                     ));
                 }
             };
+            // Only after a frame: a read that failed is reported as it is, with nothing in front.
+            if let Some(own) = own_read_timeout {
+                self.stream
+                    .set_read_timeout(Some(own))
+                    .expect("own read timeout");
+            }
             let receipt = serde_json::from_slice::<RuntimeReceipt>(&frame).map_err(|_| {
                 RuntimeHostError::request(
                     crate::codes::test_spellings::TestCode::TestReceiptInvalid,
