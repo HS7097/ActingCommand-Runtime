@@ -587,6 +587,53 @@ fn sr1_t2c_a_candidate_sampling_timeout_is_observed_again_by_the_same_rule() {
     assert_eq!(runtime.inputs, 0);
 }
 
+// The values of the two sampling timeouts, as the catalog registers them. The timeout an observation's
+// spent retries end with carries `attempts`, `timeout_ms` and `stage`. One that no retry answers
+// carries none of them (a select over a scan, whose moves are inputs; the frame an
+// `expect_identity` captures again), and a list reading's scan names its stage alone. Every form
+// takes its record form: a test build panics at an outcome the catalog does not allow.
+#[test]
+fn sr1_a_sampling_timeout_is_written_with_and_without_the_values_of_its_retries() {
+    let catalog = actingcommand_contract::outcome::catalog_json().expect("the embedded catalog");
+    for code in [
+        ExecutionKernelCode::RecognitionSampleDeadlineExceeded,
+        ExecutionKernelCode::CandidateSampleDeadlineExceeded,
+    ] {
+        for key in ["attempts", "timeout_ms", "stage"] {
+            assert_eq!(
+                catalog["codes"][code.as_str()]["values"][key],
+                json!("optional"),
+                "{code}: {key}"
+            );
+        }
+        let timeout = ContainedTaskError::new(code.code());
+        let retries = SampleRetries::new(
+            StepPacing::new(0),
+            ExecutionKernelLocation::ObservationBeforeInput,
+        );
+        let spent = retries.outcome(&timeout, STEP_TIMEOUT);
+        let unanswered = timeout.outcome();
+        let listed = match list_reading::at_read_list(ContainedTaskRunError::<&'static str>::Task(
+            timeout,
+        )) {
+            ContainedTaskRunError::Task(error) => error.outcome(),
+            other => panic!("{code}: the task's failure, got {other:?}"),
+        };
+        for (outcome, values) in [
+            (
+                spent,
+                json!({"attempts": 0, "timeout_ms": 10_000, "stage": "observation_before_input"}),
+            ),
+            (unanswered, json!({})),
+            (listed, json!({"stage": "read_list"})),
+        ] {
+            let written = serde_json::to_value(&outcome).expect("the record form");
+            assert_eq!(written["code"], json!(code.as_str()));
+            assert_eq!(written["values"], values, "{code}");
+        }
+    }
+}
+
 // T3 (L726; §2.1 item 5, §2.3): when the task's remaining time cannot hold another
 // observation, no retry captures anything: the run ends with
 // `recognition_sample_budget_insufficient`, what the recognition needs and what is left.

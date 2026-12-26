@@ -307,6 +307,10 @@ mod tests {
     // ended successfully in its activity window.
     mod gate_once_per_window;
 
+    // Workflow #522 BOOK-B4a-2: the evaluator reads the resource books it is given; every spending
+    // gate the lower of the record's reading and the book's, a stopped row unknown and asked for.
+    mod gate_522_book_b4a;
+
     /// Workflow #455 G-R2s: the composer's required input for `root` when every package its
     /// registry lists reads and provides nothing, so nothing is warned unreadable: the gate tests'
     /// roots hold no package files.

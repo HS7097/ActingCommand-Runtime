@@ -816,6 +816,51 @@ fn lk_an_empty_list_an_unread_position_and_a_failed_scan_end_as_list_readings_sa
     );
 }
 
+// A reading whose move leads to another page ends the run with `selection_page_changed` at the stage
+// `read_list`; a viewport of another geometry ends it with
+// `candidate_sample_page_or_geometry_changed` at that stage. A select step's failure of either code
+// names no stage. So the catalog registers `stage`, optional, for both, and each form takes its
+// record form.
+#[test]
+fn lk_a_changed_page_or_geometry_is_written_with_and_without_the_readings_stage() {
+    let task = path_package();
+    let (result, device) = run_path(&task, &[list_at(0, false, &SEVEN), page(DETAIL)]);
+    let changed_page = failed("another page", result);
+    assert_eq!(device.inputs().len(), 2, "open's tap and the one move");
+    assert!(lists(&device).is_empty());
+
+    let geometry =
+        ContainedTaskError::new(ExecutionKernelCode::CandidateSamplePageOrGeometryChanged.code());
+    let changed_geometry =
+        match list_reading::at_read_list(ContainedTaskRunError::<&'static str>::Task(geometry)) {
+            ContainedTaskRunError::Task(error) => error,
+            other => panic!("the task's failure, got {other:?}"),
+        };
+
+    let catalog = actingcommand_contract::outcome::catalog_json().expect("the embedded catalog");
+    for (error, code) in [
+        (changed_page, ExecutionKernelCode::SelectionPageChanged),
+        (
+            changed_geometry,
+            ExecutionKernelCode::CandidateSamplePageOrGeometryChanged,
+        ),
+    ] {
+        assert_eq!(
+            catalog["codes"][code.as_str()]["values"]["stage"],
+            json!("optional"),
+            "{code}"
+        );
+        for (outcome, values) in [
+            (error.outcome(), json!({"stage": "read_list"})),
+            (ContainedTaskError::new(code.code()).outcome(), json!({})),
+        ] {
+            let written = serde_json::to_value(&outcome).expect("the record form");
+            assert_eq!(written["code"], json!(code.as_str()));
+            assert_eq!(written["values"], values, "{code}");
+        }
+    }
+}
+
 // Test 3 (ruling 4): a step plan's admission refuses each reading the rulings refuse, at its
 // operation, with the existing code: by the reading's member checks (`contained_task_resource_
 // reading_invalid`, `<operation id>:<member>`) an optional reading and one with `transition`, a
