@@ -335,15 +335,15 @@
         {"name": "instance", "form": "positional", "type": "instance", "required": false, "note": "absent: every instance; on the command line also --instance <x>, in place of the positional"}
       ],
       "help": "Reads what one instance can target and the resource target policy it holds now, as the Runtime reports them.",
-      "output": "the resource target view",
+      "output": "the resource target view, and pool_books, by pool, what the application's resource book says of a pool the answer names: the book as pools answers it (state, current, unconfirmed_gain, base_observed_at_unix_ms, as_of_unix_ms, runs, stopped_by) and the reading {current, observed_at_unix_ms, read_at_unix_ms} it was read beside; absent when it says nothing of any",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["ResourceTargetView", "Status"],
+      "requests": ["PoolView", "ResourceTargetView", "Status"],
       "slice": "LAB-1b",
       "status": "planned",
-      "notes": "LAB-1b moved its code into lab-ops: `targets` (the view and the answers of MCP ac_resources_list and ac_targets_get); requests add Status, which resolves <inst>"
+      "notes": "LAB-1b moved its code into lab-ops: `targets` (the view and the answers of MCP ac_resources_list and ac_targets_get); requests add Status, which resolves <inst>. Workflow #522 BOOK-B5-2 (the coordinator's rulings of 12-26 on B5): requests add PoolView, read after the answer with the book (with_book) of a Runtime whose manifest in the program root declares runtime-client 39 or later, for pool_books; of any other, and for an answer that names no pool, nothing more is read. The two reads are apart in time, each with its own. When the second fails, or the manifest cannot be read or no program root is found, the answer stays as it is and warnings says why (the failed read's own outcome, install_build_manifest_unreadable, install_root_unresolved); pool_books_truncated true: the pool view, cut to its bound, left out a pool the answer names while the scheduler reads the book"
     },
     {
       "name": "targets set",
@@ -1155,16 +1155,16 @@
         {"name": "package", "form": "option", "type": "string", "required": false, "note": "a package_id: only the entries of the variables that package declares, and its remedy parameters"}
       ],
       "help": "Reads the goal page of one application: each entry with its value, its default and whether it is in effect, and the record's version.",
-      "output": "the goal page (GoalViewed): game_id, version (the next expected_version), declaration, entries, orphans, remedy_parameters, other_targets and targets",
+      "output": "the goal page (GoalViewed): game_id, version (the next expected_version), declaration, entries, orphans, remedy_parameters, other_targets and targets; and pool_books, by pool, what the application's resource book says of a pool the answer names: the book as pools answers it (state, current, unconfirmed_gain, base_observed_at_unix_ms, as_of_unix_ms, runs, stopped_by) and the reading {current, observed_at_unix_ms, read_at_unix_ms} it was read beside; absent when it says nothing of any",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["GoalView", "Status"],
+      "requests": ["GoalView", "PoolView", "Status"],
       "new": "#463 V3, #455 G-R2b (GoalView)",
       "slice": "463-V3",
       "status": "planned",
-      "notes": "Workflow #463 V3 (0.12.61, runtime-client 9): requests add Status, the read that resolves <inst>; the Runtime reads its memory only and records nothing"
+      "notes": "Workflow #463 V3 (0.12.61, runtime-client 9): requests add Status, the read that resolves <inst>; the Runtime reads its memory only and records nothing. Workflow #522 BOOK-B5-2 (the coordinator's rulings of 12-26 on B5): requests add PoolView, read after the answer with the book (with_book) of a Runtime whose manifest in the program root declares runtime-client 39 or later, for pool_books; of any other, and for an answer that names no pool, nothing more is read. The two reads are apart in time, each with its own. When the second fails, or the manifest cannot be read or no program root is found, the answer stays as it is and warnings says why (the failed read's own outcome, install_build_manifest_unreadable, install_root_unresolved); pool_books_truncated true: the pool view, cut to its bound, left out a pool the answer names while the scheduler reads the book"
     },
     {
       "name": "goals get",
@@ -1174,16 +1174,16 @@
         {"name": "name", "form": "positional", "type": "string", "required": true, "note": "an entry's name: a goals.json entry, a variable, or a stored value no entry offers any more"}
       ],
       "help": "Reads one entry of an application's goal page by its name: its value, its default, who set it and whether it is in effect.",
-      "output": "instance_alias, version, declaration (the page's declaration state) and the entry (or, for a stored value no entry offers any more, orphan); a page not checked (declaration not_checked_yet, root_failing or no_schedule) answers no entry",
+      "output": "instance_alias, version, declaration (the page's declaration state) and the entry (or, for a stored value no entry offers any more, orphan); a page not checked (declaration not_checked_yet, root_failing or no_schedule) answers no entry; and, beside a resource entry, pool_books, by pool, what the application's resource book says of a pool the answer names: the book as pools answers it (state, current, unconfirmed_gain, base_observed_at_unix_ms, as_of_unix_ms, runs, stopped_by) and the reading {current, observed_at_unix_ms, read_at_unix_ms} it was read beside; absent when it says nothing of any",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
       "entries": ["lab", "ui"],
-      "requests": ["GoalView", "Status"],
+      "requests": ["GoalView", "PoolView", "Status"],
       "new": "#463 V3, #455 G-R2b (GoalView)",
       "slice": "463-V3",
       "status": "planned",
-      "notes": "Workflow #463 V3: a name the page does not hold is refused as <name> not_recognised; fix round 2: a page not checked answers its state with its word, as goals does, never not_recognised"
+      "notes": "Workflow #463 V3: a name the page does not hold is refused as <name> not_recognised; fix round 2: a page not checked answers its state with its word, as goals does, never not_recognised. Workflow #522 BOOK-B5-2 (the coordinator's rulings of 12-26 on B5): requests add PoolView, read after the answer with the book (with_book) of a Runtime whose manifest in the program root declares runtime-client 39 or later, for pool_books; of any other, and for an answer that names no pool, nothing more is read. The two reads are apart in time, each with its own. When the second fails, or the manifest cannot be read or no program root is found, the answer stays as it is and warnings says why (the failed read's own outcome, install_build_manifest_unreadable, install_root_unresolved); pool_books_truncated true: the pool view, cut to its bound, left out a pool the answer names while the scheduler reads the book"
     },
     {
       "name": "goals set",

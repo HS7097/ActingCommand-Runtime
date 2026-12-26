@@ -3030,12 +3030,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports malformed owner metadata.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger was not opened because its writer file does not read as owner records. The file is ledger/writer.lock in the state root, or a writer.lock in the state root itself when there is one. It was not changed and nothing was written to that ledger.",
+      "common_causes": "The file is empty, its last line has no newline, or a line is blank, is not valid JSON, has wrong members or values, or has an active flag and a close time that disagree. A first start that ended before it wrote its line leaves the file empty; a stop, a full disk or a power loss while a start or a close was adding its line can cut that line short; damage or an edit by hand can do the same.",
+      "handling": "Starting again does not help: every start, every ledger-maintenance operation (restore included) and unlock-owner read this file before they open the ledger, and no command of this build repairs it. An installed watchdog may start the Runtime up to three times in 30 minutes, refused the same way each time. Do not cut, edit or delete the file: without ledger/writer.lock a start of an existing state root fails too, with ledger_io. Keep a copy of the whole state root and report it; the outcome does not say which of the two files it is, so look at both. When unlock-owner reports journal_appended true, the unlock itself is recorded; do not repeat it. With operation diagnostic_signatures or recognize_artifact, or from an offline read, only that request or command failed and a running Runtime goes on: the file is ledger/writer.lock of the state root it named. If that root was just being started for the first time, read again once it runs."
     },
     "migration_binding_mismatch": {
       "category": "error",
@@ -3850,12 +3850,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch close admission conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start refused a ledger dump an earlier run left: it holds a record that closes a prior owner, which only a start's own reconciliation may write. The ledger did not open, that record and those after it in the dump were not written, and the dump stays where it is.",
+      "common_causes": "An earlier start could not write such a record (an owner import or a scope close) while it closed the owner before it, so the record went into the dump and that start stopped with ledger_write_failed. The reconciliation itself does not raise this code: it sets the owner, origin and links that are checked, and nothing else in this build drafts such a record.",
+      "handling": "Starting again does not help: every start meets the same dump and is refused the same way, and an installed watchdog may start the Runtime up to three times in 30 minutes. A start reads two places, so look in both: ledger-dump.jsonl in the state root, and ledger-dump-<16 hex digits>.jsonl in the ActingCommand\\ledger-dumps folder under the LOCALAPPDATA of the account that runs actingd. ledger-maintenance verify imports no dump and does not show it. Correct the storage fault that stopped the earlier run, keep the dump and the whole state root, and report it: no command of this build gets past the record. Do not edit, move or delete the dump, because it can hold records that are written nowhere else. Records before this one may already be in the ledger; an import skips those by event id."
     },
     "prior_epoch_close_deadline": {
       "category": "error",

@@ -111,11 +111,11 @@ pub(in crate::contained_task) const LOOP_MEMBER: &str = "loop";
 pub(in crate::contained_task) const LINEAR_LOOP: &str = "linear_loop";
 
 /// The fact a policy dispatch hands its run as the turns its evaluation allows (SS-6).
-const RUN_CAP_KEY: &str = "session.dispatch.schedule.run_cap";
+pub(super) const RUN_CAP_KEY: &str = "session.dispatch.schedule.run_cap";
 
 /// The fact a policy dispatch hands its run as whether its evaluation bounds the run's spending;
 /// this build only reads it (slice S3 makes the evaluation hand it).
-const SPEND_BOUNDED_KEY: &str = "session.dispatch.schedule.spend_bounded";
+pub(super) const SPEND_BOUNDED_KEY: &str = "session.dispatch.schedule.spend_bounded";
 
 /// A task's `loop`, as the package writes it; the declaration gate holds its form, linear
 /// admission its ids, pages and bounds ([`TaskLoop::admit`]).

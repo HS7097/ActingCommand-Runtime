@@ -209,7 +209,7 @@ fn book_b5_e2_switched_off_an_asked_view_says_so_and_reads_no_book() {
 }
 
 // e3. The switch on. A row in force gives its amount, with whether a gain no reading showed is in it.
-// Each word of `stopped_by` once: the six a row ends with; `past_capacity`, a row in force at 130 of a
+// Each word of `stopped_by` once: the seven a row ends with; `past_capacity`, a row in force at 130 of a
 // pool of 120; `book_unwritten`, a stop the store refused, the row still in force; `book_unreadable`, a
 // book the format cannot read, with no base and no runs; `switched_off`, beside `book_in_use` `false`,
 // until the key is read. A row that ended says its own end whatever else holds: after the unreadable
@@ -280,6 +280,10 @@ fn book_b5_e3_each_stop_is_said_with_its_cause() {
             PoolBookStop::OutsideInput,
         ),
         (ResourceBookEndReason::Restart, PoolBookStop::Restart),
+        (
+            ResourceBookEndReason::TurnsUncounted,
+            PoolBookStop::TurnsUncounted,
+        ),
     ] {
         bench.book(A, KEY_A, &ended(&live, reason));
         says(reason.as_str(), true, Some(stopped_by(stop, at)));

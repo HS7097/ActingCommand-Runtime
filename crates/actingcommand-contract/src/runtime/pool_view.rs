@@ -122,9 +122,9 @@ pub enum PoolBookState {
     Stopped,
 }
 
-/// Workflow #522 BOOK-B5-1: why a key's book is `stopped`: its row's own end (the first six, the
-/// words of [`ResourceBookEndReason`] but `drift`, whose row leaves the reading as it is), or, for a
-/// row that did not end, what keeps the scheduler from taking it: a write of the book that failed
+/// Workflow #522 BOOK-B5-1: why a key's book is `stopped`: its row's own end (the first seven, the
+/// words of [`ResourceBookEndReason`] but `drift`, whose row leaves the reading as it is; Workflow
+/// #522 BOOK-B4b-1: `turns_uncounted` among them), or, for a row that did not end, what keeps the scheduler from taking it: a write of the book that failed
 /// (`book_unwritten`), a stored book the format could not read (`book_unreadable`), the switch turned
 /// off and the key not read since (`switched_off`), or a booked amount past the constant capacity of
 /// a pool read from the key (`past_capacity`). A row that ended says its own end, whatever else holds.
@@ -137,6 +137,7 @@ pub enum PoolBookStop {
     Takeover,
     OutsideInput,
     Restart,
+    TurnsUncounted,
     BookUnwritten,
     BookUnreadable,
     SwitchedOff,
@@ -155,6 +156,7 @@ impl PoolBookStop {
             ResourceBookEndReason::Takeover => Some(Self::Takeover),
             ResourceBookEndReason::OutsideInput => Some(Self::OutsideInput),
             ResourceBookEndReason::Restart => Some(Self::Restart),
+            ResourceBookEndReason::TurnsUncounted => Some(Self::TurnsUncounted),
         }
     }
 }

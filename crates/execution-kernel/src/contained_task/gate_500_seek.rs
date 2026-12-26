@@ -943,7 +943,7 @@ fn tap_json([x, y, width, height]: [i32; 4]) -> Value {
 
 // The package's scan: three pages placed by page-order evidence, a tap at `TAP_NEXT` or
 // `TAP_PREVIOUS`, seeking its page by `stage` over `STAGES`.
-fn seek_scan() -> Value {
+pub(super) fn seek_scan() -> Value {
     json!({
         "identity_feature": "member",
         "axis": "vertical",
@@ -973,7 +973,7 @@ fn seek_scan() -> Value {
 
 // The task of the one step `pick`, which selects over `scan` the stage the variable names, from
 // the list (the entry) to the detail page, guarded by the list's mark.
-fn pick_task(scan: Value) -> Value {
+pub(super) fn pick_task(scan: Value) -> Value {
     json!({
         "schema_version": "0.9",
         "task_id": "task",

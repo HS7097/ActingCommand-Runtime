@@ -992,9 +992,10 @@ pub(super) fn key_a_catalog_with(projection: Value) -> CatalogSources {
 /// `done` (white); every OCR read shows `shown`. The catalog the bench is made with is in force, and
 /// books are in use from the start when it is made so.
 pub(super) struct ReadBench {
-    root: TempDir,
-    clock: Arc<ManualRuntimeClock>,
-    state: Arc<FakeState>,
+    pub(super) root: TempDir,
+    pub(super) clock: Arc<ManualRuntimeClock>,
+    pub(super) state: Arc<FakeState>,
+    pub(super) instance: InstanceId,
     base: Arc<AtomicUsize>,
     shown: Arc<AtomicU64>,
     pub(super) host: RuntimeHost,
@@ -1026,10 +1027,11 @@ impl ReadBench {
             },
         ));
         let shown = Arc::new(AtomicU64::new(0));
+        let instance = instance_id();
         let host = RuntimeHost::start(
             config(&root).with_runtime_clock(clock.clone()),
             Arc::new(
-                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance_id(), Arc::clone(&state))
+                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
                     .with_vision_provider(Arc::new(ShownCount(Arc::clone(&shown)))),
             ),
         )
@@ -1044,6 +1046,7 @@ impl ReadBench {
             root,
             clock,
             state,
+            instance,
             base,
             shown,
             host,

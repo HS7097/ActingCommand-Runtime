@@ -11773,13 +11773,11 @@ impl HostShared {
         active_run.control.note_policy_dispatch();
         // Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12): while books are in
         // use, the catalog task the run is a dispatch of, whose pools' keys its run's end stops
-        // when its package books none of them (read at its end, only for an instance that holds a
-        // book).
-        if self.book_use.since().is_some() {
-            active_run
-                .control
-                .run_book()
-                .note_catalog_task(context.catalog_task_id());
+        // when its package books none of them. Workflow #522 BOOK-B4b-1: with those keys by the
+        // catalog the dispatch was judged by, which its end adds to those of the catalog in force
+        // then; and for a run whose package books, the first of the host among them.
+        if self.book_use.since().is_some() || prepared.has_resource_bookings() {
+            self.note_book_dispatch(active_run.control.run_book(), context);
         }
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
         // request it runs as (the one `contained_runs` tracks) and its package; its guard drops
@@ -11891,6 +11889,15 @@ impl HostShared {
                 .into_iter()
                 .map(|(name, value)| (name.as_str(), value.to_string())),
         );
+        // Workflow #522 BOOK-B4b-1: whether the run was told to make one turn, by the schedule values
+        // it is handed below; a run no policy dispatched makes what its package asks for.
+        let one_turn = control.policy_dispatch()
+            && crate::resource_booking::told_one_turn(
+                dispatched_parameters
+                    .as_ref()
+                    .map(|dispatched| dispatched.schedule.as_slice())
+                    .unwrap_or_default(),
+            );
         // Workflow #411 B15 R5 (contracts/remedies.md section 4): a policy run reads the values
         // its dispatch carries, observed at its admission; any other run reads its package's
         // declared defaults. Workflow #411 B8: a policy run also reads the schedule values its
@@ -11985,7 +11992,8 @@ impl HostShared {
         // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): what the run's end
         // books: its instance, its package's bookings and the keys its adjustments change; a
         // package that books nothing notes nothing while books are not in use.
-        self.note_book_package(control.run_book(), instance_alias, &prepared);
+        // BOOK-B4b-1: and what of the turns it was told to make its bookings count, and its content.
+        self.note_book_package(&control, instance_alias, &prepared, one_turn);
         let mut runtime = RuntimeContainedTask {
             host: self,
             request,

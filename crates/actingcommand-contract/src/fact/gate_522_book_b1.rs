@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Workflow #522 BOOK-B1 (the owner's plan for v1.0.0; the coordinator's rulings of 12-20;
-// `contracts/instance-fact-store.md`, "Resource book facts"): the version 1 format of an
-// instance's resource book `session.book`. A book written as its record reads back as the same
-// book, through the ledger's JSON too, every member named as the contract names it; a record a
-// version 1 reader cannot read whole (a member missing, a member of another type, another version,
+// `contracts/instance-fact-store.md`, "Resource book facts"): the format of an instance's resource
+// book `session.book`, version 2 since Workflow #522 BOOK-B4b-1. A book written as its record reads
+// back as the same book, through the ledger's JSON too, every member named as the contract names
+// it; a record a reader cannot read whole (a member missing, a member of another type, another version,
 // two rows of one key, and the other problems) is unreadable as a whole and says why; and a row
 // the format does not hold is never written. Every expected value is the contract's. The keys,
 // runs and events are made up.
@@ -23,6 +23,7 @@ fn in_force() -> ResourceBookRow {
         base_event: "event-base-a".to_owned(),
         base_value: 120,
         base_observed_at_unix_ms: 1_000,
+        regenerated: 0,
         gains: 5,
         losses: 30,
         value: 95,
@@ -41,6 +42,7 @@ fn held() -> ResourceBookRow {
         base_event: "event-base-b".to_owned(),
         base_value: 7,
         base_observed_at_unix_ms: 1_500,
+        regenerated: 0,
         gains: 0,
         losses: 0,
         value: 7,
@@ -62,6 +64,7 @@ fn ended() -> ResourceBookRow {
         base_event: "event-base-c".to_owned(),
         base_value: 40,
         base_observed_at_unix_ms: 1_700,
+        regenerated: 0,
         gains: 10,
         losses: 0,
         value: 50,
@@ -137,14 +140,14 @@ fn book_b1_c1_a_book_round_trips_through_its_record_list() {
             ("row".to_owned(), text("header")),
             (
                 "schema_version".to_owned(),
-                text("actingcommand.resource-book.v1")
+                text("actingcommand.resource-book.v2")
             ),
             ("instance".to_owned(), text(INSTANCE)),
         ])
     );
     assert_eq!(
         RESOURCE_BOOK_SCHEMA_VERSION,
-        "actingcommand.resource-book.v1"
+        "actingcommand.resource-book.v2"
     );
     assert_eq!(
         rows[1..]
@@ -166,6 +169,7 @@ fn book_b1_c1_a_book_round_trips_through_its_record_list() {
                 "base_observed_at".to_owned(),
                 FactScalar::TimestampMs(1_000)
             ),
+            ("regenerated".to_owned(), FactScalar::Integer(0)),
             ("gains".to_owned(), FactScalar::Integer(5)),
             ("losses".to_owned(), FactScalar::Integer(30)),
             ("value".to_owned(), FactScalar::Integer(95)),
@@ -251,12 +255,13 @@ fn book_b1_c1_a_book_round_trips_through_its_record_list() {
             "drift",
             "takeover",
             "outside_input",
-            "restart"
+            "restart",
+            "turns_uncounted"
         ]
     );
 }
 
-// A record a version 1 reader cannot read whole is unreadable as a whole, no row taken, and says
+// A record a reader cannot read whole is unreadable as a whole, no row taken, and says
 // why: a member missing, a member of another type, another version, two rows of one key; and a
 // member it does not know, no header, another instance's header, members that contradict each
 // other, an unknown state word, a row that is no key row, a value that is no record list.
@@ -292,7 +297,7 @@ fn book_b1_c2_a_record_it_cannot_read_whole_is_unreadable_and_names_why() {
     let mut later = header.clone();
     later.insert(
         "schema_version".to_owned(),
-        text("actingcommand.resource-book.v2"),
+        text("actingcommand.resource-book.v3"),
     );
     later.insert("note".to_owned(), text("a later version's member"));
     assert_eq!(
@@ -301,7 +306,7 @@ fn book_b1_c2_a_record_it_cannot_read_whole_is_unreadable_and_names_why() {
             problem: ResourceBookProblem::VersionUnknown,
             member: None,
             fact_key: None,
-            schema_version: Some("actingcommand.resource-book.v2".to_owned()),
+            schema_version: Some("actingcommand.resource-book.v3".to_owned()),
         })
     );
     assert_eq!(
@@ -313,7 +318,7 @@ fn book_b1_c2_a_record_it_cannot_read_whole_is_unreadable_and_names_why() {
     );
 
     let unknown = changed(&rows, |row| {
-        row.insert("note".to_owned(), text("a member of no version 1 row"));
+        row.insert("note".to_owned(), text("a member of no row"));
     });
     assert_eq!(
         ResourceBook::read(&unknown, INSTANCE),
