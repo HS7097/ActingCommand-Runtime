@@ -7,29 +7,29 @@ it by hand. The [summary](README.md) says what each column means. 27 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `arithmetic_overflow` | error | none | 0.12.0 | active | pending | TBD | A selection-policy evaluation is refused: a score, weight or transform computation leaves the integer range. |
-| `candidate_ranked` | info | none | 0.12.0 | active | pending | TBD | A selection candidate passed every gate and received its rank. |
-| `candidate_scored` | info | none | 0.12.0 | active | pending | TBD | A selection candidate received its score from the document's scoring terms. |
-| `candidate_selected` | info | none | 0.12.0 | active | pending | TBD | A selection candidate is among the chosen ones. |
+| `candidate_ranked` | info | none | 0.12.0 | active | settled | written | A surviving candidate received a one-based position after scoring and sorting. |
+| `candidate_scored` | info | none | 0.12.0 | active | settled | written | The evaluator assigned a total score in milli units to a surviving candidate before resolving tie-break keys. |
+| `candidate_selected` | info | none | 0.12.0 | active | settled | written | This candidate's ID was included in the selected set for the decision. |
 | `float_rejected` | error | none | 0.12.0 | active | pending | TBD | A selection-policy document or evaluation input is refused because it holds a floating-point number; scores and values are milli integers. |
-| `gate_rejected` | info | none | 0.12.0 | active | pending | TBD | A selection gate (rule_id) does not hold for the candidate, which is rejected. |
-| `gate_unknown_aborted` | info | none | 0.12.0 | active | pending | TBD | A selection gate (rule_id) met an unknown input and its document ends the evaluation. |
-| `gate_unknown_dropped` | info | none | 0.12.0 | active | pending | TBD | A selection gate (rule_id) met an unknown input and its document drops the candidate. |
-| `gate_unknown_substituted` | info | none | 0.12.0 | active | pending | TBD | A selection gate (rule_id) met an unknown input and used its declared verdict. |
-| `integer_out_of_range` | error | none | 0.12.0 | active | pending | TBD | A selection-policy document or evaluation input is refused because an integer lies outside the safe integer range of canonical JSON. |
-| `read_failed` | error | none | 0.12.0 | active | pending | TBD | The offline selection-eval shell cannot read one of its input files (policy, candidates or facts). |
-| `selection_ambiguous` | info | none | 0.12.0 | active | pending | TBD | The declared tie-break order does not separate the selection candidates at the cut; nothing is chosen. |
-| `selection_decided_on_lower_bound` | info | none | 0.12.55 | active | pending | TBD | A selection decision was made on a lower bound: a list maximum read as at least settled a comparison of a gate, a threshold of a term, or an identity term taken… |
-| `selection_empty` | info | none | 0.12.0 | active | pending | TBD | A selection decision chose nothing, which its document allows. |
-| `selection_inputs_identity` | info | none | 0.12.0 | active | pending | TBD | A selection decision names the canonical identity of its candidates, facts and instant. |
-| `selection_insufficient` | info | none | 0.12.0 | active | pending | TBD | Fewer selection candidates survived than the document requires; nothing is chosen. |
-| `selection_outcome_key_chosen` | info | none | 0.12.0 | active | pending | TBD | A selection decision chose the outcome key its document maps the decision to. |
-| `selection_policy_identity` | info | none | 0.12.0 | active | pending | TBD | A selection decision names the canonical identity of its selection-policy document. |
+| `gate_rejected` | info | none | 0.12.0 | active | settled | written | A gate returned false or substituted a failing verdict, so the candidate did not reach scoring. |
+| `gate_unknown_aborted` | info | none | 0.12.0 | active | settled | written | An unknown gate input stopped the entire evaluation under the gate's abort rule. |
+| `gate_unknown_dropped` | info | none | 0.12.0 | active | settled | written | The evaluator dropped this candidate because the gate could not decide and its rule specified dropping unknowns. |
+| `gate_unknown_substituted` | info | none | 0.12.0 | active | settled | written | A gate used its declared substitute verdict because the predicate was unknown. |
+| `integer_out_of_range` | error | none | 0.12.0 | active | settled | written | A selection integer exceeded the canonical JSON range or violated a narrower policy field limit. |
+| `read_failed` | error | none | 0.12.0 | active | settled | written | The offline selection evaluator could not read a policy, candidate, fact or table file. |
+| `selection_ambiguous` | info | none | 0.12.0 | active | settled | written | The last candidate inside the requested set tied with the first one outside it. |
+| `selection_decided_on_lower_bound` | info | none | 0.12.55 | active | settled | written | At least one gate or scoring term used a lower bound on a list maximum to reach a result during selection. |
+| `selection_empty` | info | none | 0.12.0 | active | settled | written | The policy allowed an empty selection and the effective number requested was zero. |
+| `selection_inputs_identity` | info | none | 0.12.0 | active | settled | written | The decision records the canonical identity of the candidates, fact snapshot, evaluation time and any table rows included in the input. |
+| `selection_insufficient` | info | none | 0.12.0 | active | settled | written | Fewer candidates survived than the policy requires. |
+| `selection_outcome_key_chosen` | info | none | 0.12.0 | active | settled | written | The evaluator mapped the final selection outcome to the policy's declared outcome key. |
+| `selection_policy_identity` | info | none | 0.12.0 | active | settled | written | The decision records the SHA-256 identity of the canonical selection policy used for this evaluation. |
 | `selection_requirement_declared` | info | none | 0.12.0 | active | pending | TBD | A selection decision names the selection mode and count its document requires. |
-| `selection_selected` | info | none | 0.12.0 | active | pending | TBD | A selection decision chose the required number of surviving candidates. |
+| `selection_selected` | info | none | 0.12.0 | active | settled | written | The evaluator chose a positive number of ranked survivors without an unresolved tie at the cutoff. |
 | `selection_table_list_max` | info | none | 0.12.50 | active | pending | TBD | A selection evaluation read one list maximum, once before any candidate: the largest integer of the standard-pack table table_id's column table_column over the… |
-| `selection_unknown` | info | none | 0.12.0 | active | pending | TBD | A selection evaluation ended unknown: a record list could not be read, or an unknown input reached a rule whose document ends the evaluation (unknown_reason). |
-| `term_fallback_used` | info | none | 0.12.37 | active | pending | TBD | A gate or scoring term (rule_id) read a standard-pack table through its declared fallback: the fallback_column, because the first column's cell is null, or a… |
-| `term_unknown_aborted` | info | none | 0.12.0 | active | pending | TBD | A selection scoring term (rule_id) met an unknown input and its document ends the evaluation. |
-| `term_unknown_dropped` | info | none | 0.12.0 | active | pending | TBD | A selection scoring term (rule_id) met an unknown input and its document drops the candidate. |
-| `term_unknown_substituted` | info | none | 0.12.0 | active | pending | TBD | A selection scoring term (rule_id) met an unknown input and used its declared value. |
-| `tie_break_unknown` | info | none | 0.12.0 | active | pending | TBD | A selection candidate's tie-break key is unknown, so the candidate orders after every candidate whose key is known. |
+| `selection_unknown` | info | none | 0.12.0 | active | settled | written | Selection ended without a choice because a required list was unreadable or an unknown gate or term required an abort. |
+| `term_fallback_used` | info | none | 0.12.37 | active | settled | written | A selection rule used a declared table fallback, either another value column or an alternate source for a pin. |
+| `term_unknown_aborted` | info | none | 0.12.0 | active | settled | written | An unresolved scoring term stopped the entire selection evaluation under its abort rule. |
+| `term_unknown_dropped` | info | none | 0.12.0 | active | settled | written | An unresolved scoring term caused this candidate to be dropped before its score was finalized. |
+| `term_unknown_substituted` | info | none | 0.12.0 | active | settled | written | A scoring term used its declared substitute in milli units because the input or transform was unknown. |
+| `tie_break_unknown` | info | none | 0.12.0 | active | settled | written | A tie-break value was unknown. |

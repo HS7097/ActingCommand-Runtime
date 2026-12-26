@@ -78,12 +78,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: create directory failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Applying an authoring draft failed while creating a destination file's parent directories. Earlier changes may already exist.",
+      "common_causes": "A path component may be a file or directory creation may have been denied.",
+      "handling": "Check the destination hierarchy and access. Inspect any partial direct output or staging cleanup before applying the draft again."
     },
     "authoring_destination_has_no_parent": {
       "category": "error",
@@ -92,12 +92,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: destination has no parent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A draft destination had no parent. This is an internal guard: normal authoring files already passed nonempty relative path validation before the join.",
+      "common_causes": "The joined destination unexpectedly lacked a parent despite the validated relative file name.",
+      "handling": "Keep the draft paths, target root and partial output for investigation. Report the path invariant failure and reconcile direct or staged changes before another attempt."
     },
     "authoring_draft_empty": {
       "category": "error",
@@ -148,12 +148,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: file create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool could not create a new file exclusively while copying a tree or applying draft content.",
+      "common_causes": "An entry already occupied the destination, or the filesystem denied file creation.",
+      "handling": "Check the destination collision and write access. Inspect any partial materialization and confirm staging cleanup before rebuilding; do not overwrite an unexplained file."
     },
     "authoring_file_sync_failed": {
       "category": "error",
@@ -162,12 +162,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: file sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool wrote a new file but could not confirm its contents were synced to storage.",
+      "common_causes": "The filesystem returned an error when syncing the staged or directly materialized file.",
+      "handling": "Check storage health and the affected output. Recreate and verify any affected file set before relying on it; inspect transaction cleanup before republishing."
     },
     "authoring_file_write_failed": {
       "category": "error",
@@ -176,12 +176,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: file write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool created a new file but could not finish writing its contents.",
+      "common_causes": "The destination stopped accepting bytes, for example because space ran out.",
+      "handling": "Check the failed destination and free space. Verify partial output or staging cleanup and rebuild from the intended source before using the tree."
     },
     "authoring_hash_metadata_failed": {
       "category": "error",
@@ -218,12 +218,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: hash scope error.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The hash walk could not strip the candidate root from an enumerated file path. This is an internal guard: traversal normally starts and stays under that root.",
+      "common_causes": "The enumerated path did not have the expected root as its path prefix.",
+      "handling": "Stop and preserve the root, enumerated path and transaction evidence. Report the broken traversal invariant before retrying publication or recovery."
     },
     "authoring_injected_rename_failure": {
       "category": "error",
@@ -934,12 +934,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: out exists.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The bundler found an existing entry at the requested output or sibling staging location. It refused to start a new bundle.",
+      "common_causes": "A previous bundle, incomplete staging directory or other object already occupies one of the two names.",
+      "handling": "Inspect the final and staging locations. Preserve prior outputs and select an unused destination with a free staging name."
     },
     "package_bundle_applications_invalid": {
       "category": "error",
@@ -950,12 +950,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: applications invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The bundler could not read or validate the applications table. It stopped before creating the bundle stage.",
+      "common_causes": "The file could not be read or decoded, or its schema, game, server entries or application identifiers were invalid.",
+      "handling": "Verify the applications document and server declarations, including default identifier types. Correct the input before bundling again."
     },
     "package_bundle_pack_mismatch": {
       "category": "error",
@@ -966,12 +966,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: pack mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An admitted pack named a different game or a server absent from the bundle's applications table.",
+      "common_causes": "The selected pack set may belong to another application group, or the server declaration may be missing.",
+      "handling": "Compare the pack identity with the intended applications table. Correct the input set and account for incomplete staging before rebuilding."
     },
     "package_bundle_default_package_missing": {
       "category": "error",
@@ -982,12 +982,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: default package missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A server's declared default package had no matching pack for that same server in the candidate bundle.",
+      "common_causes": "The requested default was omitted or its identifier belongs to a pack for another server.",
+      "handling": "Check each server's default against the admitted pack list. Correct the mapping or supplied packs and inspect staging before a fresh build."
     },
     "package_bundle_maintenance_invalid": {
       "category": "error",
@@ -998,12 +998,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: maintenance invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The candidate bundle failed maintenance validation against its admitted package descriptors or prerequisite chains.",
+      "common_causes": "A maintenance role may be incompatible with its pack, or the index, package identities or prerequisites may be inconsistent.",
+      "handling": "Inspect the maintenance validation detail and compare each role and prerequisite with the admitted packages. Resolve discrepancies before using a fresh staging location."
     },
     "package_bundle_index_invalid": {
       "category": "error",
@@ -1030,12 +1030,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: packs root invalid. Workflow #407 LOAD-1: also actinglab package loading's --packs-root, an entry of which is no pack directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Lab could not enumerate a packs root containing only pack directories.",
+      "common_causes": "Root or entry inspection failed, or a child was not a directory when checked without following links.",
+      "handling": "Verify directory access and inspect every immediate entry. Supply a root with only valid pack directories before bundling or updating loading files."
     },
     "package_bundle_packs_empty": {
       "category": "error",
@@ -1048,12 +1048,12 @@
         "json_pointer": "optional",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Workflow #411 A40: the pack table holds no pack. package bundle's --packs-root holds no pack directory (path packs, the standard package's pack directory), or the bundle.json that actinglab standard-pack check reads lists no pack (path bundle.json, json_pointer /packs). Paths are relative to the standard package, never absolute local paths. Workflow #407 LOAD-1: also actinglab package loading's --packs-root holding no pack directory (path packs).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Lab found no pack directories under the supplied root or no packs in the decoded bundle index.",
+      "common_causes": "The input directory was empty, or an invalid bundle index contained an empty pack list.",
+      "handling": "Use path and any json_pointer to distinguish the directory from the index. Supply the intended packs and regenerate or validate the bundle before use."
     },
     "package_bundle_write_failed": {
       "category": "error",
@@ -1064,12 +1064,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: write failed. Workflow #407 LOAD-1: also a pack's loading copy that actinglab package loading --write could not write; the message names the file and the files already written, and nothing is removed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Lab could not complete bundle output, a package loading update or related verification work files. Earlier writes may remain.",
+      "common_causes": "Creating, writing or renaming output failed, or preparing the verification work tree or archive encountered an I/O or encoding failure.",
+      "handling": "Identify the affected output and inspect staged files, completed loading changes or verification work. Reconcile partial results before repeating writes; do not use an incomplete bundle."
     },
     "package_bundle_navigation_package_invalid": {
       "category": "error",
@@ -1100,12 +1100,12 @@
         "package_id": "required",
         "page_ids": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #373 NAV-T (M-373 v1.1 §4.4, §10.1 NAV-4): a pack's entry pages are not all pages of pages.json (page_ids lists those that are not), so the Runtime does not navigate to the pack's entry and records contained_task_navigation_entry_unlisted instead. package bundle and actinglab standard-pack check list one per such pack: the report the resource CI reads.",
-      "common_causes": "The page list does not list the pack's entry page yet, or the pack names its entry page by another id than the list's.",
-      "handling": "Add the page to pages.json and its feature package, or align the pack's entry page id with the list."
+      "description": "An admitted package names navigation entry pages missing from the root's page list. Lab retained the finding as a warning.",
+      "common_causes": "A linear entry page or a navigable route's required or resolved entry pages were not listed.",
+      "handling": "Compare page_ids for package_id with the root page declarations. Correct the listing or intended entry constraints before relying on navigation coverage."
     },
     "recognition_pack_undeclared": {
       "category": "warning",
@@ -1116,12 +1116,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #384 D2-S2 (transitional warning): a pack of a bundle generated with maintenance declarations only navigates and reads (it qualifies as a recognition maintenance package), and the declarations name no recognition package for its server (variant). Workflow #411 A32: only the one package a server declares counts, so the other qualifying packs of a server that declares one raise nothing. The resource repositories make it an error once their recognition packages are declared (D2-S6).",
-      "common_causes": "A server of the standard package declares no recognition maintenance package in maintenance.json.",
-      "handling": "Declare, for each server, its one recognition maintenance package with the use recognition."
+      "description": "An admitted pack qualifies for recognition but neither it nor another pack for its server is declared for recognition maintenance.",
+      "common_causes": "The maintenance list omits recognition for that server despite an eligible package.",
+      "handling": "Check package_id and the server's intended maintenance roles. Declare an eligible recognition package if needed; do not infer that recognition was run."
     },
     "selection_policy_limit_exceeded": {
       "category": "error",
@@ -1150,12 +1150,12 @@
         "capability": "optional",
         "outcome_key": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md, contracts/package-reference.md): a package's remedy cannot be served inside its game root (remedy_problem capability_unprovided: no package of the root provides the capability a remedy names; cycle: the packages' remedies and provided capabilities form a cycle, one entry per package on it; parameters_mismatch: two providers of one capability declare different parameters). need, capability and outcome_key name the remedy where they apply. package bundle and actinglab standard-pack check list one entry in warnings per finding; nothing is refused, and the Runtime stops such a remedy for a person at run time.",
-      "common_causes": "A provider package not written yet or not listed in bundle.json.",
-      "handling": "Add or fix the provider package, or remove the capability from the remedy."
+      "description": "The bundle check found inconsistent remedy capabilities or provider declarations across packages. It reported an advisory.",
+      "common_causes": "A needed capability lacked a provider, dependencies formed a cycle, or providers disagreed on parameter names, options or defaults.",
+      "handling": "Use package_id and remedy_problem to inspect the relevant providers. Resolve missing capabilities, cycles or parameter differences before relying on the remedy."
     },
     "package_bundle_interrupt_page_shadowed": {
       "category": "warning",
@@ -1167,12 +1167,12 @@
         "package_id": "required",
         "page_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Workflow #411 B35 (contracts/package-reference.md, the standard-pack cross-check; contracts/README.md, shared interrupt pages): a package of the game root declares page_id, which interrupts.json lists as a shared interrupt page. A page a package declares is its own, so that shared interrupt page does not act for the package's runs, and adding it to interrupts.json changes nothing for them. package bundle and actinglab standard-pack check list one entry in warnings per package and such page; a feature package of pages.json and a handler of that page declare it by their part and are not listed. Nothing is refused.",
-      "common_causes": "The package recognises the dialog itself, written before the shared interrupt page existed.",
-      "handling": "Remove the page from the package so that the shared interrupt page handles it, or keep it when the package must handle that page itself."
+      "description": "A package declares a page also used by an interrupt without being a feature pack, listed handler or qualifying store-update exception.",
+      "common_causes": "A normal package may have included an interrupt page in its own detector even though the interrupt is handled separately.",
+      "handling": "Check page_id and package_id against the feature and interrupt declarations. Verify the intended page ownership before relying on interrupt handling."
     },
     "package_bundle_store_tap_unlocated": {
       "category": "warning",
@@ -1184,12 +1184,12 @@
         "package_id": "required",
         "pack_operation_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.29",
-      "description": "STORE-FG-1 (design-store-fg §8.1; contracts/resource-declarations.md, store update packages; contracts/package-reference.md, the standard-pack cross-check): a package of the game root declares store_update, and the store operation pack_operation_id taps a fixed place (click kind point, rect or specific_rect) rather than a target located on the frame. A store's buttons move between devices and layouts, so such a tap can land on another button. package bundle and actinglab standard-pack check list one entry in warnings per package and such operation. Nothing is refused: kernel admission still takes the package.",
-      "common_causes": "The store step was written from one device's frame with the button's position.",
-      "handling": "Tap a text target located on the frame (click kind target or offset with a verify_text guard on the button's own label)."
+      "description": "A declared store update operation uses a fixed tap location rather than a point located by recognition.",
+      "common_causes": "The operation's click specifies a point or fixed rectangle.",
+      "handling": "Inspect package_id and pack_operation_id against the intended control. Verify that the tap can be located reliably before using the package."
     },
     "package_bundle_preprocess_divergent": {
       "category": "warning",
@@ -1202,12 +1202,12 @@
         "target_id": "required",
         "json_pointer": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.29",
-      "description": "Workflow #428 CFL-2 (contracts/recognition-preprocess.md, Hand-over; contracts/selection-graph.md, Shared OCR read): an OCR target that a fixed_slots layout's slots or features read lies inside the layout's shared read with its model and languages, but its preprocess chain differs from the shared read's (two chains are the same only step by step, colors in their declared order), so it reads on its own instead of taking its text from the shared read. json_pointer names the shared read in the package's recognition pack (/candidate_layouts/<i>/shared_ocr). package bundle and actinglab standard-pack check list one entry in warnings per package, target and shared read. Nothing is refused.",
-      "common_causes": "The chain was edited on the shared read or on the slot target only, or copied with its colors in another order.",
-      "handling": "Copy the shared read's preprocess to the target verbatim, or remove it from both, unless the target must read on its own."
+      "description": "An OCR target that could use a layout's shared read has different preprocessing settings. Lab flagged the discrepancy.",
+      "common_causes": "The target and shared OCR declaration otherwise qualify for sharing but specify different preprocessing.",
+      "handling": "Compare target_id with the shared declaration at json_pointer in package_id. Align preprocessing if sharing is intended and verify both readings."
     },
     "package_bundle_anchor_divergent": {
       "category": "warning",
@@ -1227,12 +1227,12 @@
         "display_anchor": "optional",
         "baseline_display_anchor": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.184",
-      "description": "Workflow #522 (contracts/package-reference.md, standard-pack cross-check; the coordinator's rulings of 12-20 on the anchors' cross-check): on page_id the target_id or layout_id of package_id differs from the same kind and id in baseline_package_id at member. The first package in registry order with that box is the baseline. Each side's word is given only if declared. If an id does not fit the key table, index names the page in its page set from zero instead of page_id, json_pointer the target in its recognition pack instead of target_id. One warning per package, target or layout and member; nothing is refused.",
-      "common_causes": "One package moved a box with a different edge or omitted an anchor declared in another package.",
-      "handling": "Compare the declarations and their placement on the same display. Set the same anchor on both boxes if they should move together."
+      "description": "Packages sharing a page disagree on a display anchor for the same kind of target or layout, identifier and member.",
+      "common_causes": "One package may omit an anchor that another declares, or their anchor choices may differ.",
+      "handling": "Compare package_id and baseline_package_id for member. Find the page by page_id or index and the declaration by target_id, json_pointer or layout_id as supplied. Check both anchor choices before editing."
     },
     "package_bundle_realtime_consensus": {
       "category": "warning",
@@ -1246,12 +1246,12 @@
         "json_pointer": "required",
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package package_id that the entry of server in the game root's realtime.json names (json_pointer, the entry's package_id) declares a target consensus, so each recognition of it takes count frames, more than one. Every judgement after a press in a realtime takeover recognises its pages, so each takes that many captures, while the battle runs. package bundle and actinglab standard-pack check list one entry in warnings per such server entry of an accepted file. Nothing is refused.",
-      "common_causes": "The realtime package was made from a feature package whose targets are read over several frames, or its pages reuse a target that declares a consensus.",
-      "handling": "Give the realtime declaration a small recognize_only package of its own whose pages and pause and resume targets are read in one frame, or keep the consensus and allow for the captures in settle_within_ms and confirm_within_ms."
+      "description": "A validated realtime recognition package declares sampling of more than one frame. The warning gives the sample count.",
+      "common_causes": "The package's target consensus settings require multiple samples for an individual realtime server declaration.",
+      "handling": "Check count and the server and package_id at json_pointer. Review the sampling requirement against the intended response time; confirm timing separately."
     },
     "package_bundle_realtime_model": {
       "category": "warning",
@@ -1264,12 +1264,12 @@
         "server": "required",
         "json_pointer": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package package_id that the entry of server in the game root's realtime.json names (json_pointer, the entry's package_id) reads with an OCR or NN model, which takes far longer than a template or a colour for each recognition, while the battle runs. package bundle and actinglab standard-pack check list one entry in warnings per such server entry of an accepted file. Nothing is refused.",
-      "common_causes": "The realtime package's pages are told apart by text, or it was made from a feature package that reads text for other pages.",
-      "handling": "Tell the battle and paused pages apart by templates or colours in a small recognize_only package of the realtime declaration's own, or keep the model and allow for its time in settle_within_ms and confirm_within_ms."
+      "description": "A package referenced by a validated realtime server declaration uses recognition models.",
+      "common_causes": "The admitted package lists at least one recognition model dependency.",
+      "handling": "Check package_id and server at json_pointer. Verify model availability and timing separately before relying on realtime recognition."
     },
     "adopt_refused": {
       "category": "error",
@@ -1286,12 +1286,12 @@
         "member": "optional",
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #464 P1 (contracts/standard-pack-authoring.md, \"The checks\"): actinglab standard-pack adopt refused before it wrote anything in the repository, adopt_problem naming the check: repository_invalid (entry the file of --repo that is missing or does not read: applications.json, maintenance.json, packs, schedule.json, or a .part of one an interrupted adoption left, the message naming every leftover and what to do; or, without a decision and with --replace, entry maintenance.json, json_pointer the package's entry and package_id, when schedule.json gives the package a held entry beside that entry: two roles, which only an adoption interrupted between its two renames leaves, the message saying what to do; a rule beside that entry is the package's one maintenance role, since the composer does not judge it), recording_not_current (path the recording's recording.json, member the member that is not as a stopped recording's last stop left it: schema_version, record_id, status, amended_at_unix_ms or artifact), package_invalid (path the package; the loader's refusal as the cause, or package_id when it names no directory packs/<package_id>), package_mismatch (member game or server: the package's is not applications.json's), pack_exists (entry packs/<package_id>, or json_pointer the rule or held entry of an earlier adoption without --replace, the message naming what the root files hold of the package and, when schedule.json and maintenance.json hold nothing of it beside its directory, naming the root file adopt does not write that gives it a role and what the call accepts for it, or saying that an adoption was interrupted before it wrote them, and what to do; entry packs/<package_id>.part an interrupted adoption left, the message naming every leftover and what to do; path a kept copy's place that is taken), pack_dirty (entry packs/<package_id>, count the paths with a change not committed, or the version control's failure as the cause), recording_unreviewed (package_id: the package's recording was not checked offline, its cross-check not passed, its first decision not evaluated or a step needing review, and the class is not held; the refusal's details carry review, its member recording_checked false since Workflow #463 S3-12), local_path (entry the package's file, json_pointer the string, which holds an absolute local path or the state directory), decision_invalid (path the decision document and json_pointer the member, or entry schedule.json and json_pointer in the file as it would be written for what the rule keeps: a member missing or wrong, a business rule without its value that is no follower of a chain, pending for a follower, the class business beside a maintenance role a root file adopt does not write gives the package, or a key the schedule as the check compiled it reads of the rule's own outcome (a composed rule's trigger or feedback_stop, a pool's observation, an activity target's measure), or a key the rule reads of another task's outcome, that the package of the task read does not declare, the message naming who reads by its id and the details carrying that package's declared_outcome_keys and, for another task, its task_id and package_id), value_origin_model (path the decision document, json_pointer /value/origin: the value names the origin model, which only the model's export writes; give the number with the origin pack, or pending), rule_refused (entry schedule.json, json_pointer the composer's pointer in the file as it would be written, the composer's refusal as the cause; or package_id when the adopted package comes out unclassified), root_file_not_canonical (entry schedule.json or maintenance.json, which adopt must change and which is not in the canonical form package fmt writes), replace_across_volumes (entry packs/<package_id>, path the kept copy's place: with --replace the state directory lies on another volume than the checkout, where the replaced directory cannot be moved, or the volume cannot be told, the failure as the cause; the message says to give a --state-dir on the checkout's volume, and to name a recording's own directory by --session-state-dir (Workflow #463 AD-1, since 0.12.72: adopt only reads it) or give its package by --package), check_tree_unmarked (path the checkout's check tree under the state directory, which holds no marker the tool wrote: it is not the tool's own and is not touched), check_tree_busy (path the check tree, which another adoption of the checkout with the same state directory holds), check_tree_link (path the check tree's place, or a directory beside it named as one a call makes the tree whole in, which is a link, a symbolic link or a junction: nothing is cleared through it), business_rule_in_the_way (entry schedule.json, json_pointer /rules/<i> and package_id: a decision of the class maintenance by its uses alone meets the package's business rule, a rule the composer judges by its value, which adopt does not turn into a maintenance rule; the message names the rule's id). A refusal of package bundle or standard-pack check of the check tree other than these is answered as it is. Workflow #463 S3-17 (since 0.12.71): recording_not_current is judged by record ready's one function, a recording whose status is not packaged refused with that function's answer as the details' record_ready (its missing among it) and no member; where that function cannot read the recording, its status and amended_at_unix_ms are checked as before, that function's refusal the cause; the artifact and the package's file are checked as before; recording_unreviewed is unchanged. Workflow #463 AC-1 (since 0.12.71), when the adoption takes the cases of its recording (--record-id with out/<package_id>.cases/ beside the package), checked after every check above and before the first write: case_name_invalid (path the case in the recording, package_id: its name gives no directory <package_id>.<case> of regression/<game>/: a dot in it, not one path segment, or longer with its .part than 255 bytes), case_place_taken (entry regression/<game>/<package_id>.<case>, package_id: that directory is there and is no case an adoption took from a recording of the package), case_failed (path the recording's cases directory, count the failing cases, package_id: a case run by the one runner on the package as this adoption writes it has the verdict failed; fix round 1: the details list the cases that did not pass as resource regression lists them, by its one rule: failed_total how many did not pass, cases the rows of the first of them, the failed ones first, at most resource regression's bound, each {path, id, package_id, verdict, checks, warnings?} with path the directory regression/<game>/<package_id>.<case> it would be written to and no check's detail, listed how many rows are given); and pack_exists gains, at its place, entry a case of the package an earlier adoption took from a recording without --replace, entry the .part of such a case an interrupted adoption left, and path the cases' kept place taken; replace_across_volumes the cases' kept place on another volume (entry the first earlier case). Workflow #463 AC-1 fix round 1 (since 0.12.71): recording_not_judged (path the recording's recording.json, the Lab's refusal as the cause): record ready's one function refused the recording otherwise than as one the Lab cannot read whole (the state not read, the recording's identity not its own, its answer not serialized), and adoption takes no recording it did not judge; a recording the Lab cannot read whole (lab_recording_unreadable) alone is still judged by the check of its own members.",
-      "common_causes": "A decision document without a member the class needs, a package adopted before without --replace, a recording whose cross-check was only partly evaluated, a root file formatted by hand.",
-      "handling": "Fix what the value names and run the adoption again; it wrote nothing. A root file that is not canonical is written in the canonical form once, in a commit of its own."
+      "description": "Lab rejected a proposed standard pack adoption during source, decision or candidate checks. It did not approve the proposed checkout changes.",
+      "common_causes": "Repository or package inputs may conflict, or recording, replacement, rule, case or validation-tree requirements may not be met.",
+      "handling": "Check adopt_problem and any path, entry, json_pointer, member or package_id supplied. Resolve the conflict, preserve prior work and verify a new dry run before applying changes."
     },
     "adopt_write_failed": {
       "category": "error",
@@ -1332,12 +1332,12 @@
         "model_name": "optional",
         "blocking_package_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #464 P3 (contracts/standard-pack-schedule.md, Readiness): a pack of a game root is not dispatched yet for one readiness item: readiness_item names the item (S1 to S7 of the game root, I1 to I6 of an installation), readiness_problem why. Its values make it actionable: game and server; task_id the rule (value_pending, value_undeclared, head_waiting, pair_suspended) and pool_id the pool without a valuation; page_ids the entry pages nothing reaches; required_revision the bundle's declared package maximum beside range_min and range_max, the installation's range (revision_outside), or the revision what the game root carries asks (revision_undeclared); instance_id the suspended pair's instance; model_name the model not installed; blocking_package_id the pack another one waits for (fix round 1: the head's pack of head_waiting, the refused layer of prerequisite_unregistered and prerequisite_refused, the pack standard-pack check refused the root at for root_refused; fix round 2: the return-home package of return_home_refused). The other check's own outcome is its caused_by link where one exists: package_invalid with the loader's refusal (admission_refused), standard_pack_package_unclassified (unclassified), standard_pack_benefit_undeclared (value_undeclared), standard_pack_root_invalid of schedule.json (composition_refused, requires_unknown), the kernel's prerequisite code (prerequisite_unregistered, prerequisite_refused, return_home_refused), the refusal of standard-pack check (check_refused, root_refused; and admission_refused or composition_refused when the check refuses for their kind), the refusal of place at the edge, standard_pack_root_invalid with notice_undeclared, goal_undeclared or variable_undeclared (revision_undeclared). actinglab standard-pack ready answers one per failing item of each pack; nothing is refused.",
-      "common_causes": "The pack's value is not decided yet (pending), no rule names it or it is held, its prerequisite chain or the return-home package its home entry takes is one the Runtime refuses, standard-pack check refuses its game root, the head of its chain waits, no instance is bound to its game, the Runtime is older than the pack needs, the bundle declares a package revision below what it carries, one of its pairs is suspended, a model it needs is not in the vision root.",
-      "handling": "Act on the named item: decide the rule's value, write or release its rule, repair the prerequisite chain, the return-home package or the game root as the cause says, make the head's pack ready, bind an instance, place the bundle on a Runtime whose package range holds it, build the bundle again so that it declares the revision of what it carries, add the subsystem's Runtime, repair the pack so that its pair's pause lifts, install the model; then ask again."
+      "description": "A package readiness check identified a blocking condition for dispatch. This assessment does not show that a run was submitted.",
+      "common_causes": "A root check such as admission, scheduling, valuation or entry reachability failed, or a chain head is waiting. Installation checks require separate inputs that current Lab calls omit.",
+      "handling": "Check package_id, readiness_item and readiness_problem. Resolve the indicated dependency and reassess the full package, including any blocking_package_id."
     },
     "package_readiness_unjudged": {
       "category": "info",
@@ -1350,12 +1350,12 @@
         "readiness_item": "required",
         "readiness_unjudged": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #464 P3 (contracts/standard-pack-schedule.md, Readiness): a readiness item of a pack that was not judged from what the readiness was given, readiness_unjudged saying why (installation_not_read: no installation was read; part_not_read; not_admitted; composition_refused; no_rule; server_not_told; package_undeclared; check_stopped), never guessed and never passed; or, item unrecorded_screen_code (I3) only, the information line no_revision_tells, which never makes a pack wait (the coordinator's ruling 3 on board #464). An item not judged never counts as holding: a pack whose root items all hold and none of whose items fails, with an installation item not judged, answers ready_to_place, not dispatchable (fix round 1).",
-      "common_causes": "The readiness ran without an installation (actinglab standard-pack ready reads none), or a part of the installation was not read.",
-      "handling": "Act on the item it depends on where there is one. An installation item is judged only where an installation's readings are handed to the function; today no caller hands them (actinglab standard-pack ready reads none, and the placement plan does not call the readiness yet, a follow-up), so judge it by hand: the configuration's instances (I1), the installer's package range (I2), check-config's subsystems (I4), actingd suspended (I5), vision check (I6)."
+      "description": "A readiness item lacks a verdict or is informational only. Current Lab readiness calls supply no installation readings.",
+      "common_causes": "An installation input or prerequisite judgment was unavailable, or no revision establishes the requested fact.",
+      "handling": "Check package_id, readiness_item and readiness_unjudged. Verify missing installation evidence separately. An unjudged installation check can leave a package ready to place but not dispatchable; an information-only item does not block it."
     },
     "trial_state_dir_refused": {
       "category": "error",
@@ -1367,12 +1367,12 @@
         "path": "required",
         "trial_state_place": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.64",
-      "description": "Workflow #463 S3-10 (contracts/standard-pack-trial.md, \"The record\"): the state directory (path) where actinglab standard-pack trial keeps its records is, or lies inside, an installed root or a repository (trial_state_place says which: a directory along its path whose install\\state.json is a file, the installer's own state file, or one that holds .git). Trial records are Lab authoring state, kept beside the recordings. The plan and the record's writer both refuse it; nothing was written or sent. A check of the path that the operating system refuses is foreign_os_error, never passed.",
-      "common_causes": "--state-dir points into the installation root, or into a resource repository's checkout (recordings accept a state directory there; trial records do not).",
-      "handling": "Give a --state-dir outside every installation and repository, or leave it out for actinglab's own."
+      "description": "Lab refused to keep trial records in a repository or installed root. The location check runs during planning and again before writing.",
+      "common_causes": "The supplied state directory or its resolved location falls within a protected tree.",
+      "handling": "Use trial_state_place and path to choose an external authoring state directory. Check whether a run already ended and collect that run rather than submitting it again."
     },
     "trial_record_exists": {
       "category": "error",
@@ -1383,12 +1383,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.64",
-      "description": "Workflow #463 S3-10 fix round 2 (contracts/standard-pack-trial.md, \"The record\"): a trial record of that name, or the .part of one, is there already (path, the file that is there) and is never replaced: the writer writes a record under its name with .part added, a file created anew, and links it to its name, which fails when the name is taken (fix round 3: or, where the link cannot be made, creates the name exclusively, which fails the same way). Nothing was replaced or removed; when the link or the exclusive create found the record there, the .part this call wrote is left beside it. Workflow #463 S3-11 fix round 2: before the writer, standard-pack trial looks for a record of the run it records among the package's records (trial_record_of_run); one there, whatever content it names, is this code with path that record, and nothing is written: a run has one record. The answer then carries no next (the run is recorded); a refusal of the writer carries next, the line that records the run later.",
-      "common_causes": "A second --collect of a run already recorded (the package directory changed since or not), two trials of one content recorded in the same millisecond, or a .part an interrupted write left.",
-      "handling": "Look at the file the path names: a record there is kept, and a .part an interrupted write left may be moved away by hand; then, when the run has no record yet, write it again with the answer's next line."
+      "description": "Lab refused to replace an existing trial record or temporary file, or found a record already associated with the run.",
+      "common_causes": "The same request was already recorded, or a final or temporary destination existed when checked or claimed.",
+      "handling": "Inspect path and compare the retained record with the original request. Preserve competing files, reconcile any temporary output and do not send the run again."
     },
     "trial_record_write_failed": {
       "category": "error",
@@ -1399,12 +1399,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.64",
-      "description": "Workflow #463 S3-10 (contracts/standard-pack-trial.md, \"The record\"): the operating system refused a step of writing a trial record (path, the file or directory it refused; its refusal, with io_op, as the cause), and no record was written: making the directory, creating the record's .part, writing it (io_op write) or flushing it (io_op sync); or, fix round 3, where the hard link of the .part to the record's name was refused for another reason than the name being taken (a file system without hard links), the exclusive create of the record's name that stands in for the link, or writing or flushing that file, the link's refusal then a note link. After such a failure the writer removes the files it created anew (its .part, and the record's file of an exclusive create), so that writing the record again is not blocked by them; one whose removal the operating system refuses too is left, named by a cleanup link (foreign_os_error, io_op remove, path the file left). A record of that name already there is trial_record_exists instead; a .part left once the record is in place is the warning trial_record_part_left, beside a written record.",
-      "common_causes": "A full disk, a folder without the right to write, or another program holding the file.",
-      "handling": "Read the cause, free the place or give a --state-dir where actinglab may write, move away a file a cleanup link names, and write the record again."
+      "description": "Lab could not finish saving a trial record. The run can already have ended and temporary or incomplete output may remain.",
+      "common_causes": "Directory or file access failed, or writing, syncing or exclusively placing the record failed.",
+      "handling": "Check path and any cleanup failures against the original run. Verify whether a valid record exists before collecting the same request again; do not rerun the action."
     },
     "trial_record_unreadable": {
       "category": "error",
@@ -1416,12 +1416,12 @@
         "path": "required",
         "trial_record_problem": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.64",
-      "description": "Workflow #463 S3-10 (contracts/standard-pack-trial.md, \"The record\"): a file of a trial record's name (<content12>-<ms>.json) under <state>/trials/<package_id>/, or that directory, is not read as the record its name says, and trial_record_problem says why (fix round 2): read_failed (the operating system refused to open, read or list it; its refusal as the cause), too_large (larger than 1 MiB), undecodable (no actingcommand.pack-trial.v1 document; the decoder's refusal as the cause) or name_mismatch (a record, but not of the package, the content and the time its name says). The reader answers no record of that package rather than pass over one.",
-      "common_causes": "A record edited or copied by hand, or a file of another program under the trials directory.",
-      "handling": "Look at the file the path names; restore or move it away, then read again."
+      "description": "Lab could not reliably read the package's trial history. This does not establish that no trial ran.",
+      "common_causes": "Directory or record access failed, or a recognized record was oversized, undecodable or inconsistent with its schema, name or package.",
+      "handling": "Check path and trial_record_problem. Reconcile the affected record with its run and restore a reliable history before inferring trial status or collecting again."
     },
     "trial_record_part_left": {
       "category": "warning",
@@ -1432,12 +1432,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.64",
-      "description": "Workflow #463 S3-10 fix round 3 (contracts/standard-pack-trial.md, \"The record\"): a trial record is written and in place, but the .part its write created (path) is left beside it: the operating system refused to remove it (its refusal, with io_op remove, as the cause). The writer answers success, the record's path with the .part as its member part_left and this warning in warnings; the record is whole and is read as written, and the reader takes no .part for a record.",
-      "common_causes": "Another program (a virus scanner, an indexer, a backup tool) held the .part open when the writer removed it.",
-      "handling": "Nothing is lost: the record is in place. Move the .part the path names away by hand once nothing holds it."
+      "description": "Lab placed the final trial record but could not remove its temporary file.",
+      "common_causes": "Removing the temporary name after a successful hard link or exclusive fallback write returned an I/O error.",
+      "handling": "Check the temporary file identified by path against the final trial record before resolving the leftover. Do not write the record again or repeat the trial for this warning."
     },
     "trial_authorization_missing": {
       "category": "error",
@@ -1448,12 +1448,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"The run\"): actinglab standard-pack trial was asked for its run (no --plan) of the package package_id without --authorization, the reference of the owner's authorization a trial on a real application is sent under. The plan's own refusals came first; nothing was sent and nothing was written. A plan needs no authorization.",
-      "common_causes": "The trial was asked for before the owner's authorization was recorded, or the line left out --authorization.",
-      "handling": "Give --authorization <reference> (the board comment that holds the owner's word), or ask for the plan alone with --plan."
+      "description": "Lab refused the trial request because the plan had no authorization reference for package_id. This call did not send a run.",
+      "common_causes": "The caller requested execution or collection without supplying the required authorization reference.",
+      "handling": "Use plan mode to inspect the package. Proceed with the intended run or collection only under the owner's authorization and its valid reference."
     },
     "trial_irreversible_unacknowledged": {
       "category": "error",
@@ -1464,13 +1464,13 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.65",
       "retired_in": "0.12.101",
-      "description": "Retired (Workflow #503 TRIAL): the trial's run asks for no acknowledgement of a package the irreversible mark flags, so a marked package is sent under its authorization alone and nothing refuses it for this cause; the line has no --irreversible (one given is validation_failed, a flag the row does not take), and the mark stays shown in the plan and kept in the record. Was: Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"The run\"): the irreversible mark, judged over the root --root names, flags the package package_id (a capability of the root marked irreversible that it provides or its remedies list, a package the root does not register, or a root with an unreadable package), and its run was asked for without --irreversible. Nothing was sent and nothing was written. Without --root the mark is not judged and refuses nothing.",
-      "common_causes": "Before 0.12.101: a package whose run may do something that cannot be undone, tried without acknowledging it.",
-      "handling": "None in 0.12.101 and later: the code is no longer emitted."
+      "description": "Older Lab versions refused an authorized trial when the plan marked package_id irreversible and the separate acknowledgment was missing.",
+      "common_causes": "The root-based assessment marked the package and the caller had not acknowledged that mark.",
+      "handling": "Since 0.12.101 this code is no longer emitted. Review the mark in the plan and use the current authorization requirement; do not supply the retired acknowledgment option."
     },
     "trial_variables_not_carried": {
       "category": "error",
@@ -1482,13 +1482,13 @@
         "package_id": "required",
         "variable_name": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.65",
       "retired_in": "0.12.68",
-      "description": "Retired (Workflow #463 S3-8, S3-9): a direct run carries the values --variable gives (ContainedTaskRequest.variables, runtime-client 11), so the trial's run sends them and nothing refuses a --variable for this cause. Was: Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"The run\"): the run of the package package_id was asked for with --variable (variable_name, the first given), and a direct run carries no variable value yet: it runs every declared default. Nothing was sent and nothing was written. The plan keeps showing the values given, judged by their declarations.",
-      "common_causes": "A trial of a non-default choice, which a direct run could not make before 0.12.68.",
-      "handling": "None in 0.12.68 and later: the code is no longer emitted."
+      "description": "Older Lab builds refused a trial with an explicit variable because direct runs could not carry supplied values.",
+      "common_causes": "The caller supplied at least one variable; variable_name identified the first one.",
+      "handling": "Since 0.12.68 direct trial runs carry the supplied values and this code is no longer emitted. Check the current plan and declared variable constraints before an authorized run."
     },
     "trial_end_unexpected": {
       "category": "warning",
@@ -1500,12 +1500,12 @@
         "package_id": "required",
         "outcome_key": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"The end\"): the trial's run of the package package_id ended normally on another end than the one --expect named: outcome_key is the key of the end it reached (absent when its terminal names none). The business ended another way, which is what a trial is for: the command succeeds, exit 0, with matched false, and the record keeps the end. It rides in the answer's warnings.",
-      "common_causes": "An ending page (not enough of something, nothing left to do) where the target page was expected, or the other way round.",
-      "handling": "Read the end and its final page; adopt or record the ending the run met, or try again when the application's state allows the expected end."
+      "description": "A trial ended successfully but its business outcome did not match the expected key. Lab did not count the trial as passing.",
+      "common_causes": "The run returned a different outcome_key or no key when one was expected.",
+      "handling": "Compare the recorded end to the intended expectation for package_id. Investigate the discrepancy before accepting the trial; do not repeat it solely because of the warning."
     },
     "trial_end_unread": {
       "category": "error",
@@ -1550,12 +1550,12 @@
       "values": {
         "request_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, \"The end\"): the read of the trial's run (request_id), as run show reads it, is interrupted_unterminated: the Runtime started or took over after the run's first fact, or the run's lease was released or expired, and the run has no terminal, so it has no end to record. No record was written, the answer carries no next (nothing is there to collect), and nothing is sent again.",
-      "common_causes": "The Runtime restarted, or another Runtime took over, while the trial's run was going on; or the run's lease ended without the run writing its terminal.",
-      "handling": "Nothing to collect: read the run's facts (run show) to see how far it got, and try the package again under the owner's authorization when that is wanted."
+      "description": "Lab found a trial run classified as interrupted without a terminal. It wrote no trial record and cannot establish a business end.",
+      "common_causes": "The run status reported an unterminated interruption rather than an active run or a recorded terminal.",
+      "handling": "Inspect the original run's facts and reconcile possible effects using request_id. Do not treat the interruption as non-execution or send another run blindly."
     },
     "trial_terminal_unrecorded": {
       "category": "error",
@@ -1567,12 +1567,12 @@
         "request_id": "required",
         "run_state": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, \"The end\"): the read of the trial's run (request_id), as run show reads it, names its terminal (run_state succeeded, failed or cancelled), but the read of the ledger's record of that terminal, by the run's request at the terminal's sequence, which gives the time that names the record, did not find it. No record was written and the answer carries no next; nothing is sent again.",
-      "common_causes": "Not told by the reads: the ledger answered the run's facts with a terminal, and then not that terminal's record at its sequence.",
-      "handling": "Look at the run's facts in the ledger (run show, the ledger's events at the terminal's sequence); collect the run again only once its terminal's record is found there."
+      "description": "The run reported a terminal, but Lab found no matching ledger event at its sequence. Lab did not write the trial record.",
+      "common_causes": "The request-scoped event read returned no event at the sequence cited by the run.",
+      "handling": "Check request_id and run_state against the ledger and terminal evidence. Resolve the discrepancy before collecting again; do not repeat the run."
     },
     "trial_end_uncoded": {
       "category": "error",
@@ -1600,12 +1600,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.68",
-      "description": "Workflow #463 S3-12 (contracts/standard-pack-authoring.md, \"The trial and the two warnings\"): the decision of actinglab standard-pack adopt gives the package package_id a class that runs, business or maintenance, and so lifts its hold where it had one. Adoption prepares the checkout and enables nothing: the pack enters scheduling, or takes its supporting role, only by a placement, and a placement that changes anything asks for --authorization, the reference of the owner's word, and for --enables naming every package that enters scheduling or takes a new supporting role, this one among them when the installed root did not run it before. Nothing is refused: the adoption is written, or validated under --dry-run, as without it. It rides in the answer's warnings.",
-      "common_causes": "A first adoption of the class business or maintenance, or a decision that lifts a package's hold.",
-      "handling": "Before the placement that enables the package, get the owner's authorization and give its reference to place with --authorization, and the package in --enables; adopt it as held (--held-reason) while it is not to run."
+      "description": "The adoption decision selected a class other than held. Lab flagged that enabling the package needs separate authorization.",
+      "common_causes": "An explicit adoption decision assigned a non-held role instead of leaving the package held.",
+      "handling": "Review package_id and the proposed role. Obtain the owner's authorization before enabling it; an adoption plan or completed adoption does not grant permission."
     },
     "not_tried": {
       "category": "warning",
@@ -1616,12 +1616,12 @@
       "values": {
         "package_id": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.68",
-      "description": "Workflow #463 S3-12 (contracts/standard-pack-authoring.md, \"The trial and the two warnings\"): no passed trial of the content actinglab standard-pack adopt writes for the package package_id is on record in its state directory: no trial record of that content (by the content prefix a trial keeps of packs/<package_id>/), or none whose run ended normally on the end it expected. A record of another content of the same package counts for nothing. The answer's review.trial says what is on record (passed, failed or none, with the latest record's authorization, time and end, and other_content). Not warned when the trial records could not be read: review.trial_not_read says why instead. Nothing is refused; it rides in the answer's warnings.",
-      "common_causes": "A package not tried on a real application yet, a trial that failed or ended on another end, or a content changed since its trial (a new recording, a repaired package).",
-      "handling": "Under the owner's authorization, try the adopted directory (actinglab standard-pack trial --instance <instance> --package <checkout>/packs/<package_id> --authorization <reference>) before it is enabled; keep it held until a trial of this content passes."
+      "description": "Lab read the trial history but found no passing record for the package content being adopted. A trial may still have run.",
+      "common_causes": "There were no records for this content, or all matching records failed or missed their expected end.",
+      "handling": "Compare package_id and the candidate content with the trial history. Resolve existing failures and require a matching authorized pass before treating the content as tested."
     },
     "adopt_cases_left": {
       "category": "warning",
@@ -1633,12 +1633,12 @@
         "package_id": "required",
         "paths": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.71",
-      "description": "Workflow #463 AC-1 fix round 1 (contracts/standard-pack-authoring.md, \"The cases\"): actinglab standard-pack adopt took no regression case (cases.state none_found or package_path), and regression/<game>/ of the checkout holds cases of the package package_id that it left as they are, neither moved nor run on the content it writes: cases an earlier adoption took from a recording (a case.json naming the package with a recording's source), which may not match that content, and the .part of a case an interrupted adoption left. paths names those directories relative to --repo, in the order of their names. Nothing is refused, moved or removed; it rides in the answer's warnings.",
-      "common_causes": "The package adopted again with --replace by --package, or from a recording stopped by a build that wrote no cases, after an adoption that took a recording's cases; an adoption interrupted while it wrote its cases.",
-      "handling": "Run actinglab resource regression --repo <checkout> --package-id <package_id> to see whether the cases named still pass on the adopted content; adopt the package from a recording that has its cases (--record-id) to replace them as a set; move a .part out of the checkout by hand."
+      "description": "The adoption has no recording case set to take and leaves existing recorded cases or case staging entries in the checkout.",
+      "common_causes": "The input was a package path or a recording without a case set, and matching recorded cases or temporary entries were found.",
+      "handling": "Review paths for package_id against the proposed package and verify which cases remain applicable before relying on regression coverage."
     },
     "adopt_warnings_not_split": {
       "category": "warning",
@@ -1649,12 +1649,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.72",
-      "description": "Workflow #463 AD-1 fix round 1 (contracts/standard-pack-authoring.md, \"The warnings of other packages\"): after every check of actinglab standard-pack adopt passed, the check tree's game root installed/<game>/ (path) could not be read again, as the readiness reads it, to tell which package each warning names (the reader's refusal as the cause). So the warnings are not split: every warning is answered whole in warnings, this one after them, and other_packages_warnings is absent. Nothing is refused: the adoption is written, or validated under --dry-run, as without it.",
-      "common_causes": "Another program changed or removed a root file of the check tree between the check and that reading (the check tree lies under the state directory, kept until the next call on the checkout).",
-      "handling": "Nothing of the adoption is to be repeated: what it wrote is what it writes without this warning. To have the warnings told by package, run the same adoption again under --dry-run (a dry run lays the check tree out anew and writes nothing in the checkout) once nothing else writes under the state directory's adopt-check/; once it was written, commit what it wrote first and give --replace, since --replace on a pack directory with changes not committed is refused adopt_refused pack_dirty."
+      "description": "Lab could not separate adoption warnings by package. It kept the warnings together with the classification failure.",
+      "common_causes": "Reading the candidate installed root for warning attribution failed.",
+      "handling": "Check path and the read failure, then review the full warning list. Verify whether the adoption was written; do not replay it to split warnings. If needed, use a dry run after the checkout and check tree are stable."
     },
     "adopt_template_variants_dropped": {
       "category": "warning",
@@ -1667,12 +1667,12 @@
         "entry": "required",
         "count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.139",
-      "description": "Workflow #392 V5b (contracts/standard-pack-authoring.md, \"Repeating (--replace)\"; contracts/package-reference.md, \"Template variants\"): actinglab standard-pack adopt --replace replaces the pack directory of package_id, which carries template variants (entry, its resources/template_variants/ relative to --repo), with a package that carries none, so the variant images leave the pack with the replaced directory (kept whole under the state directory's adopt/, as every replaced directory is). count is how many variants the directory held; absent when its variant directory could not be listed, the reading's refusal then its cause. Nothing is refused and nothing else of the adoption changes; it rides in the answer's warnings.",
-      "common_causes": "A package recorded or repaired again on the emulator and adopted over the pack whose variants the resource side had cut and placed by hand: a recording writes no variants, and adopt writes the package it is given.",
-      "handling": "Put the variant images back below packs/<package_id>/resources/template_variants/<name>/ of the checkout, each at its template's whole path below resources/ (they are in the kept copy the answer names), run actinglab package check --package <checkout>/packs/<package_id> to see each variant cover its templates, then commit; the content hash changes, so the pack is tried again."
+      "description": "The proposed replacement carries no template variants, while the existing variant directory has entries or could not be inspected.",
+      "common_causes": "The incoming pack omits the variant subtree and the old directory is nonempty or its listing failed.",
+      "handling": "Inspect entry for package_id and any count or underlying cause. Confirm whether the variants should be preserved before replacing, or compare the retained old pack if replacement already ran."
     },
     "package_status_root_not_installed": {
       "category": "error",
@@ -1683,12 +1683,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "Workflow #463 S3-15a (contracts/standard-pack-schedule.md, \"Where a pack stands\"): actinglab standard-pack status was given --installation and a --root (path, the root given) that is not the installed game root of its game in the installation actinglab runs from: <standard_packs.root>\\<game> of that installation's configuration, the game being the root's directory name, as the rescue module's place finds a game root; or the configuration names no standard_packs.root, or the root names no game. Nothing was read and nothing started: no game root, no placement journal and no suspension report. Exit 1 on actinglab's command line, which prints the CLI module's line; in the envelope a --via line prints, exit 2.",
-      "common_causes": "A bundle laid out elsewhere, a checkout's working root or another installation's game root given with --installation; actinglab run from another installation than the one meant.",
-      "handling": "Give --root <standard_packs.root>\\<game> of the installation actinglab runs from (the message names it), or leave --installation out to read the root alone."
+      "description": "Lab could not match the requested package status root to the installation's configured game directory. It stopped the installation-specific status read.",
+      "common_causes": "The root supplied no usable game name, the packs root could not be derived, or the directories did not compare equal.",
+      "handling": "Verify path and the installation configuration. Use the matching installed root, or omit the installation option to inspect a separate tree without installation conclusions."
     },
     "package_status_installation_unbuilt": {
       "category": "error",
@@ -1697,12 +1697,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "Workflow #463 S3-15a (contracts/standard-pack-schedule.md, \"Where a pack stands\"): actinglab standard-pack status was given --installation by a build that holds no rescue module (it is built for Windows only), so it reads no installation: no placement journal and no suspension report. Nothing was read. Exit 1 on actinglab's command line, which prints the CLI module's line; in the envelope a --via line prints, exit 2.",
-      "common_causes": "actinglab run on another system than Windows with --installation.",
-      "handling": "Run the line with the installation's own actinglab on Windows, or leave --installation out to read the root alone."
+      "description": "This Lab build cannot read installation-specific package status because it lacks the Windows rescue module.",
+      "common_causes": "The installation option was requested on a non-Windows build.",
+      "handling": "Use a supported Windows build for installation status, or inspect the package root without the installation option and leave installation state unconfirmed."
     },
     "privacy_zone_met": {
       "category": "error",
