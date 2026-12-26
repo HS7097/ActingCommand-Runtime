@@ -915,6 +915,12 @@ mod gate_526_rest_withheld;
 // itself, keep the device from resting; the record of a withheld rest names the code the work waits
 // with.
 mod gate_526_rest_undispatchable;
+// Workflow #526 rest quiet (0.12.189): a device of several whose front the Runtime left down (a
+// failed switch, a failed application restart of the ladder, a maintenance page's stop) rests
+// nothing and says nothing, while one whose front is not known since a start still says so; a task
+// that comes due as the device is taken adds no record of a withheld rest, one that cannot be
+// dispatched does.
+mod gate_526_rest_quiet;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;
@@ -1070,6 +1076,9 @@ mod gate_sched_c1e;
 // #411 A35 (A35-S2, host keys 156 to 161), register §1.168: after a listed return-home failure
 // the ladder probes the screen; while it still changes, the ladder holds instead of restarting.
 mod gate_411_a35;
+// LADDER-RENEW: a renewal of a ladder's key is never shorter than the scheduler takes, and one it
+// refuses ends at most that climb: the Runtime does not latch and every other instance goes on.
+mod gate_ladder_renewal;
 // #411 A48: a self-check reads the emulator status first: a running emulator the Runtime holds
 // stopped is recognized again, a stopped one is `instance_not_running`, an unrecognized device
 // says why.

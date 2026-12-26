@@ -17,12 +17,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.11.5",
-      "description": "A read found no file at a frame's object key and could not list the kept folders below the state root's kept folder to look for the frame there: a listing failed (io_kind, os_error), or kept itself (entry) is a reparse point such as a junction to another drive, which is never followed. The read fails; the lookup of the previous walk stays.",
-      "common_causes": "The kept folder replaced by a junction or symbolic link; access to the kept folder, or to a date folder or leaf in it, denied; kept made a file.",
-      "handling": "Keep kept a plain folder on the state root's volume: move the frames back and remove the link, or restore read access, then read again."
+      "description": "The store could not scan the kept frame folders for a lookup or listing. A failed refresh does not replace the previous lookup map.",
+      "common_causes": "The top kept folder was a link or reparse point, or a directory or metadata read failed.",
+      "handling": "Check entry, io_kind and os_error when present. Restore access to a plain kept folder under the state root and repeat the scan before declaring any frames missing."
     },
     "artifact_cleanup_failed": {
       "category": "error",
@@ -180,12 +180,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact publish failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store attempted a rename for publication or rollback and the filesystem reported failure.",
+      "common_causes": "The destination passed the existence check, but the rename may have been blocked by file sharing or directory permissions.",
+      "handling": "Inspect the rename and both paths; preserve the original verification error on rollback. A publication failure during observation or a new strategic report write halts the Runtime. If host_halted is true, reconcile files and ledger records and correct access before restart. Verify publication afterward; do not overwrite or remove the object."
     },
     "artifact_quarantine_failed": {
       "category": "error",
@@ -420,12 +420,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports capture pipeline not paused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The skip counter would reject an update while capture is not paused. This build polls pressure instead of submitting skip counts.",
+      "common_causes": "A caller of the internal accounting path would have to report skipped intervals before a pause or after it cleared.",
+      "handling": "Keep the build, pause transitions and submitted interval count and report an unexpected accounting call. Do not reapply the count or invent skipped frames."
     },
     "capture_pipeline_paused": {
       "category": "error",
@@ -520,12 +520,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would reject a changed ZIP manifest or a stored archive differing from the published ZIP. This build requires a matching capture summary before reaching either comparison.",
+      "common_causes": "The generated and reread manifests or digests would have to disagree, or the stored archive's length or digest would have to differ from the verified output.",
+      "handling": "Preserve the build, generated manifest, both digests and any output or store records. Report an unexpected exporter path. If host_halted is true, reconcile the object and output rollback before restart. Do not re-export or repeat the task."
     },
     "evidence_archive_publish_failed": {
       "category": "error",
@@ -540,12 +540,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive publish failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would report a hard-link failure other than AlreadyExists. The current debug run lacks the capture summary required before publication.",
+      "common_causes": "A filesystem could deny a hard link from the verified temporary ZIP to its requested output, for example because the volume does not support links.",
+      "handling": "Preserve both names, the filesystem diagnostic, build and export records. Report the unexpected execution path. Check any host_halted value and reconcile staging before restarting a halted host. Do not promote or remove files manually."
     },
     "evidence_archive_read_failed": {
       "category": "error",
@@ -560,12 +560,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline verifier could not read the evidence ZIP or finish reading an opened member.",
+      "common_causes": "The ZIP file was inaccessible or reading or decompressing a member failed after it was opened.",
+      "handling": "Check the failed operation, storage access and original archive. Verify a readable replacement against its external receipt. Do not rerun the task or substitute missing member data."
     },
     "evidence_archive_sync_failed": {
       "category": "error",
@@ -660,12 +660,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence artifact invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A non-frame reference would fail the screenshot builder's kind check. This build rejects it during summary validation first, and the Lab debug run has no matching summary.",
+      "common_causes": "A non-frame reference would have to reach the builder despite the capture summary's mandatory frame-kind check.",
+      "handling": "Preserve the build, original capture summary, artifact references and failure records and report an internal invariant defect. Do not retry or relabel the artifact. If host_halted is true, reconcile the summary and ledger before restart; the debug context does not survive it."
     },
     "evidence_artifact_pending_eviction": {
       "category": "error",
@@ -700,12 +700,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would add a cleanup error if it could not remove a staging ZIP or roll back the linked output. Current debug exports stop before creating either file.",
+      "common_causes": "Removal during failure handling would have to return an error other than NotFound, for example a sharing violation.",
+      "handling": "Preserve the first failure and the cleanup diagnostic with the build and both paths. Report an unexpected exporter invocation. If host_halted is true, reconcile any stored archive, files and ledger before restart. Do not delete an object on this secondary error alone."
     },
     "evidence_content_hash_mismatch": {
       "category": "error",
@@ -740,12 +740,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence count mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest's artifact total differs from its screenshot count, or its pin total differs from its pin list or the sum of counts by reason.",
+      "common_causes": "A declared total may be stale, or the counts by pin reason may not sum to the declared pin count.",
+      "handling": "Compare the screenshot and pin lists with the committed capture summary and totals by reason. Reject the archive until they agree; do not edit counts to force a match."
     },
     "evidence_count_overflow": {
       "category": "error",
@@ -800,12 +800,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence entry hash mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "During offline verification a ZIP member was present but its byte length or SHA-256 differed from its manifest entry.",
+      "common_causes": "The uncompressed member may have changed, or the manifest may describe another version of the member.",
+      "handling": "Compare the original member bytes and manifest from the same export. Reject the archive and verify a trusted replacement; do not update the digest to accept changed bytes."
     },
     "evidence_entry_missing": {
       "category": "error",
@@ -900,12 +900,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence json invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The document builder would reject a result or diagnostic value it could not encode as a JSON object. The host first requires a capture summary for the debug run.",
+      "common_causes": "Conversion, object validation or encoding would have to fail. The host constructs both documents as objects rather than accepting caller-supplied JSON documents.",
+      "handling": "Preserve the original terminal receipt, build and document-construction diagnostic. Report a failure of the internal document contract. Do not substitute a different result or repeat the task."
     },
     "evidence_ledger_invalid": {
       "category": "error",
@@ -920,12 +920,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence ledger invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay could not parse the event stream or reconcile its sequence, links or endpoints with the manifest.",
+      "common_causes": "The event file may be malformed or not newline terminated, or the projected events may be out of order or from a different selection.",
+      "handling": "Check UTF-8 records, strictly increasing positive sequences, correlation and any run links against the manifest endpoints. Use the original projection; do not fill gaps with invented events."
     },
     "evidence_ledger_missing": {
       "category": "error",
@@ -1140,12 +1140,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence screenshot missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay found a screenshot whose archive path had no corresponding entry in the manifest's digest list.",
+      "common_causes": "The screenshot projection may point to a stale or omitted entry name.",
+      "handling": "Compare the screenshot paths with the declared entry list and original capture summary. Reject the inconsistent export; do not rerun an input to recreate the image."
     },
     "evidence_summary_invalid": {
       "category": "error",
@@ -1160,12 +1160,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence summary invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The document builder would reject blank or NUL-containing summary text. This build supplies a fixed nonblank string only after the debug summary check succeeds.",
+      "common_causes": "The caller would have to pass whitespace alone or embedded NULs, neither of which is present in the host's fixed summary.",
+      "handling": "Preserve the build, original terminal receipt and document diagnostic and report a broken internal assumption. There is no caller summary setting to change. Do not repeat the task to rebuild the text."
     },
     "evidence_temp_cleanup_failed": {
       "category": "error",
@@ -1220,12 +1220,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay could not find the manifest's exact task terminal receipt among the projected ledger events.",
+      "common_causes": "An event at the expected sequence may be missing or may differ from the supplied terminal even when its event type and links appear valid.",
+      "handling": "Check the original ledger projection and require the matching completed, failed or cancelled event with the correct links. Do not rerun the task to create a replacement receipt."
     },
     "frame_material_hash_mismatch": {
       "category": "error",
@@ -1260,12 +1260,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame material unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A frame operation would reject missing original material, a thumbnail or a backing reference. Current capture paths retain the requested frames and install references before releasing memory.",
+      "common_causes": "A pinned or selected frame would have to be released prematurely, or a resident frame marked persisted would have to lose its backing reference.",
+      "handling": "Preserve the frame index, retention state, reference and events. Report an unexpected loss of frame material. If host_halted is true, verify the ledger and original files before restart. Do not repeat the action to replace a frame."
     },
     "frame_spill_material_pending": {
       "category": "error",
@@ -1480,12 +1480,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports invalid pressure skip.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pressure-skip counter would reject zero intervals while paused. Current programs poll for recovery and do not submit pressure-skip counts.",
+      "common_causes": "A caller would have to ask the paused pipeline to account for no skipped intervals. Only a test calls this accounting method in the current tree.",
+      "handling": "Preserve the build, pause state, interval count and call site and report unexpected skip accounting. Do not invent intervals, resubmit the update or run another capture to repair the count."
     },
     "missing_frame_context": {
       "category": "error",
@@ -1520,12 +1520,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports screenshot directory failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The directory-backed naming helper would fail if it could not create its screenshot directory. This build's exporter uses an in-memory allocator instead.",
+      "common_causes": "The directory constructor would have to encounter an inaccessible parent or a non-directory component. No current program invokes that constructor.",
+      "handling": "Preserve the build, call site and directory diagnostic and report an unexpected allocator path. Do not change the Runtime evidence destination or remove existing images to clear this guard."
     },
     "screenshot_name_exhausted": {
       "category": "error",
