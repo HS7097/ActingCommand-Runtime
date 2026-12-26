@@ -530,10 +530,14 @@ For each instance whose `scheduling.resource_book.enabled` is on ([runtime-confi
 "Resource books"; off by default), the host reads `session.book` in the hold of the fact write gate the
 facts are projected in, and hands the evaluation what each row says of its key's current record,
 beside the facts and never among them ("Resource book facts", "What a row says to an evaluation";
-[scheduling/README.md](scheduling/README.md), "Fact Refresh"). Two callers ask for them, the
+[scheduling/README.md](scheduling/README.md), "Fact Refresh"). Two callers are given them, the
 evaluation and the admission of its intents. Every other reader of these inputs (the pools' view, the
 goal page, the targetable pools, the input identity of a position, the forward projection, the
-strategy report) is given the records alone.
+strategy report) is given the records alone. The pools' view, when it is asked for the book (Workflow
+#522 BOOK-B5-1, since 0.12.191; [runtime-interface.md](runtime-interface.md), "The pools of an
+application"), also says beside each record what an evaluation then would be given of its key. It
+reads the book in the hold its facts were projected in and notes nothing: what a key still waits for
+("What a row cannot be trusted for") is forgotten by an evaluation alone.
 
 - *Identity.* With a book given, the inputs' `fact_snapshot_id` is hashed once more with what each
   such instance's book gives, and an intent's instance view holds that of its own instance. So a run
@@ -1151,7 +1155,7 @@ bound (`crates/runtime-host/src/fact_store.rs`), contract constants, not setting
 | feature locks | `session.feature.<feature_key>` | *F_i*: the distinct feature keys the bound packages declare | SR-5a, SR-5b |
 | instance performance baseline | `health.perf_baseline.<signal>.<backend>` | 2 (two signals × backends in use, usually one) | P-m |
 | run-duration samples | `health.run_duration` | 1 (one record of at most 256 package rows; "Run duration facts" below) | SCH-M ED-2 |
-| resource book | `session.book` | ≤ 1 (one record of at most 256 key rows; "Resource book facts" below; no writer before the booking slice) | #522 BOOK-B1 |
+| resource book | `session.book` | ≤ 1 (one record of at most 256 key rows; "Resource book facts" below) | #522 BOOK-B1 |
 | application update | `health.application.update_required` | 1 ("Application update facts" below; seeded at the start) | UPD-1 (0.12.30) |
 | person required | `health.application.person_required` | ≤ 1 ("Person required facts" below; not seeded) | #479 PERSON (0.12.116) |
 | maintenance | `health.application.maintenance` | 1 ("Maintenance facts" below; seeded at the start) | MAINT-HOLD (0.12.153) |

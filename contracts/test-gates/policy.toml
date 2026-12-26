@@ -2176,3 +2176,35 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::t18_a_candidate_its_round_passed_for_its_goal_s_pool_goes_on_asking_for_it",
 ]
 incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5, B; contracts/runtime-interface.md, "The pools of an application"), what a view of the pools says of the books an evaluation is given (pool_view_books), a property over five kinds of pool (one that does not regenerate, two that do, their capacity written and read from a fact, one that does not whose capacity is read from a fact, a static one by its key) and five rows: a trigger at the amount the view gives is due and one above it is not, so the view's amount is the evaluation's; it is the row's value moved from when the row was set, up to the capacity; a stopped row gives no amount and the evaluation asks for the key
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b5::b5_v1_the_booked_amount_is_the_one_an_evaluation_decides_by",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5): pool_view_rows gives the same rows, the records' own, with books given in force and stopped, with books in use and no row, and with none; without a row nothing stands beside them
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b5::b5_v2_the_row_beside_a_book_is_the_record_s",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1: beside a reading that expired, that a reset cleared, below the pool's confidence or no amount, and for a row that rests on another record, pool_view_books gives nothing, in force or stopped; a booked amount past the pool's constant capacity is given as stopped and fails nothing, one at it is given
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b5::b5_v3_no_book_stands_beside_a_reading_that_is_not_current",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1: a gain only booked is said (unconfirmed_gain), below the losses booked too; one an adjustment read, and a loss read or booked, are not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b5::b5_v4_a_gain_no_page_showed_is_said",
+]
+incident = ["#522 BOOK-B5"]

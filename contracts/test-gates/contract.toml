@@ -1238,6 +1238,16 @@ tests = [
 ]
 incident = ["POOL-VIEW"]
 
+# Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"), the contract's and the client's halves, no sleep and no device. b1: a PoolView without with_book and its answer are the text of revision 38, a request that spells with_book false reads back as one without it, and the answer names no book; asked, the request carries with_book true and the answer book_in_use and each row's book with the members its state has and no other, every word of stopped_by as the contract gives it, and each reads back as it was. b2: a book that contradicts itself (in force without an amount, below zero or with a stop; stopped with an amount, a gain or no stop; no run; a base or runs missing but for book_unreadable, which has neither), its row (beside no reading, or beside a list's) or its view (book_in_use unsaid, false beside one in force, true beside switched_off) is not well formed. b3, over the scripted Runtime: pool_view_with_book sends with_book true and answers the view as answered; a Runtime that does not know the member ends the connection and the call is runtime_operation_unsupported, settled; an answer that does not say what was asked, or says what was not, is runtime_result_unexpected. Adapted, the requirement raising runtime-client max to 39: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 39])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_pool_view::pool_view_b1_a_view_asked_without_the_book_is_the_one_before",
+    "actingcommand-contract::lib::runtime::gate_pool_view::pool_view_b2_a_book_holds_together_or_the_view_does_not",
+    "actingcommand-runtime-client::lib::tests::gate_pool_view::pool_view_b3_the_book_is_asked_for_and_an_older_runtime_is_unsupported",
+]
+incident = ["#522 BOOK-B5"]
+
 # HOLD-WAIT T5 (runtime-client 24; the coordinator's ruling HW5; contracts/scheduling-pause.md, "Operations and origin gate"; contracts/runtime-config.md, install.stop.drain_timeout_ms): the Runtime takes PauseScheduling.drain_timeout_ms 1000, 600001 and 3600000 in both modes and refuses 999 and 3600001 invalid_scheduling_pause_drain_timeout, the mode's two words written as revision 12 writes them, the player hold's bound still 600000; the configuration key allows exactly the same bounds (each taken as written, one past either refused out_of_range). Adapted: runtime-client's gate_c1::gate_a_pause_waits_its_drain_plus_30_s_grace_plus_io asks the receipt wait at 1000, 600000 and 3600000 ms (drain plus 30 s grace plus IO, no shorter bound of the client's); actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([12, 24])
 [[gate]]
 coverage = "Y"

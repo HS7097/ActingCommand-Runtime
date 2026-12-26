@@ -1451,15 +1451,18 @@ fn goals_get(params: Params<'_>, client: &RuntimeClient) -> Result<Exit, Exit> {
 /// POOL-VIEW (`runtime-client` 23): `pools <inst>`, `PoolView`: the application's pools as the
 /// Runtime reads them now, beside the read's success code. Within the caller's budget the answer
 /// is cut, its last pools first, and marked `pools_truncated` (`pools::within_budget`); it is never
-/// exported. A refusal is the client's failure.
+/// exported. A refusal is the client's failure. Workflow #522 BOOK-B5-1 (`runtime-client` 39): with
+/// what the application's resource book says, asked of a Runtime whose manifest declares it
+/// (`pools::asks_book`, the install root of this program by its place).
 fn pools_view(
     params: Params<'_>,
     client: &RuntimeClient,
     budget: Option<&Budget<'_>>,
 ) -> Result<Exit, Exit> {
     let alias = alias_of(client, required_text(params, "instance")?)?;
-    let view = pools::view(client, &alias).map_err(|error| client_failed(&error))?;
-    let answer = pools::within_budget(&view, budget).map_err(|error| output_failed(&error))?;
+    let read = pools::read(client, &alias, crate::locate::program_root())
+        .map_err(|error| client_failed(&error))?;
+    let answer = pools::within_budget(&read, budget).map_err(|error| output_failed(&error))?;
     Ok(cli_line::success(
         cli_line::members(answer, RESULT_MEMBER),
         &Outcome::new(ReceiptCode::PoolViewCompleted),

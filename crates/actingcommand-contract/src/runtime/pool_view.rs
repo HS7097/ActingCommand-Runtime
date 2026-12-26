@@ -15,8 +15,14 @@
 //! No line of the pool is in the answer. The answer is bounded: rows past
 //! [`MAX_POOL_VIEW_POOLS_BYTES`] are cut ([`cut_pool_view_rows`]) and `pools_total` counts every
 //! row. The answer holds an account's numbers: only the answer carries them, never an outcome.
+//!
+//! Workflow #522 BOOK-B5-1 (`runtime-client` revision 39; the coordinator's rulings of 12-26 on B5):
+//! a request that asks for it (`with_book`) is also answered whether the scheduler reads the
+//! application's resource book (`book_in_use`) and, beside the reading of each pool whose key the
+//! scheduler reads otherwise because of that book, what the book says ([`PoolViewBook`]). `current`
+//! stays the reading. A request without it gets the answer of revision 23, byte for byte.
 
-use crate::{GoalPageText, ResourceTargetPendingReason};
+use crate::{GoalPageText, ResourceBookEndReason, ResourceTargetPendingReason};
 use serde::{Deserialize, Serialize};
 
 /// The most bytes the rows of one answer take as JSON, each with one separator: past them the
@@ -107,6 +113,102 @@ pub struct PoolViewRegeneration {
     pub per_ms: u64,
 }
 
+/// Workflow #522 BOOK-B5-1: how the scheduler takes a pool's key because of the application's resource
+/// book: at the booked amount (`in_force`), or as unknown until it is read again (`stopped`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolBookState {
+    InForce,
+    Stopped,
+}
+
+/// Workflow #522 BOOK-B5-1: why a key's book is `stopped`: its row's own end (the first six, the
+/// words of [`ResourceBookEndReason`] but `drift`, whose row leaves the reading as it is), or, for a
+/// row that did not end, what keeps the scheduler from taking it: a write of the book that failed
+/// (`book_unwritten`), a stored book the format could not read (`book_unreadable`), the switch turned
+/// off and the key not read since (`switched_off`), or a booked amount past the constant capacity of
+/// a pool read from the key (`past_capacity`). A row that ended says its own end, whatever else holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolBookStop {
+    RunUnbooked,
+    Underflow,
+    MaxRuns,
+    Takeover,
+    OutsideInput,
+    Restart,
+    BookUnwritten,
+    BookUnreadable,
+    SwitchedOff,
+    PastCapacity,
+}
+
+impl PoolBookStop {
+    /// The word of a row that ended for `reason`; `None` for `drift`, whose row stands beside no
+    /// reading.
+    pub const fn of_end(reason: ResourceBookEndReason) -> Option<Self> {
+        match reason {
+            ResourceBookEndReason::RunUnbooked => Some(Self::RunUnbooked),
+            ResourceBookEndReason::Underflow => Some(Self::Underflow),
+            ResourceBookEndReason::MaxRuns => Some(Self::MaxRuns),
+            ResourceBookEndReason::Drift => None,
+            ResourceBookEndReason::Takeover => Some(Self::Takeover),
+            ResourceBookEndReason::OutsideInput => Some(Self::OutsideInput),
+            ResourceBookEndReason::Restart => Some(Self::Restart),
+        }
+    }
+}
+
+/// Workflow #522 BOOK-B5-1: what the application's resource book says of a pool's key, beside the
+/// reading it is not.
+///
+/// - `state`: [`PoolBookState`].
+/// - `current`: the booked amount as the scheduler reads it at the read (a pool that regenerates
+///   projected from `as_of_unix_ms`), only `in_force`.
+/// - `unconfirmed_gain`: whether the amount holds a gain no reading has shown yet, which the
+///   scheduler lets no run spend; only `in_force`, absent when it holds none.
+/// - `base_observed_at_unix_ms` and `runs`: when the real reading the book rests on was observed and
+///   how many runs were booked since; absent exactly for `book_unreadable`.
+/// - `as_of_unix_ms`: when the booked amount was last set.
+/// - `stopped_by`: [`PoolBookStop`], only `stopped`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PoolViewBook {
+    pub state: PoolBookState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unconfirmed_gain: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_observed_at_unix_ms: Option<u64>,
+    pub as_of_unix_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<PoolBookStop>,
+}
+
+impl PoolViewBook {
+    /// Whether the book holds together: in force an amount and no stop, stopped a stop and neither an
+    /// amount nor a gain; its base and its runs, one or more, but for a book that could not be read,
+    /// which has neither.
+    pub fn is_well_formed(&self) -> bool {
+        let state = match self.state {
+            PoolBookState::InForce => {
+                self.current.is_some_and(|current| current >= 0) && self.stopped_by.is_none()
+            }
+            PoolBookState::Stopped => {
+                self.current.is_none() && !self.unconfirmed_gain && self.stopped_by.is_some()
+            }
+        };
+        let unreadable = self.stopped_by == Some(PoolBookStop::BookUnreadable);
+        state
+            && self.base_observed_at_unix_ms.is_none() == unreadable
+            && self.runs.is_none() == unreadable
+            && self.runs != Some(0)
+    }
+}
+
 /// One pool of the application, as the Runtime reads it at the request.
 ///
 /// - `pool`: the pool's id as the game root's files write it (a composed copy's without
@@ -128,6 +230,8 @@ pub struct PoolViewRegeneration {
 /// - `valuation_name`, `valuation_unit`: the pool valuation's `name` and `unit`, copied as
 ///   written; `names`: the names a `goal-tables.json` item that names the pool has, in every
 ///   language the file writes them in. Without either, the pool is shown by its id.
+/// - `book` (Workflow #522 BOOK-B5-1): what the application's resource book says of the key, only in
+///   an answer that was asked for it and beside a reading the scheduler does not take as it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolViewRow {
@@ -152,13 +256,16 @@ pub struct PoolViewRow {
     pub valuation_unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<GoalPageText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<PoolViewBook>,
 }
 
 impl PoolViewRow {
     /// Whether the row holds together: a pool id without `@`; a fact key exactly when the reading
     /// comes from a fact or a list; a reading with its observation time and no reason, or a reason
     /// with neither (`not_observable` exactly for a pool observed through an outcome); a capacity
-    /// that holds together.
+    /// that holds together; a book only beside the reading of a pool read from its fact, and one that
+    /// holds together.
     pub fn is_well_formed(&self) -> bool {
         let observed_through_outcome = self.source == PoolReadingSource::Outcome;
         let reading = match (self.current, self.pending) {
@@ -175,6 +282,11 @@ impl PoolViewRow {
             && self.fact_key.is_some() != observed_through_outcome
             && reading
             && self.capacity.is_well_formed()
+            && self.book.is_none_or(|book| {
+                self.source == PoolReadingSource::Fact
+                    && self.current.is_some()
+                    && book.is_well_formed()
+            })
     }
 }
 
@@ -183,6 +295,10 @@ impl PoolViewRow {
 /// (`as_of_ledger_position`), the active catalog's hash (absent, with no row, when none is
 /// active), the rows in the catalog's order, cut at [`MAX_POOL_VIEW_POOLS_BYTES`], and how many
 /// rows there are in all (`pools_total`; more than the rows given exactly when they were cut).
+/// Workflow #522 BOOK-B5-1: and, exactly in an answer that was asked for the book, whether the
+/// scheduler reads the application's resource book now (`book_in_use`, its
+/// `scheduling.resource_book.enabled`). Just turned off, it is `false` and a row may still hold a
+/// `stopped` book: its key was booked and has not been read since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolView {
@@ -193,21 +309,31 @@ pub struct PoolView {
     pub catalog_hash: Option<String>,
     pub pools: Vec<PoolViewRow>,
     pub pools_total: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book_in_use: Option<bool>,
 }
 
 impl PoolView {
     /// Whether the answer holds together: a valid alias, a read time, no row and no total without
-    /// a catalog, no more rows than the total, each row well formed and each pool once.
+    /// a catalog, no more rows than the total, each row well formed and each pool once; a book only
+    /// in an answer that says whether books are in use, none in force where they are not and none
+    /// stopped by the switch where they are.
     pub fn is_well_formed(&self) -> bool {
         let mut seen = std::collections::BTreeSet::new();
+        let in_place = |book: PoolViewBook| match self.book_in_use {
+            None => false,
+            Some(true) => book.stopped_by != Some(PoolBookStop::SwitchedOff),
+            Some(false) => book.state == PoolBookState::Stopped,
+        };
         crate::validate_instance_alias(&self.instance_alias).is_ok()
             && self.read_at_unix_ms > 0
             && (self.catalog_hash.is_some() || (self.pools.is_empty() && self.pools_total == 0))
             && u32::try_from(self.pools.len()).is_ok_and(|given| given <= self.pools_total)
-            && self
-                .pools
-                .iter()
-                .all(|row| row.is_well_formed() && seen.insert(row.pool.as_str()))
+            && self.pools.iter().all(|row| {
+                row.is_well_formed()
+                    && row.book.is_none_or(in_place)
+                    && seen.insert(row.pool.as_str())
+            })
     }
 }
 

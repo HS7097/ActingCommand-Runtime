@@ -946,8 +946,12 @@ impl HostShared {
                 *rotation,
             ),
             // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): an application's pools read now
-            // under the evaluation's gates; it records nothing and stores nothing.
-            RuntimeOperation::PoolView { instance_alias } => self.pool_view(instance_alias),
+            // under the evaluation's gates; it records nothing and stores nothing. Workflow #522
+            // BOOK-B5-1 (`runtime-client` 39): with what the resource book says, when it is asked.
+            RuntimeOperation::PoolView {
+                instance_alias,
+                with_book,
+            } => self.pool_view(instance_alias, *with_book),
             // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): the resumed
             // activity and each display's window focus, read through adb now; it records nothing
             // and writes or invalidates no fact.

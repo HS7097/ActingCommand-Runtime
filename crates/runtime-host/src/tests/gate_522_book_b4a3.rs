@@ -38,6 +38,10 @@ use actingcommand_runtime_config::scheduling::RESOURCE_BOOK_ENABLED;
 use serde_json::{Value, json};
 use std::cell::Cell;
 
+// Workflow #522 BOOK-B5-1: what a view of the pools says of the books, on this module's bench.
+#[path = "gate_522_book_b5.rs"]
+mod gate_522_book_b5;
+
 const HOUR_MS: u64 = 3_600_000;
 const A: &str = POLICY_INSTANCE_ALIAS;
 const B: &str = POLICY_INSTANCE_ALIAS_B;
@@ -337,7 +341,10 @@ impl Bench {
             .with_config_manifest(RuntimeConfigManifest {
                 subsystems: Vec::new(),
                 parameters,
-            });
+            })
+            // No tick of the wall clock records anything here: `book_b5_e4` holds what two hosts
+            // recorded equal, however long a busy machine takes over either.
+            .with_performance_ticks_held_for_test();
         let reader = root.path().join(READER);
         if reader.exists() {
             configured =
@@ -628,6 +635,7 @@ impl Bench {
     fn views(&self) -> (Value, Value) {
         let pools = self.send(RuntimeOperation::PoolView {
             instance_alias: A.to_owned(),
+            with_book: false,
         });
         let Some(RuntimeResult::PoolViewed { view: pools }) = pools.result() else {
             panic!("a pool view: {pools:?}");

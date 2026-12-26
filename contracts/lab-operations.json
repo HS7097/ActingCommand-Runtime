@@ -1232,8 +1232,8 @@
       "params": [
         {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"}
       ],
-      "help": "Reads one application's resource pools as the Runtime reads them now: each reading or why there is none, its capacity, regeneration and names.",
-      "output": "the pool view (PoolViewed): instance_alias, read_at_unix_ms, as_of_ledger_position, catalog_hash, pools (each pool, source, fact_key, current, observed_at_unix_ms, fresh_until_unix_ms, pending, capacity {source, fact_key, value, pending}, regenerating, valuation_name, valuation_unit, names) and pools_total; pools_truncated true when the answer was cut to the caller's budget",
+      "help": "Reads one application's resource pools as the Runtime reads them now: each reading or why none, its capacity, regeneration, names and booked amount.",
+      "output": "the pool view (PoolViewed): instance_alias, read_at_unix_ms, as_of_ledger_position, catalog_hash, pools (each pool, source, fact_key, current, observed_at_unix_ms, fresh_until_unix_ms, pending, capacity {source, fact_key, value, pending}, regenerating, valuation_name, valuation_unit, names, book {state, current, unconfirmed_gain, base_observed_at_unix_ms, as_of_unix_ms, runs, stopped_by}), pools_total and book_in_use; pools_truncated true when the answer was cut to the caller's budget",
       "writes": false,
       "irreversible": false,
       "runtime": "required",
@@ -1243,7 +1243,7 @@
       "new": "POOL-VIEW (PoolView)",
       "slice": "POOL-VIEW",
       "status": "planned",
-      "notes": "POOL-VIEW (runtime-client 23): requests add Status, the read that resolves <inst>; the Runtime reads its catalog in force, its fact store and its list readings at the request and records nothing. An answer over the caller's budget (MCP's) is cut, its last pools first, and marked pools_truncated true, pools_total still every pool; it is never written to a file. A Runtime before runtime-client 23 answers runtime_operation_unsupported"
+      "notes": "POOL-VIEW (runtime-client 23): requests add Status, the read that resolves <inst>; the Runtime reads its catalog in force, its fact store and its list readings at the request and records nothing. An answer over the caller's budget (MCP's) is cut, its last pools first, and marked pools_truncated true, pools_total still every pool; it is never written to a file. A Runtime before runtime-client 23 answers runtime_operation_unsupported. Workflow #522 BOOK-B5-1 (runtime-client 39): of a Runtime whose manifest in the program root declares runtime-client 39 or later the view is asked for the application's resource book (with_book): book_in_use whether the scheduler reads it, and a pool's book, beside the reading current stays, what it reads of the key instead (contracts/runtime-interface.md, The pools of an application); of any other, neither is there. When the manifest cannot be read, or no program root is found, the view is read without the book and warnings says why (install_build_manifest_unreadable, install_root_unresolved)"
     },
     {
       "name": "foreground",

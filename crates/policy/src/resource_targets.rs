@@ -60,11 +60,11 @@ use crate::record_needs::{
 use crate::source::{CatalogDocumentSource, SourceMap, parse_document};
 use crate::{
     CatalogDiagnostic, CatalogDiagnosticCode, CompiledCatalog, ConsumptionFact, DecisionReason,
-    EvaluationFacts, EvaluationTime, FactScalar, FactValue, GivenPoolReadings, GivenReadingState,
-    InstanceSnapshot, MAX_ID_BYTES, ObservationRef, ObservedFact, PolicyEvaluationError,
-    PolicyEvaluationResult, PoolCapacity, PoolProjection, PoolSpec, PoolValueSnapshot,
-    PoolValueSource, ResourceEffectSpec, SchedulingDocumentKind, ScopeSelector,
-    TaskRuntimeSnapshot, TaskSpec,
+    EvaluationFacts, EvaluationTime, FactScalar, FactValue, GivenBookState, GivenBooks,
+    GivenPoolReadings, GivenReadingState, InstanceSnapshot, MAX_ID_BYTES, ObservationRef,
+    ObservedFact, PolicyEvaluationError, PolicyEvaluationResult, PoolCapacity, PoolProjection,
+    PoolSpec, PoolValueSnapshot, PoolValueSource, ResourceEffectSpec, SchedulingDocumentKind,
+    ScopeSelector, TaskRuntimeSnapshot, TaskSpec,
 };
 use actingcommand_selection_policy::UnknownReason;
 
@@ -1102,7 +1102,8 @@ pub(crate) enum TargetObservation {
 /// Workflow #522 BOOK-B4a-2: of a key whose resource book row (`given`) is in force, the booked
 /// value, projected from when it was last set; its observation and expiry stay its record's. One
 /// whose row stopped reads its record here and is left to the caller's unread pools
-/// ([`unless_unread`]), so a caller without them (the reading faces) must be given no books.
+/// ([`unless_unread`]), so a caller without them (the reading faces) must be given no books, or ask
+/// the row's state before the amount as [`pool_booked`] does (BOOK-B5-1).
 pub(crate) fn observe_target(
     projected_facts: &EvaluationFacts,
     given: &GivenPoolReadings,
@@ -1115,12 +1116,7 @@ pub(crate) fn observe_target(
     if let ObservationRef::ListRows { .. } = &pool.observation {
         return observe_given(projected_facts, given, pool, time);
     }
-    let fact = projected_facts
-        .facts
-        .iter()
-        .filter(|fact| fact.fact_key == fact_key && scope_matches_instance(&fact.scope, instance))
-        .max_by_key(|fact| activity_scope_specificity(&fact.scope));
-    let Some(fact) = fact else {
+    let Some(fact) = target_fact(projected_facts, instance, fact_key) else {
         return TargetObservation::Pending {
             reason: Reason::Missing,
         };
@@ -1162,6 +1158,19 @@ pub(crate) fn observe_target(
             reason: Reason::InvalidValue,
         },
     }
+}
+
+/// The record of `fact_key` [`observe_target`] reads: the most specific one `instance` can see.
+fn target_fact<'f>(
+    projected_facts: &'f EvaluationFacts,
+    instance: &InstanceSnapshot,
+    fact_key: &str,
+) -> Option<&'f ObservedFact> {
+    projected_facts
+        .facts
+        .iter()
+        .filter(|fact| fact.fact_key == fact_key && scope_matches_instance(&fact.scope, instance))
+        .max_by_key(|fact| activity_scope_specificity(&fact.scope))
 }
 
 /// #455 RR3c (register §1.543): `observed`, an evaluation's observation of `pool` as a target's
@@ -2483,7 +2492,9 @@ pub fn targetable_resources_with_readings(
 /// source and its fact key; the capacity as the evaluator reads it ([`pool_bound`]: the catalog's
 /// number, or the one its capacity fact gives, else why it gives none); the regeneration rule of a
 /// pool that regenerates; and the valuation's `name` and `unit`, copied. No line is computed and
-/// no name is made: the names a `goal-tables.json` gives are the host's to copy. Pure.
+/// no name is made: the names a `goal-tables.json` gives are the host's to copy. Workflow #522
+/// BOOK-B5-1: a row is its key's record whatever books `readings` holds, and its `book` is absent:
+/// what a book says is [`pool_view_books`]' and the host's to put beside it. Pure.
 pub fn pool_view_rows(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
@@ -2492,24 +2503,114 @@ pub fn pool_view_rows(
     time: EvaluationTime,
 ) -> PolicyEvaluationResult<Vec<PoolViewRow>> {
     let projected = project_time_validity(catalog, facts, time)?;
-    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    let mut given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    given.give_books(GivenBooks::default());
+    Ok(viewed_pools(catalog, instance)
+        .into_iter()
+        .map(|(pool_id, pool)| pool_view_row(&projected, &given, instance, pool, pool_id, time))
+        .collect())
+}
+
+/// POOL-VIEW: the pools of `catalog` that `instance` uses, in the catalog's order, each once and
+/// beside the name the game root's files write ([`pool_view_rows`]).
+fn viewed_pools<'c>(
+    catalog: &'c CompiledCatalog,
+    instance: &InstanceSnapshot,
+) -> Vec<(&'c str, &'c PoolSpec)> {
     let mut named = BTreeSet::new();
-    let mut rows = Vec::new();
-    for declared in &catalog.catalog().pools.pools {
-        let pool_id = file_pool_id(&declared.id);
-        if !named.insert(pool_id) {
-            continue;
-        }
-        let Some(pool) = target_pool(catalog, pool_id, instance)
-            .filter(|pool| scope_matches_instance(&pool.scope, instance))
-        else {
-            continue;
-        };
-        rows.push(pool_view_row(
-            &projected, &given, instance, pool, pool_id, time,
-        ));
+    catalog
+        .catalog()
+        .pools
+        .pools
+        .iter()
+        .map(|declared| file_pool_id(&declared.id))
+        .filter(|pool_id| named.insert(*pool_id))
+        .filter_map(|pool_id| {
+            target_pool(catalog, pool_id, instance)
+                .filter(|pool| scope_matches_instance(&pool.scope, instance))
+                .map(|pool| (pool_id, pool))
+        })
+        .collect()
+}
+
+/// Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5): what an evaluation at the
+/// time of a view reads of a pool's key because of the instance's resource book
+/// ([`pool_view_books`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolBooked {
+    /// The key's row is in force: the booked amount, projected from `as_of_unix_ms` by the pool's
+    /// regeneration rule, and whether it holds a gain no reading showed
+    /// ([`GivenBookState::holds_unconfirmed_gain`]).
+    InForce {
+        current: i64,
+        unconfirmed_gain: bool,
+        as_of_unix_ms: u64,
+    },
+    /// The key's row stopped, or its amount is past the constant capacity of a pool read from the key
+    /// ([`GivenBooks::project`]): what the key holds is not known.
+    Stopped { as_of_unix_ms: u64 },
+}
+
+/// Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5, B;
+/// `contracts/runtime-interface.md`, "The pools of an application"): for each pool of
+/// [`pool_view_rows`]' rows whose key an evaluation of `facts` and `readings` at `time` reads
+/// otherwise because of the resource books `readings` holds, what it reads, by the pool's name in the
+/// rows. The evaluator's own functions give it: the books as the timeline's resets and the pools'
+/// capacities leave them ([`project_given_validity`]), the row of the very record the pool's row
+/// reads ([`GivenBooks::on`]), and its amount as a target's inventory reads it
+/// ([`observe_pool_view`]). A pool whose row has no reading (missing, expired, reset, below its
+/// confidence, no amount) has none here: a book never outlives the record it rests on. Pure.
+pub fn pool_view_books(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    readings: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<BTreeMap<String, PoolBooked>> {
+    if readings.books().is_empty() {
+        return Ok(BTreeMap::new());
     }
-    Ok(rows)
+    let projected = project_time_validity(catalog, facts, time)?;
+    let given = project_given_validity(catalog, readings, &facts.instances, time)?;
+    Ok(viewed_pools(catalog, instance)
+        .into_iter()
+        .filter_map(|(pool_id, pool)| {
+            pool_booked(&projected, &given, instance, pool, time)
+                .map(|booked| (pool_id.to_owned(), booked))
+        })
+        .collect())
+}
+
+/// What the book of `pool`'s key says beside its reading at `time` ([`pool_view_books`]). The state is
+/// asked before the amount: of a row that stopped [`observe_target`] reads the record, which is no
+/// booked amount.
+fn pool_booked(
+    projected: &EvaluationFacts,
+    given: &GivenPoolReadings,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+    time: EvaluationTime,
+) -> Option<PoolBooked> {
+    let ObservationRef::Fact { fact_key } = &pool.observation else {
+        return None;
+    };
+    let state = given
+        .books()
+        .on(target_fact(projected, instance, fact_key)?)?;
+    let TargetObservation::Known {
+        current, booked, ..
+    } = observe_pool_view(projected, given, instance, pool, fact_key, time)
+    else {
+        return None;
+    };
+    match state {
+        GivenBookState::InForce { as_of_unix_ms, .. } => booked.then_some(PoolBooked::InForce {
+            current,
+            unconfirmed_gain: state.holds_unconfirmed_gain(),
+            as_of_unix_ms,
+        }),
+        GivenBookState::Stopped { as_of_unix_ms } => Some(PoolBooked::Stopped { as_of_unix_ms }),
+    }
 }
 
 /// POOL-VIEW: the row of `pool`, named `pool_id`, read at `time` ([`pool_view_rows`]).
@@ -2569,6 +2670,7 @@ fn pool_view_row(
         valuation_name: valuation.map(|valuation| valuation.name.clone()),
         valuation_unit: valuation.map(|valuation| valuation.unit.clone()),
         names: None,
+        book: None,
     }
 }
 

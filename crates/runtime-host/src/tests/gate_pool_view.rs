@@ -336,6 +336,7 @@ fn publish_readings(host: &RuntimeHost) {
 fn read(client: &mut TestClient, alias: &str) -> PoolView {
     let request = client.request(RuntimeOperation::PoolView {
         instance_alias: alias.to_owned(),
+        with_book: false,
     });
     let receipt = client.send(&request);
     assert_eq!(receipt.outcome().code().as_str(), VIEWED, "{receipt:?}");
@@ -393,6 +394,7 @@ fn known(id: &str, key: &str, current: i64, fresh_until: u64, capacity: u64) -> 
         valuation_name: None,
         valuation_unit: None,
         names: None,
+        book: None,
     }
 }
 
@@ -895,7 +897,8 @@ fn pool_view_t6_a_refusal_carries_no_reading_and_nothing_is_logged() {
         format!(
             "{:?}",
             RuntimeOperation::PoolView {
-                instance_alias: INSTANCE_A.to_owned()
+                instance_alias: INSTANCE_A.to_owned(),
+                with_book: false,
             }
         ),
         "RuntimeOperation::PoolView(<redacted>)"
@@ -919,6 +922,7 @@ fn pool_view_t6_a_refusal_carries_no_reading_and_nothing_is_logged() {
 
     let too_large = client.send(&client.request(RuntimeOperation::PoolView {
         instance_alias: INSTANCE_A.to_owned(),
+        with_book: false,
     }));
     assert_eq!(
         (too_large.state(), too_large.outcome().code().as_str()),
@@ -940,6 +944,7 @@ fn pool_view_t6_a_refusal_carries_no_reading_and_nothing_is_logged() {
     );
     let unknown = client.send(&client.request(RuntimeOperation::PoolView {
         instance_alias: "fixture-instance-unknown".to_owned(),
+        with_book: false,
     }));
     assert_eq!(
         (unknown.state(), unknown.outcome().code().as_str()),
@@ -996,6 +1001,7 @@ fn pool_view_t6_an_instance_the_policy_does_not_configure_is_refused_with_no_rea
 
     let refused = client.send(&client.request(RuntimeOperation::PoolView {
         instance_alias: UNCONFIGURED.to_owned(),
+        with_book: false,
     }));
     assert_eq!(
         (refused.state(), refused.outcome().code().as_str()),

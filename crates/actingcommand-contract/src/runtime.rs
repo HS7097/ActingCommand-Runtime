@@ -226,7 +226,10 @@ pub use task_pause_lift::*;
 // since 0.12.190): `ApplyInstanceChange` answers `InstanceChangeKind::ExternalRunners` for a file
 // that differs in its section `external_runners` alone, which was refused `not_single_instance`
 // before; no client of 37 sends such a file, and every other request is answered as before; `min`
-// stays 18, declared [18, 38].
+// stays 18, declared [18, 38]. Revision 39 (Workflow #522 BOOK-B5-1, since 0.12.191): the request
+// member `PoolView.with_book` and the answer members `PoolView.book_in_use` and `PoolViewRow.book`
+// (`pool_view.rs`), which only a view that asks for the book sends and gets (a view without it is
+// byte for byte that of 38, its answer too); `min` stays 18, declared [18, 39].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4906,9 +4909,15 @@ pub enum RuntimeOperation {
     /// Reads the pools of the application `instance_alias` uses (`PoolView`): for each pool of the
     /// active catalog that covers it, its reading as it stands now, where it comes from, its
     /// capacity, its regeneration rule and the names the game root's files give it. A general read
-    /// that records nothing and stores nothing.
+    /// that records nothing and stores nothing. Workflow #522 BOOK-B5-1 (`runtime-client` 39):
+    /// `with_book` also asks what the application's resource book says beside the readings
+    /// ([`PoolViewBook`]). Absent (false), the request serializes, and the view answers, byte for byte
+    /// as under revision 38. A client sends it only to a Runtime whose manifest declares
+    /// `runtime-client` 39 or later.
     PoolView {
         instance_alias: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_book: bool,
     },
     // Workflow #515 FOCUS-READ (`runtime-client` 31; `foreground_view.rs`): what is in front of
     // one instance's device now, a read no client of revision 30 sends.
@@ -5256,7 +5265,7 @@ impl RuntimeOperation {
             | Self::GoalView { instance_alias }
             | Self::EditGoal { instance_alias, .. }
             // POOL-VIEW: the alias alone.
-            | Self::PoolView { instance_alias }
+            | Self::PoolView { instance_alias, .. }
             // Workflow #515 FOCUS-READ: the alias alone.
             | Self::ForegroundView { instance_alias } => validate_instance_alias(instance_alias),
             // Workflow #455 RR4b-1: the alias, then the part's names, the limit and the cursor's

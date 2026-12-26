@@ -2139,16 +2139,43 @@ impl RuntimeClient {
         &self,
         instance_alias: &str,
     ) -> RuntimeClientResult<actingcommand_contract::PoolView> {
+        self.pool_view_asking(instance_alias, false)
+    }
+
+    /// Workflow #522 BOOK-B5-1 (`runtime-client` 39): [`Self::pool_view`] that also asks what the
+    /// application's resource book says beside the readings (`PoolView.with_book`): whether the
+    /// scheduler reads the book (`book_in_use`) and, for each pool whose key it reads otherwise
+    /// because of it, what it reads (`book`). An answer that does not say whether books are in use is
+    /// unexpected. Send it only to a Runtime whose manifest declares `runtime-client` 39 or later:
+    /// one that does not know the member drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
+    pub fn pool_view_with_book(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::PoolView> {
+        self.pool_view_asking(instance_alias, true)
+    }
+
+    /// The pool view of `instance_alias`, the book asked for or not (`with_book`): an answer says
+    /// whether books are in use exactly when it was asked.
+    fn pool_view_asking(
+        &self,
+        instance_alias: &str,
+        with_book: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::PoolView> {
         const OPERATION: Location = ClientLocation::RuntimePoolView.location();
         match self.send_or_dropped(
             OPERATION,
             RuntimeOperation::PoolView {
                 instance_alias: instance_alias.to_owned(),
+                with_book,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::PoolViewed { view }
-                    if view.instance_alias == instance_alias && view.is_well_formed() =>
+                    if view.instance_alias == instance_alias
+                        && view.book_in_use.is_some() == with_book
+                        && view.is_well_formed() =>
                 {
                     Ok(*view)
                 }
