@@ -125,7 +125,13 @@ stream only the views read, and the work goes on with its own backend.
   device is fenced or lent, and the named application's emulator is on. An emulator whose endpoint
   the configuration itself gives has no state the Runtime reads: it counts as on, so while it is off
   an open is tried and fails every `retry_ms` for as long as a view wants it. **A handset never gets
-  one**, whatever the list names.
+  one**, whatever the list names. Since 0.12.190 the latest reading of any application of the device
+  says whether its emulator is on, and nothing is tried while the Runtime itself starts or stops it.
+- **A list entry that does nothing** (since 0.12.190): one no application has, or whose application
+  is on a handset or is a simulation. The configuration is taken as it is; `check-config` notes
+  `config_live_view_stream_instance_unusable` (warning: `config_key`, `alias`,
+  `config_value_problem` `instance_unknown` or `emulator_required`), and the daemon's log has the
+  same line at each start and when an instruction sets the list.
 - **None for now.** An emulator that stopped, or an application removed, a moment before the Runtime
   reads so has no endpoint to open: that is no failure. It has no line, the views show the words of
   an emulator that is off, and it is asked again `retry_ms` later, or at once after the emulator was
@@ -134,7 +140,10 @@ stream only the views read, and the work goes on with its own backend.
   session of the device handed a stream of its own (the views follow that one from then on), or the
   level allows no frame. A view that wants it meanwhile uses it again. It is closed at once when its
   application is removed and at the shutdown. A fence or a lend that comes while it is open closes
-  nothing: it shows the screen, as a session's stream does (S3, item 3).
+  nothing: it shows the screen, as a session's stream does (S3, item 3). Since 0.12.190 the Runtime
+  closes it before it stops the device's emulator itself (a stop or a restart, a person's, the idle
+  action's or the recovery ladder's): that is a close like any other, never a failure, and an open
+  under way gives up without a line. The stop waits for it 5 seconds at most.
 - **For the views alone** (item 2). No run, no Lab operation, no observation and no monitor probe
   reads it. It takes no session, no lease and no admission, writes no record, and changes neither
   the schedule nor the idle action: an emulator with a view open is stopped as any other.
@@ -168,10 +177,11 @@ stream only the views read, and the work goes on with its own backend.
   counted in the warning too, once: nothing can try it again.
 - **Where it runs.** One thread for each open opens the stream, looks after it and closes it (one
   that does not start is a failure, `live_view_stream_keeper_spawn_failed`); no request, no view's
-  writer and no lock waits for it. An open takes as long as a capture's scrcpy open can (each adb
-  command within the configuration's bound, 12 seconds by default, then the server's start and
-  first frame within 10); it asks before each step whether the shutdown began, and an adb command
-  or a wait under way ends then.
+  writer and no lock waits for it, but the Runtime's own stop of the emulator (above). An open takes
+  as long as a capture's scrcpy open can (each adb command within the configuration's bound, 12
+  seconds by default, then the server's start and first frame within 10); it asks before each step
+  whether the shutdown began or the Runtime is about to stop the emulator, and an adb command or a
+  wait under way ends then.
 - **The shutdown.** Every device's stream is closed at once from the shutdown's beginning, beside
   the end of the Runtime's other threads; after those, what is still left is tried a last time,
   every application's at once. With an adb that answers nothing each of the two takes one command's
@@ -181,6 +191,9 @@ stream only the views read, and the work goes on with its own backend.
   (`live_view_stream_closed`: `alias`, `elapsed_ms`), one at each failure (`live_view_stream_failed`:
   `alias`, `failure_code`, `stage` when known, `retry_after_ms`) and one when a close left something
   (`live_view_stream_unconfirmed`: `alias`, `count`). No device, no text and nothing of a picture.
+  Since 0.12.190 a failure is said once: the tries after it that fail with the same `failure_code`
+  at the same `stage` have no line, nor has what they still leave, until a stream opened; one that
+  fails for another cause has. The views go on showing the time of the next try.
 
 ## One view, one device
 

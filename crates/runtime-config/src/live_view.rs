@@ -31,14 +31,17 @@
 //!
 //! The list refuses, each `config_value_invalid` naming the key: a value that is no list or an entry
 //! that is no string, `wrong_type`; too many entries or one that is no alias, `out_of_range`; an
-//! entry listed twice, `section_check`.
+//! entry listed twice, `section_check`. An entry no application has, or whose application is on no
+//! emulator, is refused by nothing and does nothing: a warning names it, in `check-config` and in
+//! the daemon's log ([`LiveViewDisplayStream::unusable_instances`], since 0.12.190).
 //!
 //! Each key is settable and read at each `OpenLiveView`: a view keeps the values it opened with.
 //! No per-instance form.
 
-use crate::codes::ConfigValueProblem;
+use crate::codes::{ConfigCode, ConfigValueProblem};
 use crate::effective::ConfigFailure;
 use crate::table::{DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType};
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{FactScalar, PerformanceControlLevel, validate_instance_alias};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -254,6 +257,32 @@ pub struct LiveViewDisplayStream {
     pub retry_ms: u64,
     /// `linger_ms` (`0..=600000`).
     pub linger_ms: u64,
+}
+
+impl LiveViewDisplayStream {
+    /// The entries of `instances` that never get a stream, each as its warning
+    /// `config_live_view_stream_instance_unusable`, in the list's order: one no application has
+    /// (`instance_unknown`) and one whose application is on no emulator (`emulator_required`).
+    /// `on_emulator` answers whether the application of an alias is on an emulator, running or
+    /// not, and `None` for an alias no application has. The list stays as it is.
+    pub fn unusable_instances(&self, on_emulator: &dyn Fn(&str) -> Option<bool>) -> Vec<Outcome> {
+        self.instances
+            .iter()
+            .filter_map(|alias| {
+                let problem = match on_emulator(alias) {
+                    None => ConfigValueProblem::InstanceUnknown,
+                    Some(false) => ConfigValueProblem::EmulatorRequired,
+                    Some(true) => return None,
+                };
+                Some(
+                    Outcome::new(ConfigCode::ConfigLiveViewStreamInstanceUnusable)
+                        .config_key(DISPLAY_STREAM_INSTANCES)
+                        .alias(alias)
+                        .config_value_problem(problem),
+                )
+            })
+            .collect()
+    }
 }
 
 /// The `live_view` section in effect.

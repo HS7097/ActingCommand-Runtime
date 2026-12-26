@@ -1142,6 +1142,7 @@ fn summarize(
     // note, never a refusal: a start sets it aside and goes on, and the host's recheck before each
     // start of its program keeps it from running while the file stays so.
     notes.extend(checked.external_runners_unavailable.iter().cloned());
+    notes.extend(live_view_stream_notes(checked)?);
     let bind_address = checked.host.bind_address();
     // The new tunables (Workflow #318, cfg2) echoed from the manifest, so this report and
     // `actingctl status --config` cannot disagree; since Workflow #385 P-c rows of the
@@ -1224,6 +1225,40 @@ fn summarize(
         )
     })?;
     Ok((report, notes))
+}
+
+/// The console's live view, S6 (since 0.12.190; `contracts/live-view.md`, "The managed stream"):
+/// the entries of the file's `live_view.display_stream.instances` that do nothing, one
+/// `config_live_view_stream_instance_unusable` each, never a refusal, judged as the start judges
+/// the list in effect: an application of the device registry that is no handset is on an emulator,
+/// running or not.
+fn live_view_stream_notes(checked: &CheckedAssembly) -> Result<Vec<Outcome>, Refusal> {
+    let stream = actingcommand_runtime_config::EffectiveConfig::from_manifest(&checked.manifest)
+        .and_then(|effective| effective.live_view())
+        .map_err(|failure| {
+            registered(
+                failure.failure_code().code(),
+                ActingdLocation::ConfigAssemble,
+            )
+        })?
+        .display_stream;
+    let aliases = checked.registry.instance_aliases();
+    Ok(stream.unusable_instances(&|alias| {
+        aliases.iter().any(|known| known == alias).then(|| {
+            let simulated = matches!(
+                checked.modes.get(alias),
+                Some(ScheduledExecutionMode::FixtureSimulation)
+            );
+            let handset = checked.registry.resolve(alias).is_some_and(|resolved| {
+                resolved
+                    .adb_endpoint()
+                    .and_then(ResolvedInstanceEndpoint::bound)
+                    .and_then(ResolvedAdbEndpoint::handset)
+                    .is_some()
+            });
+            !simulated && !handset
+        })
+    }))
 }
 
 /// Workflow #411 B15 R7: the remedy choice lists of the configuration: the section's

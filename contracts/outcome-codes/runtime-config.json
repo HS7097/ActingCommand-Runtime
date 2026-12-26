@@ -88,6 +88,24 @@
       "common_causes": "The spelling or instance is unknown to this build or a required row could not be matched to the available keys.",
       "handling": "Check the exact key, instance and manifest revision in the failing operation. Distinguish an absent key from a known key that cannot be changed live."
     },
+    "config_live_view_stream_instance_unusable": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-config",
+      "layer": "config",
+      "uncertain": false,
+      "values": {
+        "config_key": "required",
+        "alias": "required",
+        "config_value_problem": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.190",
+      "description": "An entry (alias) of the list config_key, live_view.display_stream.instances, does nothing: no stream for the console's live views is ever opened for it (contracts/live-view.md, \"The managed stream\"). config_value_problem says why: instance_unknown, no application has that alias; emulator_required, its application is on a handset or is a simulation and has no emulator. Nothing is refused and the list's other entries work. A note of check-config, and a line of the daemon's log at a start and when an instruction sets the list; never a record or an answer.",
+      "common_causes": "A mistyped alias, an application that was renamed or removed while the list kept its name, or a handset named in the list.",
+      "handling": "Correct the entry named by alias, or take it out of live_view.display_stream.instances. Views opened after the change use the new list."
+    },
     "config_override_base_changed": {
       "category": "warning",
       "ladder_class": "none",

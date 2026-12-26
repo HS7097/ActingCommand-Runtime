@@ -12,17 +12,30 @@
 //!   the device's applications the list names. A view wants it while no session of the device
 //!   hands a stream and the level allows frames; it is opened only while no application of the
 //!   device is fenced or lent and that application's emulator is on, never for a handset (item
-//!   3). An emulator whose endpoint the configuration gives has no state the Runtime reads: it
+//!   3). It is on as the latest reading of any of the device's applications says (since 0.12.190).
+//!   An emulator whose endpoint the configuration gives has no state the Runtime reads: it
 //!   counts as on, and an open that finds it off fails as any other does.
+//! - **A list that names nothing** (since 0.12.190). An entry of the list no application has, or
+//!   whose application is on no emulator, does nothing and refuses nothing: one warning says so, at
+//!   the start and when an instruction sets the list ([`HostShared::warn_unusable_displays`]), as
+//!   `check-config` notes it.
 //! - **The keeper.** One thread for each open: it opens the stream, keeps it, and closes it once
 //!   no view has wanted it for `linger_ms`, once it stopped by itself, once its application is no
-//!   longer registered, or at the shutdown; then it ends. So no request, no view's writer and no
-//!   holder of a lock ever waits for an open or a close (item 5). An open can take as long as the
+//!   longer registered, before the Runtime stops its emulator, or at the shutdown; then it ends. So
+//!   no request, no view's writer and no holder of a lock ever waits for an open or a close (item
+//!   5), but the Runtime's own stop of the emulator (below). An open can take as long as the
 //!   device's own capture does to open; the shutdown has it give up at once.
 //! - **A failure** (item 5). A stream that did not open or stopped by itself is tried again
 //!   `retry_ms` later and never before, whichever views come and go meanwhile; until then each
 //!   view of the device that could have one shows `paused` `capture_failed` with that time, and
-//!   goes on through the frame tap. No view ends for it.
+//!   goes on through the frame tap. No view ends for it. The daemon's log says it once (since
+//!   0.12.190): the failures that follow for the same cause at the same step are not said again
+//!   until a stream opened; one of another cause is.
+//! - **The Runtime's own control of the emulator** (since 0.12.190). Before the Runtime stops a
+//!   device's emulator it takes the device's stream down ([`HostShared::withhold_display`]): it
+//!   closes as one no view wants, an open under way gives up, and neither is a failure, whatever
+//!   the stop does to it meanwhile. The stop waits for the close, [`CLOSE_WAIT`] at most. No stream
+//!   of the device is opened until the control, a start too, is over.
 //! - **None for now.** A provider that opens none just then (the emulator stopped or the
 //!   application was removed a moment before the registry says so) failed at nothing: no line, and
 //!   the views show the words of an emulator that is off. It is asked again `retry_ms` later, or as
@@ -38,13 +51,13 @@
 //!   one when a close left something; codes, the application's alias and numbers. Nothing is
 //!   recorded (item 2).
 //!
-//! **Locks.** A device's state here is taken alone; under it only the stream's own lock, to ask
-//! whether it lives. The list of keepers is taken alone. The kernel is called, and the registry
-//! read, with none of them held.
+//! **Locks.** A device's state here is taken alone, or by an open under way that asks whether it
+//! was given up; under it only the stream's own lock, to ask whether it lives. The list of keepers
+//! is taken alone. The kernel is called, and the registry read, with none of them held.
 
 use super::*;
 use crate::codes::LiveViewCode;
-use actingcommand_contract::EmulatorRunningState;
+use actingcommand_contract::{EmulatorInstanceAction, EmulatorRunningState};
 use actingcommand_device::{DisplayStreamSettings, LiveStream, StreamCaptureCode};
 use actingcommand_execution_kernel::DisplayStreamFailure;
 use actingcommand_runtime_config::LiveViewDisplayStream;
@@ -55,6 +68,10 @@ use std::time::Duration;
 /// The longest a keeper sleeps before it looks at its stream, its views and the shutdown again. An
 /// implementation detail, not a bound of the stream.
 const WAKE_INTERVAL: Duration = Duration::from_millis(250);
+/// The longest the Runtime's stop of an emulator waits for its device's stream to be closed. Past
+/// it the stop goes on and the close, no failure either way, ends on its own: only an adb that
+/// answers nothing takes longer. An implementation detail, not a bound of the stream.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// The streams managed for the views (a part of the hub's memory): each device's, and the keepers
 /// not joined yet.
@@ -98,6 +115,14 @@ struct DeviceState {
     /// After a failure, or an open the provider gave none for, when the next one is tried; it
     /// stays until one succeeds.
     next_try: Option<NextTry>,
+    /// How many controls of the device's emulator the Runtime drives now ([`DisplayHold`]): no
+    /// stream is opened meanwhile.
+    controls: u32,
+    /// The Runtime takes the stream down to stop its emulator: whatever becomes of it, or of its
+    /// open, is no failure. Until the next one is opened.
+    taken_down: bool,
+    /// The failure the daemon's log was told last, until a stream opened.
+    told: Option<DisplayStreamFailure>,
 }
 
 #[derive(Default)]
@@ -135,14 +160,28 @@ impl NextTry {
     }
 }
 
-/// What a view that may use its device's managed stream keeps: the device's place, the application
-/// the stream is opened for and the settings the view opened with. A keeper runs on a copy of the
-/// view's that started it.
+/// What a view that may use its device's managed stream keeps: the device's place, the view's own
+/// application, the application the stream is opened for and the settings the view opened with. A
+/// keeper runs on a copy of the view's that started it.
 #[derive(Clone)]
 pub(super) struct ViewDisplay {
     device: Arc<DeviceStream>,
+    instance_id: InstanceId,
     alias: String,
     settings: LiveViewDisplayStream,
+}
+
+/// A control of a device's emulator the Runtime drives ([`HostShared::withhold_display`]): until
+/// the last one of the device is dropped, no stream of it is opened for the views.
+pub(super) struct DisplayHold {
+    device: Arc<DeviceStream>,
+}
+
+impl Drop for DisplayHold {
+    fn drop(&mut self) {
+        let mut state = self.device.state();
+        state.controls = state.controls.saturating_sub(1);
+    }
 }
 
 /// What a device's managed stream gives a view now.
@@ -227,21 +266,36 @@ impl DeviceState {
     }
 }
 
-/// Whether `instance` is on an emulator the Runtime takes as running (the module's description).
-fn on_running_emulator(instance: &RegisteredInstance) -> bool {
-    let Some(endpoint) = instance
-        .adb_endpoint
-        .as_ref()
-        .and_then(ResolvedInstanceEndpoint::bound)
+/// Whether `named` is on an emulator the Runtime takes as running (the module's description), as
+/// the latest reading of any of the device's `applications` says: the Runtime reads their one
+/// emulator for each of them on its own, and a stop through one of them is read there first.
+fn on_running_emulator<'a>(
+    named: &RegisteredInstance,
+    applications: impl Iterator<Item = &'a RegisteredInstance>,
+) -> bool {
+    let Some(endpoint) = named
+        .bound_adb_endpoint()
+        .filter(|endpoint| endpoint.handset().is_none())
     else {
         return false;
     };
-    endpoint.handset().is_none()
-        && match instance.emulator_state {
-            EmulatorRunningState::On { .. } => true,
-            EmulatorRunningState::Off { .. } => false,
-            EmulatorRunningState::Unknown => endpoint.discovered_binding().is_none(),
-        }
+    if matches!(named.emulator_state, EmulatorRunningState::Unknown)
+        && endpoint.discovered_binding().is_some()
+    {
+        return false;
+    }
+    applications
+        .filter_map(|application| match application.emulator_state {
+            EmulatorRunningState::On {
+                observed_at_unix_ms,
+            } => Some((observed_at_unix_ms, true)),
+            EmulatorRunningState::Off {
+                observed_at_unix_ms,
+            } => Some((observed_at_unix_ms, false)),
+            EmulatorRunningState::Unknown => None,
+        })
+        .max()
+        .is_none_or(|(_, on)| on)
 }
 
 /// The keeper of the stream `display` names: it opens it, looks after it at each wake and ends once
@@ -287,9 +341,61 @@ impl HostShared {
             .find(|alias| settings.instances.contains(alias));
         Ok(named.map(|alias| ViewDisplay {
             device: self.live_views.streams.device(self.device_key(instance_id)),
+            instance_id,
             alias,
             settings: settings.clone(),
         }))
+    }
+
+    /// Says in the daemon's log which entries of `live_view.display_stream.instances` in effect do
+    /// nothing, and why (the module's description): one line each, nothing for a list whose every
+    /// entry is an application on an emulator, running or not.
+    pub(super) fn warn_unusable_displays(&self) -> RuntimeHostResult<()> {
+        let settings = self.live_view_settings()?.display_stream;
+        if settings.instances.is_empty() {
+            return Ok(());
+        }
+        let on_emulator = lock(&self.registered_instances, ContractLocation::LiveViewStatus)?
+            .values()
+            .map(|instance| {
+                let emulator = instance.provenance() == ExecutionBackendProvenance::PhysicalDevice
+                    && instance.handset_system().is_none();
+                (instance.instance_alias.clone(), emulator)
+            })
+            .collect::<BTreeMap<_, _>>();
+        for warning in settings.unusable_instances(&|alias| on_emulator.get(alias).copied()) {
+            self.fatal.report_live_view_stream(&warning);
+        }
+        Ok(())
+    }
+
+    /// The Runtime drives `action` on the emulator of `instance_id`'s device: no stream of the
+    /// device is opened until the answer is dropped. A stop first takes the device's stream down,
+    /// whichever application of the device asked for it, and waits until it is closed,
+    /// [`CLOSE_WAIT`] at most; with no stream there is nothing to wait for.
+    pub(super) fn withhold_display(
+        &self,
+        instance_id: InstanceId,
+        action: EmulatorInstanceAction,
+    ) -> DisplayHold {
+        let device = self.live_views.streams.device(self.device_key(instance_id));
+        let stops = action != EmulatorInstanceAction::Start;
+        {
+            let mut state = device.state();
+            state.controls = state.controls.saturating_add(1);
+            state.taken_down |= stops;
+        }
+        if stops {
+            device.changed.notify_all();
+            drop(
+                device
+                    .changed
+                    .wait_timeout_while(device.state(), CLOSE_WAIT, |state| {
+                        !matches!(state.phase, StreamPhase::Closed)
+                    }),
+            );
+        }
+        DisplayHold { device }
     }
 
     /// What `display`'s stream gives a view now, changing nothing. `free`: no application of the
@@ -300,8 +406,9 @@ impl HostShared {
         free: bool,
         now: RuntimeClockSample,
     ) -> DisplayRead {
-        let may_open = free && self.display_emulator_on(&display.alias);
-        display.device.state().read(may_open, now.monotonic_ms)
+        let may_open = free && self.display_emulator_on(display);
+        let state = display.device.state();
+        state.read(may_open && state.controls == 0, now.monotonic_ms)
     }
 
     /// The view `view_id` wants `display`'s stream: it uses the open one, or has one opened when it
@@ -315,14 +422,17 @@ impl HostShared {
         now: RuntimeClockSample,
         gone: &dyn Fn() -> bool,
     ) -> DisplayRead {
-        let may_open = free && self.display_emulator_on(&display.alias);
+        let emulator_on = free && self.display_emulator_on(display);
         let now_ms = now.monotonic_ms;
         let settings = &display.settings;
         let (read, start, stopped_itself) = {
             let mut state = display.device.state();
+            // While the Runtime drives a control of the emulator, it is as one that is off.
+            let may_open = emulator_on && state.controls == 0;
             let live = state.live().is_some();
             // Its keeper closes it and says so; the next try counts from here.
-            let stopped_itself = !live && matches!(state.phase, StreamPhase::Open(_));
+            let stopped_itself =
+                !live && !state.taken_down && matches!(state.phase, StreamPhase::Open(_));
             if stopped_itself {
                 state
                     .next_try
@@ -348,6 +458,7 @@ impl HostShared {
             let start = may_open && closed && state.next_try.is_none_or(|next| next.due(now_ms));
             if start {
                 state.phase = StreamPhase::Opening;
+                state.taken_down = false;
             }
             (state.read(may_open, now_ms), start, stopped_itself)
         };
@@ -359,6 +470,7 @@ impl HostShared {
             state.leave(view_id, now_ms, settings.linger_ms);
             if start {
                 state.phase = StreamPhase::Closed;
+                display.device.changed.notify_all();
             }
             return DisplayRead::default();
         }
@@ -414,13 +526,18 @@ impl HostShared {
         }
     }
 
-    /// Whether the application `alias` is on an emulator the Runtime takes as running; `false` when
-    /// the registry cannot be read.
-    fn display_emulator_on(&self, alias: &str) -> bool {
+    /// Whether the application `display`'s stream is opened for is on an emulator the Runtime takes
+    /// as running; `false` when the registry cannot be read.
+    fn display_emulator_on(&self, display: &ViewDisplay) -> bool {
+        let members = self.device_members(display.instance_id);
         lock(&self.registered_instances, ContractLocation::LiveViewStatus).is_ok_and(|registry| {
             registry
                 .values()
-                .any(|instance| instance.instance_alias == alias && on_running_emulator(instance))
+                .find(|instance| instance.instance_alias == display.alias)
+                .is_some_and(|named| {
+                    let applications = members.iter().filter_map(|member| registry.get(member));
+                    on_running_emulator(named, applications)
+                })
         })
     }
 
@@ -528,8 +645,16 @@ impl HostShared {
     /// A close of `alias`'s stream left `unconfirmed` resources: when the application is no longer
     /// registered they are tried once more at once, since no open of it will. How many are left.
     fn retry_if_removed(&self, alias: &str, unconfirmed: u16) -> u16 {
-        if unconfirmed == 0 || self.live_views.streams.stopping() || self.display_registered(alias)
-        {
+        if unconfirmed == 0 || self.display_registered(alias) {
+            return unconfirmed;
+        }
+        self.retry_now(alias, unconfirmed)
+    }
+
+    /// Tries once more at once what a close of `alias`'s stream left, `unconfirmed` resources; the
+    /// shutdown tries it itself. How many are left.
+    fn retry_now(&self, alias: &str, unconfirmed: u16) -> u16 {
+        if unconfirmed == 0 || self.live_views.streams.stopping() {
             return unconfirmed;
         }
         match self.execution() {
@@ -555,7 +680,7 @@ impl HostShared {
             max_fps: display.settings.max_fps,
         };
         let opened = kernel.open_display_stream(&display.alias, &settings, &|| {
-            self.live_views.streams.stopping()
+            self.live_views.streams.stopping() || display.device.state().taken_down
         });
         let now = self.display_now();
         let failure = match opened {
@@ -568,6 +693,7 @@ impl HostShared {
                     _ => line,
                 };
                 self.fatal.report_live_view_stream(&line);
+                display.device.state().told = None;
                 display.device.settle(StreamPhase::Open(stream), None);
                 return Some(now.monotonic_ms);
             }
@@ -579,6 +705,14 @@ impl HostShared {
             }
             Err(failure) => failure,
         };
+        if display.device.state().taken_down {
+            // Given up for the Runtime's own stop of the emulator, and no failure: what it left is
+            // tried again now, while the emulator still answers.
+            let unconfirmed = self.retry_now(&display.alias, failure.unconfirmed);
+            self.report_unconfirmed_display(&display.alias, unconfirmed);
+            display.device.settle(StreamPhase::Closed, None);
+            return None;
+        }
         self.display_failed(display, failure, now);
         None
     }
@@ -598,16 +732,18 @@ impl HostShared {
             let stopped_itself = fault.is_some() || state.live().is_none();
             let lingered = state.users.is_empty()
                 && now.monotonic_ms >= state.unused_since_ms.saturating_add(state.linger_ms);
-            if wanted && !stopped_itself && !lingered {
+            if wanted && !stopped_itself && !lingered && !state.taken_down {
                 return Some(opened_at_ms);
             }
             state.phase = StreamPhase::Closing;
-            if wanted && stopped_itself {
+            // One the Runtime takes down did not fail, whatever its emulator's stop did to it.
+            let failed = stopped_itself && !state.taken_down;
+            if wanted && failed {
                 // The views are told the next try from here on, not only once it is closed.
                 let next_try = NextTry::after(now, display.settings.retry_ms, true);
                 state.next_try.get_or_insert(next_try);
             }
-            stopped_itself.then(|| {
+            failed.then(|| {
                 fault.unwrap_or(DisplayStreamFailure {
                     cause: StreamCaptureCode::ScrcpyStreamEnded.code(),
                     step: None,
@@ -651,8 +787,10 @@ impl HostShared {
     }
 
     /// `display`'s stream did not open or stopped by itself, and is closed: said in the daemon's
-    /// log, and tried again at the time the views were told when it stopped, else, and when the
-    /// close outlasted that, `retry_ms` from `now`. An open given up by the shutdown is no failure.
+    /// log unless the last failure said there, with no stream opened since, had the same cause at
+    /// the same step, and tried again at the time the views were told when it stopped, else, and
+    /// when the close outlasted that, `retry_ms` from `now`. An open given up by the shutdown is no
+    /// failure.
     fn display_failed(
         &self,
         display: &ViewDisplay,
@@ -665,7 +803,14 @@ impl HostShared {
             told.filter(|next| next.failed && !next.due(now_ms))
                 .unwrap_or_else(|| NextTry::after(now, display.settings.retry_ms, true))
         });
-        if let Some(next_try) = next_try {
+        let told = display
+            .device
+            .state()
+            .told
+            .filter(|told| told.cause == failure.cause && told.step == failure.step);
+        if let Some(next_try) = next_try
+            && told.is_none()
+        {
             let line = Outcome::new(LiveViewCode::StreamFailed)
                 .alias(&display.alias)
                 .failure_code(failure.cause)
@@ -677,7 +822,19 @@ impl HostShared {
             self.fatal.report_live_view_stream(&line);
         }
         let unconfirmed = self.retry_if_removed(&display.alias, failure.unconfirmed);
-        self.report_unconfirmed_display(&display.alias, unconfirmed);
+        // As many as were said with the same failure, and still an owner's to try again: the same
+        // ones. A command of the open that did not end is another one each time.
+        let said = told.is_some_and(|told| told.unconfirmed == unconfirmed)
+            && self
+                .execution()
+                .is_ok_and(|kernel| kernel.display_stream_left(&display.alias) > 0);
+        if !said {
+            self.report_unconfirmed_display(&display.alias, unconfirmed);
+        }
+        display.device.state().told = Some(DisplayStreamFailure {
+            unconfirmed,
+            ..failure
+        });
         display.device.settle(StreamPhase::Closed, next_try);
     }
 
