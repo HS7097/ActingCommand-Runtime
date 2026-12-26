@@ -227,9 +227,10 @@ foreground package through ADB:
 
 Rule (ADB baseline, the owner's of 09-19): whatever other connection is open, the ADB endpoint must
 stay bound and answering; Nemu never replaces ADB as instance identity (the port, #322) or as
-the health anchor. Since 0.12.185 no input probes it: a lost baseline is found when the switch
-before a run, an idle `close_app`, an application's start or stop or an external step next asks
-through ADB, and no periodic ADB probe is added. A handset's baseline (Workflow #398 RD-1b,
+the health anchor. Since 0.12.185 no input probes it for its own sake: a lost baseline is found when
+the switch before a run, an idle `close_app`, an application's start or stop, an external step or (since
+0.12.190) a key or a text of an instance whose touch is `nemu_ipc`, which goes out through ADB, next
+asks through it, and no periodic ADB probe is added. A handset's baseline (Workflow #398 RD-1b,
 [device-binding.md](device-binding.md)) is its USB transport, addressed by its bound serial:
 no path runs `adb connect` against it, the ADB baseline probe included.
 

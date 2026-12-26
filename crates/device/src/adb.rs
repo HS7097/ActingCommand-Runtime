@@ -388,7 +388,7 @@ impl Adb {
         serial: &str,
         key: &str,
     ) -> DeviceResult<CommandOutput> {
-        self.run_write(witness, &["-s", serial, "shell", "input", "keyevent", key])
+        self.run_write(witness, &input_args(serial, None, "keyevent", key))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -607,6 +607,25 @@ impl Adb {
         }
         Ok(output)
     }
+}
+
+/// The arguments of one key event or one text through `adb shell input`, the same for every backend
+/// that sends one so: `word` is `keyevent` or (since 0.12.190) `text`, `argument` the key by
+/// Android's name or code of it, or the text in the form the device's shell and `input text` read
+/// it. With `display` the command names the display it goes to (`input -d`); without one Android
+/// sends it to the display that holds the focus.
+pub(crate) fn input_args<'a>(
+    serial: &'a str,
+    display: Option<&'a str>,
+    word: &'a str,
+    argument: &'a str,
+) -> Vec<&'a str> {
+    let mut args = vec!["-s", serial, "shell", "input"];
+    if let Some(display) = display {
+        args.extend(["-d", display]);
+    }
+    args.extend([word, argument]);
+    args
 }
 
 /// One reading of `adb shell wm size` (Workflow #355 D5).

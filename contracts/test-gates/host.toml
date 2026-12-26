@@ -2014,7 +2014,7 @@ tests = [
 ]
 incident = ["#406"]
 
-# HS-4 (#402, 0.12.39; design rd-1031/backend-switch/model-backend-switch.md §4.4; register §1.268; no persisted ledger shape, configuration key or outcome code): on an instance whose input is nemu_ipc the reset a client owes after its cancelled direct run (SafeReset on the run's connection) passes the Nemu input gate without a frame and resets the device once (before: nemu_input_capability_unsupported); the capability table of a Nemu instance claims exactly what the Nemu input performs (NemuInputSupport, which the host's input gate and the kernel follow): tap, long tap, swipe, segmented swipe and reset, not key or text
+# HS-4 (#402, 0.12.39; design rd-1031/backend-switch/model-backend-switch.md §4.4; register §1.268; no persisted ledger shape, configuration key or outcome code): on an instance whose input is nemu_ipc the reset a client owes after its cancelled direct run (SafeReset on the run's connection) passes the Nemu input gate without a frame and resets the device once (before: nemu_input_capability_unsupported); the capability table of a Nemu instance claims exactly what the Nemu input performs (NemuInputSupport, which the host's input gate and the kernel follow): tap, long tap, swipe, segmented swipe and reset, and (adapted: the back key since KB-1, a key by its code and a text since 0.12.190) key and text
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3085,6 +3085,118 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_e1_a_key_a_timeline_reset_cleared_since_its_base_is_not_compared",
 ]
 incident = ["#522 BOOK-B4a-1"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/resource-readings.md, "Stopping"), the plan of a run's end: a run that spends more than a row holds ends it underflow with no reset of the key and with one a millisecond before the row's base; with a reset at the base's very millisecond or after it the row ends run_unbooked, its sums kept, and no underflow is told, an adjustment's change is not booked on it either, and no row opens on such a reading, the key's or the run's own
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_p4_a_run_books_nothing_on_a_reading_a_reset_cleared",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3, end to end on a manual Runtime clock, the catalog in force holding a daily reset that clears the key at 12:10: a run that books the key and does not read it books on a row based at 12:05 at 12:06, and at 12:11, the key not read since, ends that row run_unbooked with its sums kept; no resource_book_underflow, no resource_book_unwritten, nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_e2_a_run_after_a_reset_ends_the_row_it_would_have_booked_on",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; contracts/instance-fact-store.md, "Resource book facts"), what a row says of its key: in force on the key's record its booked value and what the gates may count on; ended by a run or a start, based on a reading at or before a write that failed, or on a record that holds no amount, a key not known; ended drift, held, booked on by no run or resting on another record, nothing; and which keys still wait for a reading once the switch is turned off
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_p1_what_a_row_says_of_its_key",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/instance-fact-store.md, "Projection into the evaluation"): with scheduling.resource_book.enabled off, the default, and a row in force, every decision with its reasons, every dispatch and the inputs' identity are those before the book was written, the intent is admitted, and no book is read; turned on, the same row is read, that instance's alone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e1_switched_off_no_book_is_read_and_the_inputs_are_the_same",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: on one reading, a scheduled run that books what it gained is followed by another judged by the booked value, and by none once that value ends the trigger, whose reason names the key read from the book; with the switch off the second waits (policy_no_progress), the book written the same
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e2_switched_on_a_run_goes_on_without_a_reading",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a run booked on one instance's key between an evaluation and its admissions refuses that instance's intent (policy_facts_stale) and no other's, both switches on; evaluated again it is admitted
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e3_a_booking_between_evaluation_and_admission_refuses_that_instance_alone",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a key whose row stopped after it booked is unknown (fact_stale), the instance's recognition maintenance package is dispatched for it and reads it, and the next evaluation knows it and asks for nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e4_a_stopped_row_is_read_once_and_then_known",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a row that ended drift, one no run booked on and one on another record leave the key's record read as it is; the same row in force gives its booked value and one a run stopped leaves the key unknown
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e5_a_drifted_row_reads_its_reading",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a stop the store refused leaves the row in force in the book and the key unknown to every evaluation until it is read again; a stored book the format cannot read leaves the keys it may have booked unknown, through the write that replaces it too, until a reading taken since; no evaluation fails, and the other instance is evaluated as before each time
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e6_a_stop_that_could_not_be_written_counts_as_a_stop",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: the switch turned off by an instruction leaves each key booked by then unknown until it is read once; the evaluation that finds none left is the last that reads the book
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e7_switching_off_keeps_the_booked_keys_unknown_until_read",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: PoolView and ResourceTargetView answer the record's amount with the switch on as with it off, while the evaluation reads the booked one
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e8_the_views_answer_the_records_with_the_switch_on",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3: a start ends the row in force (restart), so with the switch on its key is unknown until one reading and known from then on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::book_b4a3_e9_a_restart_reads_each_booked_key_once",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/scheduling/README.md, "Held records"): a pair the pools' lines hold past the threshold leaves its held record for each word that waits for something to come: the order's head, a fact that gives no value, and the reading of a goal's pool whose resource book row stopped
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_438_held::held_b4a_a_pair_the_lines_hold_for_something_to_come_is_reported",
+]
+incident = ["#522 BOOK-B4a-3"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/runtime-config.md, "The scheduling section"; actingd-config revision 65): scheduling.resource_book.enabled defaults to false, for the section and for every instance; the file or an instruction turns it on for one instance alone, an instance's own value stands against the section's, and a cleared instruction returns to it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_522_book_b4a::book_b4a_c1_the_switch_defaults_off_and_an_instance_overrides_it",
+]
+incident = ["#522 BOOK-B4a-3"]
 
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
@@ -4766,7 +4878,7 @@ tests = [
 ]
 incident = ["#463 0.12.68 train"]
 
-# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input and nemu_ipc input.key supported, their failure semantics naming the back key alone and the Nemu row a library without the key calls; maatouch every key; input.text maatouch's alone (1). On an instance configured nemu_ipc: home, 3, a word of no key and a text refused nemu_input_capability_unsupported, the back key without a frame nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
+# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input input.key supported, its failure semantics naming the back key alone; maatouch and (adapted for 0.12.190) nemu_ipc every key and input.text, the Nemu rows naming what they send and the refusal of the rest (1). On an instance configured nemu_ipc (adapted for 0.12.190): home, KEYCODE_HOME, a word of no key, a text that is not ASCII and one with %s refused nemu_input_capability_unsupported, the back key without a frame, as back, 4, 04 and 004, nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4775,7 +4887,7 @@ tests = [
 ]
 incident = ["#463 KB-1"]
 
-# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R2, R3 and R5 after review-1790): on an instance configured nemu_ipc, the back key on a captured frame whose input answers the library's refusal (input_unsupported) is denied nemu_input_capability_unsupported, no input performed, the one input record's effect not_performed, nothing committed, the lease kept (1); on an instance configured adb_shell_input, home, 3 and a word of no key are denied with no input record of any kind and nothing on the device, then the back key is completed, the device's one input (2; adapted by the key train, register §1.447 "Train": the denial is input_key_unsupported, the Nemu input keeping nemu_input_capability_unsupported); the registry's diagnostic wrapper, held as the kernel holds an input, hands a key on its frame to the wrapped input's key_in_frame with the step's context (its check's answer comes back) and the plain key to its key (3)
+# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R2, R3 and R5 after review-1790): on an instance configured nemu_ipc, the back key on a captured frame whose input answers its own refusal (input_unsupported) is denied nemu_input_capability_unsupported, no input performed, the one input record's effect not_performed, nothing committed, the lease kept (1); on an instance configured adb_shell_input, home, 3 and a word of no key are denied with no input record of any kind and nothing on the device, then the back key is completed, the device's one input (2; adapted by the key train, register §1.447 "Train": the denial is input_key_unsupported, the Nemu input keeping nemu_input_capability_unsupported); the registry's diagnostic wrapper, held as the kernel holds an input, hands a key on its frame to the wrapped input's key_in_frame with the step's context (its check's answer comes back) and the plain key to its key (3)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4784,6 +4896,17 @@ tests = [
     "actingcommand-runtime-host::lib::provider::gate_463_kb1::kb1_fix1_the_registry_input_hands_a_key_on_its_frame_to_the_input_as_one",
 ]
 incident = ["#463 KB-1"]
+
+# The keys and the texts of the Nemu input (0.12.190; contracts/runtime-interface.md, The keys an input sends): on an instance configured nemu_ipc a text and the key 66, each without a frame, are completed and reach the device once as they are, each with one intent and one commit, no record as the ledger keeps it holding the text, the two intents holding their action redacted (1); a text and the key 66 are denied on it with the codes they are denied with on an instance configured maatouch, nothing sent: from another connection than the lease's while the device is lent and once it is back, and under the lease after its release; under a scheduling pause of the instance both are completed on both, a person's lease not being held (2); the registry's diagnostic wrapper hands a text with a step's context to the wrapped input's text_with_check with that context and the plain text to its text (3); on the unknown screen's bench, on an instance configured nemu_ipc, the back key a handling presses last reaches the device once and its intent, as each tap's, names the frame taken right before it; where the input fails it, as one whose frame is no longer the display's, it is neither passed over nor recorded as pressed, nothing is pressed after it and the run ends failed (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame",
+    "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_a_text_and_a_key_are_denied_where_maatouchs_are_with_the_same_codes",
+    "actingcommand-runtime-host::lib::provider::gate_463_kb1::nemu_typing_the_registry_input_hands_a_text_with_its_check_to_the_input_as_one",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_the_back_key_of_an_emulators_own_input_goes_on_the_frame_taken_last",
+]
+incident = []
 
 # Workflow #463 KP-1 fix round 1 (0.12.69; register §1.448; brief rd-1116/brief-463-kp1-fix1.md, the independent review's host test; contracts/linear-steps.md, "Key steps", "A key the instance's input does not send"): a linear_steps source package whose second step back presses the back key, run directly through the host on a device instance whose capability table says input.key unsupported (the registry's form for an input other than MaaTouch), ends Failed with contained_task_linear_key_unsupported, its receipt and its one failed terminal naming pack_operation_id back; the device took no input, and the ledger holds no input record (InputIntent, InputCommitted, InputFailed) and no EffectIntent
 [[gate]]

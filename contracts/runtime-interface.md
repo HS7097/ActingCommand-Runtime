@@ -512,17 +512,24 @@ keys reach the device depends on the instance's touch backend, and its capabilit
 | Touch backend | Keys it sends | Every other key | How |
 |---|---|---|---|
 | `maatouch` | every key it is given | — | its `k <key> o` command |
-| `nemu_ipc` | the back key alone: `back`, or Android's `4` or `KEYCODE_BACK` (actinglab's `key back` sends `4`) | refused by the host before anything is sent, `nemu_input_capability_unsupported` (`denied`) | the emulator library's `nemu_input_event_key_down` and `nemu_input_event_key_up` with the key code of the vendor's header (Linux `KEY_BACK`, 158), on the step's frame as a tap (without a frame `nemu_input_frame_required`, `denied`); fix round 1: on a library without the two calls the key is refused when it is sent, `nemu_input_capability_unsupported` (`denied`), nothing sent and nothing recorded as indeterminate (its input record's effect `not_performed`); since 0.12.188 the instance's session stays open after such a refusal, so a run that asked for the key goes on with its own capture |
-| `adb_shell_input` | the back key alone, the same three spellings | fix round 1: refused by the host before anything is sent and before an intent is written (`denied`), as on `nemu_ipc`; since the key train with `input_key_unsupported` | one `adb shell input keyevent KEYCODE_BACK`, the path its taps take |
+| `nemu_ipc` | the back key (`back`, or Android's `4` or `KEYCODE_BACK`; actinglab's `key back` sends `4`) and, since 0.12.190, every key given by Android's key code in decimal digits (`66` is Enter; a code is a number, so `04` is the back key too) | one of another spelling: refused by the host before anything is sent, `nemu_input_capability_unsupported` (`denied`) | since 0.12.190 one `adb shell input -d <display> keyevent` through the instance's adb, the one its application commands run on, once the device answers `get-state`; the emulator library's own key calls are no longer used. The back key goes on the step's frame as before (without one `nemu_input_frame_required`, `denied`; on a frame that is no longer the display's it fails in the backend, no command sent); another key needs none |
+| `adb_shell_input` | the back key alone, the same three spellings | fix round 1: refused by the host before anything is sent and before an intent is written (`denied`); since the key train with `input_key_unsupported` | one `adb shell input keyevent KEYCODE_BACK`, the path its taps take |
 | `minitouch` | none | fails in the backend before anything reaches the device (`input_backend_operation_failed`) | — |
 
 A key that fails in the backend is recorded as any backend failure of an input is (on a physical
-instance its effect is `indeterminate`). Fix round 1: a key the Nemu input may have left down (its
-key up not called, or called without a confirmed answer) is recorded so in the input's state, as a
-contact that may be down is: every input on a frame is refused until a reset or the session's close
-sends its key up.
+instance its effect is `indeterminate`).
 
-`Text` stays `maatouch`'s alone (refused on `nemu_ipc` with `nemu_input_capability_unsupported`).
+`Text` is sent by `maatouch` and, since 0.12.190, by `nemu_ipc`: there as one `adb shell input -d
+<display> text` through the same adb, with no frame, for a text of printable ASCII characters. An
+empty one, one with any other character, or with the two characters `%s` (which `input text` types as
+a space), is refused by the
+host before anything is sent, `nemu_input_capability_unsupported` (`denied`); nothing of a text is
+dropped or changed. A failed command's error does not hold the key or the text. `<display>` is the
+display the instance's paired session addresses, its touches' and its captures', looked up for each
+([device-binding.md](device-binding.md), "The paired session's display"). Where the session cannot
+say it, no command is sent and the input fails as a touch does there
+(`input_backend_operation_failed`): never one without a display, which Android would send to
+whichever display holds the focus.
 Since 0.12.185 a key, as every input of an emulator or an Android handset, is sent whatever
 application is in front ([application-lifecycle.md](application-lifecycle.md), "The foreground
 gate"). The handset's wake key
@@ -1417,7 +1424,12 @@ read_at_unix_ms, as_of_ledger_position, catalog_hash?, pools, pools_total}`.
   does, from the latest reading: what a run dispatched since that reading consumed or produced is
   neither taken off nor added until a reading shows it, and a `static_snapshot` pool (the default
   without `value_source`) is given as its fact reads, where the evaluation reads the snapshot the
-  policy inputs give it.
+  policy inputs give it. Workflow #522 BOOK-B4a-3 (since 0.12.190): on an application whose
+  `scheduling.resource_book.enabled` is on, the scheduler may read a key at what its runs booked since
+  the reading, or as unknown. This view, `ResourceTargetView` and the goal page's observations still
+  give the record and when it was read, and none of them says so; the instance's `session.book`
+  ([instance-fact-store.md](instance-fact-store.md), "Resource book facts") does. The needs and the
+  lines the goal page shows are the last evaluation's own numbers, so there they may be booked ones.
 - **The rows.** One for each pool of the catalog the application uses, in the catalog's order:
   each named once, as the game root's files write its id (a composed copy `<id>@<alias>` by
   `<id>`), resolved for the instance as a target of that name is; a pool whose scope does not

@@ -76,6 +76,11 @@
 //! instance its device self-check made unavailable is probed again, at growing intervals up to the
 //! cap, and after how long its unavailability is brought to a person's attention; read by the host
 //! at every lease sweep tick while such an instance exists. No per-instance form.
+//! Workflow #522 BOOK-B4a-3 (`contracts/resource-readings.md`, "Bookings"; `actingd-config`
+//! revision 65): `resource_book.enabled` (default `false`), also per instance
+//! (`instance.<instance id>.scheduling.resource_book.enabled`, defaulting to the section's), whether
+//! an evaluation reads the instance's resource book; read by the host at every evaluated policy
+//! cycle and every policy admission.
 //! BX-1 (Workflow #429, register §1.273, since 0.12.39): a blackout entry's parser and shape as a
 //! client surface ([`BlackoutListKey`], [`BlackoutEntry::parse`], [`BlackoutEntry::parse_list`],
 //! [`BlackoutEntry::to_json`], [`BlackoutEntry::list_json`]): the console builds and checks the
@@ -238,6 +243,12 @@ pub const EVALUATION_ESCALATE_AFTER: &str = "scheduling.evaluation.escalate_afte
 /// `false`: the evaluation is the one before SS-4. Also the member of an instance's own value
 /// (`instance.<instance id>.scheduling.no_progress.enabled`).
 pub const NO_PROGRESS_ENABLED: &str = "scheduling.no_progress.enabled";
+/// Workflow #522 BOOK-B4a-3 (`actingd-config` revision 65; `contracts/resource-readings.md`,
+/// "Bookings"; `contracts/scheduling/README.md`, "Fact Refresh"): whether an evaluation and an
+/// admission read the instance's resource book (`session.book`); `false`, the default: they are the
+/// ones without a book, whatever the book holds. Also the member of an instance's own value
+/// (`instance.<instance id>.scheduling.resource_book.enabled`).
+pub const RESOURCE_BOOK_ENABLED: &str = "scheduling.resource_book.enabled";
 /// Workflow #438 HELD-1 (register §1.322 HELD-R8; `actingd-config` revision 29;
 /// `contracts/scheduling/README.md`, "Held records"): whether a pair held past
 /// [`TASK_HELD_AFTER_MS`] leaves a held record; `false` writes no new one and still writes the end
@@ -429,6 +440,11 @@ pub struct SchedulingFile {
     // denies unknown fields; a file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unavailable_probe: Option<UnavailableProbeFile>,
+    // Interface anchor `actingd-config` revision 65 (contracts/component-interfaces.md; Workflow
+    // #522 BOOK-B4a-3): a Runtime before BOOK-B4a-3 refuses a file that names it, because the
+    // section denies unknown fields; a file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_book: Option<ResourceBookFile>,
 }
 
 /// Workflow #405: the `scheduling` member of an `instances[]` entry, which holds that instance's
@@ -472,6 +488,12 @@ pub struct InstanceSchedulingFile {
     // not keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_held: Option<TaskHeldFile>,
+    // Interface anchor `actingd-config` revision 65 (contracts/component-interfaces.md; Workflow
+    // #522 BOOK-B4a-3): the instance's own resource book switch. A Runtime before BOOK-B4a-3
+    // refuses a file that names it, because the entry denies unknown fields; a file that does not
+    // keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_book: Option<ResourceBookFile>,
 }
 
 file_struct!(RecognitionFile {
@@ -584,6 +606,10 @@ file_struct!(
 file_struct!(
     /// SS-4 (register §1.231): the no-progress switch, section-level or one instance's.
     NoProgressFile { enabled }
+);
+file_struct!(
+    /// Workflow #522 BOOK-B4a-3: the resource book switch, section-level or one instance's.
+    ResourceBookFile { enabled }
 );
 file_struct!(
     /// Workflow #438 HELD-1: the held-record switch and threshold, section-level or one
@@ -969,6 +995,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
             "SS-4",
         )
     },
+    // Workflow #522 BOOK-B4a-3 (`contracts/resource-readings.md`, "Bookings"): read by the host at
+    // every evaluated policy cycle and every policy admission, so an instruction takes effect at
+    // the next one; turned off, the keys booked meanwhile stay unknown until each is read once.
+    KeyRow {
+        since: "0.12.190",
+        ..row(
+            RESOURCE_BOOK_ENABLED,
+            ValueType::Boolean,
+            KeyRange::Any,
+            "BOOK-B4a-3",
+        )
+    },
     // Workflow #438 HELD-1 (register §1.322 HELD-R8): read by the host at every evaluated policy
     // cycle, so an instruction takes effect at the next one; no decision reads either.
     held_row(TASK_HELD_ENABLED, ValueType::Boolean, KeyRange::Any),
@@ -1300,6 +1338,8 @@ pub struct SchedulingConfig {
     pub evaluation: EvaluationRetryConfig,
     /// SS-4 (register §1.231): the section's no-progress switch.
     pub no_progress_enabled: bool,
+    /// Workflow #522 BOOK-B4a-3: the section's resource book switch.
+    pub resource_book_enabled: bool,
     /// Workflow #438 HELD-1: the section's held-record keys.
     pub task_held: TaskHeldConfig,
     /// Workflow #437 MAPP-2b: how long a member of a device group of several whose switch failed
@@ -1890,6 +1930,7 @@ impl SchedulingConfig {
                 escalate_after: reader.count(EVALUATION_ESCALATE_AFTER)?,
             },
             no_progress_enabled: reader.boolean(NO_PROGRESS_ENABLED)?,
+            resource_book_enabled: reader.boolean(RESOURCE_BOOK_ENABLED)?,
             task_held: TaskHeldConfig {
                 enabled: reader.boolean(TASK_HELD_ENABLED)?,
                 after_ms: reader.duration(TASK_HELD_AFTER_MS)?,
@@ -1936,11 +1977,31 @@ pub(crate) fn instance_no_progress_enabled(
     value: &dyn Fn(&str) -> Option<FactScalar>,
     instance_id: &str,
 ) -> Result<bool, ConfigFailure> {
-    let own = instance_key(instance_id, NO_PROGRESS_ENABLED);
+    instance_switch(value, instance_id, NO_PROGRESS_ENABLED)
+}
+
+/// Workflow #522 BOOK-B4a-3: `scheduling.resource_book.enabled` in effect for the instance whose
+/// registry id is `instance_id`: the instance's own `instance.<instance_id>.scheduling.
+/// resource_book.enabled` when the configuration carries it, otherwise the section's.
+pub(crate) fn instance_resource_book_enabled(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<bool, ConfigFailure> {
+    instance_switch(value, instance_id, RESOURCE_BOOK_ENABLED)
+}
+
+/// The switch `member` in effect for the instance whose registry id is `instance_id`: its own
+/// `instance.<instance_id>.<member>` when the configuration carries it, otherwise the section's.
+fn instance_switch(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+    member: &str,
+) -> Result<bool, ConfigFailure> {
+    let own = instance_key(instance_id, member);
     let key = if value(&own).is_some() {
         own
     } else {
-        NO_PROGRESS_ENABLED.to_owned()
+        member.to_owned()
     };
     Reader { value }.boolean(&key)
 }

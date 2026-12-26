@@ -66,7 +66,9 @@
 //! #522 S1 adds `display_layout.scale.factor_milli` and the word `factor` of
 //! `display_layout.scale.by`: a rule that gives its factor, checked with the instance. Workflow
 //! #522 C2b adds `display_layout.calibration.generation` and the word `calibrated`: a rule whose
-//! factor the Runtime finds on the display, checked with the instance.
+//! factor the Runtime finds on the display, checked with the instance. Workflow #522 BOOK-B4a-3
+//! adds `scheduling.resource_book.enabled`, in the entry's `scheduling` member, default the
+//! `scheduling` section's key of the same name, settable.
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -79,8 +81,8 @@ use crate::scheduling::{
     self, DAY_BOUNDARY_QUIET, DELAY, EXPECTED_RUNTIME_ENABLED, EXPECTED_RUNTIME_MARGIN_MS,
     EXPECTED_RUNTIME_MARGIN_RANGE, EXPECTED_RUNTIME_RUNS, EXPECTED_RUNTIME_RUNS_RANGE,
     INSTANCE_BLACKOUT, INSTANCE_POOL_LINES, NO_PROGRESS_ENABLED, RANDOM_DELAY_ENABLED,
-    RANDOM_DELAY_MAX_MS, RANDOM_DELAY_MIN_MS, REMEDY_CHOICES, TASK_HELD_AFTER_MS,
-    TASK_HELD_AFTER_RANGE, TASK_HELD_ENABLED,
+    RANDOM_DELAY_MAX_MS, RANDOM_DELAY_MIN_MS, REMEDY_CHOICES, RESOURCE_BOOK_ENABLED,
+    TASK_HELD_AFTER_MS, TASK_HELD_AFTER_RANGE, TASK_HELD_ENABLED,
 };
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
@@ -314,6 +316,18 @@ pub(crate) static ROWS: &[KeyRow] = &[
         settable: Settable::Yes,
         reader: "SS-4",
         since: "0.12.34",
+    },
+    // Workflow #522 BOOK-B4a-3 (`actingd-config` revision 65): the instance's own resource book
+    // switch; the section's value in effect is its default.
+    KeyRow {
+        name: KeyName::PerInstance(RESOURCE_BOOK_ENABLED),
+        file_path: FilePath::InstanceMember,
+        value_type: ValueType::Boolean,
+        range: KeyRange::Any,
+        default: DefaultSource::Section(RESOURCE_BOOK_ENABLED),
+        settable: Settable::Yes,
+        reader: "BOOK-B4a-3",
+        since: "0.12.190",
     },
     // STILL-1 (register §1.249): the instance's own still limit; the section's value in effect is
     // its default.

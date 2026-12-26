@@ -75,6 +75,15 @@
 //! What goes wrong on this path (a lock, the catalog, the clock) is one Warning
 //! `resource_book_unwritten` caused by it, and nothing of it is compared; the readings, the run's
 //! terminal, its records and the host go on as they would without it (ruling 26).
+//!
+//! Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; `contracts/resource-readings.md`,
+//! "Bookings", *Read by the scheduler*): the first reader. Where `scheduling.resource_book.enabled` is
+//! on (off by default), an evaluation and the admission of its intents are given the instance's
+//! book ([`HostShared::give_resource_books_under_gate`]). The book is written the same whether the
+//! switch is on or off. What it cannot be trusted for is noted beside it, in memory
+//! ([`BookDoubt`]): a write that failed ([`HostShared::doubt_book`]), a stored book that could not be
+//! read, and the keys booked when the switch was turned off (`BookUse::note_switched`); each of those
+//! keys is unknown until it is read again.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -82,13 +91,15 @@ use super::*;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
     BookBase, BookDrift, BookReading, BookRule, KeyRegeneration, KeyTrail, RunBooking, RunTrails,
-    TrailRoot, book_run, catalog_book_keys, fact_capacity, key_regeneration, stop_book,
+    TrailRoot, awaits_reading, book_run, catalog_book_keys, fact_capacity, key_regeneration,
+    row_state, stop_book,
 };
 use actingcommand_contract::{
     RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY, ResourceBook, ResourceBookDefect,
     ResourceBookEndReason, ResourceBookProblem, ResourceBookState, ResourceBookWrite,
     ResourceBookingDeclaration, resource_book_snapshot_id,
 };
+use actingcommand_policy::{GivenBook, GivenBookState, GivenBooks};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
@@ -103,6 +114,18 @@ const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 #[derive(Debug, Default)]
 pub(super) struct BookUse {
     since_unix_ms: AtomicU64,
+    /// Workflow #522 BOOK-B4a-3: by instance alias, what of its book an evaluation does not take as
+    /// it stands. In memory only: a start stops every row in force, which no longer needs it.
+    doubts: Mutex<BTreeMap<String, BookDoubt>>,
+    /// Workflow #522 BOOK-B4a-3, test only: how many times an evaluation's or an admission's inputs
+    /// read an instance's book (never while its switch is off, but for the keys it was turned off
+    /// on).
+    #[cfg(test)]
+    given_book_reads: AtomicUsize,
+    /// Workflow #522 BOOK-B4a-3, test only: the next write of a book is refused, as a store that
+    /// does not take it refuses it.
+    #[cfg(test)]
+    write_refused: AtomicBool,
     /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings read an
     /// instance's book (the coordinator's rulings of 12-20 on B3, ruling 30: never while books are
     /// not in use).
@@ -166,6 +189,108 @@ impl BookUse {
         Ok(())
     }
 }
+
+/// Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; `contracts/instance-fact-store.md`,
+/// "Resource book facts"): what of one instance's book an evaluation does not take as it stands.
+/// Each part says that a key's record may hold more than there is; a key leaves it once a newer real
+/// reading of it is in the store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct BookDoubt {
+    /// A write of the book, or a part of one, failed then (`resource_book_unwritten`): a row still in
+    /// force may be one that write would have stopped or booked on. Every row based on a reading
+    /// observed by then counts as stopped.
+    unwritten_unix_ms: Option<u64>,
+    /// The book itself could not be read (`resource_book_record_unreadable`): which keys it had
+    /// booked is not known.
+    lost: Option<LostBook>,
+    /// The instance's switch was turned off then: every row that had booked on a reading observed by
+    /// then keeps its key unknown. `None` once each such key was read, and while the switch is on.
+    switched_off_unix_ms: Option<u64>,
+}
+
+/// Workflow #522 BOOK-B4a-3: a stored book the format could not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LostBook {
+    /// When it was written. The first path that meets it replaces it (ruling 14), so whatever it had
+    /// booked is on readings observed by then.
+    written_unix_ms: u64,
+    /// The keys a real reading observed after it was seen of: known again, by whatever writes them
+    /// from then on.
+    read: BTreeSet<String>,
+}
+
+impl BookUse {
+    /// `change` made to what is noted of the instance `alias`, and what it then is. A thread that
+    /// ended while it held the notes left them whole: each change is one assignment.
+    fn doubt<T>(&self, alias: &str, change: impl FnOnce(&mut BookDoubt) -> T) -> T {
+        let mut doubts = self
+            .doubts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let noted = doubts.entry(alias.to_owned()).or_default();
+        let answer = change(noted);
+        if *noted == BookDoubt::default() {
+            doubts.remove(alias);
+        }
+        answer
+    }
+
+    /// A write of the instance `alias`'s book failed at `at_unix_ms`.
+    fn note_unwritten(&self, alias: &str, at_unix_ms: u64) {
+        self.doubt(alias, |noted| {
+            noted.unwritten_unix_ms = noted.unwritten_unix_ms.max(Some(at_unix_ms));
+        });
+    }
+
+    /// The instance `alias`'s stored book, written at `written_unix_ms`, could not be read. Met
+    /// again, it keeps the keys read since.
+    fn note_lost(&self, alias: &str, written_unix_ms: u64) {
+        self.doubt(alias, |noted| {
+            if noted
+                .lost
+                .as_ref()
+                .is_none_or(|lost| lost.written_unix_ms < written_unix_ms)
+            {
+                noted.lost = Some(LostBook {
+                    written_unix_ms,
+                    read: BTreeSet::new(),
+                });
+            }
+        });
+    }
+
+    /// The instance `alias`'s switch was turned on or off (`on`) at `at_unix_ms`. Turned off, its
+    /// record of a key booked meanwhile says more than there is, so turning it off is not only not
+    /// looking at the book; turned on, its rows say it again.
+    pub(super) fn note_switched(&self, alias: &str, on: bool, at_unix_ms: u64) {
+        self.doubt(alias, |noted| {
+            noted.switched_off_unix_ms = (!on).then_some(at_unix_ms);
+        });
+    }
+
+    /// An evaluation's or an admission's inputs read an instance's book (counted in tests only).
+    fn note_given_book_read(&self) {
+        #[cfg(test)]
+        self.given_book_reads.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Workflow #522 BOOK-B4a-3, test only: the refusal of a book's write a test asked for.
+    #[cfg(test)]
+    fn refused_write_for_test(&self) -> RuntimeHostResult<()> {
+        if self.write_refused.swap(false, Ordering::AcqRel) {
+            return Err(RuntimeHostError::request(
+                crate::codes::test_spellings::TestCode::BookWriteRefusedForTest,
+                crate::codes::test_spellings::TestLocation::RefuseBookWriteForTest,
+                RuntimeErrorCode::InvalidRequest,
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Workflow #522 BOOK-B4a-3: the identity of what each instance's book gives an evaluation, by
+/// instance alias: every instance whose books are in use, a row given or not. Empty while none is.
+pub(super) type GivenBookIdentities = BTreeMap<String, String>;
 
 /// What a run's package says of its book, noted once before it executes.
 #[derive(Debug, Clone)]
@@ -302,6 +427,9 @@ pub(super) struct BookNotes {
     /// links their warnings are recorded under ([`Self::on_run`]).
     drifts: Vec<BookDrift>,
     links: Option<EventLinksDraft>,
+    /// Workflow #522 BOOK-B4a-3: what failed is already noted against the instance's rows
+    /// ([`HostShared::doubt_book`]).
+    doubted: bool,
 }
 
 impl BookNotes {
@@ -316,7 +444,13 @@ impl BookNotes {
             uncounted: None,
             drifts: Vec::new(),
             links: None,
+            doubted: false,
         }
+    }
+
+    /// Whether anything of what it notes is a `resource_book_unwritten`.
+    fn left_unwritten(&self) -> bool {
+        self.refused.is_some() || !self.unwritten.is_empty() || self.uncounted.is_some()
     }
 
     fn failed(alias: &str, operation: ResourceBookLocation, error: RuntimeHostError) -> Self {
@@ -443,12 +577,14 @@ impl HostShared {
                 .map(|(record, _, _)| (record.content.clone(), record.observed_at_unix_ms));
             let book = match &previous {
                 None => ResourceBook::default(),
-                Some((content, _)) => {
-                    ResourceBook::read_content(content, alias).unwrap_or_else(|defect| {
+                Some((content, written_unix_ms)) => ResourceBook::read_content(content, alias)
+                    .unwrap_or_else(|defect| {
                         notes.unreadable = Some(defect);
+                        // Workflow #522 BOOK-B4a-3: in this hold of the gate, before the book this
+                        // edit writes in its place could be read as one that booked nothing.
+                        self.book_use.note_lost(alias, *written_unix_ms);
                         ResourceBook::default()
-                    })
-                }
+                    }),
             };
             // The second fix round's ruling 14: an unreadable record is replaced by the first path
             // that meets it.
@@ -462,19 +598,7 @@ impl HostShared {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .filter_map(|fact_key| {
-                    let (record, _, event_id) = facts.active_revision(&scope, &fact_key)?;
-                    let base = BookBase {
-                        event: book_identifier_text(&event_id)?,
-                        value: match &record.content {
-                            FactContent::Inline {
-                                value: ContractFactValue::Integer(value),
-                            } if *value >= 0 => Some(*value),
-                            _ => None,
-                        },
-                        observed_at_unix_ms: record.observed_at_unix_ms,
-                        expires_at_unix_ms: record.expires_at_unix_ms,
-                        reading: facts.active_is_reading(&scope, &fact_key),
-                    };
+                    let base = book_base(&facts, &scope, &fact_key)?;
                     Some((fact_key, base))
                 })
                 .collect::<BTreeMap<_, _>>();
@@ -499,6 +623,11 @@ impl HostShared {
             None if read.unreadable => (replace.0, replace.1.to_owned()),
             None => return Ok(notes),
         };
+        #[cfg(test)]
+        if let Err(error) = self.book_use.refused_write_for_test() {
+            notes.refused = Some(error);
+            return Ok(notes);
+        }
         let observed_at_unix_ms = previous.map_or(now_unix_ms, |(_, observed_at_unix_ms)| {
             now_unix_ms.max(observed_at_unix_ms.saturating_add(1))
         });
@@ -634,6 +763,10 @@ impl HostShared {
                 Err(error) => failed(error),
             }
         }
+        match self.book_resets(&alias, &notes.booking) {
+            Ok(cleared) => notes.booking.cleared = cleared,
+            Err(error) => failed(error),
+        }
         notes.booking.trails = trails.keys;
         notes.booking.readings = trails.readings;
         if let Some(task_id) = &notes.catalog_task {
@@ -759,16 +892,7 @@ impl HostShared {
     ) -> RuntimeHostResult<ReadingRules> {
         #[cfg(test)]
         self.book_use.refused_rules_for_test()?;
-        let (server_id, game_id) = self.silence_identity(alias)?;
-        let instance = InstanceSnapshot {
-            instance_id: alias.to_owned(),
-            server_id,
-            game_id,
-            host_id: String::new(),
-            available: true,
-            capability_operation_ids: Vec::new(),
-            preferred_task_ids: Vec::new(),
-        };
+        let instance = self.book_instance(alias)?;
         let policy = lock(self.policy()?, ResourceBookLocation::BookRun)?;
         let Some(catalog) = policy.active_loaded() else {
             return Ok(ReadingRules::default());
@@ -804,6 +928,63 @@ impl HostShared {
             read.rules.insert(fact_key.clone(), rule);
         }
         Ok(read)
+    }
+
+    /// Workflow #522 BOOK-B4a-3: when a timeline reset of the catalog in force last cleared, by now,
+    /// each key of the instance `alias` the run `booking` books or adjusts, as an evaluation judges a
+    /// reset ([`Self::book_rules`] judges those of its readings at their frames). The catalog is read
+    /// only for a run that names such a key, and the instance and the clock only for a key a reset of
+    /// it names.
+    fn book_resets(
+        &self,
+        alias: &str,
+        booking: &RunBooking,
+    ) -> RuntimeHostResult<BTreeMap<String, u64>> {
+        let keys = booking
+            .bookings
+            .iter()
+            .map(|booking| booking.fact_key.as_str())
+            .chain(booking.adjusts.iter().map(String::as_str))
+            .collect::<BTreeSet<_>>();
+        if keys.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let active = lock(self.policy()?, ResourceBookLocation::BookRun)?.active_loaded();
+        let Some(catalog) = active else {
+            return Ok(BTreeMap::new());
+        };
+        let events = &catalog.compiled().catalog().timeline.events;
+        let mut cleared = BTreeMap::new();
+        for fact_key in keys {
+            if !events.iter().any(|event| event.invalidates_key(fact_key)) {
+                continue;
+            }
+            let reset = actingcommand_policy::latest_fact_reset(
+                catalog.compiled(),
+                &self.book_instance(alias)?,
+                fact_key,
+                self.book_time(&mut None)?,
+            )?;
+            if let Some(reset) = reset {
+                cleared.insert(fact_key.to_owned(), reset);
+            }
+        }
+        Ok(cleared)
+    }
+
+    /// The instance `alias` as a timeline reset's scope is judged on it: its server and game those
+    /// the policy names it by.
+    fn book_instance(&self, alias: &str) -> RuntimeHostResult<InstanceSnapshot> {
+        let (server_id, game_id) = self.silence_identity(alias)?;
+        Ok(InstanceSnapshot {
+            instance_id: alias.to_owned(),
+            server_id,
+            game_id,
+            host_id: String::new(),
+            available: true,
+            capability_operation_ids: Vec::new(),
+            preferred_task_ids: Vec::new(),
+        })
     }
 
     /// The Runtime clock's time one read of the rules judges at ([`Self::book_rules`]), sampled
@@ -981,6 +1162,9 @@ impl HostShared {
             BookNotes::failed(&notes.alias, ResourceBookLocation::BookRun, error)
         });
         edited.uncounted = notes.uncounted;
+        // Workflow #522 BOOK-B4a-3: before the gate is released, so that no evaluation reads the
+        // rows this write left as they were.
+        self.doubt_book(&mut edited);
         Some(edited)
     }
 
@@ -997,34 +1181,237 @@ impl HostShared {
         by: Option<&str>,
         subject: &str,
     ) {
-        let result = (|| -> RuntimeHostResult<BookNotes> {
-            let _gate = lock(&self.fact_write_gate, ResourceBookLocation::Stop)?;
-            self.edit_resource_book_under_gate(
-                alias,
-                ResourceBookLocation::Stop,
-                &BTreeSet::new(),
-                (ResourceBookWrite::Stopped(reason), subject),
-                |book| {
-                    book.rows()
-                        .any(|(_, row)| row.state == ResourceBookState::InForce)
-                },
-                |book, _, _| {
-                    let (changed, unwritten) = stop_book(book, reason, by);
-                    (changed || !unwritten.is_empty()).then(|| BookEdit {
-                        write: changed.then_some(ResourceBookWrite::Stopped(reason)),
-                        subject: subject.to_owned(),
-                        underflows: Vec::new(),
-                        unwritten,
-                        drifts: Vec::new(),
+        let failed = |error| BookNotes::failed(alias, ResourceBookLocation::Stop, error);
+        let notes = match lock(&self.fact_write_gate, ResourceBookLocation::Stop) {
+            Err(error) => failed(error),
+            Ok(_gate) => {
+                let mut notes = self
+                    .edit_resource_book_under_gate(
+                        alias,
+                        ResourceBookLocation::Stop,
+                        &BTreeSet::new(),
+                        (ResourceBookWrite::Stopped(reason), subject),
+                        |book| {
+                            book.rows()
+                                .any(|(_, row)| row.state == ResourceBookState::InForce)
+                        },
+                        |book, _, _| {
+                            let (changed, unwritten) = stop_book(book, reason, by);
+                            (changed || !unwritten.is_empty()).then(|| BookEdit {
+                                write: changed.then_some(ResourceBookWrite::Stopped(reason)),
+                                subject: subject.to_owned(),
+                                underflows: Vec::new(),
+                                unwritten,
+                                drifts: Vec::new(),
+                            })
+                        },
+                    )
+                    .unwrap_or_else(failed);
+                // Workflow #522 BOOK-B4a-3: before the gate is released, as at a run's end.
+                self.doubt_book(&mut notes);
+                notes
+            }
+        };
+        self.record_book_notes(notes);
+    }
+
+    /// Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26): what a write of a book could
+    /// not write (every `resource_book_unwritten`) noted against the instance's rows, once: a row
+    /// that should have stopped, or booked, may still be in force as it was, so an evaluation that
+    /// reads the book takes every row based on a reading observed by now as stopped, until the key is
+    /// read again. Noted whether the instance's switch is on or off, since it may be turned on. A
+    /// clock that cannot be read notes the end of time: no row counts until the next start.
+    fn doubt_book(&self, notes: &mut BookNotes) {
+        if notes.doubted || !notes.left_unwritten() {
+            return;
+        }
+        notes.doubted = true;
+        let at_unix_ms = match self.clock.sample() {
+            Ok(sample) => sample.unix_ms,
+            Err(error) => {
+                self.fatal.report_warning(&error.outcome());
+                u64::MAX
+            }
+        };
+        self.book_use.note_unwritten(&notes.alias, at_unix_ms);
+    }
+
+    /// Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; `contracts/instance-fact-store.md`,
+    /// "Projection into the evaluation"): gives the inputs of an evaluation or an admission at
+    /// `now_unix_ms` (`facts` and `readings`, projected in the caller's hold of the fact write gate)
+    /// the resource books of the instances whose `scheduling.resource_book.enabled` is on, and puts
+    /// them into the inputs' identity. Answers each such instance's own identity, which its intents'
+    /// view holds (`dispatch_view_identity`).
+    ///
+    /// **With every switch off nothing changes.** An instance whose switch is off is passed over
+    /// before anything of its book is read; where that leaves none, `facts` and `readings` are not
+    /// touched, so the evaluation reads the inputs, and hashes the bytes, it did before there were
+    /// books, whatever the books hold. The one exception is an instance just turned off: its record
+    /// of a key says nothing of what was booked on it, and the spending gates would let that be spent
+    /// twice, so each such key stays unknown until it is read once; the first inputs that find none
+    /// left forget it, and from then on it is passed over as any other.
+    ///
+    /// Only the evaluation and the admission ask for the books. Every other reader of the policy's
+    /// inputs (the pools' and the goals' views, the input identity of a position, the forward
+    /// projection, the strategy report) reads the records.
+    pub(super) fn give_resource_books_under_gate(
+        &self,
+        facts: &mut EvaluationFacts,
+        readings: &mut actingcommand_policy::GivenPoolReadings,
+        now_unix_ms: u64,
+    ) -> RuntimeHostResult<GivenBookIdentities> {
+        let aliases = facts
+            .instances
+            .iter()
+            .map(|instance| instance.instance_id.as_str())
+            .collect::<Vec<_>>();
+        let switches = self.resource_book_context(&aliases, HostLocation::ProjectPolicyFacts)?;
+        let mut books = GivenBooks::default();
+        let mut identities = GivenBookIdentities::new();
+        for (alias, on) in switches {
+            let Some(rows) = self.given_rows_under_gate(&alias, on, now_unix_ms)? else {
+                continue;
+            };
+            books.use_on(&alias);
+            for (fact_key, row) in &rows {
+                books.give(&alias, fact_key, *row);
+            }
+            identities.insert(alias, given_book_identity(&rows)?);
+        }
+        if !identities.is_empty() {
+            readings.give_books(books);
+            facts.fact_snapshot_id =
+                crate::fact_store::snapshot_id_with_books(&facts.fact_snapshot_id, &identities)?;
+        }
+        Ok(identities)
+    }
+
+    /// What the book of the instance `alias` gives the inputs at `now_unix_ms`, by key
+    /// ([`row_state`]), its switch `on` or not; `None` where its book is not in use, which reads
+    /// nothing of it. A stored book the format cannot read gives no row and fails nothing, on this
+    /// instance or another: each key it may have booked is unknown until it is read again
+    /// ([`LostBook`]), and the next path that writes the book tells it (ruling 14).
+    fn given_rows_under_gate(
+        &self,
+        alias: &str,
+        on: bool,
+        now_unix_ms: u64,
+    ) -> RuntimeHostResult<Option<BTreeMap<String, GivenBook>>> {
+        let doubt = self.book_use.doubt(alias, |noted| noted.clone());
+        if !on && doubt.switched_off_unix_ms.is_none() {
+            return Ok(None);
+        }
+        // Since when the rows are not to be taken as they stand.
+        let since = if on {
+            doubt.unwritten_unix_ms
+        } else {
+            doubt.switched_off_unix_ms
+        };
+        self.book_use.note_given_book_read();
+        let scope = FactScope::Instance {
+            instance_id: alias.to_owned(),
+        };
+        let facts = lock(&self.facts, HostLocation::ProjectPolicyFacts)?;
+        let book = match facts
+            .active_record(&scope, RESOURCE_BOOK_FACT_KEY)
+            .map(|record| {
+                ResourceBook::read_content(&record.content, alias)
+                    .map_err(|_| record.observed_at_unix_ms)
+            }) {
+            None => ResourceBook::default(),
+            Some(Ok(book)) => book,
+            Some(Err(written_unix_ms)) => {
+                self.book_use.note_lost(alias, written_unix_ms);
+                ResourceBook::default()
+            }
+        };
+        let mut rows = BTreeMap::new();
+        for (fact_key, row) in book.rows() {
+            // A key the store holds no record of is unknown as it is.
+            let Some(record) = book_base(&facts, &scope, fact_key) else {
+                continue;
+            };
+            let state =
+                if since.is_some_and(|since| awaits_reading(row, &record, since, now_unix_ms)) {
+                    Some(GivenBookState::Stopped {
+                        as_of_unix_ms: row.as_of_unix_ms,
                     })
+                } else {
+                    // Turned off, a row says nothing but that its key waits.
+                    row_state(row, &record).filter(|_| on)
+                };
+            if let Some(state) = state {
+                rows.insert(
+                    fact_key.to_owned(),
+                    GivenBook {
+                        record_observed_at_unix_ms: record.observed_at_unix_ms,
+                        state,
+                    },
+                );
+            }
+        }
+        self.give_lost_keys(alias, &facts, now_unix_ms, &mut rows);
+        if !on && rows.is_empty() {
+            // Every key booked before the switch was turned off was read since.
+            self.book_use
+                .doubt(alias, |noted| noted.switched_off_unix_ms = None);
+            return Ok(None);
+        }
+        Ok(Some(rows))
+    }
+
+    /// Workflow #522 BOOK-B4a-3: the keys the instance `alias`'s unreadable book may have booked, if
+    /// one was met ([`LostBook`]), each stopped in `rows` while its record is not known to be newer:
+    /// a record the Runtime published from a reading of a package, or an adjustment of one, that has
+    /// not expired at `now_unix_ms`, until a real reading observed after the book was written is
+    /// seen. Once none is left the book is forgotten.
+    fn give_lost_keys(
+        &self,
+        alias: &str,
+        facts: &InstanceFactStore,
+        now_unix_ms: u64,
+        rows: &mut BTreeMap<String, GivenBook>,
+    ) {
+        let Some(lost) = self.book_use.doubt(alias, |noted| noted.lost.clone()) else {
+            return;
+        };
+        let mut read = lost.read;
+        let mut unread = false;
+        for (record, reading) in facts.own_package_readings(alias) {
+            if reading && record.observed_at_unix_ms > lost.written_unix_ms {
+                read.insert(record.key.clone());
+            }
+            let holds_amount = matches!(
+                &record.content,
+                FactContent::Inline {
+                    value: ContractFactValue::Integer(_),
+                }
+            );
+            if read.contains(&record.key)
+                || !holds_amount
+                || record
+                    .expires_at_unix_ms
+                    .is_some_and(|expires| expires < now_unix_ms)
+            {
+                continue;
+            }
+            unread = true;
+            rows.insert(
+                record.key.clone(),
+                GivenBook {
+                    record_observed_at_unix_ms: record.observed_at_unix_ms,
+                    state: GivenBookState::Stopped {
+                        as_of_unix_ms: lost.written_unix_ms,
+                    },
                 },
-            )
-        })();
-        self.record_book_notes(
-            result.unwrap_or_else(|error| {
-                BookNotes::failed(alias, ResourceBookLocation::Stop, error)
-            }),
-        );
+            );
+        }
+        self.book_use.doubt(alias, |noted| {
+            noted.lost = unread.then_some(LostBook {
+                written_unix_ms: lost.written_unix_ms,
+                read,
+            });
+        });
     }
 
     /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 7 and 11): the start
@@ -1185,7 +1572,11 @@ impl HostShared {
     /// confirmation that could not be counted: `resource_book_unwritten` with its cause). Each is
     /// one Warning `runtime.failed` with system links and the same line in the daemon's log; none
     /// names an amount. Nothing fails here: a warning that cannot be recorded is still in the log.
-    pub(super) fn record_book_notes(&self, notes: BookNotes) {
+    /// Workflow #522 BOOK-B4a-3: every `resource_book_unwritten` leaves here, so what was not noted
+    /// against the instance's rows in the write's own hold of the gate is noted here
+    /// ([`Self::doubt_book`]).
+    pub(super) fn record_book_notes(&self, mut notes: BookNotes) {
+        self.doubt_book(&mut notes);
         let operation = notes.operation;
         if let Some(defect) = &notes.unreadable {
             self.record_resource_book_unreadable(&notes.alias, defect);
@@ -1353,6 +1744,59 @@ impl HostShared {
     }
 }
 
+/// The active record of `fact_key` under exactly `scope` as a book reads it; `None` without one, or
+/// for one whose event has no text.
+fn book_base(facts: &InstanceFactStore, scope: &FactScope, fact_key: &str) -> Option<BookBase> {
+    let (record, _, event_id) = facts.active_revision(scope, fact_key)?;
+    Some(BookBase {
+        event: book_identifier_text(&event_id)?,
+        value: match &record.content {
+            FactContent::Inline {
+                value: ContractFactValue::Integer(value),
+            } if *value >= 0 => Some(*value),
+            _ => None,
+        },
+        observed_at_unix_ms: record.observed_at_unix_ms,
+        expires_at_unix_ms: record.expires_at_unix_ms,
+        reading: facts.active_is_reading(scope, fact_key),
+    })
+}
+
+/// Workflow #522 BOOK-B4a-3: the identity of what one instance's book gives an evaluation: each
+/// key's row, in key order.
+fn given_book_identity(rows: &BTreeMap<String, GivenBook>) -> RuntimeHostResult<String> {
+    // A key's name, its record's observation, the booked and the spendable value (none once its
+    // row stopped) and when they were last set.
+    type GivenRow<'a> = (&'a str, u64, Option<(u64, u64)>, u64);
+    let rows = rows
+        .iter()
+        .map(|(fact_key, given)| {
+            let (amounts, as_of_unix_ms) = match given.state {
+                GivenBookState::InForce {
+                    value,
+                    spendable,
+                    as_of_unix_ms,
+                } => (Some((value, spendable)), as_of_unix_ms),
+                GivenBookState::Stopped { as_of_unix_ms } => (None, as_of_unix_ms),
+            };
+            (
+                fact_key.as_str(),
+                given.record_observed_at_unix_ms,
+                amounts,
+                as_of_unix_ms,
+            )
+        })
+        .collect::<Vec<GivenRow<'_>>>();
+    let bytes = serde_json::to_vec(&rows).map_err(|_| {
+        RuntimeHostError::fatal(
+            HostCode::FactSnapshotEncodeFailed,
+            HostLocation::HashPolicyFactSnapshot,
+            RuntimeErrorCode::RuntimeHalted,
+        )
+    })?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
 /// Workflow #522 BOOK-B4a-1: the evaluation time of the instant `at_unix_ms` by the sample `now` of
 /// the Runtime clock: its monotonic coordinate as far from the sample's as the instant is.
 fn time_at(now: EvaluationTime, at_unix_ms: u64) -> EvaluationTime {
@@ -1512,5 +1956,25 @@ impl RuntimeHost {
             .rules_refused
             .store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Workflow #522 BOOK-B4a-3, test only: the next write of a resource book on this host is
+    /// refused, as a store that does not take it refuses it.
+    pub(crate) fn refuse_book_write_for_test(&self) -> RuntimeHostResult<()> {
+        self.shared_ref(ResourceBookLocation::Write)?
+            .book_use
+            .write_refused
+            .store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Workflow #522 BOOK-B4a-3, test only: how many times the inputs of an evaluation or an
+    /// admission have read an instance's book on this host.
+    pub(crate) fn given_book_reads_for_test(&self) -> RuntimeHostResult<usize> {
+        Ok(self
+            .shared_ref(ResourceBookLocation::Write)?
+            .book_use
+            .given_book_reads
+            .load(Ordering::Acquire))
     }
 }

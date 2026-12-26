@@ -1006,6 +1006,13 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26, ruling 2): with `refreshing`, a
 /// candidate the lines hold because their pool's amount is unknown asks for that pool's reading,
 /// where its instance's resource books are in use ([`asking_for_pools`]).
+///
+/// BOOK-B4a-3: `stopped_goals` holds, by work index, the pools a goal bounds the candidate's turns on
+/// whose key's row stopped. A capped round that passed a candidate for them holds it until the round
+/// ends, before the check that would hold it for them again ([`super::hold_unbounded_turns`]), and a
+/// round can last: another member of it may wait at another pool's line. So a candidate still waiting
+/// for such a pool says so after the round's reason and asks for the reading as it did when it was
+/// passed; what the round decides is unchanged.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
     context: &PlacementContext<'_>,
@@ -1014,6 +1021,7 @@ pub(super) fn gate(
     work: &mut [TaskWork],
     weights: &BTreeMap<usize, BTreeMap<String, PoolWeight>>,
     unread_goals: &BTreeMap<usize, Vec<String>>,
+    stopped_goals: &BTreeMap<usize, Vec<String>>,
     refreshing: bool,
     affected: &mut Vec<AffectedCandidate>,
     memory: &mut CappedMemory,
@@ -1148,7 +1156,29 @@ pub(super) fn gate(
                             held_unknown
                                 .extend(asking_for_pools(context, &candidate, task_work, unknown));
                         }
+                        let goal_pools = stopped_goals
+                            .get(&candidate.work_index)
+                            .filter(|_| capped::passed_for_goal_pool(&held.reason));
                         defer(task_work, held.reason);
+                        if let Some(goal_pools) = goal_pools
+                            && let Some(first) = goal_pools
+                                .first()
+                                .and_then(|pool_id| context.pool_specs.get(pool_id.as_str()))
+                        {
+                            let unknown_reason =
+                                context
+                                    .pool_values
+                                    .unknown_reason(first, facts, context.time);
+                            task_work
+                                .reasons
+                                .push(capped::unknown_goal_reason(first, unknown_reason));
+                            if refreshing {
+                                let unread = goal_pools.iter().map(String::as_str);
+                                held_unknown.extend(asking_for_pools(
+                                    context, &candidate, task_work, unread,
+                                ));
+                            }
+                        }
                         continue;
                     }
                     Disposition::Member { benefit, mut slot } => {
