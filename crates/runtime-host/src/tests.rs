@@ -1234,6 +1234,9 @@ mod gate_522_book_b2;
 // a key read exactly or within a regenerating range, a drift, what is not compared, and a rule
 // that cannot be read.
 mod gate_522_book_b3;
+// Workflow #522 BOOK-B4a-1: a stopped row goes with an adjustment's write of its key, and a key a
+// timeline reset cleared since its row's base is not compared.
+mod gate_522_book_b4a;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;
