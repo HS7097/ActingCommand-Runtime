@@ -987,7 +987,32 @@ reserve and queues its own continuation (ordered first, never gated); the run's 
 its own run links, hands the key back to that continuation. Rung 2's entry and stop, and rung
 3's Stop, Start and readiness wait, are each preceded by a renewal to their configured bound
 plus `hold.margin_ms`; a claim and each continuation are granted `hold.claim_ttl_ms`, and a key
-within `host_claims.renewal_slack_ms` of a step's bound is not renewed:
+within `host_claims.renewal_slack_ms` of a step's bound is not renewed.
+
+The scheduler takes a renewal only above its heartbeat bound (5 000 ms) and at most the longest
+renewal, a task's longest deadline plus that bound. The ladder asks for none outside these bounds,
+which it takes from the scheduler's own configuration: a longer one is cut to the longest renewal,
+and a due one no longer than the heartbeat bound (at the default `hold.margin_ms`, that margin
+alone) is made to the shortest the scheduler takes, a millisecond above the bound. A renewal the
+scheduler refuses all the same, whatever the code, concerns this climb alone and never stops the
+Runtime ([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"). This holds for every renewal
+the ladder makes of its key, those within rung 3's Stop and Start included (before the wait for the
+old emulator to exit, before the end of its process, before a launch is sent a second time); a
+rung's package run renews the key it was handed as every run does. What the refusal does to the
+climb depends on what it came before:
+
+- a rung's step or run: that rung fails with the refusal, and the climb goes on to the next rung
+  while the ladder still holds its key;
+- a hold, a probe after a hold or the settle gate's rerun: the climb ends, the return-home rung
+  recorded failed with the refusal and the ladder `exhausted`;
+- the settle gate's first probe (nothing held yet): no probe is made, the return-home rung is
+  recorded failed with its own run's code, and the climb goes on to the next rung while the ladder
+  still holds its key; with no rung left the ladder ends `exhausted`, interrupted by the refusal.
+
+A rung failed with the refusal is recorded with the refusal's code, except when the key has expired
+or is gone (`lease_expired`, `lease_missing`): that is a holding interruption, so the rung is
+recorded `recovery_ladder_interrupted` caused by that code, and a climb that has not ended with it
+ends at its next holding check. The rungs:
 
 - `return_home`: the failed run's bound recovery package (`--recovery-package`) runs as a
   standalone contained task (default response deadline, self-minted request and correlation
@@ -1318,7 +1343,8 @@ most `busy.screen.change_max_milli`.
 - **Probe unavailable**: a probe capture that fails or is refused (the capture path records its
   own failure), or frames the measure cannot compare (recorded as `capture_frame_invalid`,
   caused by the measure's refusal), make no verdict: the climb goes on as before the gate (after
-  a hold, to the next rung). A renewal refused before a probe is a holding interruption.
+  a hold, to the next rung). A renewal refused before a probe makes no probe either: before the
+  first one the climb goes on while the ladder holds its key, after a hold it ends ("Rungs").
 
 The screen hold's budget is its own, counted from the first changing verdict of the climb; the
 busy hold's is the busy ends'. A climb that starts at a later rung (a start rung past
@@ -1336,7 +1362,8 @@ declaration, [display-adapter.md](display-adapter.md)). When the frame shows one
 return-home rung runs again at once, as after a settled probe: no changing verdict is recorded
 for that recheck, and the run's end is handled as every return-home end. Since the comparison
 spends part of what the probe's renewal left, the ladder first renews its key to
-`hold.margin_ms`; a renewal refused there is a holding interruption. A page-graph package whose
+`hold.margin_ms`, or to the shortest renewal the scheduler takes when the margin is shorter
+("Rungs"); a renewal refused there ends the climb. A page-graph package whose
 `entry_page` is `any` (a return-home package starts from any screen) is compared too
 (LADDER-ANY, the coordinator's ruling of 12-10), with the pages its run recognises at its entry:
 every page of the package, the ones its first wait for any page evaluates, in one scene

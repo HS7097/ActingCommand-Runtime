@@ -10,17 +10,17 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `diagnostic_json_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports diagnostic json invalid. |
 | `diagnostic_schema_unavailable` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports diagnostic schema unavailable. |
 | `effective_configuration_capture_evidence_missing` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration capture evidence missing. |
-| `effective_configuration_fields_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration fields invalid. |
+| `effective_configuration_fields_invalid` | error | none | 0.12.0 | active | settled | written | An effective configuration record failed typed decoding or the constraints for its declared phase. |
 | `effective_configuration_schema_unsupported` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration schema unsupported. |
 | `effective_configuration_source_links_mismatch` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration source links mismatch. |
-| `effective_configuration_source_missing` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports effective configuration source missing. |
-| `frame_stat_failed` | error | none | 0.12.0 | active | pending | TBD | The frame listing (actingledger frames, Workflow #375 R5e) could not stat a frame's file at its object key for a reason other than its absence. |
+| `effective_configuration_source_missing` | error | none | 0.12.0 | active | settled | written | A capture or input configuration lacks a source position that resolves to an earlier ledger event. |
+| `frame_stat_failed` | error | none | 0.12.0 | active | settled | written | The frame listing could not enumerate the live store or inspect a selected frame object's file status. |
 | `frame_switches_unavailable` | error | none | 0.12.0 | active | pending | TBD | The frame listing found no config.parameters.top_level runtime fact naming the two frame retention dedup switches, so it cannot class frames as actingd does. |
 | `instance_binding_malformed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance binding malformed. |
 | `instance_bindings_incomplete` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance bindings incomplete. |
 | `instance_port_conflict` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance port conflict. |
-| `instance_port_unknown` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports instance port unknown. |
-| `invalid_event_filter` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid event filter. |
+| `instance_port_unknown` | error | none | 0.12.0 | active | settled | written | No eligible instance binding for the requested port was found through the view's snapshot position. |
+| `invalid_event_filter` | error | none | 0.12.0 | active | settled | written | The forensic reader could not decode the supplied event filters into a typed ledger query. |
 | `invalid_event_page` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid event page. |
 | `invalid_evidence_archive_path` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid evidence archive path. |
 | `invalid_request_id` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid request id. |
@@ -30,31 +30,31 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `invalid_view_options` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid view options. |
 | `kept_folder_cleared_record_invalid` | error | none | 0.12.0 | active | pending | TBD | A host.kept_folder_cleared runtime fact is not one row with a folder and a cleared_at_unix_ms. |
 | `legacy_diagnostic_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports legacy diagnostic invalid. |
-| `legacy_diagnostic_read_limit` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports legacy diagnostic read limit. |
+| `legacy_diagnostic_read_limit` | error | none | 0.12.0 | active | settled | written | A legacy diagnostic exceeded the 1 MiB whole-document read limit during task evidence expansion. |
 | `material_not_provided` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports material not provided. |
 | `material_read_encode_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports material read encode failed. |
 | `material_read_output_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports material read output failed. |
 | `report_serialization_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports report serialization failed. |
-| `runtime_facts_not_available` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts not available. |
+| `runtime_facts_not_available` | error | none | 0.12.0 | active | settled | written | The forensic command returned an unavailable status because the requested fact position lies beyond the opened ledger head. |
 | `runtime_facts_position_missing` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts position missing. |
 | `runtime_facts_read_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts read budget exceeded. |
 | `runtime_facts_source_incomplete` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts source incomplete. |
 | `stability_artifact_too_large` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports stability artifact too large. |
-| `stability_fields_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports stability fields invalid. |
+| `stability_fields_invalid` | error | none | 0.12.0 | active | settled | written | A recognized stability comparison failed typed decoding or the supported comparison and result checks. |
 | `stability_schema_unsupported` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports stability schema unsupported. |
 | `stability_source_links_mismatch` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports stability source links mismatch. |
 | `task_diagnostic_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic cursor invalid. |
 | `task_diagnostic_cursor_mismatch` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic cursor mismatch. |
-| `task_diagnostic_cursor_outside_window` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic cursor outside window. |
-| `task_diagnostic_framing_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic framing invalid. |
+| `task_diagnostic_cursor_outside_window` | error | none | 0.12.0 | active | settled | written | No eligible diagnostic reference in the selected event window matched the task record cursor. |
+| `task_diagnostic_framing_invalid` | error | none | 0.12.0 | active | settled | written | A task diagnostic row after the first lacked the required leading comma. |
 | `task_diagnostic_header_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic header invalid. |
 | `task_diagnostic_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic identity mismatch. |
 | `task_diagnostic_integrity_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic integrity failed. |
-| `task_diagnostic_open_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic open failed. |
+| `task_diagnostic_open_failed` | error | none | 0.12.0 | active | settled | written | The forensic reader could not open the ledger-referenced diagnostic stream for identification or paging. |
 | `task_diagnostic_page_limit` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic page limit. |
 | `task_diagnostic_read_failed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic read failed. |
-| `task_diagnostic_record_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic record invalid. |
+| `task_diagnostic_record_invalid` | error | none | 0.12.0 | active | settled | written | A task diagnostic row could not be decoded under its stream schema. |
 | `task_diagnostic_record_limit` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic record limit. |
 | `task_diagnostic_record_order_invalid` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic record order invalid. |
-| `task_diagnostic_trailing_data` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic trailing data. |
-| `task_diagnostic_unsealed` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic unsealed. |
+| `task_diagnostic_trailing_data` | error | none | 0.12.0 | active | settled | written | The task diagnostic stream contained additional data after its required closing line. |
+| `task_diagnostic_unsealed` | error | none | 0.12.0 | active | settled | written | The task diagnostic reader reached end of input before seeing the required stream closing line. |

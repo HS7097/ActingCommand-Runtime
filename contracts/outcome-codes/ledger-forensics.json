@@ -64,12 +64,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports effective configuration fields invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An effective configuration record failed typed decoding or the constraints for its declared phase. The export stopped.",
+      "common_causes": "The record shape may be invalid, or initial or entry recovery data may contain inconsistent timing, links, activity flags or a malformed package label.",
+      "handling": "Check the producer's phase-specific record against the supported schema, including the initial remaining time and permitted links. Export again only with valid evidence."
     },
     "effective_configuration_schema_unsupported": {
       "category": "error",
@@ -106,12 +106,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports effective configuration source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A capture or input configuration lacks a source position that resolves to an earlier ledger event.",
+      "common_causes": "The record omits the source sequence, or no snapshot event at that sequence precedes the configuration's verification.",
+      "handling": "Check the frozen history and source ordering before relying on the configuration. Do not reconstruct missing input evidence by sending another action."
     },
     "frame_stat_failed": {
       "category": "error",
@@ -120,12 +120,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The frame listing (actingledger frames, Workflow #375 R5e) could not stat a frame's file at its object key for a reason other than its absence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame listing could not enumerate the live store or inspect a selected frame object's file status.",
+      "common_causes": "The live inventory returned an I/O error, or metadata inspection failed for a reason other than absence or pending deletion.",
+      "handling": "Check store availability and access for the selected snapshot before listing again. Do not classify an unreadable object as missing or remove it."
     },
     "frame_switches_unavailable": {
       "category": "error",
@@ -190,12 +190,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports instance port unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No eligible instance binding for the requested port was found through the view's snapshot position.",
+      "common_causes": "The recorded history may not cover a binding to that port, or matching bindings use a configured serial instead.",
+      "handling": "Check the requested snapshot and eligible port bindings. Use a supported recorded identity; do not infer the current device is offline."
     },
     "invalid_event_filter": {
       "category": "error",
@@ -204,12 +204,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports invalid event filter.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The forensic reader could not decode the supplied event filters into a typed ledger query.",
+      "common_causes": "An origin, severity or excluded event type may be unknown, or a correlation identifier may be malformed.",
+      "handling": "Check filter spellings and identifier syntax before submitting the query. Do not interpret the rejection as zero matches."
     },
     "invalid_event_page": {
       "category": "error",
@@ -344,12 +344,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports legacy diagnostic read limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A legacy diagnostic exceeded the 1 MiB whole-document read limit during task evidence expansion.",
+      "common_causes": "The accumulated bytes, including line endings, exceed the single-record allowance for a legacy document.",
+      "handling": "Check the producer's document size and use a supported bounded diagnostic representation. Do not parse a truncated prefix or treat it as complete."
     },
     "material_not_provided": {
       "category": "error",
@@ -414,12 +414,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports runtime facts not available.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The forensic command returned an unavailable status because the requested fact position lies beyond the opened ledger head.",
+      "common_causes": "The opened ledger is empty or its last sequence is below the requested positive position.",
+      "handling": "Check the reported coverage and select a position present in the intended snapshot. Do not treat unavailability as an empty fact store."
     },
     "runtime_facts_position_missing": {
       "category": "error",
@@ -484,12 +484,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports stability fields invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A recognized stability comparison failed typed decoding or the supported comparison and result checks.",
+      "common_causes": "A required field or stop reason is invalid, or the mode, parameter list or comparison result is not supported.",
+      "handling": "Check the producer's comparison fields and supported exact-pixel format. Treat the comparison as unusable, never as evidence of no change."
     },
     "stability_schema_unsupported": {
       "category": "error",
@@ -554,12 +554,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic cursor outside window.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "No eligible diagnostic reference in the selected event window matched the task record cursor.",
+      "common_causes": "The artifact may lie on another event page or be skipped because the material was reported missing.",
+      "handling": "Check the event range and missing-material evidence. Use the cursor with its original window or start again from an available reference."
     },
     "task_diagnostic_framing_invalid": {
       "category": "error",
@@ -568,12 +568,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic framing invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A task diagnostic row after the first lacked the required leading comma. The reader withheld that artifact's page.",
+      "common_causes": "The producer may have omitted a separator or changed the expected line framing.",
+      "handling": "Check the original stream framing against the producer's format. Keep the diagnostic gap until a conforming verified source is available; do not repair individual lines by hand."
     },
     "task_diagnostic_header_invalid": {
       "category": "error",
@@ -624,12 +624,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic open failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The forensic reader could not open the ledger-referenced diagnostic stream for identification or paging.",
+      "common_causes": "The reference or object key may be invalid, or the referenced object may be inaccessible.",
+      "handling": "Check the ledger reference, authorized store root and current availability before another read. Do not bypass the store or infer how the task ended."
     },
     "task_diagnostic_page_limit": {
       "category": "error",
@@ -666,12 +666,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic record invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A task diagnostic row could not be decoded under its stream schema.",
+      "common_causes": "The row may not match the typed record format, or a version one stream contains a version two color digest or composite member target.",
+      "handling": "Check the producer's record schema and version pairing. Keep the artifact page unavailable until a compatible source can be verified."
     },
     "task_diagnostic_record_limit": {
       "category": "error",
@@ -708,12 +708,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic trailing data.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task diagnostic stream contained additional data after its required closing line.",
+      "common_causes": "A second document, extra record or even a blank line may follow the terminator.",
+      "handling": "Check the producer's stream boundary against the verified reference. Do not strip the extra data or use the preceding rows as a verified page."
     },
     "task_diagnostic_unsealed": {
       "category": "error",
@@ -722,12 +722,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic unsealed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task diagnostic reader reached end of input before seeing the required stream closing line.",
+      "common_causes": "A recognized stream may have ended after its header or a record without the closing delimiter.",
+      "handling": "Check stream completion and the stored artifact reference. Treat the page as incomplete and do not rely on rows already scanned."
     }
   },
   "locations": {
