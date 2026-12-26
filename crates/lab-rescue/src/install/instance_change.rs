@@ -81,11 +81,12 @@
 //!   member needs the instance quiet): then the operation's own pause step holds that one instance
 //!   first and its release step hands it back after the apply. Its checks are three: the instance
 //!   still registered (`bindings`), the new file in use (`config`) and (fix round 1, the
-//!   coordinator's ruling) the run-time instructions as they were (`instructions`), the comparison
-//!   the restart's row of that name makes (`super::postcheck::instructions_after_apply`): S0's are
-//!   recorded just before the apply is sent ([`record_instructions`]), and an instruction the new
-//!   file dropped or superseded ends the operation `post_check_failed` naming its key, the file in
-//!   place and the operation's own hold kept, as after a restart. A refused apply puts the file back,
+//!   coordinator's ruling) its run-time instructions as they were (`instructions`,
+//!   `super::postcheck::instructions_after_apply`; fix round 2: the instance's own alone, since the
+//!   Runtime runs on and others set theirs meanwhile): S0's are recorded just before the apply is
+//!   sent ([`record_instructions`]), and an instruction the new file dropped or superseded ends the
+//!   operation `post_check_failed` naming its key, the file in place and the operation's own hold
+//!   kept, as after a restart. A refused apply puts the file back,
 //!   then hands the pause back, as a removal's; one refused because another party holds the instance
 //!   names the way on from that hold ([`way_on`]); its `op resume` holds the instance again likewise;
 //!   its undo is allowed as an addition's (before the apply is sent, or once it was with no Runtime
@@ -736,11 +737,11 @@ fn send(
 /// resume`. Workflow #513 B1-3b (ruling 93): a removal's three: the alias not registered, no pause
 /// row of it (none in the status, none among the fact snapshot's pauses, `pause_row`), the new file
 /// in use; the pause is not handed back after them (its row went with the instance). Workflow #513
-/// B1-4: a changed entry's three: the instance still registered, the new file in use, and (fix round
-/// 1) the instructions recorded before the apply still in effect as they were, what the comparison
-/// read in `instructions` of the step's record and, when it failed, of the answer; one with nothing
-/// recorded fails. A pause it is held with is the release step's, and kept, the answer naming its
-/// release, when a check failed.
+/// B1-4: a changed entry's three: the instance still registered, the new file in use, and (since fix
+/// round 1) the instance's instructions recorded before the apply still in effect as they were, what
+/// the comparison read in `instructions` of the step's record and, when it failed, of the answer;
+/// one with nothing recorded fails. A pause it is held with is the release step's, and kept, the
+/// answer naming its release, when a check failed.
 fn verify(
     operation: &mut Operation<'_>,
     n: usize,
@@ -764,13 +765,14 @@ fn verify(
         .paused
         .as_ref()
         .map(|paused| paused.contains(&intent.alias));
-    // Workflow #513 B1-4 fix round 1: the instructions the change must keep, compared as the
-    // restart's row compares them.
+    // Workflow #513 B1-4 fix round 1: the instructions the change must keep, fix round 2: those of
+    // the changed instance.
     let instructions = if intent.change {
         let s0 = operation.journal().s0.as_ref();
         super::postcheck::instructions_after_apply(
             s0.and_then(|s0| s0.instructions.as_ref()),
             &config.instructions,
+            intent.instance_id.as_deref(),
         )
     } else {
         None

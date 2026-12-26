@@ -181,7 +181,8 @@ pub struct InstanceChangeRefusal {
     keys: Vec<String>,
     aliases: Vec<String>,
     generation: Option<u64>,
-    hold_reason: Option<SchedulingPauseReason>,
+    // Boxed, so the refusal stays below clippy's `result_large_err` size.
+    hold_reason: Option<Box<SchedulingPauseReason>>,
     cause: Option<Outcome>,
 }
 
@@ -257,7 +258,7 @@ impl InstanceChangeRefusal {
     /// Workflow #513 B1-4 fix round 1: the refusal of a change the instance's realtime takeover
     /// stands in the way of, naming the reason of its hold (`instance_not_quiet`).
     pub(super) fn held_by(mut self, hold_reason: SchedulingPauseReason) -> Self {
-        self.hold_reason = Some(hold_reason);
+        self.hold_reason = Some(Box::new(hold_reason));
         self
     }
 

@@ -27,14 +27,18 @@
 //   instance held, whose hold stays; and found by `op resume`;
 // - `b14_t11_config_restore_takes_the_same_path`;
 // - `b14_t12_a_live_file_another_hand_changed_refuses_before_anything_is_swapped`.
+// Fix round 2:
+// - `b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file`: of another instance and of
+//   none, set, cleared or changed while the file is applied, and before `op resume` reads them: the
+//   checks pass and the operation's own hold is handed back.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep.
 
 use super::files;
 use super::fixture::{FakeChange, FakeHost, OnceHook, tree, word, write_json};
 use super::gate_513_b1_3b::{
-    APPLIES, ID_A, OTHER, PERSON, TARGET, config_of, file_hash, journal_of, journals, link_of,
-    new_journals, request_words, rescue_line, running, step_kinds, step_named, step_names, step_of,
-    top_code, top_value, unfinished,
+    APPLIES, ID_A, ID_B, OTHER, PERSON, TARGET, config_of, file_hash, journal_of, journals,
+    link_of, new_journals, request_words, rescue_line, running, step_kinds, step_named, step_names,
+    step_of, top_code, top_value, unfinished,
 };
 use actingcommand_contract::InstanceChangeKind;
 use serde_json::{Value, json};
@@ -94,6 +98,11 @@ fn instructions() -> Vec<(String, String)> {
 /// The configuration key of the member the changed file names.
 fn changed_key() -> String {
     format!("instance.{ID_A}.idle.action")
+}
+
+/// Those of [`instructions`] on the changed instance's keys, as the checks compare them (fix round 2).
+fn compared_instructions() -> Value {
+    json!([{"config_key": changed_key(), "value_json": "\"stop_emulator\""}])
 }
 
 /// `config replace` of `file`, as `next` names it.
@@ -192,12 +201,8 @@ fn b14_t1_a_change_is_applied_without_a_hold_or_a_restart() {
     );
     let compared = &applied["evidence"]["verified"]["instructions"];
     assert_eq!(compared["dropped"], json!([]), "{applied}");
+    assert_eq!(compared["expected"], compared_instructions(), "{applied}");
     assert_eq!(compared["actual"], compared["expected"], "{applied}");
-    assert_eq!(
-        compared["expected"].as_array().map(Vec::len),
-        Some(instructions().len()),
-        "{applied}"
-    );
     assert!(!unfinished(&root));
 }
 
@@ -739,8 +744,8 @@ fn b14_t10_an_instruction_the_file_drops_fails_the_checks_and_is_named() {
             "{case}: {line}"
         );
         assert_eq!(
-            line["instructions"]["expected"].as_array().map(Vec::len),
-            Some(instructions().len()),
+            line["instructions"]["expected"],
+            compared_instructions(),
             "{case}: {line}"
         );
         // The file the Runtime took stays, nothing restarted; the operation has ended.
@@ -855,4 +860,86 @@ fn b14_t12_a_live_file_another_hand_changed_refuses_before_anything_is_swapped()
     assert_eq!(fs::read(&config).expect("the configuration"), theirs);
     assert!(new_journals(&root, &before).is_empty());
     assert!(!unfinished(&root));
+}
+
+#[test]
+fn b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file() {
+    let temp = TempDir::new().expect("tempdir");
+    let others = |member: &str| format!("instance.{ID_B}.{member}");
+    let own = instructions().remove(0);
+    // Meanwhile one of the other instance's instructions is cleared and another one of it set, and
+    // the one of no instance is set to another value; the changed instance's stays.
+    let cleared = (others("idle.action"), "\"none\"".to_owned());
+    let set = [
+        (others("start_emulator"), "true".to_owned()),
+        ("schedule.anything".to_owned(), "2".to_owned()),
+    ];
+    let after = std::iter::once(own)
+        .chain(set.iter().cloned())
+        .collect::<Vec<_>>();
+    // Applied in place; with the instance held first; and by an apply with no answer, whose effect
+    // `op resume` finds.
+    for (case, members, lost) in [
+        ("in-place", IN_PLACE, false),
+        ("held", QUIET, false),
+        ("resumed", QUIET, true),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        let mut recorded = instructions();
+        recorded.push(cleared.clone());
+        recorded.sort();
+        *host.runtime.instructions.borrow_mut() = recorded;
+        host.runtime
+            .drops_at_apply
+            .borrow_mut()
+            .extend([cleared.0.clone(), set[1].0.clone()]);
+        host.runtime
+            .sets_at_apply
+            .borrow_mut()
+            .extend(set.iter().cloned());
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Changed(TARGET, members),
+            if lost {
+                FakeChange::Lost { applied: false }
+            } else {
+                FakeChange::Changed(TARGET, members)
+            },
+        ]);
+
+        let (mut line, mut exit) = replace(&host, &root, &file);
+        let id = new_journals(&root, &before)[0].0.clone();
+        if lost {
+            assert_eq!(
+                top_code(&line),
+                "install_operation_interrupted",
+                "{case}: {line}"
+            );
+            // The apply took effect after all: the file in use, and the others' instructions since.
+            *host.runtime.selection.borrow_mut() = Some(file_hash(&root));
+            *host.runtime.instructions.borrow_mut() = after.clone();
+            (line, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+        }
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(*host.runtime.instructions.borrow(), after, "{case}");
+        let journal = journal_of(&root, &id);
+        let verified = &step_of(&journal, "apply_change")["evidence"]["verified"];
+        assert_eq!(verified["failed"], json!([]), "{case}: {journal}");
+        assert_eq!(
+            verified["instructions"],
+            json!({
+                "expected": compared_instructions(),
+                "actual": compared_instructions(),
+                "dropped": [],
+            }),
+            "{case}: {journal}"
+        );
+        // Nothing is held or unfinished afterwards, and nothing restarted.
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+    }
 }

@@ -1453,7 +1453,10 @@ preparation's or a direct run's still does nothing else; a trigger while a ladde
 waits for the instance (read from the scheduler) records `reason: "already_running"` (`until_unix_ms` is the window end) under
 `rules.already_running = suppress` (the default), and under `queue` waits behind that ladder in
 the same queue and is judged against the cool-down again when it gets the key. Scheduling
-pause, shutdown or capacity denial suppresses admission (`admission_denied`).
+pause, shutdown or capacity denial suppresses admission (`admission_denied`); so ends a ladder that
+waits behind an instance's pause when a change of the instance's entry replaces its application
+(Workflow #513 B1-4, since 0.12.191; [runtime-interface.md](runtime-interface.md), "A change of an
+entry").
 
 Workflow #489 AVAIL-1 (since 0.12.76; [scheduling/README.md](scheduling/README.md), "An
 unavailable instance is probed again"): a trigger the cool-down suppresses (at admission, or a

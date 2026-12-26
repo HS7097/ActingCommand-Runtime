@@ -12,15 +12,18 @@
 // coordinator's shape). No test reaches a device or reads a clock.
 
 use super::super::gate_369_s6c::pause;
+use super::super::gate_403::status_fence;
 use super::super::gate_hs3::accepted_version;
-use super::super::instance_workers::wait_until;
+use super::super::instance_workers::{all_events, phases, wait_until};
 use super::*;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, InstanceResourcePackage, InstanceResourcePackageKind,
-    InstanceStuckRecovery, SchedulingPauseMode, SchedulingPauseReason,
+    InstanceStuckRecovery, RecoveryLadderSuppression, RuntimeLifecyclePhase, SchedulingPauseMode,
+    SchedulingPauseReason,
 };
 use actingcommand_device::{MumuApplicationState, mumu_instance_port};
 use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
+use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
 use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_EMULATOR, START_PAUSED};
 use actingcommand_scheduler::ClaimKind;
 
@@ -37,8 +40,10 @@ const STARTUP_PACKAGE: &str = "startup_package";
 /// A takeover's hold of A and its deadline, on a manual clock that stands at 1 000.
 const TAKEOVER: &str = "lab-takeover-3601000";
 const TAKEOVER_ENDS: u64 = 3_601_000;
+/// The end of a cool-down window that no test outlives (2100-01-01).
+const WINDOW_END: u64 = 4_102_444_800_000;
 
-/// Rows of A's manifest section, by member.
+/// Rows of A's manifest section, by member; [`RULE_DIRECT_RUNS`], a key of no instance, as it is.
 type Rows = Vec<(&'static str, FactScalar)>;
 
 /// A file that changes A's entry: the members that differ, what a start of it hands the host beyond
@@ -193,7 +198,11 @@ fn manifest_with(ids: [InstanceId; 3], rows: Rows) -> RuntimeConfigManifest {
                 outcome: Outcome::relayed("config_subsystem_configured"),
             });
         }
-        let key = instance_key(&id_text(ids[0]), member);
+        let key = if member == RULE_DIRECT_RUNS {
+            member.to_owned()
+        } else {
+            instance_key(&id_text(ids[0]), member)
+        };
         match manifest.parameters.iter_mut().find(|row| row.key == key) {
             Some(row) => {
                 row.value = value;
@@ -1430,4 +1439,204 @@ fn b1_4_14_an_instances_own_run_goes_on_while_a_member_of_its_entry_changes_in_p
     ));
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+/// The rule under which a direct run's failure starts a ladder, a row of the file in use and of the
+/// changed one alike.
+fn ladder_rule() -> Rows {
+    vec![(RULE_DIRECT_RUNS, FactScalar::String("trigger".to_owned()))]
+}
+
+/// A start of the file in use with [`ladder_rule`].
+fn start_with_ladders(
+    root: &TempDir,
+    ids: [InstanceId; 3],
+    states: &[Arc<FakeState>; 3],
+) -> EditBench {
+    start_edit(root, ids, states, |settings| {
+        settings.with_config_manifest(manifest_with(ids, ladder_rule()))
+    })
+}
+
+/// [`application_changed`] of a file with [`ladder_rule`].
+fn application_changed_with_ladders() -> Edit {
+    Edit {
+        rows: |_| ladder_rule(),
+        ..application_changed()
+    }
+}
+
+/// A direct run of A that fails on a screen no package knows, bound to a return-home package of its
+/// own which presses once on the screen A's captures show from then on, and goes no further.
+fn fail_a_run_with_a_return_home(root: &TempDir, host: &RuntimeHost, state: &FakeState) {
+    let package = direct_run_package(root, state);
+    let return_home = root.path().join("b1-4-return-home-a.zip");
+    fs::write(
+        &return_home,
+        neutral_non_home_start_contained_task_package(true),
+    )
+    .expect("the run's return-home package");
+    let task = ContainedTaskRequest::new(package)
+        .and_then(|task| task.with_recovery(ContainedTaskRecoveryBinding::new(text(&return_home))?))
+        .expect("a run bound to its return-home package");
+    let run_ids = IdentifierIssuer::new().expect("identifier issuer");
+    state.unknown_capture.store(true, Ordering::Release);
+    let (ran, _, _) = ask(
+        host,
+        RuntimeOperation::run_contained_task(A, run_ids.mint_holder_id().expect("holder"), task),
+    );
+    assert_eq!(ran.state(), RuntimeReceiptState::Failed, "{ran:?}");
+    state.unknown_capture.store(false, Ordering::Release);
+}
+
+/// Every `recovery_ladder_suppressed` as its reason and its `until_unix_ms`.
+fn suppressions(host: &RuntimeHost) -> Vec<(RecoveryLadderSuppression, u64)> {
+    phases(&all_events(host))
+        .into_iter()
+        .filter_map(|(_, phase)| match phase {
+            RuntimeLifecyclePhase::RecoveryLadderSuppressed {
+                reason,
+                until_unix_ms,
+                ..
+            } => Some((reason, until_unix_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A resumed by a person, whatever waited for it let go: no ladder starts, nothing of A waits and
+/// A's device has had no input but `inputs`.
+fn assert_no_ladder_after_the_pause(
+    host: &RuntimeHost,
+    state: &FakeState,
+    inputs: usize,
+    connection: u64,
+) {
+    let resumed = resume(host, instance_scope(A), connection);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    host.entry_block_tick_for_test()
+        .expect("the sweep's step of the held recoveries");
+    host.expire_due_leases_for_test()
+        .expect("the sweep's pump of the queue");
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    let events = all_events(host);
+    assert!(
+        !phases(&events)
+            .iter()
+            .any(|(_, phase)| matches!(phase, RuntimeLifecyclePhase::RecoveryLadderStarted { .. })),
+        "no ladder climbs"
+    );
+    assert_eq!(
+        state.input_count.load(Ordering::Acquire),
+        inputs,
+        "the package of the application before presses nothing"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
+}
+
+// (15) Fix round 2: a run of A fails and the ladder its failure raises, bound to that run's own
+// return-home package, waits in A's queue (for performance release, then behind A's pause) while A's
+// application is changed: the change completes and cancels the ladder, recorded once as
+// `recovery_ladder_suppressed` `admission_denied`; released and resumed, A climbs no ladder and its
+// device has no more input. Goes red when the ladder keeps its place: resumed, it would run the
+// return-home package of the application before, which presses on the screen A shows.
+#[test]
+fn b1_4_15_a_changed_application_cancels_the_ladder_waiting_behind_the_pause() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_with_ladders(&root, ids, &states);
+    let host = &bench.host;
+    host.suspend_member_performance_for_test(A, true, true)
+        .expect("A's ladders wait for performance release");
+    fail_a_run_with_a_return_home(&root, host, &states[0]);
+    assert_eq!(claims_of_a(host), (None, vec![ClaimKind::Ladder]));
+    pause_released(host, A, 5430);
+    assert_eq!(claims_of_a(host), (None, vec![ClaimKind::Ladder]));
+    assert!(suppressions(host).is_empty());
+    let inputs = states[0].input_count.load(Ordering::Acquire);
+
+    assert_applied(&bench, &root, ids, &application_changed_with_ladders());
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(
+        suppressions(host),
+        [(RecoveryLadderSuppression::AdmissionDenied, 0)]
+    );
+    host.suspend_member_performance_for_test(A, false, false)
+        .expect("A is released");
+    assert_no_ladder_after_the_pause(host, &states[0], inputs, 5431);
+    bench.host.close().expect("close the host");
+}
+
+// (16) Fix round 2: as (15), but the ladder of A's failed run is held for later, not queued: A is
+// blocked at its entry and A's cool-down window suppressed the ladder, which the block holds until the
+// window's end, through A's pause. A's changed application ends the block and drops the ladder, with
+// its record (the trigger's `cooldown` once more), before any resume. Goes red when the recovery stays
+// held: a pause that ends at its deadline ends no block, so the sweep would take the ladder up then.
+#[test]
+fn b1_4_16_a_changed_application_drops_the_ladder_held_for_a_cool_downs_end() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_with_ladders(&root, ids, &states);
+    let host = &bench.host;
+    host.block_entry_for_test(A, "fixture.task", 1)
+        .expect("A is blocked at its entry");
+    host.open_recovery_cooldown_for_test(A, WINDOW_END)
+        .expect("A's cool-down window");
+    fail_a_run_with_a_return_home(&root, host, &states[0]);
+    pause_released(host, A, 5440);
+    let held_until = || {
+        host.entry_block_for_test(A)
+            .expect("A's entry block")
+            .map(|(_, _, until_unix_ms)| until_unix_ms)
+    };
+    assert_eq!(held_until(), Some(Some(WINDOW_END)));
+    let suppressed = (RecoveryLadderSuppression::Cooldown, WINDOW_END);
+    assert_eq!(suppressions(host), [suppressed]);
+    let inputs = states[0].input_count.load(Ordering::Acquire);
+
+    assert_applied(&bench, &root, ids, &application_changed_with_ladders());
+    assert_eq!(held_until(), None);
+    assert_eq!(suppressions(host), [suppressed, suppressed]);
+    host.open_recovery_cooldown_for_test(A, 0)
+        .expect("the window is over");
+    assert_no_ladder_after_the_pause(host, &states[0], inputs, 5441);
+    bench.host.close().expect("close the host");
+}
+
+// (17) Fix round 2: A is fenced and the fence's ladder waits in A's queue behind A's pause while A's
+// application is changed: the ladder is cancelled as any other, and the fence, which no ladder will
+// prove any more, waits for a person with its rechecks. Goes red when the ladder keeps its place, and
+// when the fence is left counting on a ladder that is gone.
+#[test]
+fn b1_4_17_a_fence_whose_ladder_a_changed_application_cancels_waits_for_a_person() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id(), instance_id()];
+    let states = [(); 3].map(|()| Arc::new(FakeState::default()));
+    let bench = start_edit(&root, ids, &states, |settings| settings);
+    let host = &bench.host;
+    host.suspend_member_performance_for_test(A, true, true)
+        .expect("A's ladders wait for performance release");
+    host.fence_instance_unconfirmed_for_test(A)
+        .expect("A is fenced");
+    wait_until("the fence's ladder in A's queue", || {
+        claims_of_a(host) == (None, vec![ClaimKind::Ladder])
+    });
+    pause_released(host, A, 5450);
+    let awaits_person = || status_fence(host, A).map(|fence| fence.awaiting_person);
+    assert_eq!(awaits_person(), Some(false));
+
+    assert_applied(&bench, &root, ids, &application_changed());
+    assert_eq!(claims_of_a(host), (None, Vec::new()));
+    assert_eq!(
+        suppressions(host),
+        [(RecoveryLadderSuppression::AdmissionDenied, 0)]
+    );
+    assert_eq!(awaits_person(), Some(true));
+    assert!(host.fatal_error().expect("runtime health").is_none());
 }

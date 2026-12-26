@@ -75,7 +75,7 @@ const HOST_ID: &str = "neutral.host";
 pub(super) const TARGET: &str = "neutral.a";
 pub(super) const OTHER: &str = "neutral.b";
 pub(super) const ID_A: &str = "instance_0000000000000000000000000000000a";
-const ID_B: &str = "instance_0000000000000000000000000000000b";
+pub(super) const ID_B: &str = "instance_0000000000000000000000000000000b";
 /// The removal's pause reason, and another party's.
 const REMOVING: &str = "instance.removing";
 pub(super) const PERSON: &str = "neutral.person";

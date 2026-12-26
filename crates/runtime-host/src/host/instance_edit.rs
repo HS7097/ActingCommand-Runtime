@@ -25,17 +25,23 @@
 //!   waiting for it but the Runtime's own routine entries its pause holds back (a ladder, a startup
 //!   package). Fix round 1 (the coordinator's ruling): a removal's quiet, one definition: such an
 //!   entry is granted only once the pause ends, so an instance paused with one waiting would
-//!   otherwise never be quiet. A removal ends those entries; a change leaves them in their places,
-//!   and what they do after the pause they do by the changed entry: a waiting startup claim runs the
-//!   startup package the configuration names then (`HostShared::run_startup_claim`; an entry that
-//!   names none any more has its waiting claims cancelled), and a waiting ladder reads the startup
-//!   package and the application at each rung. Otherwise `instance_not_quiet`, nothing waited for and
-//!   nothing changed. A dry run never judges it; its answer's members say it
-//!   (`InstanceChange::needs_quiet`). Every other member is taken whatever the instance does: a run
-//!   reads it at its next use of it, as after an instruction. What the value of before settled
-//!   stays settled, as after an instruction, where a restart would settle it anew: a random delay
-//!   already drawn for a due time (unless the change turns the delay off), a stuck-recovery
-//!   cool-down already running, the settings and the profile of a ladder already admitted.
+//!   otherwise never be quiet. A removal ends those entries. A change leaves a waiting startup claim
+//!   in its place, which runs the startup package the configuration names when it is granted
+//!   (`HostShared::run_startup_claim`; an entry that names none any more has its waiting claims
+//!   cancelled). A waiting ladder keeps its place only while the application stays (fix round 2):
+//!   its return-home rung is bound when it is admitted, to the failed run's own recovery package or
+//!   to the one of that run's game, so a changed application cancels every ladder of the instance
+//!   still to come, queued or held for later (`HostShared::drop_ladders_of_replaced_application`).
+//!   With the application as it was, that package is still the application's, a ladder with no
+//!   failed run takes its own from the startup package named when it climbs, the rungs that restart
+//!   the application or the emulator read the startup package named then, and no rung reads the
+//!   recognition package. Otherwise `instance_not_quiet`, nothing waited for and nothing changed. A
+//!   dry run never judges it; its answer's members say it (`InstanceChange::needs_quiet`). Every
+//!   other member is taken whatever the instance does: a run reads it at its next use of it, as
+//!   after an instruction. What the value of before settled stays settled, as after an instruction,
+//!   where a restart would settle it anew: a random delay already drawn for a due time (unless the
+//!   change turns the delay off), a stuck-recovery cool-down already running, the settings and the
+//!   profile of a ladder already admitted.
 //! - **A realtime takeover** (fix round 1; [`REALTIME_MEMBERS`]). A takeover declared realtime loads
 //!   its package once, with the template settings and the display rule of that moment, and judges by
 //!   it until it ends (`realtime.rs`, "The package in memory"), so a change of `execution`,
@@ -65,7 +71,8 @@
 //!   table's record, the startup claims still queued cancelled when the entry names no startup
 //!   package any more (what `host.idle_state` keeps of them with them, as a start keeps none), the
 //!   first-start rule's wait for it when the entry no longer declares `start_paused`, its
-//!   recognition binding, its application; then the daemon's reader takes the file as the
+//!   recognition binding, for a changed application the instance's ladders cancelled and then the
+//!   application itself; then the daemon's reader takes the file as the
 //!   configuration in use. From the first record on a failure is the Runtime's own
 //!   (fatal): it stops, and its next start reads the same file, which was in place before the apply
 //!   was asked, and reaches the state the apply would have left.
@@ -585,10 +592,13 @@ impl HostShared {
             }
             RecognitionEdit::Unbound => self.remove_fact_refresh_binding(&alias)?,
         }
-        match application_id {
-            Some(application_id) => registry.set_application(&alias, instance_id, &application_id),
-            None => Ok(()),
-        }
+        let Some(application_id) = application_id else {
+            return Ok(());
+        };
+        // Fix round 2: a ladder that waited behind the pause may be bound to a return-home package
+        // of the application before.
+        self.drop_ladders_of_replaced_application(instance_id)?;
+        registry.set_application(&alias, instance_id, &application_id)
     }
 }
 

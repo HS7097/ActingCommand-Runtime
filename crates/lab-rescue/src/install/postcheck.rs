@@ -41,7 +41,7 @@ use super::state::InstallState;
 use actingcommand_contract::outcome::{Category, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason};
 use actingcommand_lab_ops::takeover::TakeoverId;
-use actingcommand_runtime_config::START_PAUSED;
+use actingcommand_runtime_config::{START_PAUSED, instance_key};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -616,8 +616,10 @@ pub(crate) fn evaluate(
                 };
                 // #421 S2-IF: only a key not restored (dropped or superseded) or a mismatch
                 // fails; a key restored over a default that changed passes, named.
+                let expected = hold::instructions_of(recorded);
                 let mut row = instructions_row(
-                    &hold::instructions_of(recorded),
+                    expected == config.instructions,
+                    &expected,
                     &config.instructions,
                     listed("instructions_dropped"),
                 );
@@ -750,9 +752,11 @@ pub(crate) fn evaluate(
 }
 
 /// The row `instructions`: the run-time instructions recorded before the configuration changed
-/// (`expected`, in key order) against those in effect after it (`actual`): it passes when they are
-/// the same and no key is among `dropped`, those the Runtime did not restore over the new file.
+/// (`expected`, in key order) and those in effect after it (`actual`): it passes when they are as
+/// they must be (`kept`) and no key is among `dropped`, those the Runtime did not restore over the
+/// new file.
 fn instructions_row(
+    kept: bool,
     expected: &[(String, String)],
     actual: &[(String, String)],
     dropped: Vec<Value>,
@@ -760,7 +764,7 @@ fn instructions_row(
     check(
         INSTRUCTIONS,
         true,
-        verdict(expected == actual && dropped.is_empty()),
+        verdict(kept && dropped.is_empty()),
         json!({"expected": hold::instructions_value(expected),
             "actual": hold::instructions_value(actual),
             "dropped": dropped}),
@@ -768,22 +772,40 @@ fn instructions_row(
 }
 
 /// Workflow #513 B1-4 fix round 1 (`contracts/install-cli.md`, "Replacing the configuration without a
-/// restart"): the row `instructions` of a file a running Runtime applied without a restart, the
-/// comparison the restart's row makes. No start reports the keys it did not restore, so they are
-/// those of `recorded` (the instructions read just before the apply was sent, as S0 records them)
-/// that no instruction in effect after it (`actual`) names: dropped, or superseded by the file.
-/// `None` when nothing was recorded.
+/// restart"): the row `instructions` of a file a running Runtime applied without a restart. Fix round
+/// 2: only the instructions on the changed instance's own keys (`instance_id`, as the configuration
+/// keys spell it) are compared, the ones the file can drop or supersede: the Runtime refuses a file
+/// that would do so to any other (`other_instances_affected`), and while it runs anyone may set or
+/// clear one of another instance between the two reads. Each such instruction of `recorded` (read
+/// just before the apply was sent, as S0 records them) must be in effect after it (`actual`) with its
+/// value; one set on the instance meanwhile is no fault of the file's. No start reports the keys it
+/// did not restore, so `dropped` are those of the recorded ones that no instruction in effect names:
+/// dropped, or superseded by the file. With no `instance_id` every recorded instruction is compared
+/// so. `None` when nothing was recorded.
 pub(crate) fn instructions_after_apply(
     recorded: Option<&Value>,
     actual: &[(String, String)],
+    instance_id: Option<&str>,
 ) -> Option<CheckRow> {
-    let expected = hold::instructions_of(recorded?);
+    let own = instance_id.map(|id| instance_key(id, ""));
+    let of_the_change = |instructions: &[(String, String)]| {
+        instructions
+            .iter()
+            .filter(|(key, _)| own.as_ref().is_none_or(|own| key.starts_with(own.as_str())))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let expected = of_the_change(&hold::instructions_of(recorded?));
+    let actual = of_the_change(actual);
+    let kept = expected
+        .iter()
+        .all(|instruction| actual.contains(instruction));
     let dropped = expected
         .iter()
         .filter(|(key, _)| !actual.iter().any(|(kept, _)| kept == key))
         .map(|(key, _)| Value::String(key.clone()))
         .collect();
-    Some(instructions_row(&expected, actual, dropped))
+    Some(instructions_row(kept, &expected, &actual, dropped))
 }
 
 /// The ids of the failed fail-class checks.

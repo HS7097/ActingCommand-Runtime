@@ -1426,17 +1426,22 @@ restore` ([lab-operations.json](lab-operations.json)).
     otherwise, nothing held or swapped), one `config_replace` journal (input `instance_change`:
     `alias`, `instance_id`, `changed_members`, `quiet`) of `stage_file`, `swap_file` and
     `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
-    `config.selection` the new file's hash (`config`) and the run-time instructions as they were
-    (`instructions`, below). No instance is paused, unless a changed member needs the instance quiet
-    (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
+    `config.selection` the new file's hash (`config`) and the instance's run-time instructions as
+    they were (`instructions`, below). No instance is paused, unless a changed member needs the
+    instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
-    held), `apply`; the answer's `changed` is the journal's input. **The instructions** are compared
-    as the post-start check's `instructions` row compares them: S0's, recorded just before the apply
-    is sent, must be in effect as they were. One the file drops or supersedes (a `config set` of a
+    held), `apply`; the answer's `changed` is the journal's input. **The instructions** compared
+    are those on the changed instance's own keys, the ones the file can drop or supersede: each that
+    S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
+    instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is
+    no fault of the file's and fails nothing (nobody sets one while a Runtime is restarted, so the
+    post-start check compares them all). One the file drops or supersedes (a `config set` of a
     key the file now names) ends the command `post_check_failed` with `failed_checks` naming
     `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
-    and in place and the command's own hold kept (`next` its `release-hold`), as after a restart.
+    and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
+    file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
+    again (`config set` of the key).
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an

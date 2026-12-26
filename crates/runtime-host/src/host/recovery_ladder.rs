@@ -1670,18 +1670,26 @@ impl HostShared {
                 .suppress_ladder_for_blackout(pending, &blackout)
                 .map(|()| Some((RecoveryLadderSuppression::Blackout, blackout.end_unix_ms))),
             _ => {
-                self.append_recovery_ladder_fact(
-                    pending,
-                    EventSeverity::Warning,
-                    RuntimeLifecyclePhase::RecoveryLadderSuppressed {
-                        reason: RecoveryLadderSuppression::AdmissionDenied,
-                        until_unix_ms: 0,
-                        rule: pending.trigger.rule.clone(),
-                    },
-                )?;
+                self.record_ladder_admission_denied(pending)?;
                 Ok(Some((RecoveryLadderSuppression::AdmissionDenied, 0)))
             }
         }
+    }
+
+    /// `recovery_ladder_suppressed` `admission_denied` (Warning, `until_unix_ms` 0) of `pending`.
+    fn record_ladder_admission_denied(
+        &self,
+        pending: &PendingRecoveryLadder,
+    ) -> RuntimeHostResult<()> {
+        self.append_recovery_ladder_fact(
+            pending,
+            EventSeverity::Warning,
+            RuntimeLifecyclePhase::RecoveryLadderSuppressed {
+                reason: RecoveryLadderSuppression::AdmissionDenied,
+                until_unix_ms: 0,
+                rule: pending.trigger.rule.clone(),
+            },
+        )
     }
 
     /// Workflow #386 SR-4a3 (A7): `recovery_ladder_suppressed` `blackout` (Info) of `pending`,
@@ -1714,8 +1722,44 @@ impl HostShared {
         instance_id: InstanceId,
         blackout: &actingcommand_policy::Blackout,
     ) -> RuntimeHostResult<()> {
-        // RESUME-DEFER fix round 1 (the review's S4): the ladder claims of the instance the
-        // blackout covers, not those of another member of its device, whose own blackout decides.
+        self.drop_queued_ladders(instance_id, |pending| {
+            self.suppress_ladder_for_blackout(pending, blackout)
+        })
+    }
+
+    /// Workflow #513 B1-4 fix round 2 (`contracts/runtime-interface.md`, "A change of an entry"):
+    /// `instance_id`'s application was replaced while the instance is paused and quiet, so every
+    /// recovery still to come of it is dropped, as a restart keeps none: a ladder a run's failure
+    /// raised runs that run's own return-home package, which is of the application before and which
+    /// nothing before its rung compares with the instance's application. The entry block ends first,
+    /// with the recoveries held with it (`end_entry_block`), then a recovery held with the
+    /// unavailable instance goes (`drop_unavailable_recovery`), then each ladder claim still queued,
+    /// with its `recovery_ladder_suppressed` `admission_denied`, which no block is left to hold
+    /// again. A resource fence whose ladder went so waits for a person, as after a ladder that ends
+    /// with its instance still fenced (`resource_fence_awaits_person`), its rechecks with it. The
+    /// caller holds the instance's admission guard, so no claim is granted meanwhile.
+    pub(super) fn drop_ladders_of_replaced_application(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        self.end_entry_block(instance_id)?;
+        self.drop_unavailable_recovery(instance_id)?;
+        self.drop_queued_ladders(instance_id, |pending| {
+            self.record_ladder_admission_denied(pending)
+        })?;
+        self.resource_fence_awaits_person(instance_id)
+    }
+
+    /// Cancels every ladder claim still queued on `instance_id`, one that waits for performance
+    /// release included, and records each cancelled one with `record`.
+    fn drop_queued_ladders(
+        &self,
+        instance_id: InstanceId,
+        record: impl Fn(&PendingRecoveryLadder) -> RuntimeHostResult<()>,
+    ) -> RuntimeHostResult<()> {
+        // RESUME-DEFER fix round 1 (the review's S4): the ladder claims of the instance itself (the
+        // one the blackout covers), not those of another member of its device, whose own blackout
+        // decides.
         let queued = lock(&self.scheduler, HostLocation::ReadRecoveryLadderHold)?
             .member_queued_of_kind(instance_id, ClaimKind::Ladder);
         if queued.is_empty() {
@@ -1736,7 +1780,7 @@ impl HostShared {
                 continue;
             }
             if let Some(pending) = pending {
-                self.suppress_ladder_for_blackout(&pending, blackout)?;
+                record(&pending)?;
             }
         }
         Ok(())

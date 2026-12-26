@@ -1301,14 +1301,22 @@ groups:
   `display_safe_area`; but while a takeover of the instance is realtime (`RealtimeControl`),
   `execution`, `display_layout` and `display_safe_area` are `instance_not_quiet` naming it, `keys`
   those members and `hold_reason` the takeover's hold: the takeover judges by the package it loaded
-  with the settings of before until it ends, which a change neither reaches nor touches. Once it is
+  with the settings of before until it ends, which a change neither reaches nor touches (one declared
+  realtime at the very moment of such a change may load the settings of before too). Once it is
   normal, handed back or past its deadline they are taken as ever;
 - taken only while the instance is quiet: `application_id`, `recognition_package`,
   `startup_package`. Quiet is a removal's quiet: paused at `released`, no client's reset owed, no
   contained run, no policy run registered, no lease of it and nothing of it waiting in its device's
   queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
-  Those keep their places and, once the pause ends, run by the changed entry: a waiting startup
-  package is the one the entry names then, and is cancelled when the change leaves it none. Any pause
+  A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
+  it is cancelled when the change leaves it none. A waiting ladder keeps its place unless
+  `application_id` changes: its return-home rung was bound to a package of the failed run's
+  application when it was admitted, so a changed application cancels every recovery of the instance
+  still to come, as a restart keeps none: a queued ladder (`recovery_ladder_suppressed`
+  `admission_denied`), one held for a cool-down's end, an unavailable instance's probe or an entry
+  block, which ends (each `cooldown` once more), and a resource fence left without its ladder waits for
+  a person with its rechecks. A changed `startup_package` or `recognition_package` alone cancels none:
+  a ladder reads the startup package when it climbs and never the recognition package. Any pause
   at `released` counts, a takeover's too: whoever asks the change looks to whose it is, as the Lab
   does. Otherwise the apply is `instance_not_quiet` naming it, nothing waited for and nothing
   changed. A dry run never judges quiet, nor whether a takeover is realtime;

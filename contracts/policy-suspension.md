@@ -720,7 +720,9 @@ can end it; its success ends the block as any run's does. The block ends when a 
 the instance ends `recovered` or `environment_ready`, when any run on the instance succeeds (a
 scheduled run, a store update task's, a client's or the Lab's run, a startup package, a rung's run),
 when a resume lifts the instance's pause or the global one, when a blackout covers the instance at
-the lease sweep's tick or a fence takes it, or at a restart (memory only: the start prepares and
+the lease sweep's tick or a fence takes it, when a change of the instance's entry replaces its
+application (Workflow #513 B1-4; [runtime-interface.md](runtime-interface.md), "A change of an
+entry"), or at a restart (memory only: the start prepares and
 self-checks the instance again, and nothing of the screen is known to be wrong). Anything of these
 between the run's start and its settlement leaves no block. A recovery the block held when it ends
 is dropped with the record Workflow #489 AVAIL-1 writes for every recovery it drops (fix round 2,

@@ -370,6 +370,22 @@ impl HostShared {
         }
     }
 
+    /// Workflow #513 B1-4 fix round 2: the recovery held with `instance_id`, whose application a
+    /// change of its entry replaced, is dropped with its record, as a pause drops it at the sweep's
+    /// next tick; the instance stays in the set.
+    pub(super) fn drop_unavailable_recovery(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<()> {
+        let held = lock(
+            &self.unavailable_instances,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .get_mut(&instance_id)
+        .and_then(|instance| instance.held.take());
+        self.drop_held_recovery(held)
+    }
+
     /// Workflow #490 ENTRY-A: `held`, a recovery held with `instance_id`, which leaves the set
     /// (the gate's decision with no probe in flight, a probe's start that does not run, a probe's
     /// settlement): an entry-blocked instance's block takes it over, to take it up at its

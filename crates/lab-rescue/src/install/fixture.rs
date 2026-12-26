@@ -1372,8 +1372,10 @@ pub(super) struct FakeRuntime {
     pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
     pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
     /// Workflow #513 B1-4 fix round 1: the instruction keys the next [`FakeChange::Changed`] applied no
-    /// longer holds (the file drops or supersedes them; none by default).
+    /// longer holds (the file drops or supersedes them; none by default). Fix round 2: and the
+    /// instructions others set as it is applied, before the checks after it read them.
     pub(super) drops_at_apply: RefCell<Vec<String>>,
+    pub(super) sets_at_apply: RefCell<Vec<(String, String)>>,
     /// External runners E3: the configuration the Runtime uses, whole (none by default: a change is
     /// judged of the instances alone, as before). With one, the file a change names is compared with
     /// it as the Runtime compares them ([`FakeRuntime::runners_changed`]), and the configuration
@@ -1428,7 +1430,8 @@ pub(super) enum FakeChange {
     RefusedNaming(&'static str, &'static [&'static str]),
     /// Workflow #513 B1-4: the file the request names (which must hold the request's hash, else
     /// Denied `config_changed`) is a change of this instance's entry in these members; an apply
-    /// records the file as `config.selection`, the instructions of `drops_at_apply` gone.
+    /// records the file as `config.selection`, the instructions of `drops_at_apply` gone and those
+    /// of `sets_at_apply` set.
     Changed(&'static str, &'static [&'static str]),
     /// Workflow #513 B1-4 fix round 1: Denied `instance_not_quiet` naming this instance and, as its
     /// `hold_reason`, this hold of the realtime takeover in the way.
@@ -1566,6 +1569,7 @@ impl FakeRuntime {
             external_runs: RefCell::new(None),
             external_runs_asked: RefCell::new(Vec::new()),
             drops_at_apply: RefCell::new(Vec::new()),
+            sets_at_apply: RefCell::new(Vec::new()),
             in_use: RefCell::new(None),
             runner_users: RefCell::new(Vec::new()),
             late: RefCell::new(None),
@@ -2574,9 +2578,11 @@ impl RuntimeLink for FakeRuntime {
                 if !dry_run {
                     *self.selection.borrow_mut() = Some(config_sha256.to_owned());
                     let dropped = std::mem::take(&mut *self.drops_at_apply.borrow_mut());
-                    self.instructions
-                        .borrow_mut()
-                        .retain(|(key, _)| !dropped.contains(key));
+                    let set = std::mem::take(&mut *self.sets_at_apply.borrow_mut());
+                    let mut instructions = self.instructions.borrow_mut();
+                    instructions.retain(|(key, _)| !dropped.contains(key));
+                    instructions.extend(set);
+                    instructions.sort();
                 }
                 Ok(InstanceChange {
                     dry_run,

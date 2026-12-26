@@ -6799,6 +6799,16 @@ tests = [
 ]
 incident = ["#513 B1-4"]
 
+# Workflow #513 B1-4 fix round 2 (the second review of 12-26; contracts/runtime-interface.md, "A change of an entry"), on the same bench. (15) A direct run of A fails with recovery_ladder.rules.direct_runs trigger, and its ladder, bound to that run's own return-home package, waits in A's queue behind A's pause while A's application is changed: the ladder is cancelled, one recovery_ladder_suppressed admission_denied; A released and resumed, no ladder starts, nothing waits and A's device has no more input. (16) The same ladder suppressed by A's cool-down window and held with A's entry block through the pause: the change ends the block and drops it with its record (cooldown once more), before any resume. (17) A fence's ladder waiting behind the pause is cancelled likewise and the fence waits for a person. Red without the round: (15) and (17) the ladder keeps its place, (16) the block still holds it. No device, no clock read.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::b1_4_15_a_changed_application_cancels_the_ladder_waiting_behind_the_pause",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::b1_4_16_a_changed_application_drops_the_ladder_held_for_a_cool_downs_end",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::b1_4_17_a_fence_whose_ladder_a_changed_application_cancels_waits_for_a_person",
+]
+incident = ["#513 B1-4"]
+
 # Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05; contracts/device-binding.md, "An iOS handset", "An ask that pressed nothing is asked again" and "The preparation"): on gate_479_ios_run's bound iOS handset with acib scripted behind the registry's own registration (its launcher's time moved by its pauses alone). A person's tap whose first acib tap answered no_time_left is asked again after 200 ms by the same command on the gate's one reading and the second presses: the receipt completed, one gate read and (fix round 1) one read again of the foreground before the second ask, the same acib front, and the ledger holds one input intent, one commit and no input failure (h1). The start's probe that built its tunnel with a service not answering is asked again after 200 ms and the preparation passes (h2).
 [[gate]]
 coverage = "Y"
