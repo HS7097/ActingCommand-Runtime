@@ -91,6 +91,7 @@
 //!   (ruling 3): every other check reads again the marks of a binding that could not be read,
 //!   until they read.
 
+use super::request_timing::lock_for_read;
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
 use crate::codes::{GoalsFailure, HostCode, HostLocation, StandardPackGoalsCode};
@@ -2369,7 +2370,7 @@ impl HostShared {
         let Some(workbench) = self.standard_packs.schedule.as_ref() else {
             return Ok(None);
         };
-        let state = lock(&workbench.state, HostLocation::StandardPackRead)?;
+        let state = lock_for_read(&workbench.state, HostLocation::StandardPackRead)?;
         Ok(Some(StandardPackGoalRoots {
             roots: state.roots.clone(),
             table: Arc::clone(&state.variable_table),
@@ -2390,7 +2391,8 @@ impl HostShared {
         let Some(workbench) = self.standard_packs.schedule.as_ref() else {
             return Ok(None);
         };
-        Ok(lock(&workbench.state, HostLocation::StandardPackRead)?
+        let state = lock_for_read(&workbench.state, HostLocation::StandardPackRead)?;
+        Ok(state
             .roots
             .get(game)
             .and_then(|root| root.goal_tables.accepted())
@@ -2897,18 +2899,7 @@ impl HostShared {
             Err(_) => None,
         }
         .unwrap_or_else(|| root.join(&procedure.game_id).join(&procedure.directory));
-        ContainedTaskRequest::new(path.to_string_lossy().into_owned())
-            .and_then(|request| {
-                request.with_response_deadline_ms(ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS)
-            })
-            .map(Some)
-            .map_err(|_| {
-                RuntimeHostError::request(
-                    HostCode::StandardPackRootUnreadable,
-                    HostLocation::StandardPackRead,
-                    RuntimeErrorCode::InvalidRequest,
-                )
-            })
+        composed_request(&procedure.game_id, &path).map(Some)
     }
 
     /// ROUT-L RL-1b, acceptance A4: how many times the workbench opened `game`'s
@@ -2948,6 +2939,24 @@ impl HostShared {
             None => None,
         })
     }
+}
+
+/// The request of a scheduled run of `game`'s package at `path`, with the longest response
+/// deadline. A place no request can carry (past the request's bound, or with a NUL) is
+/// `standard_pack_root_unreadable`, naming the game and that place as a root's read failure does.
+fn composed_request(game: &str, path: &Path) -> RuntimeHostResult<ContainedTaskRequest> {
+    ContainedTaskRequest::new(path.to_string_lossy().into_owned())
+        .and_then(|request| {
+            request.with_response_deadline_ms(ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS)
+        })
+        .map_err(|_| {
+            RuntimeHostError::request(
+                HostCode::StandardPackRootUnreadable,
+                HostLocation::StandardPackRead,
+                RuntimeErrorCode::InvalidRequest,
+            )
+            .with_outcome_values(|outcome| outcome.game(game).path(path))
+        })
 }
 
 /// ROUT-L RL-1b (model §3.4): the procedure bindings of a composition, each `(procedure_ref,
@@ -3571,5 +3580,32 @@ impl RuntimeHost {
             .map_err(|_| lock_poison_error(HostLocation::StandardPackRead))?;
         inserted?;
         reread
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::composed_request;
+    use actingcommand_contract::outcome::Detail;
+    use std::path::Path;
+
+    /// `standard_pack_root_unreadable` requires `path`, and names a game unless the root itself is
+    /// meant: the refusal of a package's place that no run request can carry (here one with a NUL)
+    /// carries both, on the outcome actingd writes.
+    #[test]
+    fn a_place_no_run_request_can_carry_is_refused_with_its_game_and_path() {
+        const GAME: &str = "fixture-game-a";
+        let place = Path::new("packs").join(GAME).join("fixture\0observe");
+        let error = composed_request(GAME, &place).expect_err("a path with a NUL");
+        assert!(!error.is_fatal());
+        let outcome = error.daemon_outcome();
+        // A debug build panics here for an outcome without a key its code requires.
+        let envelope = serde_json::to_value(outcome.envelope(Detail::Full)).expect("the envelope");
+        assert_eq!(envelope["code"], "standard_pack_root_unreadable");
+        assert_eq!(envelope["values"]["game"], GAME);
+        assert_eq!(envelope["values"]["path"].as_str(), place.to_str());
+        assert_eq!(envelope["values"]["operation"], "standard_pack_read");
+        let packed = Path::new("packs").join(GAME).join("fixture.observe");
+        assert!(composed_request(GAME, &packed).is_ok());
     }
 }

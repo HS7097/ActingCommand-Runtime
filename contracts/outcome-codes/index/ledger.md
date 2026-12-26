@@ -212,11 +212,11 @@ means. 294 codes.
 | `prior_epoch_unproven_unclassified` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch unproven unclassified. |
 | `prior_epoch_writer_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch writer missing. |
 | `recovery_event_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports recovery event failed. |
-| `release_baseline_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports release baseline source conflict. |
-| `release_ledger_source_reference_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference invalid. |
-| `release_ledger_source_reference_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference mismatch. |
-| `release_ledger_source_storage_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source storage missing. |
-| `release_ledger_source_type_unsupported` | error | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source type unsupported. |
+| `release_baseline_source_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release baseline source conflict. |
+| `release_ledger_source_reference_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference invalid. |
+| `release_ledger_source_reference_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference mismatch. |
+| `release_ledger_source_storage_missing` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source storage missing. |
+| `release_ledger_source_type_unsupported` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source type unsupported. |
 | `repair_recovery_event_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports repair recovery event mismatch. |
 | `repair_recovery_event_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports repair recovery event missing. |
 | `repair_state_inconsistent` | error | none | 0.12.0 | active | pending | TBD | The ledger reports repair state inconsistent. |

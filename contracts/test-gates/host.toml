@@ -914,6 +914,27 @@ tests = [
 ]
 incident = ["#378 A6a"]
 
+# A start that meets stored release or state records at odds with each other refuses with a fatal top outcome (exit 2, held by the watchdog's row 5′), and the same root, unchanged, refuses its next start the same way: the active release pointer without its history row (release_pointer_history_missing), a state document without its history row (state_document_history_missing), a frozen release member without its projection entry (release_baseline_members_missing), a release switch whose durable intent has no outcome in the ledger (release_transition_effect_unresolved), a monitor journal that is not the one the ledger recorded as imported (monitor_import_source_conflict) or passes the import's bound (monitor_journal_too_large), and a persisted scheduling pause without its reason (scheduling_pause_fact_invalid)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_a_a_release_pointer_without_its_history_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_b_a_state_document_without_its_history_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_c_a_frozen_release_member_without_its_projection_entry_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_d_a_release_switch_without_an_outcome_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_e_a_monitor_journal_other_than_the_imported_one_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_f_a_scheduling_pause_fact_that_cannot_be_read_is_fatal",
+]
+incident = []
+
+# The request of a scheduled run of a composed procedure whose package's place no request can carry (a path with a NUL) is refused with standard_pack_root_unreadable carrying its required path, and its game, on the outcome actingd writes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::standard_pack_schedule::tests::a_place_no_run_request_can_carry_is_refused_with_its_game_and_path",
+]
+incident = []
+
 # Workflow #384 D2-S3: a run's confirmed adjustments write the changed value (current record plus or minus the amount read on the confirmation frame, its expiry kept, the lower confidence) or, when the change or a reading after the operation is not read or the result is below zero, drop the key's record; a missing, expired or newer current record writes nothing; each outcome is a task diagnostic row and the run succeeds
 [[gate]]
 key = "67"
@@ -1736,6 +1757,20 @@ coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_budget_rewrite::a_success_over_its_runtime_budget_leaves_no_outcome_and_the_runtime_running",
     "actingcommand-runtime-host::lib::tests::gate_budget_rewrite::the_same_success_within_its_runtime_budget_keeps_its_outcome",
+]
+incident = []
+
+# LAT-A (contracts/scheduling/README.md, "Before it projects a completed run"): a completed run is confirmed from the ledger once, with its outcome. On two instances whose producers each ran once and settled, with given times and no clock read, counted by the ProjectSchedulingOutcomes commands the ledger's writer handled (WriterStatementRecorder), which the host's own count and projection_outcome_reads of the cycle's measurement must equal: the first projection reads both runs, the second and the next cycle none, with the same outcome records and the same snapshot id; a new run of one pair is read alone and once, and its admission and its run read neither run again; an outcome changed in memory in one member that is neither its identity nor its terminal's sequence (its time, its key) is read again and is policy_outcome_projection_mismatch at every projection until it is put back, when nothing is read; a failed confirmation is not kept (the next projection reads the run again and fails alike, and reads both runs once the outcome is right); nor is one whose outcome agrees and whose admission request does not (policy_run_admission_conflict as it is, at every projection, the outcome read again each time); a restarted host reads both again; a position before the terminal still answers outcome_projection_not_ready though the run is confirmed
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_confirmed_run_is_not_read_again_and_projects_the_same",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_pairs_new_run_is_confirmed_alone_and_once",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_an_outcome_changed_in_memory_is_read_again_and_reported",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_failed_confirmation_is_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_run_whose_admission_check_failed_is_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_restarted_host_confirms_again",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_position_before_the_terminal_is_not_ready_though_the_run_is_confirmed",
 ]
 incident = []
 
@@ -3575,6 +3610,18 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_411_a35::ladder_any_4_the_first_probe_compares_nothing_though_its_frame_shows_a_page_of_the_package",
     "actingcommand-runtime-host::lib::tests::gate_411_a35::ladder_any_5_a_step_plan_starting_from_any_is_not_compared_at_the_recheck",
     "actingcommand-runtime-host::lib::tests::gate_411_a35::ladder_any_7_a_frame_the_display_gate_refuses_is_recorded_and_shows_no_page",
+]
+incident = []
+
+# LADDER-RENEW (contracts/emulator-control.md, Rungs; contracts/runtime-outcomes.md, Failure scope; no new code, no configuration key, no interface revision), two instances under the scheduler's shipped bounds on a manual clock, X's ladder on a recheck whose moving screen shows an entry page: a renewal of a ladder's key is never shorter than the scheduler takes, and one it refuses ends at most that climb. (1) A millisecond less left than the slack covers, the rerun's renewal is due to the shipped hold.margin_ms, the heartbeat bound itself: it is made to a millisecond above that bound (X's lease read right before the rerun; no refused lease transition), the return-home rung runs again and recovers, no application stop, nothing fenced, the Runtime not latched, and a run of Y completes. (2) With the time the slack covers left, or under a margin above the heartbeat bound (one renewal more), the return-home rung runs again and recovers as before. (3) The due renewal, refused by the scheduler with one of its failures of the whole (lease_expiry_overflow), ends the climb: recorded once, the return-home rung failed with that code and the ladder exhausted, no application stop, nothing fenced, the Runtime not latched, and a run of Y and one of X complete. (4) The same refusal at the renewal before the rerun's own run fails that rung and the climb goes on to the application restart, which recovers; the Runtime does not latch and Y's run completes. (5) What a failed renewal is to the climb, on the function alone: each of the scheduler's six failures of the whole keeps its code, operation, state and record and is neither fatal nor the Runtime's; the ledger's, a clock's and a shared lock's failure come out fatal, poisoning and Global as they went in
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_ladder_renewal::ladder_renew_1_a_due_renewal_to_the_heartbeat_bound_is_made_above_it_and_the_rerun_recovers",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_renewal::ladder_renew_2_a_key_with_time_left_or_a_longer_margin_reruns_return_home_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_renewal::ladder_renew_3_a_renewal_the_scheduler_refuses_ends_only_the_climb",
+    "actingcommand-runtime-host::lib::tests::gate_ladder_renewal::ladder_renew_4_a_refused_renewal_of_a_rungs_run_fails_that_rung_and_the_climb_goes_on",
+    "actingcommand-runtime-host::lib::host::recovery_ladder::tests::ladder_renew_5_only_the_schedulers_refusals_concern_the_climb_alone",
 ]
 incident = []
 
@@ -5525,6 +5572,19 @@ tests = [
 ]
 incident = ["#503 CYC-1"]
 
+# gate_request_timing: the line of the requests' times (since 0.12.189; contracts/scheduling/README.md, "The line of the requests' times"), no assertion on the machine's clock and no sleep. The sums alone, on given milliseconds: a minute's line names each kind once in the request table's order with its count and, for a kind whose locks are timed, the sum and the longest of its waits and of its own work and its longest whole time, for any other (Status, a run of ten minutes, EditGoal, whose page read waited) the sum and the longest of its whole time (t1); no line before the minute or for a minute without a request, each line starts the sums again and its window at the last minute's end (t2); one entry a kind however many requests (t3). A composer-mode host over gate_pool_view's game root before its first cycle, the reads handled on the test's thread as a connection's thread handles them, time passing on that thread's lap clock: a ScheduleExplanation, 600 s passing in its wait for its one lock (the policy), has them in lock_wait_ms and total_max_ms and not in own_ms, and 600 s passing before the wait in own_ms and not in lock_wait_ms (h1); a delay in the wait for each lock: the waits of one request add up to one delay for ScheduleExplanation (the policy), two for PackScheduleView, four for PoolView, GoalView and the goal page's records (the workbench's state, the outcome gate, the policy, the fact write gate) and three for its needs (the workbench's state, the policy, the fact store), none in its own work (h2). Through a connection: each handled request counted by its kind, a refused one too, one answered from the connection's cache not again, Status with no lock member (h3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t1_a_line_sums_the_minutes_requests_by_kind",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t2_each_line_starts_again_and_a_minute_without_a_request_has_none",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t3_one_entry_a_kind_however_many_requests",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h1_a_locks_wait_is_the_locks_and_the_time_before_it_the_reads_own",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h3_a_connections_requests_are_counted_by_kind",
+]
+incident = []
+
 # FR-1 (#503; register §1.527; brief rd-1123/brief-503-fr1.md): a frame retention pass costs what is due. On the fake ledger query of the cleaner's tests, whose statements W, C, L and K record what each was asked: a second pass over an unchanged store runs W and one C only, no L and no K (T1); a kept frame is asked about at its maximum age and removed then, or when C names a read confirmation of it, and not before; a kept file a person removed is forgotten at the next pass start with no statement; a kept file the ledger does not know is looked at once (T2); a running frame an open run holds is not asked about while the run stays open, even when a record closes its capture, and is at the first pass after the run ended; one no open run holds is asked about when C names a close of its capture; the line names the open runs, the oldest and its age, and counts the frames left waiting (T3); a live frame L gives no row is asked about at two pass starts ten minutes apart, then no more (T4)
 [[gate]]
 coverage = "Y"
@@ -5555,6 +5615,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_cyc3::cyc3_t3_a_run_admitted_without_a_window_end_is_read_once_beside_one_admitted_with_it",
 ]
 incident = ["#503 CYC-3"]
+
+# LATENCY-B (contracts/scheduling/README.md, "The policy driver's clock and the line of a cycle"): two answers that cannot change are kept in memory; given evaluation times, no clock read, no sleep. The outcome keys a catalog names of its tasks: two reads under one catalog answer alike and walk the catalog once; under a second catalog, whose producer has another id and another key, the new task's key is there, the task that went is gone and the catalog is walked once; after a rollback the first catalog's own keys again (k1). The clock-slot records, on the fixture of gate_372k2 (daily 06:00 and 19:00, one run a day): the 19:00 refusal asks the store for one id and the next cycle for none; the next morning each cycle asks for the superseded record that is not written and not for the refused one that is; after a restart the first cycle asks for both, the second for the one not found, and nothing more is written (s1). A follower whose head has not run asks for the four records of its lost occurrence at each cycle; its superseded record written between two cycles, once the head ran and the follower is live, is seen: nothing asked, nothing written again; without it the same cycle writes the record, and the next asks nothing (s2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_latency_b::latency_b_k1_a_catalogs_outcome_keys_are_read_out_once_and_another_catalogs_are_its_own",
+    "actingcommand-runtime-host::lib::tests::gate_latency_b::latency_b_s1_only_the_records_not_found_are_asked_about_again_until_a_restart",
+    "actingcommand-runtime-host::lib::tests::gate_latency_b::latency_b_s2_a_record_written_between_two_cycles_is_seen_by_the_next",
+]
+incident = []
 
 # #503 HALT-1 (0.12.87; register §1.530; contracts/read-session-resource-close.md, contracts/runtime-outcomes.md "Device and kernel failures"), the host's half: the closes under a held key that #475 left out, on the fixture of gate_458_close_isolates (X and Y alone on their devices both on the Nemu IPC, the multi-Nemu gate, a manual Runtime clock, stuck recovery off; a test hook lets the lease lapse right before the next close that finds a session asks its write authority; the lease sweep's expiry scan held). A person's self-check of X, a connection preparation on its own held key, opens X's session and its close after the self-check meets the lapsed key: the self-check is denied lease_expired, not fatal; health clean; X alone fenced with lease_expired; the refusal recorded once under the self-check's request at the stage runtime_lifecycle_session_close naming the key's lease; after a sweep tick the lease ended once, handed to no one, X's session closed once after that; Y's direct run completed (1); the same with the slices turned off (close_isolates_off_for_test), as 0.12.86 took it: lease_expired at begin_destructive_resource_close latched, fatal and Global, no fence (2); the record of the refused close made to fail: ledger_failure at fence_instance_resources latched, fatal and Global, no fence (3); a client's explicit release of X whose lease lapses inside the release's close, after its validation: the release denied lease_expired, not fatal; X alone fenced, the refusal recorded once naming the lease; after a sweep tick the lease ended once, handed to no one, X's session closed once after that; Y's direct run completed (4)
 [[gate]]
@@ -7155,6 +7225,15 @@ tests = [
 ]
 incident = ["DIAG-EVICT"]
 
+# gate_378_kept_entry (Workflow #378, the value tables of two frame cleaner codes; contracts/ledger-store.md, "Frame cleaner"): on real files, a confirmed kept frame whose file cannot be removed warns frame_retention_remove_failed, and one removed whose use lock another program holds without delete sharing warns frame_retention_lock_remove_failed, each once; the record form of each, which a test build checks against the embedded catalog, holds the kept folder relative to the state root as entry
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_kept_frame_that_cannot_be_removed_is_recorded_with_its_folder",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_use_lock_left_after_a_kept_frame_is_recorded_with_its_folder",
+]
+incident = ["#378"]
+
 # Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-config.md, "Records"; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the configuration and the host: twelve instances rendered over the shipped defaults file pass their checks and their manifest's, their rows together past a record's bound, each instance's fact its own rows alone within it (c1); a key of one instance is checked with the instance section whole and records that instance's fact alone, exactly the fact whose rows changed (c2); a section key that is the default of every instance's key records the section's fact and every instance's, another key of the section the section's alone (c3); a start of eleven instances, each with two keys whose default is none in its entry and an instruction on a third, over a ledger holding the one config.parameters.instance of a build before the split, restores the instructions, ends its configuration stage, records each instance's own fact with its own rows (the instruction's among them) within the bound, their rows together past it, and records the old fact empty (h1); an instruction on one instance's key records that instance's fact alone between its command's receipt and validation, one on the section key that is every instance's default the section's and every instance's (h2); a record list past its bound, through the host's one writer, is refused runtime_fact_record_list_too_large with operation record_runtime_fact, fact_key, count 257 and limit_count 256, and nothing is recorded (h3). The HS-1 assembly test, renamed for the fact sections it asserts (each device instance's rows its own fact section instance.<instance id>, none the instance section whole; its retirement in ci/retired-gates.toml)
 [[gate]]
 coverage = "Y"
@@ -7568,5 +7647,20 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_t14_seen_normal_and_then_not_seen_recovers_only_when_seen_normal_again",
     "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_c1_frames_alone_slow_for_the_sustain_are_judged_slow",
     "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_c2_only_the_slow_signal_has_a_record_and_a_warning",
+]
+incident = []
+
+# REMEDY-FILES (contracts/remedies.md, section 7.1; no new code, no configuration key, no interface revision): while a round is open, a stop is recorded or an instance waits for its client update, scheduling.suspension.lift_check_min_interval_ms has the files of the remedy table's packages compared with those it was built from (the list of each package location's files, taken before the build read them, with lengths and modification times), and the table is built again only when they differ, when a location cannot be listed or when the table holds a package it could not read. On gate_503_placer's composer fixture, its remedy without a default so that a blocked run's round stops for a person, counting the builds and the comparisons: no file changed, each interval compares once and builds nothing, the interval runs again from the comparison and the stop stays (f1); the blocked package's task document alone changed (a default, another length and the same modification time; the two files the workbench compares as they were): nothing before the interval, then one comparison and one build, the stop lifted and the next round's request by the new default (f2); a file more and then less in a package, one build each at its interval and none at the interval between (f3); with an interval of an hour, the workbench's mark of a changed declaration file has the table built at the next check with no comparison, the goal page listing the new options (f4); the task document changed to one of the same length (another need) with another modification time, one comparison and one build at the interval, the table holding the new need (f5); no file changed and the comparison's limit set to no time at all, one comparison and one build at the interval, and with the product's limit again one comparison and no build at the next (f6). On gate_upd1's bench, its instance waiting for its client update: no file changed, compared and not built, and a store update package placed in place, of another length, dispatched from the next interval, one build later (b7); the package's location gone, so not listed, the table built, the package named unreadable and the table's own line saying its files could not be listed, then built at every interval with no comparison until a package placed there reads (b8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f1_at_the_interval_unchanged_files_are_compared_and_the_table_is_kept",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f2_a_changed_task_document_is_read_at_the_interval_and_the_stop_follows_it",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f3_a_file_more_or_less_in_a_package_has_the_table_built_at_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f4_the_workbenchs_mark_has_the_table_built_before_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f5_a_file_of_another_time_alone_has_the_table_built_at_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f6_a_comparison_past_its_limit_has_the_table_built",
+    "actingcommand-runtime-host::lib::tests::gate_upd1::upd1_b7_while_an_instance_waits_the_table_is_rebuilt_only_for_a_changed_file",
+    "actingcommand-runtime-host::lib::tests::gate_upd1::upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until_it_reads",
 ]
 incident = []

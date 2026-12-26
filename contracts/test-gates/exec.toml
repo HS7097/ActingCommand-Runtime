@@ -6305,3 +6305,26 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_c4::c4_a_conflict_bad_declaration_wrong_package_or_unmatched_frame_gives_no_candidate",
 ]
 incident = ["#522 C4"]
+
+# Workflow #522 BOOK-B6 (0.12.189; no interface revision; the coordinator's rulings of 12-20; contracts/resource-readings.md, "Bookings", "The Lab's checks"; new codes standard_pack_booking_key_unread and standard_pack_booking_amount_differs, warnings, declaration_error): standard-pack check and package bundle --schedule list the bookings the packages of a game root declare and warn of two mistakes, refusing nothing. The check answers resource_bookings, each entry as declared beside its package_id, and warns of nothing where the server's recognition maintenance package reads both keys and the rule's amount is the booked one (c1). A key nothing reads is told once per package at its first booking, with schedule.json or without (c2); a mark of the package itself, of its server's declared reader, or one key each, reads it, a reader of one key leaves the other told, and a package that reads it but is declared for nothing or for another server does not (c3). A rule that writes 20 spent where 30 is booked and 6 gained where 5 is booked is told at each amount, held or not (c4); the same amount, two entries of the pool that add up, a booking per confirmation alone or beside the run's on that side, an amount pending or in thousandths, and a side that does not name the pool are not told, and a booking of the other side changes nothing (c5). In a file that names catalog_business the amount is the one taken from pack-catalog.json, and the warning names it there (c6). A root that books nothing has neither warning and no new member (c7). package bundle --schedule writes the bundle, lists the same and warns of the same; without --schedule, or when no pack books, its answer has no such member (b1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c1_the_check_lists_each_booking_and_warns_of_none_that_is_read_and_agrees",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c2_a_booked_key_nothing_reads_is_warned_of_once_per_package",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c3_a_mark_of_the_package_or_of_its_server_s_reader_reads_the_key",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c4_a_rule_whose_amount_is_not_the_booked_one_is_warned_of",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c5_amounts_that_agree_or_say_nothing_of_one_run_are_not_warned_of",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c6_an_amount_taken_from_the_catalog_is_named_there",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_c7_a_root_that_books_nothing_answers_as_before",
+    "actingcommand-resource-tooling::lib::gate_522_book_b6::book_b6_b1_package_bundle_with_a_schedule_lists_and_warns_and_writes",
+]
+incident = ["#522 BOOK-B6"]
+
+# Workflow #522 BOOK-B6 (contracts/resource-readings.md, "Bookings", "The Lab's checks"): package dry-run of a package that books lists its bookings as declared, executed false and pending_real_execution true, in its answer, in its result file and in the details of a refused decision, with post_admission_ocr pending as before; nothing is booked: the decision, its fingerprint and every other member are those of the same package without the bookings, whose answer and result have no such member
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::package_offline::book_b6_d1_package_dry_run_lists_the_bookings_a_real_run_books",
+]
+incident = ["#522 BOOK-B6"]

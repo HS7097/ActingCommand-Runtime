@@ -730,7 +730,7 @@
       "ladder_class": "environment_fault",
       "owner": "device",
       "layer": "device",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "acipb_problem": "optional",
         "operation": "optional",

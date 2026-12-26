@@ -151,11 +151,7 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
     write_result_bundle(&args.out, &bundle, &bundle_sha256)?;
 
     if let Some((code, detail)) = refusal {
-        return Err(offline_error(
-            code.as_str(),
-            detail.unwrap_or_else(|| format!("offline decision refused with {code}")),
-        )
-        .with_details(json!({
+        let mut details = json!({
             "status": "refused",
             "executed": false,
             "decision_fingerprint": record.decision_fingerprint,
@@ -166,7 +162,13 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
             "post_admission_ocr": record.simulation.post_admission_ocr,
             "ocr": crate::offline_ocr::status(),
             "production_global_ledger_written": false
-        })));
+        });
+        list_bookings(&record.simulation, &mut details);
+        return Err(offline_error(
+            code.as_str(),
+            detail.unwrap_or_else(|| format!("offline decision refused with {code}")),
+        )
+        .with_details(details));
     }
 
     let mut answer = json!({
@@ -188,7 +190,17 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
     if let Some(seed) = record.simulation.seed {
         answer["seed"] = json!(seed);
     }
+    list_bookings(&record.simulation, &mut answer);
     Ok(answer)
+}
+
+/// Workflow #522 BOOK-B6 (`contracts/resource-readings.md`, "Bookings"): `resource_bookings` in
+/// `answer`, the bookings of the simulated task as the result file holds them, pending a real run;
+/// an answer for a task that books nothing stays as it is.
+fn list_bookings(simulation: &OfflineSimulationResult, answer: &mut Value) {
+    if let Some(bookings) = &simulation.resource_bookings {
+        answer["resource_bookings"] = json!(bookings);
+    }
 }
 
 struct PackageDryRunArgs {

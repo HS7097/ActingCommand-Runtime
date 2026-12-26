@@ -325,6 +325,11 @@ pub(crate) use recovery_binding::{
 };
 mod recovery_ladder;
 pub use recovery_ladder::recovery_ladder_device_bounds;
+// The line of the requests' times: one line of the daemon's log a minute, by request kind, and the
+// locks the reads wait for behind a policy cycle, timed.
+mod request_timing;
+#[cfg(test)]
+pub(crate) use request_timing::{RequestTimingLines, set_at_read_lock_for_test};
 mod requests;
 // Workflow #522 BOOK-B1: an instance's resource book `session.book`, its one write and its test
 // entries; no writer outside tests until the booking slice.
@@ -2406,6 +2411,7 @@ impl RuntimeHost {
             capture_memory_sample_for_test: config.capture_memory_sample_for_test,
             governance_write_gate: Mutex::new(()),
             connection_channels: Mutex::new(BTreeMap::new()),
+            request_timings: request_timing::RequestTimings::new(),
             fact_write_gate: Mutex::new(()),
             backend_selfcheck_availability_gate: Mutex::new(()),
             signature_write_gate: Mutex::new(()),
@@ -2561,6 +2567,8 @@ impl RuntimeHost {
             recognition_admission_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             rung_step_check_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            renewal_refusal_for_test: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
@@ -3666,6 +3674,8 @@ impl RuntimeHost {
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
         // reading the pages once no reader is left, are warnings, said once; nothing is latched.
         shared.report_ledger_reader_pool_findings();
+        // The line of the requests' times, once a minute (`request_timing.rs`).
+        shared.report_request_timing();
         if let Err(error) = shared.ledger.check_writer_health() {
             shared.fatal.mark(RuntimeHostError::relayed_fatal(
                 error.code(),
@@ -4612,6 +4622,19 @@ impl RuntimeHost {
         .outcome_key_snapshot()
     }
 
+    /// LATENCY-B, test only: how often this host read outcome keys out of a catalog.
+    #[cfg(test)]
+    pub(crate) fn policy_outcome_key_walks_for_test(&self) -> RuntimeHostResult<u64> {
+        let shared = self.shared_ref(
+            crate::codes::test_spellings::TestLocation::PolicyOutcomeKeySnapshotForTest,
+        )?;
+        lock(
+            shared.policy()?,
+            crate::codes::test_spellings::TestLocation::PolicyOutcomeKeySnapshotForTest,
+        )?
+        .outcome_key_walks_for_test()
+    }
+
     #[cfg(test)]
     pub(crate) fn pause_policy_outcome_transition_for_test(
         &self,
@@ -5274,6 +5297,17 @@ impl RuntimeHost {
             HostLocation::GateRecoveryPause,
         )? = Some(hook);
         Ok(())
+    }
+
+    /// LADDER-RENEW, test builds: where a test sets the refusal the next renewal of a Runtime-held
+    /// lease meets in the scheduler's place. A handle of its own, so that a fake device can set it
+    /// between two steps of a climb.
+    #[cfg(test)]
+    pub(crate) fn renewal_refusal_for_test(
+        &self,
+    ) -> RuntimeHostResult<Arc<Mutex<Option<SchedulerError>>>> {
+        let shared = self.shared_ref(HostLocation::RenewHeldLease)?;
+        Ok(Arc::clone(&shared.renewal_refusal_for_test))
     }
 
     /// Workflow #427-A fix 1, test builds: whether a policy dispatch could go to the instance
@@ -6634,6 +6668,23 @@ impl RuntimeHost {
         ))
     }
 
+    /// LADDER-RENEW, test builds: when the lease the instance `instance_alias` names is held under
+    /// ends, on the Runtime's monotonic clock; `None` for a free instance.
+    #[cfg(test)]
+    pub(crate) fn active_lease_end_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(HostLocation::ReadHostKey)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.scheduler, HostLocation::ReadHostKey)?
+            .active_lease(instance_id)
+            .map(|lease| lease.token().expires_at_monotonic_ms()))
+    }
+
     /// Workflow #369 S1: a renewal of a Runtime-held lease (Q-5).
     #[cfg(test)]
     pub(crate) fn renew_host_claim_for_test(
@@ -7212,6 +7263,53 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// LAT-A, test only: how many completed runs this host's projections read from the ledger to
+    /// confirm them since it opened, by the host's own count (`projection_outcome_reads` of a
+    /// cycle's measurement is what it grew by in the cycle's projection).
+    #[cfg(test)]
+    pub(crate) fn completed_run_reads_for_test(&self) -> RuntimeHostResult<u64> {
+        let shared = self.shared_ref(HostLocation::ProjectPolicySchedulingOutcomes)?;
+        Ok(lock(
+            shared.policy()?,
+            HostLocation::ProjectPolicySchedulingOutcomes,
+        )?
+        .confirmed_run_reads()
+        .runs)
+    }
+
+    /// LAT-A, test only: puts `outcome` in memory as the outcome of its own (task, instance)
+    /// pair, whatever the ledger holds, and gives the one it replaces.
+    #[cfg(test)]
+    pub(crate) fn replace_policy_outcome_in_memory_for_test(
+        &self,
+        outcome: AuthoritativeSchedulingOutcome,
+    ) -> RuntimeHostResult<Option<AuthoritativeSchedulingOutcome>> {
+        let shared = self.shared_ref(HostLocation::UpdatePolicySchedulingOutcome)?;
+        let pair = (
+            outcome.identity().catalog_task_id().to_owned(),
+            outcome.identity().instance_alias().to_owned(),
+        );
+        Ok(lock(
+            &shared.authoritative_policy_outcomes,
+            HostLocation::UpdatePolicySchedulingOutcome,
+        )?
+        .insert(pair, outcome))
+    }
+
+    /// LAT-A, test only: holds the completed run of the dispatch `decision_id` in memory as
+    /// admitted for `request_id`, whatever its admission record names, and gives the request it
+    /// was held with; `None` without that run.
+    #[cfg(test)]
+    pub(crate) fn replace_completed_run_request_in_memory_for_test(
+        &self,
+        decision_id: &str,
+        request_id: RequestId,
+    ) -> RuntimeHostResult<Option<RequestId>> {
+        let shared = self.shared_ref(HostLocation::ReadPolicyOutcomeKeys)?;
+        Ok(lock(shared.policy()?, HostLocation::ReadPolicyOutcomeKeys)?
+            .replace_completed_run_request_for_test(decision_id, request_id))
+    }
+
     #[cfg(test)]
     pub(crate) fn query_persisted_events_for_test(
         &self,
@@ -7237,6 +7335,30 @@ impl RuntimeHost {
     ) -> RuntimeHostResult<Option<crate::remedy::BuiltTable>> {
         let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
         Ok(lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?.remedy_table_for_test())
+    }
+
+    /// REMEDY-FILES, test only: how many remedy tables were built and how many times the interval
+    /// had their packages' files compared.
+    #[cfg(test)]
+    pub(crate) fn remedy_table_counts_for_test(
+        &self,
+    ) -> RuntimeHostResult<crate::remedy::TableCounts> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        Ok(lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?
+            .remedy_table_counts_for_test())
+    }
+
+    /// REMEDY-FILES, test only: how long each later comparison of the remedy table's packages'
+    /// files may take; `None`: what it may in the product.
+    #[cfg(test)]
+    pub(crate) fn set_remedy_comparison_budget_for_test(
+        &self,
+        budget: Option<Duration>,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(HostLocation::EvaluatePolicyCycle)?;
+        lock(shared.policy()?, HostLocation::EvaluatePolicyCycle)?
+            .set_remedy_comparison_budget_for_test(budget);
+        Ok(())
     }
 
     /// Workflow #422 LN-4, test only: the decision memory the policy host holds, as value
@@ -8086,6 +8208,9 @@ struct HostShared {
     // in memory only; an entry leaves when its connection closes. It is not part of any status
     // read. The identity card's set above stays until U-6 retires the card.
     connection_channels: Mutex<BTreeMap<ConnectionId, actingcommand_contract::ChannelBinding>>,
+    // What the clients' requests took since the last line of their times, by kind (memory only; its
+    // lock is a leaf, taken once a request's handling has let go of every other).
+    request_timings: request_timing::RequestTimings,
     // Ledger append and fact projection commit are one ordered Runtime-owned transition.
     // Lock order (Workflow #191 L1): policy_outcome_gate -> policy -> fact_write_gate -> facts.
     fact_write_gate: Mutex<()>,
@@ -8385,6 +8510,10 @@ struct HostShared {
     /// gate's rerun.
     #[cfg(test)]
     rung_step_check_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// LADDER-RENEW, test only: the refusal the next renewal of a Runtime-held lease meets in the
+    /// scheduler's place.
+    #[cfg(test)]
+    renewal_refusal_for_test: Arc<Mutex<Option<SchedulerError>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]

@@ -1267,7 +1267,7 @@
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -4198,7 +4198,7 @@
       "handling": "TBD"
     },
     "release_baseline_source_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
@@ -4218,7 +4218,7 @@
       "handling": "TBD"
     },
     "release_ledger_source_reference_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
@@ -4238,7 +4238,7 @@
       "handling": "TBD"
     },
     "release_ledger_source_reference_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
@@ -4258,7 +4258,7 @@
       "handling": "TBD"
     },
     "release_ledger_source_storage_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
@@ -4278,7 +4278,7 @@
       "handling": "TBD"
     },
     "release_ledger_source_type_unsupported": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",

@@ -298,6 +298,13 @@ pub struct PolicyCycleStretches {
     /// blocks, the eligibility and queue-wait verdicts, the outcome keys, the clock sample and the
     /// dispatches the projection counted.
     pub gates_held_micros: u64,
+    /// LAT-A: how many completed runs the projection read from the ledger to confirm them, counted
+    /// where they are read: one per pair whose latest completed run or its outcome in memory is
+    /// not the one confirmed before.
+    pub projection_outcome_reads: u64,
+    /// LAT-A: what those reads took (each run's outcome and its admission request), a part of the
+    /// measurement's `projection_micros` and no stretch of its own.
+    pub projection_outcome_reads_micros: u64,
     /// From the gates' release to the wait for the evaluation's policy lock: the left-out lists,
     /// the run limits and the resource overlay, the pauses and fences, the asleep instances, the
     /// queues, device groups and switch cooldowns, the lift view and the configuration in effect.
@@ -1198,11 +1205,26 @@ pub(crate) struct CompletedPolicyRunIdentity {
     pub(crate) referenced_outcome_keys: BTreeSet<String>,
 }
 
+/// The outcome keys a catalog names of each of its tasks; a task it names none of is left out.
+pub(crate) type TaskOutcomeKeys = BTreeMap<String, BTreeSet<String>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PolicyOutcomeKeySnapshot {
     pub(crate) generation: Option<CatalogGeneration>,
-    pub(crate) keys: BTreeMap<String, BTreeSet<String>>,
+    /// LATENCY-B: the keys the host keeps of the active catalog, shared, not copied.
+    pub(crate) keys: Arc<TaskOutcomeKeys>,
     pub(crate) completed_runs: BTreeMap<(String, String), CompletedPolicyRunIdentity>,
+}
+
+/// LATENCY-B: the outcome keys as the host last read them out of a catalog, with the generation of
+/// that catalog; none before the first read. Another generation's keys are never answered from it
+/// ([`PolicyHost::catalog_outcome_keys`]).
+#[derive(Default)]
+struct OutcomeKeyMemo {
+    kept: Option<(CatalogGeneration, Arc<TaskOutcomeKeys>)>,
+    /// Tests: how often keys were read out of a catalog.
+    #[cfg(test)]
+    walks: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2210,13 +2232,32 @@ struct WarnedVariableValue {
     value_sha256: String,
 }
 
+/// LAT-A: how many completed runs a policy host's projections read from the ledger to confirm
+/// them since it opened ([`PolicyHost::count_completed_run_read`]), confirmed or not, and what
+/// those reads took, in microseconds on the lap clock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ConfirmedRunReads {
+    pub(crate) runs: u64,
+    pub(crate) micros: u64,
+}
+
+impl ConfirmedRunReads {
+    /// What was read after `earlier`, a reading of the same host's.
+    pub(crate) const fn since(self, earlier: Self) -> Self {
+        Self {
+            runs: self.runs.saturating_sub(earlier.runs),
+            micros: self.micros.saturating_sub(earlier.micros),
+        }
+    }
+}
+
 /// The policy half of the Runtime host.
 ///
 /// Dispatch projection (Workflow #191 U5-F1):
 /// - I-M: once the host is shared, whenever `HostShared.policy` is idle, `seen_dispatches`,
 ///   `dispatch_order`, `pinned_dispatches` and `control` equal what `recover_dispatches` would
 ///   rebuild from every policy dispatch event in the ledger. `eligibility`, `arbitration` and
-///   `confirmed_run_admissions` are memory-only and not part of it.
+///   `confirmed_runs` are memory-only and not part of it.
 /// - I-W: once the host is shared, code that appends a policy dispatch event (intent, admitted,
 ///   rejected, completed, execution recorded) (a) takes `HostShared.policy` before the append
 ///   and holds it until the event is applied; (b) applies the appended event with the checks
@@ -2230,6 +2271,9 @@ struct WarnedVariableValue {
 pub(crate) struct PolicyHost {
     store: CatalogStore,
     active: Option<LoadedCatalog>,
+    /// LATENCY-B: the outcome keys the active catalog names of its tasks, read out of it once
+    /// ([`Self::catalog_outcome_keys`]). Memory only; a host starts with none.
+    outcome_keys: Mutex<OutcomeKeyMemo>,
     /// Workflow #361 A: every generation that was active, rebuilt from the ledger at open and
     /// extended by each published transition.
     lineage: CatalogLineage,
@@ -2245,6 +2289,12 @@ pub(crate) struct PolicyHost {
     /// signal of that id ([`Self::note_planning_signal_recorded`]). Each preview replaces it with
     /// the answers it used, so it holds one preview's ids at most.
     detection_signal_answers: BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
+    /// LATENCY-B: the ids of the clock-slot records the last clock-slot preview found written, and
+    /// of each one written since ([`Self::note_planning_signal_recorded`]). Memory only. A written
+    /// record is never removed, so nothing is asked about it again; an id the store did not hold is
+    /// not kept, so every preview asks about it. Each preview replaces it with the ids it found, so
+    /// it holds one preview's ids at most and what was written since.
+    clock_slots_recorded: BTreeSet<String>,
     control: PolicyControlState,
     eligibility: EligibilityAges,
     /// Workflow #437 ORD-1c: the queue waits of the members of a device of several, memory only.
@@ -2252,10 +2302,19 @@ pub(crate) struct PolicyHost {
     /// Memory-only arbitration input per instance (Workflow #308 slice 5c): the latest cycle
     /// that had an Eligible or Selected decision for the instance sets its entry.
     arbitration: BTreeMap<String, InstanceArbitrationRank>,
-    /// Memory-only re-projection cache (Workflow #313 goal 5, #317 item F): per (task,
-    /// instance) pair, the completed run whose admission request the ledger confirmed and the
-    /// terminal sequence it was read through. A host starts with none.
-    confirmed_run_admissions: BTreeMap<(String, String), (CompletedPolicyRunIdentity, u64)>,
+    /// Memory-only confirmation cache (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too):
+    /// per pair of the task id a run was dispatched under and its instance, the completed run the
+    /// ledger confirmed and the whole outcome it confirmed for it (its terminal sequence in it). A
+    /// host starts with none.
+    confirmed_runs: BTreeMap<
+        (String, String),
+        (
+            CompletedPolicyRunIdentity,
+            actingcommand_contract::AuthoritativeSchedulingOutcome,
+        ),
+    >,
+    /// LAT-A: what the projections read to confirm them. Memory only.
+    confirmed_run_reads: ConfirmedRunReads,
     /// Workflow #369 E3 (#670 safety net): the dispatches this start could not settle. They
     /// stay open, out of the pending settlements and the active workloads; a later start that
     /// settles them leaves them out of this set.
@@ -2970,6 +3029,7 @@ impl PolicyHost {
         let mut host = Self {
             store,
             active,
+            outcome_keys: Mutex::new(OutcomeKeyMemo::default()),
             lineage,
             cadence: PolicyCadenceState::new(cadence)?,
             seen_dispatches: BTreeMap::new(),
@@ -2977,11 +3037,13 @@ impl PolicyHost {
             pinned_dispatches: BTreeMap::new(),
             detection_quota: DetectionQuotaState::default(),
             detection_signal_answers: BTreeMap::new(),
+            clock_slots_recorded: BTreeSet::new(),
             control: PolicyControlState::default(),
             eligibility: EligibilityAges::default(),
             queue_waits: QueueWaits::default(),
             arbitration: BTreeMap::new(),
-            confirmed_run_admissions: BTreeMap::new(),
+            confirmed_runs: BTreeMap::new(),
+            confirmed_run_reads: ConfirmedRunReads::default(),
             quarantined_dispatches: BTreeSet::new(),
             remedies: crate::remedy::RemedyState::default(),
             random_delays: RandomDelayTable::default(),
@@ -4902,6 +4964,8 @@ impl PolicyHost {
         // the first evaluation under it, and again at most once per interval while a round is
         // open or a stop is recorded; UPD-1: or while an instance waits for its client update,
         // so a store update package placed in place is known as one at the next interval.
+        // REMEDY-FILES: at the interval only when its packages' files differ from those it was
+        // built from, or it holds a package it could not read (`RemedyState::table_due`).
         // Workflow #442 REM-1: and at once when the procedure manifest of this evaluation is not
         // the one the table was built from. #503 PLACE-R (register §1.569): and at once after a
         // check of the scheduler workbench found the packages' files changed.
@@ -5707,6 +5771,7 @@ impl PolicyHost {
         let detection_preview_micros = micros_between(detection_started, clock_slots_started);
         let (clock_slot_signals, mut clock_slots) = clock_slot::preview(
             &self.store,
+            &mut self.clock_slots_recorded,
             &active.compiled,
             facts,
             resources,
@@ -6762,6 +6827,23 @@ impl PolicyHost {
         self.remedies.table().cloned()
     }
 
+    /// REMEDY-FILES, test only: how many remedy tables were built and how many times the interval
+    /// had their packages' files compared.
+    #[cfg(test)]
+    pub(crate) fn remedy_table_counts_for_test(&self) -> crate::remedy::TableCounts {
+        self.remedies.table_counts()
+    }
+
+    /// REMEDY-FILES, test only: how long each later comparison of the remedy table's packages'
+    /// files may take; `None`: what it may in the product.
+    #[cfg(test)]
+    pub(crate) fn set_remedy_comparison_budget_for_test(
+        &mut self,
+        budget: Option<std::time::Duration>,
+    ) {
+        self.remedies.set_comparison_budget(budget);
+    }
+
     pub(crate) fn validate_dispatch(
         &self,
         intent: &DispatchIntent,
@@ -7378,21 +7460,62 @@ impl PolicyHost {
             .referenced_outcome_keys(context.catalog_task_id()))
     }
 
-    pub(crate) fn outcome_key_snapshot(&self) -> RuntimeHostResult<PolicyOutcomeKeySnapshot> {
-        let Some(active) = &self.active else {
-            return Ok(PolicyOutcomeKeySnapshot {
-                generation: None,
-                keys: BTreeMap::new(),
-                completed_runs: BTreeMap::new(),
-            });
-        };
-        let mut keys = BTreeMap::new();
+    /// LATENCY-B: the outcome keys the active catalog `active` names of each of its tasks. They
+    /// depend on the catalog alone and reading them out walks the whole catalog once per task, so
+    /// they are read out once and kept with the catalog's generation; under any other generation
+    /// than the kept one they are read out again.
+    fn catalog_outcome_keys(
+        &self,
+        active: &LoadedCatalog,
+    ) -> RuntimeHostResult<Arc<TaskOutcomeKeys>> {
+        let mut memo = self.lock_outcome_keys()?;
+        if let Some((generation, keys)) = &memo.kept
+            && *generation == active.generation
+        {
+            return Ok(Arc::clone(keys));
+        }
+        let mut keys = TaskOutcomeKeys::new();
         for task in &active.compiled.catalog().tasks.tasks {
             let referenced = active.compiled.referenced_outcome_keys(&task.id);
             if !referenced.is_empty() {
                 keys.insert(task.id.clone(), referenced);
             }
         }
+        let keys = Arc::new(keys);
+        memo.kept = Some((active.generation.clone(), Arc::clone(&keys)));
+        #[cfg(test)]
+        {
+            memo.walks = memo.walks.saturating_add(1);
+        }
+        Ok(keys)
+    }
+
+    /// LATENCY-B: the kept outcome keys, under their own lock (taken under the policy lock, and
+    /// nothing is locked while it is held).
+    fn lock_outcome_keys(&self) -> RuntimeHostResult<std::sync::MutexGuard<'_, OutcomeKeyMemo>> {
+        self.outcome_keys.lock().map_err(|_| {
+            fatal(
+                HostCode::RuntimeStatePoisoned,
+                HostLocation::ReadPolicyOutcomeKeys,
+            )
+        })
+    }
+
+    /// LATENCY-B, tests: how often this host read outcome keys out of a catalog.
+    #[cfg(test)]
+    pub(crate) fn outcome_key_walks_for_test(&self) -> RuntimeHostResult<u64> {
+        Ok(self.lock_outcome_keys()?.walks)
+    }
+
+    pub(crate) fn outcome_key_snapshot(&self) -> RuntimeHostResult<PolicyOutcomeKeySnapshot> {
+        let Some(active) = &self.active else {
+            return Ok(PolicyOutcomeKeySnapshot {
+                generation: None,
+                keys: Arc::default(),
+                completed_runs: BTreeMap::new(),
+            });
+        };
+        let keys = self.catalog_outcome_keys(active)?;
         // Workflow #399: a pair's latest completion alone decides its outcome. A completion
         // carries a run identity only when its own catalog referenced the task's outcome, so a
         // latest completion without one means the current catalog references an outcome the
@@ -7455,33 +7578,72 @@ impl PolicyHost {
         Ok(())
     }
 
-    /// Whether the admission request of `run` was confirmed through `through_sequence` since
-    /// this host opened (Workflow #313 goal 5, #317 item F). The cache key is the run's
-    /// `(decision_id, completed_sequence)`; a hit needs the pair's entry to hold that same run
-    /// identity (which carries both) and terminal sequence, so any change re-validates.
-    pub(crate) fn completed_run_admission_confirmed(
+    /// Whether the ledger confirmed `run` with `outcome` since this host opened (Workflow #313
+    /// goal 5, #317 item F; LAT-A): the outcome is the one the ledger projects for the run, and
+    /// the run's admission request is its only one through the outcome's terminal. A hit needs the
+    /// pair's entry to hold that same run identity and that same outcome, each compared whole: a
+    /// newer run of the pair, or an outcome that differs in any member from the one confirmed, is
+    /// confirmed again.
+    pub(crate) fn completed_run_confirmed(
         &self,
         run: &CompletedPolicyRunIdentity,
-        through_sequence: u64,
+        outcome: &actingcommand_contract::AuthoritativeSchedulingOutcome,
     ) -> bool {
-        self.confirmed_run_admissions
+        self.confirmed_runs
             .get(&(run.catalog_task_id.clone(), run.instance_alias.clone()))
-            .is_some_and(|(confirmed, confirmed_through)| {
-                confirmed == run && *confirmed_through == through_sequence
+            .is_some_and(|(confirmed, confirmed_outcome)| {
+                confirmed == run && confirmed_outcome == outcome
             })
     }
 
-    /// Records a confirmed admission request. It replaces the pair's previous entry: a pair
-    /// projects only its latest completed run, so the cache holds one entry per pair.
-    pub(crate) fn record_completed_run_admission_confirmed(
+    /// Records that the ledger confirmed `run` with `outcome`. It replaces the previous entry of
+    /// the task id the run was dispatched under and its instance: only a pair's latest completed
+    /// run is projected, so the cache holds one entry per such pair.
+    pub(crate) fn record_completed_run_confirmed(
         &mut self,
         run: &CompletedPolicyRunIdentity,
-        through_sequence: u64,
+        outcome: &actingcommand_contract::AuthoritativeSchedulingOutcome,
     ) {
-        self.confirmed_run_admissions.insert(
+        self.confirmed_runs.insert(
             (run.catalog_task_id.clone(), run.instance_alias.clone()),
-            (run.clone(), through_sequence),
+            (run.clone(), outcome.clone()),
         );
+    }
+
+    /// LAT-A: gives what `read` gives, the reads of the ledger that confirm one completed run, and
+    /// counts that run as read and the time the reads took, whatever they found. The count is made
+    /// where the ledger is read, not where the cache is written, so a cycle that reads a run it
+    /// had confirmed before says so.
+    pub(crate) fn count_completed_run_read<T>(&mut self, read: impl FnOnce() -> T) -> T {
+        let started = lap_instant();
+        let found = read();
+        let reads = &mut self.confirmed_run_reads;
+        reads.runs = reads.runs.saturating_add(1);
+        reads.micros = reads.micros.saturating_add(micros_since(started));
+        found
+    }
+
+    /// LAT-A: what this host's projections read from the ledger to confirm completed runs since it
+    /// opened.
+    pub(crate) const fn confirmed_run_reads(&self) -> ConfirmedRunReads {
+        self.confirmed_run_reads
+    }
+
+    /// LAT-A, test only: holds the completed run of the dispatch `decision_id` as admitted for
+    /// `request_id`, whatever its admission record names, and gives the request it was held with;
+    /// `None` without that run.
+    #[cfg(test)]
+    pub(crate) fn replace_completed_run_request_for_test(
+        &mut self,
+        decision_id: &str,
+        request_id: RequestId,
+    ) -> Option<RequestId> {
+        let run = self
+            .seen_dispatches
+            .get_mut(decision_id)?
+            .completed_run
+            .as_mut()?;
+        Some(std::mem::replace(&mut run.admission_request_id, request_id))
     }
 
     /// Workflow #191 A2 / #330 H1: each (catalog task, instance) pair's latest completed run.
@@ -8252,10 +8414,14 @@ impl PolicyHost {
     /// #503 CYC-1 (register §1.526, ruling 2): `signal` is in the planning-signal store, recorded
     /// now or found there by the recorder; an answer of the last detection preview that named no
     /// signal of its id names it now, so the next preview reads it as recorded without asking the
-    /// store. The one thing that ends an answer naming no signal.
+    /// store. The one thing that ends an answer naming no signal. LATENCY-B: a clock-slot record's
+    /// id is kept as recorded, so the next clock-slot preview does not ask about it either.
     pub(crate) fn note_planning_signal_recorded(&mut self, signal: &PolicyPlanningSignalEventData) {
         if let Some(answer) = self.detection_signal_answers.get_mut(&signal.signal_id) {
             *answer = Some(signal.clone());
+        }
+        if clock_slot::is_record_id(&signal.signal_id) {
+            self.clock_slots_recorded.insert(signal.signal_id.clone());
         }
     }
 

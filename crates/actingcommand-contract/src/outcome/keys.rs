@@ -234,6 +234,10 @@ outcome_keys! {
     first_run_id: id,
     last_run_id: id,
     drift_by: integer,
+    // Workflow #522 BOOK-B6: what a package's booking of one run and a rule's effect on the same
+    // pool each declare that one run changes; constants of a standard pack, never an account's.
+    booked_amount: integer,
+    effect_amount: integer,
     // Workflow #450 FL-1b: the fields report's frames a field list's miss names.
     frame_indices: list(integer),
     // Workflow #384 D2-S3: why a confirmed resource adjustment wrote nothing.

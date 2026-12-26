@@ -131,7 +131,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `catalog_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest invalid. |
 | `catalog_migration_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration missing. |
 | `catalog_migration_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source conflict. |
-| `catalog_migration_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
+| `catalog_migration_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
 | `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome identity missing. |
 | `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome intent missing. |
 | `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome source conflict. |
@@ -345,7 +345,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `duplicate_instance_alias` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance alias. |
 | `duplicate_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance id. |
 | `duplicate_runtime_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate runtime instance id. |
-| `eligible_since_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
+| `eligible_since_unknown` | info | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
 | `empty_execution_backend_registry` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports empty execution backend registry. |
 | `emulator_autostart_commit_ready` | info | none | 0.12.102 | active | pending | written | The host's available commit is back at or above the reserve and a held automatic emulator start goes on (#503 MEM): the short episode… |
 | `emulator_autostart_commit_short` | warning | none | 0.12.102 | active | pending | written | Automatic emulator starts are being held (#503 MEM): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the… |
@@ -581,7 +581,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `lab_arrival_clock_regressed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival clock regressed. |
 | `lab_arrival_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival deadline overflow. |
 | `lab_arrival_observation_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival observation failed. |
-| `lab_arrival_page_absent` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
+| `lab_arrival_page_absent` | error | none | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
 | `lab_arrival_shutdown` | error | planned_stop | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival shutdown. |
 | `lab_frame_hash_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame hash invalid. |
 | `lab_frame_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame id issue failed. |
@@ -654,10 +654,10 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `monitor_file_open_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file open failed. |
 | `monitor_file_read_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor file read failed. |
 | `monitor_frame_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor frame identity missing. |
-| `monitor_import_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
-| `monitor_import_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
+| `monitor_import_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import conflict. |
+| `monitor_import_source_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor import source conflict. |
 | `monitor_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor instance unknown. |
-| `monitor_journal_too_large` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
+| `monitor_journal_too_large` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor journal too large. |
 | `monitor_ledger_failure` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor ledger failure. |
 | `monitor_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor metadata failed. |
 | `monitor_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor policy invalid. |
@@ -1084,18 +1084,18 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_start_missing` | error | none | 0.12.0 | active | settled | written | The recovery restart loop would halt the host if it ended without a start result. |
 | `recovery_stop_missing` | error | none | 0.12.0 | active | settled | written | Recovery would halt the host if Start reported running without a retained Stop terminal. |
 | `recovery_stop_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | The rung would stop before Start if a successful Stop still showed a running process. |
-| `release_fact_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
+| `release_fact_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
 | `release_failure_fact_undurable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure fact undurable. |
-| `release_failure_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
-| `release_intent_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
-| `release_intent_outcome_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
-| `release_intent_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
-| `release_outcome_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
-| `release_outcome_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
+| `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
+| `release_intent_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
+| `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
+| `release_intent_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
+| `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
+| `release_outcome_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
 | `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery cursor invalid. |
 | `release_recovery_member_invalid` | error | none | 0.12.0 | active | settled | written | Startup recovery would stop if a release pointer reached the fact migration loop. |
 | `release_timeout` | error | none | 0.11.6 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path… |
-| `release_transition_effect_unresolved` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
+| `release_transition_effect_unresolved` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
 | `request_terminal_event_duplicated` | error | none | 0.12.0 | active | settled | written | The host halted because more than one terminal matched a request lookup. |
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a repeated queue request matched a stored context but had no matching queue record. |
 | `resource_book_drift` | warning | none | 0.12.182 | active | pending | written | Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24; contracts/resource-readings.md, Reconciliation): a real reading a successful… |
@@ -1230,7 +1230,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `scheduling_pause_epoch_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause epoch encode failed. |
 | `scheduling_pause_expired` | info | none | 0.12.169 | active | pending | written | PAUSE-EXPIRY (contracts/scheduling-pause.md, "Persistence and expiry"): the result: the Runtime lifted a tool's hold of an application (pause_reason its reason)… |
 | `scheduling_pause_fact_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact clock overflow. |
-| `scheduling_pause_fact_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
+| `scheduling_pause_fact_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause fact invalid. |
 | `scheduling_pause_kept_at_shutdown` | info | none | 0.12.72 | active | pending | written | A person's instance pause (PauseScheduling of one instance, pause_mode stand) had not reached stage released when the Runtime was asked to stop within its… |
 | `scheduling_pause_lifted_by_resume` | info | none | 0.12.73 | active | pending | written | A person's instance pause (pause_mode stand) was still running its stages within its caller's time when a resume of the instance lifted it, which a stand pause… |
 | `scheduling_pause_lifted_not_quiet` | warning | none | 0.12.74 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) was lifted, all or nothing, without its instance… |

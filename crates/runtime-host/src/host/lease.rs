@@ -4534,6 +4534,13 @@ impl HostShared {
             || {
                 let renewed = lock(&self.scheduler, HostLocation::RenewHeldLease).and_then(
                     |mut scheduler| {
+                        #[cfg(test)]
+                        if let Some(refusal) = self.take_renewal_refusal_for_test()? {
+                            return Err(RuntimeHostError::scheduler(
+                                HostLocation::RenewHeldLease,
+                                &refusal,
+                            ));
+                        }
                         scheduler
                             .renew_with_ttl(
                                 token,
@@ -4592,6 +4599,13 @@ impl HostShared {
                 critical_execution_error(&error),
             )),
         }
+    }
+
+    /// LADDER-RENEW, tests: the refusal a test set for the next renewal of a Runtime-held lease
+    /// (`RuntimeHost::renewal_refusal_for_test`), taken once.
+    #[cfg(test)]
+    fn take_renewal_refusal_for_test(&self) -> RuntimeHostResult<Option<SchedulerError>> {
+        Ok(lock(&self.renewal_refusal_for_test, HostLocation::RenewHeldLease)?.take())
     }
 }
 

@@ -340,10 +340,11 @@ waits, an owed rerun (before position 6), an immediate rerun (R22), a remedy req
 and a chain's successor included, with no wake of its own: the fact's change wakes the
 evaluation. The fact refresh's deferral names this code as its `gate_code`
 (`fact_refresh_pending`), as a blackout's does. A store update task still passes positions 1 to
-4 and 5 onward. Other instances are not held (#419). The table is rebuilt, while an instance
-waits, at most once per `scheduling.suspension.lift_check_min_interval_ms`, so a store update
-package placed in place is known from the next rebuild. Admission does not judge it again: the
-fact is an evaluation input, so an intent evaluated before it turned true is
+4 and 5 onward. Other instances are not held (#419). While an instance waits, the packages' files
+are compared at most once per `scheduling.suspension.lift_check_min_interval_ms` with those the
+table was built from, and it is rebuilt when they differ ([remedies.md](remedies.md) section 7.1),
+so a store update package placed in place is known from the next rebuild. Admission does not judge
+it again: the fact is an evaluation input, so an intent evaluated before it turned true is
 `policy_facts_stale`. The idle plan counts such a decision neither due nor as a wake, nor
 (fix round 1) any other decision of a waiting instance but a store update task's: a task the
 position never saw (its cooldown, its clock trigger not come) names its own wake, and would only

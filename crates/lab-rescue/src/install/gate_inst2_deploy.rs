@@ -20,7 +20,8 @@
 // - D-5: a fail-class check after the new start passes the gate, closes the new Runtime,
 //   reverses the swaps, starts the previous build, releases the hold and ends
 //   `deploy_rolled_back`;
-// - D-6: a new start that exits does the same;
+// - D-6: a new start that exits does the same; D-6b: one that a fatal terminal outcome refused
+//   does too, after its one attempt;
 // - D-7: a gate that fails keeps the new build, its running Runtime and the hold and ends
 //   `rollback_gate_failed` (Workflow #421 6441776975, P12: the gate before the close); W1-1 fix
 //   round 1 adds D-7b, a running image that would change and may not be renamed met by the gate
@@ -844,6 +845,62 @@ fn inst2_d_6_a_new_start_that_exits_rolls_back_the_same_way() {
     assert_eq!(state_of(&root)["live"]["commit"], C1);
     assert_eq!(*host.runtime.build.borrow(), C1);
     assert_eq!(host.runtime.pause_of("node.a"), None, "the hold released");
+}
+
+// D-6b: a new start refused with a fatal terminal outcome (a stored-state code, its category read
+// from the catalog) is not tried again, though `install.start.attempts` allows a second attempt (the
+// fake's next start would come ready), and the composite rolls back the same way.
+#[test]
+fn inst2_d_6b_a_new_start_refused_fatally_is_tried_once_and_rolls_back_the_same_way() {
+    const REFUSED_BY: &str = "release_boundary_already_present";
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let root = prepared(temp.path(), "refused", &host, json!({}));
+    host.runtime.boot(&["node.a"]);
+    host.runtime
+        .starts
+        .borrow_mut()
+        .push_back(FakeStart::Refused {
+            spelling: REFUSED_BY,
+        });
+
+    let answer = composite(&host, &root, "deploy-6b", &[]);
+    assert_refused(&answer, "install_update_apply", "deploy_rolled_back");
+    assert_eq!(answer.members["failed_checks"], json!(["ready"]));
+    // One spawn of the new build, then the previous one.
+    assert_eq!(
+        calls(&host),
+        [
+            "pause node.a deploy-6b".to_owned(),
+            "shutdown".to_owned(),
+            format!("spawn {C2}"),
+            format!("spawn {C1}"),
+            "resume node.a".to_owned(),
+        ]
+    );
+    assert!(
+        holds_build(&root, &BuildSpec::new(C1)),
+        "the swaps reversed"
+    );
+    assert_eq!(state_of(&root)["live"]["commit"], C1);
+    assert!(host.runtime.running.get());
+    assert_eq!(*host.runtime.build.borrow(), C1);
+    assert_eq!(host.runtime.pause_of("node.a"), None, "the hold released");
+    // The new start's record: its one attempt and the code its log ended with.
+    let journal = journal_of(&root, &operation_id(&answer));
+    let started = journal["steps"]
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["kind"] == "start" && step["intent"]["rollback"] != true)
+        })
+        .unwrap_or_else(|| panic!("the new start: {journal}"));
+    let attempts = started["evidence"]["attempts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the new start's attempts: {started}"));
+    assert_eq!(attempts.len(), 1, "{started}");
+    assert_eq!(attempts[0]["terminal"], REFUSED_BY, "{started}");
 }
 
 // D-7: a gate that fails keeps the new build and the hold: a forward fix only. Workflow #421
