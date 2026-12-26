@@ -6,35 +6,35 @@ it by hand. The [summary](README.md) says what each column means. 41 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `content_container_size_limit` | error | declaration_error | 0.12.0 | active | pending | TBD | A content container file exceeds the compressed size limit. |
+| `content_container_size_limit` | error | declaration_error | 0.12.0 | active | settled | written | A ZIP or JSON package file was larger than 512 MiB, the built-in limit for a package container. |
 | `content_container_unsupported` | error | declaration_error | 0.12.0 | active | settled | written | A regular package file had no supported container extension. |
 | `content_directory_case_collision` | error | declaration_error | 0.12.0 | active | settled | written | Two package file paths became identical after converting ASCII letters to lowercase. |
 | `content_directory_changed_during_read` | error | declaration_error | 0.12.0 | active | settled | written | The package root had a different filesystem identity after directory traversal. |
 | `content_directory_deadline` | error | budget_or_permission | 0.12.0 | active | settled | written | The content reader reached its deadline before it could return a validated snapshot. |
 | `content_directory_depth_limit` | error | declaration_error | 0.12.0 | active | settled | written | The package walk encountered a directory beyond the allowed nesting depth. |
-| `content_directory_entry_limit` | error | declaration_error | 0.12.0 | active | pending | TBD | A content directory holds more entries than its limit. |
+| `content_directory_entry_limit` | error | declaration_error | 0.12.0 | active | settled | written | The package reader met another file after it had already accepted 4096, the built-in limit for one package. |
 | `content_directory_lfs_pointer` | error | declaration_error | 0.12.0 | active | settled | written | A package entry started with the Git LFS pointer signature instead of being accepted as file content. |
 | `content_directory_link_or_type` | error | declaration_error | 0.12.0 | active | settled | written | The content reader rejected a link, reparse point or unsupported entry type while inspecting the package. |
 | `content_directory_locator_not_absolute` | error | declaration_error | 0.12.0 | active | pending | TBD | A content directory locator is not an absolute path. |
 | `content_directory_missing` | error | declaration_error | 0.12.0 | active | settled | written | The reader could not resolve the package locator or inspect the resolved root. |
-| `content_directory_not_directory` | error | declaration_error | 0.12.0 | active | pending | TBD | A content directory locator names something other than a directory. |
+| `content_directory_not_directory` | error | declaration_error | 0.12.0 | active | settled | written | The package locator resolved to something that is neither a directory nor a regular file. |
 | `content_directory_open_failed` | error | declaration_error | 0.12.0 | active | settled | written | The reader could not open a regular package entry or container for reading. |
 | `content_directory_path_encoding` | error | declaration_error | 0.12.0 | active | settled | written | A directory entry name could not be represented as UTF-8 for the package path. |
 | `content_directory_path_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A package file path failed the relative source path rules or included a reserved repository directory. |
 | `content_directory_read_failed` | error | declaration_error | 0.12.0 | active | settled | written | The reader could not finish a package directory, metadata or file read. |
-| `content_directory_size_limit` | error | declaration_error | 0.12.0 | active | pending | TBD | A content directory entry, or the whole content, exceeds its size limit. |
+| `content_directory_size_limit` | error | declaration_error | 0.12.0 | active | settled | written | One package file was larger than the reader still allowed: 256 MiB for a single file, or what was left of 1 GiB for all files together. |
 | `content_json_duplicate_path` | error | declaration_error | 0.12.0 | active | settled | written | A path occurs more than once in the JSON container's file map. |
 | `content_json_file_not_string` | error | declaration_error | 0.12.0 | active | settled | written | A JSON container file had a value other than a string. |
 | `content_json_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The package JSON was not a complete content-json.v1 document with a nonempty file map. |
 | `content_zip_entry_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A source ZIP member failed the name, relative path or file type checks. |
 | `content_zip_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The source ZIP reader could not open the archive, access a member or read its contents. |
-| `ocr_fields_dictionary_hash_mismatch` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR dictionary file's bytes differ in length from the file measured before they were read (the message of a package_invalid refusal); its… |
-| `ocr_fields_outcome_missing` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR field declaration has no scheduling outcome declaration (the message of a package_invalid refusal). |
-| `ocr_fields_target_missing_or_duplicate` | error | declaration_error | 0.12.0 | active | pending | TBD | A post-admission OCR field names a target that is missing or declared twice (the message of a package_invalid refusal). |
+| `ocr_fields_dictionary_hash_mismatch` | error | declaration_error | 0.12.0 | active | settled | written | The byte count of a post-admission OCR dictionary differed from the length recorded for it. |
+| `ocr_fields_outcome_missing` | error | declaration_error | 0.12.0 | active | settled | written | A task declares post-admission OCR fields but has no scheduling_outcome member to receive their result. |
+| `ocr_fields_target_missing_or_duplicate` | error | declaration_error | 0.12.0 | active | settled | written | A post-admission OCR field names a target that its task's OCR target list does not define exactly once. |
 | `ocr_mode_schema_mismatch` | error | declaration_error | 0.12.0 | active | settled | written | The OCR fields validator rejects unknown schemas or versions below 0.8. |
 | `package_template_variant_invalid` | error | declaration_error | 0.12.138 | active | settled | written | A template variant failed package admission, even if the intended instance would not use that variant. |
-| `source_compiled_entry_limit` | error | declaration_error | 0.12.0 | active | pending | TBD | A compiled source snapshot holds more entries than its limit. |
-| `source_compiled_size_limit` | error | declaration_error | 0.12.0 | active | pending | TBD | A compiled source snapshot exceeds its size limit. |
+| `source_compiled_entry_limit` | error | declaration_error | 0.12.0 | active | settled | written | Source conversion produced a document larger than 256 MiB, the built-in limit for one package file. |
+| `source_compiled_size_limit` | error | declaration_error | 0.12.0 | active | settled | written | After source conversion the package held more than 4096 files or more than 1 GiB in all, both built-in limits. |
 | `source_contains_derived_output` | error | declaration_error | 0.12.0 | active | settled | written | Source conversion found a file at a path reserved for generated output and refused to overwrite it. |
 | `source_conversion_encode_failed` | error | none | 0.12.0 | active | settled | written | This guard would stop conversion if a generated JSON value could not be encoded. |
 | `source_conversion_metadata_missing` | error | declaration_error | 0.12.0 | active | settled | written | The converter lacks required entry metadata. |
@@ -43,7 +43,7 @@ it by hand. The [summary](README.md) says what each column means. 41 codes.
 | `source_locale_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The entry operation supplied a locale string that the converter cannot use. |
 | `source_locale_missing` | error | declaration_error | 0.12.0 | active | settled | written | The converter found no locale string on the selected entry operation. |
 | `source_operation_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The converter could not parse a source operation's task.json as JSON. |
-| `source_operation_path_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A source snapshot names an operation path that breaks the path rule. |
+| `source_operation_path_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A file named task.json lies more than one folder below resources/operations in the source package. |
 | `source_resources_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The converter has a guard for failure to extract a string identifier from a source resource. |
 | `source_server_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The server identifier in the source control document failed the converter's identifier rules. |
 | `source_tree_deadline` | error | budget_or_permission | 0.12.0 | active | settled | written | The source assembly deadline expired before the new bundle was installed for the instance. |

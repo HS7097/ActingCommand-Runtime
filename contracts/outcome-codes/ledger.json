@@ -235,12 +235,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction not eligible.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An eviction intent does not follow the ledger position it states, repeats an earlier intent, names a verified record that is not the artifact's, or is for an artifact that has no recorded retention identity. This build has no path expected to emit it.",
+      "common_causes": "An offline whole-ledger read or events page re-checks stored intents, so only inconsistent ledger content could cause it. A new intent for a protected or pinned artifact, or after an unlinked warning, is put off before this check instead of refused, and this build admits no new intent and refuses the older ledger format that holds one.",
+      "handling": "Seeing it means an internal invariant or a stored record is broken. An offline read fails alone, and again on the same ledger. Keep the ledger, compare the intent with the artifact's artifact.verified record and its pin records, which carry its identity, and report a Runtime defect. Do not remove the material or write another intent."
     },
     "artifact_eviction_outcome_conflict": {
       "category": "error",
@@ -495,12 +495,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact material admission closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused a record that uses evidence sealed by an eviction intent: the artifact, its frame, or Lab activity in the same run, request or correlation. A live append then halts the host; a ledger read only fails itself.",
+      "common_causes": "A new, imported or stored record references, pins or protects a sealed artifact or frame, or adds Lab-related activity to its scope. Only an eviction intent seals evidence. No release that writes this ledger format records one, and an older ledger database is refused first as ledger_format_unsupported, so this code means the ledger holds an intent it should not.",
+      "handling": "The operation can be append_event even when a read met this. If host_halted is true, often under ledger_failure as caused_by, only this record was refused but the host stopped: after restart, work out from the failed request or run which record was refused (it was not written to the ledger and is not kept in a dump), find the intent that sealed the evidence, and check whether the original operation took effect before repeating it. Keep the ledger and report the intent as a defect. If startup failed, a leftover ledger dump holds the record and every restart repeats this: keep the dump and report it. Do not bypass the seal or take it as proof that the file is gone."
     },
     "artifact_pin_not_releasable": {
       "category": "error",
@@ -695,12 +695,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention links conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored retention record's event links differ from the instance, run, lease, frame, request or correlation its payload names. A live record with the same mismatch is refused while it is drafted, before this check: as artifact_retention_link_conflict when the ledger drafts it, under a code of the host's own when the host drafts a frame pin.",
+      "common_causes": "A full ledger read such as ledger-maintenance verify --full, an offline events page that also reads eviction records, or the startup import of a leftover ledger dump met such a record. Every live retention record copies its links from its source record, so the stored record contradicts itself.",
+      "handling": "Compare the record's links with its payload and its source record, keep the ledger, any ledger dump and this outcome, and report a defect; do not rewrite the record. A failed read changes nothing. If startup failed, restarting imports the same dump and fails again. If host_halted is true, the live writer broke an internal invariant: after restart, confirm which pins and releases were recorded before relying on them."
     },
     "artifact_retention_origin_invalid": {
       "category": "error",
@@ -715,12 +715,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored retention record does not name the Runtime, its artifact store module and the Runtime actor as its origin. A live record with a wrong origin is refused while it is drafted, before this check: as artifact_retention_link_conflict when the ledger drafts it, under a code of the host's own when the host drafts a frame pin.",
+      "common_causes": "A full ledger read such as ledger-maintenance verify --full, an offline events page that also reads eviction records, or the startup import of a leftover ledger dump met such a record. The Runtime sets this origin itself on every retention record, so the record came from a defect or from another writer.",
+      "handling": "Keep the ledger, any ledger dump and this outcome, note the origin the record carries and report a defect. No command submits retention records, so there is nothing to correct and resend. A failed read changes nothing. If startup failed, restarting imports the same dump and fails again. If host_halted is true, the live writer broke an internal invariant: after restart, confirm which pins and releases were recorded before relying on them."
     },
     "artifact_retention_proof_source_missing": {
       "category": "error",
@@ -755,12 +755,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention recovery pending.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused an ordinary record because it still holds an eviction intent without an outcome, which only a Runtime start settles. That record was not written.",
+      "common_causes": "The offline actingd unlock-owner command opened a ledger with such an intent. A Runtime start settles all intents before any ordinary append, or fails, so a running Runtime does not report this. No release that writes this ledger format records an intent, and an older ledger database is refused first as ledger_format_unsupported, so this code means the ledger holds an intent it should not.",
+      "handling": "From unlock-owner, the unlock is already durable in the owner journal and only its ledger record is missing. Do not run the command again or wait: start the Runtime, which settles the intent and takes the owner epoch over. If that start fails, follow its own code. From a running Runtime it means an internal invariant broke. In either case keep the ledger and report a defect."
     },
     "artifact_retention_snapshot_gap": {
       "category": "error",
@@ -835,12 +835,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact store verification failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read-only scan of a segment ledger stopped at a record whose artifact did not verify or whose artifact reference is malformed. Only the records before it were read.",
+      "common_causes": "A file the record names, with no recorded eviction, is missing, unreadable, too large for a stability report, or differs from its recorded size or hash; or the stored reference itself is malformed. An SQLite ledger does not give this code: the Runtime checks no artifact files when it opens one, offline readers that check files list a missing one as material_missing and report any other failed one under its own code, and this build has no caller that admits a new eviction, the other check that names it.",
+      "handling": "Only this read is affected; nothing was changed or deleted. The corrupt_tail of the report that gave this code holds the segment and offset of the record; check the artifact files that record names. A stability or task-evidence report also lists the failed file with its own code in failures. A file listed there as stability_artifact_too_large is only over the size limit of the stability report, not shown to be damaged: actingledger tail and the other reports do not stop at that limit. If an intact copy of a missing or damaged file exists, put it back at its recorded place and read again; no command in this build repairs a malformed reference. From the report that gave this code use only the records before that offset, and do not take this code as proof that an artifact was evicted."
     },
     "artifact_store_verification_mismatch": {
       "category": "error",
@@ -975,12 +975,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports corrupt repair journal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The repair journal of a segment ledger ends without a newline or holds a line that is blank or not a repair record, so the whole read of that ledger failed.",
+      "common_causes": "The journal may have been cut off, edited or damaged. From an actingledger report or ledger-maintenance the operation value names the check that failed: the missing final newline, a blank line, invalid JSON or a repeated key, or a line that does not decode as a repair record. A request to a running Runtime carries its own operation instead (recognize_artifact or diagnostic_signatures).",
+      "handling": "Only the read that met it failed, for example an offline report, a ledger-maintenance pass, or a request that made a running Runtime read that root (recognition of an artifact saved in it, or signature matching over it). After such a request, actingledger open on that root names the failed check. The Runtime does not read this file for its own ledger. Keep the journal, segments and quarantine files together; no command in this build repairs the journal. Do not delete or hand-edit it: a missing journal is accepted as no repairs, which would hide the ones it recorded. Continue from an intact copy of that root if one exists."
     },
     "corrupt_segment": {
       "category": "error",
@@ -1355,12 +1355,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ingress full.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer's command queue was full, so it did not take this command and the command never ran. Ordinary appends are not refused this way; they pass a separate capture queue. The later settlement of a scheduled run that was left unsettled, a Lab pin release, an eviction outcome and the start's closes of earlier owner epochs are written by such commands, so a refused one leaves its records unwritten.",
+      "common_causes": "One long write or read held the writer while reads and other commands kept arriving. Commands whose callers stopped waiting stay in the queue and may fill it.",
+      "handling": "A running Runtime halts on it (host_halted true), and the receipt often shows only ledger_failure. After the restart, find out what held the ledger writer: look for earlier ledger_write_retried or writer_response_timeout and check the disk. The queue size is fixed in the program, so there is no setting to raise. Then check operation. After release_lab_pin the request is recorded but the pin is still held, so ask for the release again. A refused later settlement of a scheduled run shows only ledger_failure (reconcile_policy_settlements or reconcile_policy_outcomes while the Runtime runs): it is not recorded, and the next start tries to record it, so do not run the task again for that. After finish_artifact_eviction, which runs only while the Runtime starts, the start failed after the step that removes the file; do not remove or restore the file by hand, because the next start completes that eviction. With any other operation this command changed nothing."
     },
     "invalid_artifact_record": {
       "category": "error",
@@ -1555,12 +1555,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid ledger config.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused a setting or a ledger location outside what it accepts, before its writer opened or any record was read. The operation names which check refused, except in the receipt of a signature matching request, which carries diagnostic_signatures.",
+      "common_causes": "At configure_ledger_capture: ledger_observer.buffer_records is so small that the three buffer tiers round to the same line (5 or fewer with the shipped ratios), or the ledger_observer.buffer ratios are too close to give separate lines for buffer_records or buffer_bytes. At validate_read_only_root, or at diagnostic_signatures for the state root a signature matching request names: the ledger entry under the given state root is not a directory. Every other out-of-range ledger_observer value is refused earlier by the configuration check.",
+      "handling": "At configure_ledger_capture the Runtime does not start and restarting repeats it: raise ledger_observer.buffer_records or spread the ledger_observer.buffer ratios in the actingd configuration, then start again; check-config does not catch this case. At validate_read_only_root only that offline read failed, and at diagnostic_signatures only that request: give the tool or the request the correct state root. Any other operation means the configuration check and the ledger disagree on a limit: report it as a defect with the configuration in effect, and if host_halted is true treat the whole Runtime as stopped by it."
     },
     "invalid_page_limit": {
       "category": "error",
@@ -1595,12 +1595,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid query page.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger page read asked for zero or more than 1024 events, or for a start position after its end, and was refused before any record was read. Every caller in this build passes a bounded count and an ordered range, so none emits it.",
+      "common_causes": "It would take a changed caller. The offline event command, which takes a range and count from a person, refuses a bad one first as invalid_event_page.",
+      "handling": "Treat it as a defect in the calling code: keep the request, build and operation and report it. Do not retry and do not read the refusal as an empty page. If a Runtime read ever met it, most of them would turn it into a ledger failure that stops a start or halts the running Runtime (host_halted is true); an offline read would fail alone. No setting can put a count out of range: ledger_observer.history_page_rows sets the page size of many Runtime reads, but it is at least 1 and is capped at 1024 for them."
     },
     "invalid_redactor_config": {
       "category": "error",
@@ -1675,12 +1675,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid sequence.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored ledger record says its event number is zero, which no record can have: numbering starts at one. The record was not accepted, and nothing was renumbered.",
+      "common_causes": "The record's bytes were damaged or altered after it was written. A new append cannot cause it, because the writer numbers each record itself from the head plus one. A bad record in an old segment ledger is reported as corrupt_segment instead.",
+      "handling": "If the start meets the record while it checks the newest ones or restores its state from older ones by type, the Runtime does not come up and restarting repeats it. A live read of the Runtime's own ledger or the background re-check that meets it halts the whole Runtime (host_halted is true) and can do so again after a restart. Named only as the cause of a ledger_index_mismatch warning (build_ledger_frame_refs at the start, ledger_run_facts_fill while running), it stopped only the filling of that index and the Runtime goes on, but the record is still there and the background re-check halts the Runtime when it reads it. A receipt with the operation diagnostic_signatures or recognize_artifact failed only that request: the record is in the other state root the request named, and this Runtime need not stop. An offline tool fails only its own read. Keep the database of the state root that holds the record and run ledger-maintenance verify --full on that root while no Runtime has it open. The zero is inside the stored record; the sequence column of ledger_events holds encoded numbers, so searching it for 0 finds nothing. Do not renumber records. No shipped operation repairs one, and ledger-maintenance restore refuses a root whose ledger does not verify."
     },
     "invalid_sqlite_value": {
       "category": "error",
@@ -1695,12 +1695,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid sqlite value.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger read a SQLite value it could not use: text that is not valid UTF-8, or a frame cleanup row with an unreadable identifier or column. The operation usually tells the two apart: decode_sqlite_column or query_frame_retention.",
+      "common_causes": "The stored text was damaged or altered after it was written; the writer stores only valid text and typed identifiers. A permitted empty value is not a cause, and a statement that fails to run has another code.",
+      "handling": "At decode_sqlite_column: if a start meets it while it checks the newest records or reads older ones to restore its state, the Runtime does not come up and restarting repeats it; an append, a read of the Runtime's own ledger or the background re-check that meets it halts the whole Runtime (host_halted is true). At query_frame_retention in the Runtime's own frame cleanup the Runtime keeps running but that cleanup work ends, and later passes can fail the same way: watch disk space, and do not take it to mean that no frame is due. As a warning at build_lab_relations, or as the cause of a ledger_index_mismatch warning about filling the frame or run index, only that index stays incomplete; the re-check can still meet the same value and halt the Runtime. As a warning in the answer of evidence read, the read confirmation is recorded and only the count of frames it covers is missing: do not send it again. An offline command, or a request that reads another state root (signatures match, recognize-artifact), fails alone, and the root to keep and report is the one it names. For the Runtime's own ledger, keep the database and run ledger-maintenance verify --full with the Runtime stopped. Do not edit rows; no shipped operation repairs them."
     },
     "invalid_typed_payload": {
       "category": "error",
@@ -1715,12 +1715,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid typed payload.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger record's payload breaks this build's rules for its event type, or its sensitivity is not the highest of its payload and artifacts. In practice the record is one already stored; it was not accepted.",
+      "common_causes": "The stored record was damaged or altered, or may have been written by a build with other payload rules. New events pass the same checks before they reach the ledger. A bad record in a dump or an old segment ledger is reported as ledger_dump_invalid or corrupt_segment instead.",
+      "handling": "If the start reads the record, as one of the newest it checks or as an older one it needs to restore its state, the Runtime does not come up and restarting repeats it. A read of the Runtime's own ledger or the background re-check that meets it halts the whole Runtime (host_halted is true) and can do so again after a restart. As the cause of a ledger_index_mismatch warning about filling the frame or run index, only that index stays incomplete and the Runtime goes on, until the re-check, which reads every record, reaches this one. An offline tool, or a request that reads another state root (signatures match, recognize-artifact), fails alone: keep the root it names and report it with the build that wrote it; this Runtime need not be stopped. For the Runtime's own ledger, keep the database and run ledger-maintenance verify --full with the Runtime stopped. If it began after an update, report the build that wrote the root and the one that refused it. Do not edit the record or its sensitivity; no shipped operation repairs one. At validate_sanitized_event a new event was refused and not written: that is an internal defect to report, not to resubmit."
     },
     "joint_event_type_unsupported": {
       "category": "error",
@@ -2124,12 +2124,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A line in the middle of a dump file does not match its hash: the verified prefix was imported, a gap record covers the rest and the file was renamed to kept_path, unchanged (Workflow #383 AO-1).",
-      "common_causes": "The dump file was damaged on disk or edited.",
-      "handling": "Keep the renamed file for inspection and check the disk; the Runtime keeps working."
+      "description": "A start found damage in a ledger dump that an earlier run had left. It imported the records that verified before the damage, possibly none, and recorded this gap for the rest. The start goes on.",
+      "common_causes": "The file was damaged on disk or edited: its header line is not JSON or has no numeric dump_version, a record line does not match its hash or does not decode, the trailer does not match the lines or is followed by more, or a record cannot be restored as an event. A dump that only ends early is ledger_dump_incomplete.",
+      "handling": "Treat records captured between gap_start_unix_ms and gap_end_unix_ms as possibly lost; the gap cannot say how many. If the two times are equal, the range tells nothing: most often the file's header could not be read and no record was imported, so everything the file held, captured before that time, may be missing. Keep the file at kept_path for inspection and check the disk. The rename to kept_path follows the gap record: if the file is not there, the rename failed or was interrupted, the dump has its old name and the next start reads it again. Do not edit it or put it back; a kept file is never read again."
     },
     "ledger_dump_unsupported": {
       "category": "fatal",
@@ -2233,12 +2233,12 @@
         "artifact_id": "optional",
         "field": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger index mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An index kept beside the ledger records does not match them or does not cover them. The link and artifact rows stored with each record stop a start or halt a running Runtime when they are wrong; the frame index and the run index, both derived from the records, never do.",
+      "common_causes": "Link or artifact rows were damaged on disk or changed from outside. The frame and run indexes also fall behind in ordinary use: an older build appended records without their rows, or a fill stopped at its deadline or at a record it could not read.",
+      "handling": "If a start was refused, the host halted, the operation (or that of the cause) is verify_sqlite_relations, which offline commands report too, or it answers a request that reads another state root (signatures match, recognize-artifact), link or artifact rows of the ledger that was read are wrong: keep that state root unchanged and report it. This build cannot repair them: a start on that root fails, or its Runtime halts once a read or the background check reaches them; ledger-maintenance verify --full, with the Runtime stopped, reads every record. Otherwise only that read, request or command failed, or a start or the background check just reported it: operation names the index, stage and ledger_sequence say what a start found and where, artifact_id and field name the frame and answer that verify_frame_query found different. As a warning in the answer of evidence read, the read confirmation is recorded and only the count of frames it covers is missing: do not send it again. The frame index is rebuilt at the next start, the run index in the background. A missing index row does not prove that a record is missing."
     },
     "ledger_initialization_conflict": {
       "category": "error",
@@ -2253,12 +2253,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger initialization conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The first start on an empty state root refused to create the ledger because the new database already had a format number or ledger tables. No ledger was created and the start failed; the database, its key and the folders that this start had already made stay in the state root. This build should never emit it.",
+      "common_causes": "A start creates a ledger only when none of the root's database, key, ledger, release-blobs and artifacts exists, and it has just made that database itself, without ledger tables or a format number. Something else would have to write to the database in between.",
+      "handling": "Keep the state root and the start's log as they are and report it. Do not delete or recreate the database to get past it, and do not start again before you know whether another program writes to this state root."
     },
     "ledger_insert_incomplete": {
       "category": "error",
@@ -2333,12 +2333,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger meta mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger's head row, which names the last record and its hash, does not fit its own integrity tag, the stored records or what the writer last wrote. The start, write or read that met it failed, and a running Runtime that meets it in its own ledger stops.",
+      "common_causes": "The database was damaged, replaced or changed by another program. After a failed write it also means that reading the database back showed neither the old head nor the new one, so it is not known whether that write is in the ledger.",
+      "handling": "At a start, a restart meets it again. Met by a write, actingd puts its unwritten records in a dump and exits with ledger_write_failed, this code as its cause; met by the background check or by a request that reads the Runtime's own ledger, the whole Runtime halts (host_halted is true; the receipt may show ledger_failure instead). An offline read, or a request that reads another state root, fails alone. For the Runtime's own ledger keep the state root and any dump unchanged and, with the Runtime stopped, run ledger-maintenance verify. If it passes, start again and check the import and gap records before repeating any work. If it fails too, report it: this build cannot repair the head row, and backup and restore read the same ledger first and fail as well."
     },
     "ledger_meta_missing": {
       "category": "error",
@@ -2353,12 +2353,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger meta missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger's head record, the single row of its metadata table, was not there, so the start, commit or read that needed it stopped.",
+      "common_causes": "The row was removed or lost outside the Runtime, for example by a direct database edit or damage to the file.",
+      "handling": "A refused start meets the missing row again at every restart. Keep the state root and any ledger dump; do not insert the row or create an empty ledger over it. ledger-maintenance reads the same row first, its restore included, so it cannot repair this: recover from a verified copy of the whole state root or report the defect. On a running Runtime, a commit that meets it makes the daemon write a dump and exit under ledger_write_failed with this code as the cause; an online read of the Runtime's own ledger or the background check stops the whole Runtime too (host_halted is true on a receipt, which may name ledger_failure instead). An offline command, or a request that reads another state root (signatures match, recognize-artifact), fails alone, and the root to look at is the one it names."
     },
     "ledger_migration_conflict": {
       "category": "error",
@@ -2494,12 +2494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger read budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger read or check stopped at its limit of time, bytes or records before it finished, so it gave no complete answer. It says nothing about the records it did not reach and does not mean that the ledger is damaged.",
+      "common_causes": "The read covered more records than its limit allows, or a slow or busy disk used up its time. The limits are ledger_observer.open_timeout_ms for the ledger open of a start, ledger_observer.read_budget_ms for most reads after that open, in the start's recovery as on a running Runtime, and separate limits for each offline command.",
+      "handling": "At start, the ledger's verification and its retention read share one deadline, and reaching it refuses the start: read the phase times in the ledger_open_measured note, relieve the disk, raise ledger_observer.open_timeout_ms again if it was lowered (600000 is the most), then start again. A start refused without that note stopped in a recovery read after the open, with this code on top or as the cause of ledger_failure: its limit is ledger_observer.read_budget_ms, so relieve the disk or raise that key (9999 is the most), then start again. On a running Runtime the request or background step usually fails alone and the next one reads again; narrow or page the query. If host_halted is true there, or this code is the cause under ledger_failure, that Runtime stopped because it could not skip that read, for example a run's settlement; after the restart check how that run was settled. An offline command fails alone, and its detail, when present, names the limit or phase. Never take the missing answer for an absent record."
     },
     "ledger_record_mismatch": {
       "category": "error",
@@ -2578,12 +2578,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.178",
-      "description": "A QueryRuns page was refused: a run it would list has records that are no one run's status, as the contract's run fold reports them (two terminals, admissions or origins, a semantic fact without its run's whole identity or with another run's, links that disagree, two terminals of its lease), or a scheduled run it would list has two dispatch intents or one whose task link is another task's (dispatch_intent_count_invalid, dispatch_intent_task_mismatch); the detail names the anomaly (anomaly=<kind>) and the record the page met the run at (sequence=<n>). The ledger is not changed (Workflow #468 S4a).",
-      "common_causes": "A Runtime defect that recorded a run's facts or its dispatch intent twice or under another run's or task's identity; production records each once, under its own identity.",
-      "handling": "Report the defect with the detail; the reader reads the window the old way (runtime-client's run status read or run list refuses the same run with its run_status code)."
+      "description": "The Runtime refused a whole page of a run listing because one run in the window has records that do not describe one single run. The other runs of that page are withheld too; the ledger is unchanged.",
+      "common_causes": "A Runtime defect that recorded a run twice or under another identity: two origins, main admissions or terminals, two ends of its lease, a fact that lacks or contradicts the run's identity links, or, for a scheduled run, two dispatch intents or one of another task.",
+      "handling": "The Runtime goes on, but the same question is refused again each time. The receipt names neither the run nor the anomaly: ask the Lab's runs for one instance and narrower times until only the faulty stretch is still refused, find the run in that stretch's events, and read it alone with run show, which should refuse it with a run_status code that names the anomaly. If run show answers it normally, the anomaly is in its dispatch intent, which run show does not read: look at the run's policy.dispatch_intent events; a scheduled run should have exactly one, linked to the run's own task. Report the defect with every code you got. Do not conclude from this refusal that a run failed, and do not repeat its task."
     },
     "ledger_schema_incomplete": {
       "category": "error",
@@ -2598,12 +2598,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger schema incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The database's ledger tables and format number do not form a layout that this build knows: only some of the four ledger tables exist, or the format number does not fit the tables found. Nothing of the ledger was read or changed.",
+      "common_causes": "Ledger tables were removed or lost outside the Runtime, the database is damaged, or another build with a different ledger format may have written it. A start on a database with no ledger tables and no format number gives ledger_migration_required instead.",
+      "handling": "At start the Runtime does not come up, and every restart finds the same layout. Check that state_root in the configuration names the intended state root and which Runtime version last wrote it. Do not create or drop tables by hand; ledger-maintenance refuses the same layout, its restore included, so recover from a verified copy of the whole state root or report the defect. If the Runtime was running, an online read of its own ledger or the background check that met it stopped the whole Runtime (host_halted is true on a receipt, which may name ledger_failure instead), and the next start is refused. An offline command, or a request that reads another state root (signatures match, recognize-artifact), fails alone: check the root it names and which Runtime version last wrote it."
     },
     "ledger_snapshot_boundary_mismatch": {
       "category": "error",
@@ -3550,12 +3550,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner compaction mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "While folding the owner journal, the ledger built a replacement that did not reproduce the journal's own state, so it was discarded. The journal and its side file were not touched.",
+      "common_causes": "This is a self-check: the checkpoint or the seal could not be encoded, the replacement could not be parsed or derived, or its last record, owner blocks, close proofs or carried prefixes differed. The journal itself had just passed the same parsing and derivation, so no valid journal is known to cause it.",
+      "handling": "The lease or resource change that needed the fold is not recorded (operation is compact_owner_file): a running Runtime halts (host_halted is true), or a start that was already preparing its devices is refused. Keep a copy of owner.lock and report the defect. A restart is no fix: the start can read the journal, but its own device preparation, or a later lease or resource change, tries the fold again and can fail the same way. As the Runtime may not start, check the last owner record and the active instances it lists in that copy."
     },
     "owner_compaction_repair_failed": {
       "category": "error",
@@ -3610,12 +3610,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner metadata failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operating system did not return the size of the open, locked owner journal, so the journal was not read. This step wrote nothing.",
+      "common_causes": "The storage that holds the state root may have become unavailable, or the system may have refused the query. The size is always read first, to refuse a journal over 4 MiB.",
+      "handling": "With operation read_owner_file or recover_owner_compaction, a Runtime start, unlock-owner, ledger-maintenance or claim-state-root stopped before adding its own record: restore access to the state root's storage and run it again. With operation compact_owner_file, a lease or resource change could not be recorded: a running Runtime halted (host_halted is true), or a start that was already preparing its devices was refused. Restore the storage, start again, and check the last owner record and the active leases before resuming work. Do not delete or recreate owner.lock."
     },
     "owner_metadata_serialization_failed": {
       "category": "error",
@@ -3650,12 +3650,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The owner journal passed its size check, but reading its content to the end failed, so no owner history was taken from it. This step wrote nothing.",
+      "common_causes": "The storage that holds the state root may have failed or become unavailable during the read. An incomplete last line is not this failure; the start repairs that separately.",
+      "handling": "With operation read_owner_file or recover_owner_compaction, a Runtime start, unlock-owner, ledger-maintenance or claim-state-root stopped before adding its own record: check the storage and run it again. With operation compact_owner_file, a lease or resource change could not be recorded: a running Runtime halted (host_halted is true), or a start that was already preparing its devices was refused. Check the storage, start again, and check the last owner record and the active leases before resuming work. Keep owner.lock and owner.lock.compact, and never treat an unreadable journal as an empty one."
     },
     "owner_record_invalid": {
       "category": "error",
@@ -3730,12 +3730,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports payload schema mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger read a stored event whose recorded payload schema is not the one this build uses for that payload. The event is refused and the ledger is not changed.",
+      "common_causes": "A build with another schema version for that kind of payload may have written the event, or its stored bytes may have changed. A new event cannot cause it, because its schema is taken from its own payload when it is created.",
+      "handling": "If a start fails with this code, restarting alone reads the same event and fails again. A running Runtime that reads the event in its own ledger halts: its background check shows this code as the cause, other reads show ledger_failure, and it can halt again after a restart. For the state root that holds the event, use a build that knows this payload schema; if there is none, keep that state root and report it. An offline command, a signature match (operation diagnostic_signatures) or a saved-artifact recognition (recognize_artifact) that fails with it stops only itself; the event is in the state root it named. In a ledger gap record it refused one captured record only. Never edit the stored event."
     },
     "payload_type_mismatch": {
       "category": "error",
@@ -3750,12 +3750,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports payload type mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger read a stored event whose recorded event type does not belong to the payload stored with it. The event is refused and the ledger is not changed.",
+      "common_causes": "The stored bytes may have changed, or a build that gives that payload another event type may have written the event. A new event cannot cause it, because its type is taken from its own payload when it is created.",
+      "handling": "If a start fails with this code, restarting alone reads the same event and fails again. A running Runtime that reads the event in its own ledger halts: its background check shows this code as the cause, other reads show ledger_failure, and it can halt again after a restart. If another build wrote the event, use that build for the state root that holds it; otherwise keep that state root and report it as damaged. An offline command, a signature match (operation diagnostic_signatures) or a saved-artifact recognition (recognize_artifact) that fails with it stops only itself; the event is in the state root it named. In a ledger gap record it refused one captured record only. Never edit the stored event."
     },
     "planning_recovery_interval_incomplete": {
       "category": "error",
@@ -4350,12 +4350,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports repair state inconsistent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The repair journal of an old segment ledger contradicts itself: one repair is prepared twice, completed twice or never prepared, or one segment has two open repairs. That journal is opened only to read a segment ledger: by ledger-maintenance, by an offline tool, or for a request to a running Runtime that names another state root. Only that command or request fails.",
+      "common_causes": "Records in ledger/repair-journal.jsonl may have been lost, duplicated or edited outside the ledger. A single repair that is merely left open is not this code: ledger-maintenance reports it as migration_source_incomplete.",
+      "handling": "If operation is apply_repair_prepared, apply_repair_completed or validate_repair_segments, it names the rule that failed. A request to a running Runtime shows its own operation instead (diagnostic_signatures or recognize_artifact); the journal is then the one in the state root that request named. Keep the journal, the segments and the quarantine directory and report them. Every ledger-maintenance pass that reads this segment ledger meets the same refusal, and this build has no command that finishes or rewrites a repair. Do not edit the journal or start an import from a changed copy."
     },
     "repair_tail_mismatch": {
       "category": "error",
@@ -4410,12 +4410,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery admission not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled decision because its records do not hold exactly one dispatch admission. Ordinary history does not reach this: the host settles only decisions its journal holds as admitted, and refuses a second admission first.",
+      "common_causes": "A missing admission cannot get this far, and a second one is normally refused as policy_dispatch_lifecycle_invalid when the host reads it. Only an older duplicate that a start's saved policy records do not name could still surface here.",
+      "handling": "Keep the decision's intent and admissions and report them; the history is inconsistent. The first start that meets it leaves this dispatch open, records policy_settlement_dispatch_unsettled with this code as failure_code and pauses the instance unless it already was; later starts record policy_settlement_dispatch_left_open with the same failure_code and do not pause it again. During a run the refusal halts the Runtime and host_halted is true; if only the completion record was missing, ledger_failure is shown instead of this code. The next start sets the dispatch aside in the same way. Do not dispatch the decision again or add an admission."
     },
     "scheduled_execution_recovery_clock_regressed": {
       "category": "error",
@@ -4590,12 +4590,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery intent not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled dispatch because it holds no dispatch intent for the decision, or more than one. This call recorded no execution and no completion. The host reads the intent first and refuses a missing or repeated one itself, so in this build only a second intent of the same decision under another run's links could reach this check.",
+      "common_causes": "None known in this build. Decision ids are unique, and the host refuses a missing or repeated intent first: policy_dispatch_intent_missing or policy_dispatch_intent_not_unique in its own reads, policy_decision_identity_conflict in its dispatch journal. An online read follows the run's links and the journal loads only the dispatches it keeps, so a second intent recorded under another run could escape both.",
+      "handling": "Seeing it means an internal invariant broke, most likely one decision id recorded for two runs. Keep the ledger and the daemon log and report every policy.dispatch_intent record of the decision; do not write another intent or dispatch the task again to replace it. A start that meets it on a run whose execution is recorded cannot set the dispatch aside: before it records anything it reads every intent of the decision and fails with policy_dispatch_intent_missing, so the failed start does not show this code. Online the Runtime halts (host_halted true), and a restart does not clear it: the next start reads every intent of the decision and fails with policy_dispatch_intent_missing or policy_decision_identity_conflict."
     },
     "scheduled_execution_recovery_interruption_conflict": {
       "category": "error",
@@ -4610,12 +4610,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger refused a recovered settlement of a scheduled run as interrupted (policy_settlement_interrupted): the run has a terminal, so it is settled only from that terminal (#670 R4), whatever the order of its terminal and its lease end; or, for a run whose one run-linked release is its own (effect performed), the settlement is not the interrupted shape the Runtime derives (Severe, the task paused, no retry, runtime 0, timed at that release). A settlement refusal, not terminal: the writer goes on. Since 0.12.51 (UNSET-2) a run with no terminal whose one run-linked release is its own (effect performed) is settled as interrupted also when it has effect or input records; before, such a run was refused with this code.",
-      "common_causes": "A run that wrote its terminal while its lease ended without a run-linked release, or whose release the start recovered after it; a settlement record written by a defect. Before 0.12.51: a scheduled run cut by a stop after its own failure path wrote its lease release and inputs, and before its terminal (production 10-26).",
-      "handling": "The start records policy_settlement_dispatch_unsettled with this code as failure_code, holds the run's instance once and leaves the dispatch open (UNSET-1); later starts record policy_settlement_dispatch_left_open. Report the run id with this code: the run's records fit no settlement the Runtime knows, and a fix in the Runtime is needed. A version that can settle the run settles it at its first start and records policy_settlement_dispatch_closed with this code. Look at the instance's screen once, then lift the hold."
+      "description": "The ledger refused to settle a scheduled run as interrupted (policy_settlement_interrupted). Either the run has a task terminal, and is then settled only from that terminal, or the proposed settlement is not the one shape allowed without a terminal: severe, task paused, no retry, runtime 0, at the time of the run's lease release. No execution or completion was recorded. Before 0.12.51 a run with no terminal whose one run-linked release was its own (recorded as performed) was also refused with this code when it had input or effect records; since 0.12.51 it is settled.",
+      "common_causes": "In records written before 0.12.51: a stop cut the run after it wrote its own lease release and inputs or effects, and before its terminal. In this build the host settles a run that has a terminal from it and derives the interrupted shape and time itself, so this points to a defect, for example a terminal the host did not select because its lease or correlation link differs from the granted lease's.",
+      "handling": "At a start the dispatch stays open and the instance is paused unless it already was (policy_settlement_dispatch_unsettled carries this code as failure_code): look at its screen once, then lift the pause. Later starts record policy_settlement_dispatch_left_open and do not pause it again. No operation closes the dispatch: report the run id with this code; the first start of a version that can settle the run does so and, when it settles it as interrupted, records policy_settlement_dispatch_closed, also with this code. For a run refused before 0.12.51 do not search for a terminal; check for that closed record. Online the Runtime halts (host_halted true) and the next start isolates the run. Do not repeat the task's input because its terminal is missing."
     },
     "scheduled_execution_recovery_lease_not_unique": {
       "category": "error",
@@ -4790,12 +4790,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery release not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run because its records give no single end of its lease: two or more run-linked releases, or none and no one transfer, expiry or release without run links. A transfer and an expiry together count as one end. This call recorded no execution and no completion.",
+      "common_causes": "A run whose execution is recorded but not its completion has a second run-linked release, or none; the live settlement requires exactly one before it records an execution, so this points to a record added later or written by a defect. For a run with no execution record the host refuses two releases first (policy_run_release_fact_not_unique) and leaves a lease with no single end alone, so there it means that the one release does not carry the granted lease's causation link or carries a frame or recognition link.",
+      "handling": "Take the lease id from the run's lease.granted and look first for lease.released records with that run id and lease id. If there is none, look by the lease id alone for lease.expired and for lease.released without a run id, and on the same instance for a lease.transferred whose payload names this lease as from_lease_id; its own links carry the new holder's request and lease. This is history: who holds the lease now does not matter, so do not release it again or rerun the task. At a start the dispatch stays open and the instance is paused unless it already was (policy_settlement_dispatch_unsettled carries this code as failure_code): look at its screen once, lift the pause and report the run id. Online the Runtime halts (host_halted true); after the restart check for the same record."
     },
     "scheduled_execution_recovery_severity_invalid": {
       "category": "error",

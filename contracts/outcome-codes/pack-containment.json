@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory locator names something other than a directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package locator resolved to something that is neither a directory nor a regular file. Released builds are for Windows, where no path reaches this check.",
+      "common_causes": "None on Windows: links and other reparse points are refused first as content_directory_link_or_type, and whatever remains counts as a directory or a regular file. A Unix build could meet a pipe, socket or device.",
+      "handling": "On Windows this means an internal invariant is broken: keep the locator, what it names and the build, and report a defect. Do not retry, and do not infer anything about the package. On a Unix build, point the locator at the package directory or at its ZIP or JSON file."
     },
     "content_directory_read_failed": {
       "category": "error",
@@ -174,12 +174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory holds more entries than its limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package reader met another file after it had already accepted 4096, the built-in limit for one package. It returned no file table and loaded nothing.",
+      "common_causes": "A package directory, ZIP or content JSON holds more than 4096 files. Every regular file counts, whether the package uses it or not; directories do not.",
+      "handling": "Count the files in the whole package, remove those it does not need, and admit it again. The limit is fixed in the program, not a setting. Source conversion then adds six files and checks the count again, so leave room for them. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "content_directory_path_invalid": {
       "category": "error",
@@ -234,12 +234,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry, or the whole content, exceeds its size limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "One package file was larger than the reader still allowed: 256 MiB for a single file, or what was left of 1 GiB for all files together. No package was loaded.",
+      "common_causes": "A file, or a ZIP member once expanded, is over 256 MiB, or the files read before it had used up most of the 1 GiB. The running total itself cannot overflow, because this check refuses the file first.",
+      "handling": "The answer does not name the file. Compare each file's size, expanded for ZIP members, with 256 MiB and the sum with 1 GiB, reduce the content and admit the package again. Both limits are fixed in the program, not settings. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "content_directory_lfs_pointer": {
       "category": "error",
@@ -334,12 +334,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content container file exceeds the compressed size limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ZIP or JSON package file was larger than 512 MiB, the built-in limit for a package container. The reader did not expand it.",
+      "common_causes": "The package file on disk, an assembled package ZIP included, is over the limit, or a Lab recording has just encoded a container that large.",
+      "handling": "Check the byte length of the container file itself; the files inside have separate limits. Reduce the content, or supply the package as a directory where one is accepted, since only its files are then limited. The limit is fixed in the program, not a setting. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "content_zip_invalid": {
       "category": "error",
@@ -474,12 +474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot names an operation path that breaks the path rule.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A file named task.json lies more than one folder below resources/operations in the source package. Conversion stopped before parsing that file.",
+      "common_causes": "A task was placed in a nested folder, or a task folder holds a second task.json deeper down. A task folder name that breaks the path rules does not get here: the package reader refuses it first as content_directory_path_invalid.",
+      "handling": "The answer does not name the file. List every task.json below resources/operations, put each task directly in its own folder there and update references to that folder name; move or rename any other nested file of that name. If none is nested, keep the package and the build and report a defect. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "source_operation_invalid": {
       "category": "error",
@@ -677,12 +677,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A compiled source snapshot holds more entries than its limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Source conversion produced a document larger than 256 MiB, the built-in limit for one package file. No package was loaded.",
+      "common_causes": "The converted entry task or one generated document (recognition pack, pages, navigation or the operation lists) is too large. Despite the name this is a size, not a count. A source file over the limit is refused earlier as content_directory_size_limit.",
+      "handling": "Reduce the declarations that feed the generated documents, starting with the entry task and the recognition targets and pages of all tasks, then admit the package again. The answer does not say which document it was, and measuring the source files will not show it, since each already passed the same limit. The limit is fixed in the program. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "source_compiled_size_limit": {
       "category": "error",
@@ -697,12 +697,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A compiled source snapshot exceeds its size limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After source conversion the package held more than 4096 files or more than 1 GiB in all, both built-in limits. No package was loaded.",
+      "common_causes": "The source files fit on their own, but conversion adds six generated files and counts the converted entry task on top of the files. The overflow check on that sum cannot fire, because the source total and each added document are already limited.",
+      "handling": "Remove files the package does not need, leaving room for six more files and for the generated bytes, then admit it again. The answer does not say which limit was passed, so check both the count and the total. The limits are fixed in the program, not settings. If this refuses an instance's configured resource package, the Runtime does not start until the package is fixed; elsewhere only the operation that needed the package fails."
     },
     "source_contains_derived_output": {
       "category": "error",
@@ -737,12 +737,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR field names a target that is missing or declared twice (the message of a package_invalid refusal).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A post-admission OCR field names a target that its task's OCR target list does not define exactly once. This is message text inside a package_invalid refusal, never a code of its own.",
+      "common_causes": "The field's target ID is missing from the OCR targets of the same task, for example after a rename, or two targets there share it. The earlier declaration checks do not compare the two lists.",
+      "handling": "A Runtime run shows contained_task_admission_failed instead; run actinglab package check on the package to see this text. It names neither the task nor the field, so in every task with OCR fields match each field's target ID to exactly one OCR target. Correct the declaration and admit the package again; nothing was loaded and no OCR ran."
     },
     "ocr_fields_dictionary_hash_mismatch": {
       "category": "error",
@@ -757,12 +757,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR dictionary file's bytes differ in length from the file measured before they were read (the message of a package_invalid refusal); its declared SHA-256 is not compared (Workflow #336 PKG-S1).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The byte count of a post-admission OCR dictionary differed from the length recorded for it. No path in this build reaches the check, and despite its name no hash is compared.",
+      "common_causes": "None in this build: package admission takes the length and the bytes from the same copy in memory. Only the resource converter measures a file and reads it afterwards, and its command is retired.",
+      "handling": "It could appear only as message text inside a package_invalid refusal. Seeing it means an internal invariant is broken: keep the package, the build and the full message, report a defect and do not retry. Do not conclude that the dictionary was edited or that its declared SHA-256 is wrong."
     },
     "ocr_mode_schema_mismatch": {
       "category": "error",
@@ -797,12 +797,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR field declaration has no scheduling outcome declaration (the message of a package_invalid refusal).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A task declares post-admission OCR fields but has no scheduling_outcome member to receive their result. This is message text inside a package_invalid refusal, never a code of its own.",
+      "common_causes": "The member was left out of a task that declares OCR fields; the earlier declaration checks do not require it. A null there fails with a decoder message, and a missing or repeated mapping for the outcome key with ocr_fields_outcome_invalid.",
+      "handling": "A Runtime run shows contained_task_admission_failed instead; run actinglab package check on the package to see this text. It does not name the task, so check every task with OCR fields. Add a scheduling_outcome with exactly one mapping for the outcome key the OCR declaration names, then admit the package again; nothing was loaded and no OCR ran."
     },
     "package_template_variant_invalid": {
       "category": "error",

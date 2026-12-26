@@ -6,25 +6,25 @@ it by hand. The [summary](README.md) says what each column means. 22 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `candidate_feature_failed` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | No candidate projection: a feature's target could not be evaluated or measured; the recognition error travels as the cause. |
+| `candidate_feature_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | Candidate projection stopped because a target that a layout feature or its anchor reads could not be evaluated, or gave no usable measurement. |
 | `candidate_feature_provider_missing` | error | declaration_error | 0.12.0 | active | settled | written | The evaluator had no vision provider for a candidate feature that needed one. |
-| `candidate_layout_unknown` | error | declaration_error | 0.12.0 | active | pending | TBD | No candidate projection: the recognition pack declares no candidate layout with the requested ID. |
-| `candidate_sample_geometry_changed` | error | environment_fault | 0.12.0 | active | pending | TBD | No candidate projection: a sample frame's geometry differs within the transaction. |
-| `candidate_sample_record_failed` | error | none | 0.12.0 | active | pending | TBD | No candidate projection: recording a candidate sample evaluation failed. |
-| `candidate_samples_unavailable` | error | none | 0.12.0 | active | pending | TBD | No candidate projection: the frames given do not match the layout's required sample frames. |
+| `candidate_layout_unknown` | error | declaration_error | 0.12.0 | active | settled | written | Candidate projection was asked for a layout the loaded recognition pack does not hold, or for a repeated-anchor layout without its required fields. |
+| `candidate_sample_geometry_changed` | error | environment_fault | 0.12.0 | active | settled | written | A frame in a candidate layout's sample set differed in width or height from the frame being projected, so no candidate set was produced. |
+| `candidate_sample_record_failed` | error | none | 0.12.0 | active | settled | written | An online page observation could not keep the evidence row of a candidate sample, so it stopped projecting that candidate layout. |
+| `candidate_samples_unavailable` | error | none | 0.12.0 | active | settled | written | Candidate projection refused a layout because the number of frames given is not the number the layout requires. |
 | `candidate_search_incomplete` | error | budget_or_permission | 0.12.0 | active | settled | written | The repeated-anchor search reached its time limit before producing a complete list of matches. |
 | `ocr_region_unresolved` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The evaluator could not place the OCR region from its template anchors. |
 | `recognition_pack_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A recognition pack's package or target declaration is invalid, or a recognition evaluation failed without a more specific code. |
 | `recognition_pack_provider_failed` | error | environment_fault | 0.12.0 | active | settled | written | The configured vision provider failed during model admission or an OCR or classification request. |
 | `recognition_pack_provider_missing` | error | declaration_error | 0.12.0 | active | settled | written | The evaluator lacked the vision provider needed for this OCR or neural network request. |
 | `recognition_pack_provider_response_invalid` | error | environment_fault | 0.12.0 | active | settled | written | The vision provider reported an invalid response or returned data or execution evidence that failed validation. |
-| `recognition_pack_target_unsupported` | error | declaration_error | 0.12.0 | active | pending | TBD | A recognition target declares semantics this build cannot evaluate. |
+| `recognition_pack_target_unsupported` | error | declaration_error | 0.12.0 | active | settled | written | A target that a game root names for unknown screens cannot do the read asked of it, so nothing was read by it: text_target does not read the whole frame block… |
 | `recognition_pack_text_read_refused` | error | budget_or_permission | 0.12.0 | active | settled | written | The recognition pack refused to conclude a text read because its request or block budget was insufficient. |
-| `target_match_not_unique` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A target that declares unique did not pass: a second place scores at least the best match's score minus margin_milli (Workflow #396 REC-2). |
+| `target_match_not_unique` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | A target that declares unique would have passed, but a second place scored no lower than the best match less margin_milli, so the target did not pass. |
 | `target_match_search_incomplete` | error | budget_or_permission | 0.12.0 | active | settled | written | The exact template search ran out of time before it could finish checking the target. |
 | `text_locate_not_found` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The locate target received no OCR block matching both the expected text and minimum confidence. |
 | `text_locate_outside_cells` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The selected OCR match was centered outside every declared locate cell. |
-| `text_read_blocks_truncated` | error | budget_or_permission | 0.12.0 | active | pending | TBD | A locate OCR target's detection found more boxes than the model folder's max_boxes, and the dropped boxes could change the conclusion: no block matched… |
+| `text_read_blocks_truncated` | error | budget_or_permission | 0.12.0 | active | settled | written | An OCR read had, or may have had, more text boxes to recognize than the model folder's max_boxes, and the boxes left unread could change the answer. |
 | `text_read_budget_exceeded` | error | budget_or_permission | 0.12.0 | active | settled | written | The evaluator refused the next OCR read because it would exceed the call or pixel-area budget. |
 | `value_test_not_met` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | Both operands were available, but their comparison failed the declared value test. |
 | `value_test_unresolved` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The value test could not obtain a required operand and did not pass. |
