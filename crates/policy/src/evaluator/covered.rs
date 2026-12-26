@@ -20,15 +20,16 @@
 //!
 //! - the row is in force on the very record the pool reads, still current, and the host marked it: a
 //!   row that stopped, a pool read from rows of a list and an expired reading cover nothing;
-//! - the run was of the key's own instance, its dispatch time is known and it ended;
+//! - the run was of the key's own instance, the host noted which run it was and when it was dispatched,
+//!   and it ended;
 //! - it was dispatched before the row was last set (strictly: a dispatch at that very instant is one
-//!   the gates still take off, [`super::capped::amount_on`]). One lane per instance: whoever set the
-//!   row then ended after this run was dispatched;
-//! - **its chain.** The head of a chain declares what the whole chain takes, though a later step may be
-//!   the one that takes and books it (`contracts/standard-pack-schedule.md`, "A chain is judged once,
-//!   at its head"). So the run is covered when the row was set by its own end (last set no later than
-//!   it ended), or once every step its success hands the instance over to, directly or further down,
-//!   has succeeded in a dispatch of its own since. A row another run moved in between covers nothing
+//!   the gates still take off, [`super::capped::amount_on`]);
+//! - it set the row itself: the row names the run that last set it (`last_run`), by the identifier the
+//!   host notes a run by. Or another run did, once this one had ended, and **its chain** has gone by.
+//!   The head of a chain declares what the whole chain takes, though a later step may be the one that
+//!   takes and books it (`contracts/standard-pack-schedule.md`, "A chain is judged once, at its head").
+//!   So another run's row covers it once every step its success hands the instance over to, directly or
+//!   further down, has succeeded in a dispatch of its own since. A row moved in between covers nothing
 //!   of a chain still on its way; a step that does not run in that round leaves the head uncovered, and
 //!   the pool waits for a reading as without the mark.
 
@@ -41,18 +42,20 @@ use super::{
 };
 use crate::{PoolSpec, ScopeSelector, TaskSpec, TaskTerminalState};
 
-/// When a noted dispatch was admitted, as its pair's task snapshot names it (`None` when the host gave
-/// no such time: no row covers it), and when its run ended (`None` while it has not).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The run of a noted dispatch.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NotedRun {
-    pub(super) dispatched_at_unix_ms: Option<u64>,
+    /// When it was admitted, as its pair's task snapshot names it, and its run, by the identifier's
+    /// text a resource book row names it by; `None` when the host gave neither: no row covers it.
+    pub(super) dispatched: Option<(u64, String)>,
+    /// When its run ended, `None` while it has not.
     pub(super) ended_at_unix_ms: Option<u64>,
 }
 
 impl NotedRun {
     /// Whether a reading observed at `observed_at_unix_ms` may miss what the run did: it has not
     /// ended, or ended after it.
-    pub(super) fn after(self, observed_at_unix_ms: u64) -> bool {
+    pub(super) fn after(&self, observed_at_unix_ms: u64) -> bool {
         self.ended_at_unix_ms
             .is_none_or(|ended| ended > observed_at_unix_ms)
     }
@@ -61,8 +64,9 @@ impl NotedRun {
 /// The row of one key that covers runs, with what says how far their chains got.
 pub(super) struct CoveringRow<'a> {
     instance: &'a InstanceSnapshot,
-    /// When the row was last set.
+    /// When the row was last set, and by which run.
     as_of_unix_ms: u64,
+    last_run: &'a str,
     tasks: &'a [TaskSpec],
     /// Each pair's latest dispatch, as the inputs hold it: a timeline reset takes no run back.
     runs: &'a [TaskRuntimeSnapshot],
@@ -74,7 +78,7 @@ impl<'a> CoveringRow<'a> {
     pub(super) fn of(
         pool: &PoolSpec,
         facts: &'a EvaluationFacts,
-        given: &GivenPoolReadings,
+        given: &'a GivenPoolReadings,
         (tasks, runs): (&'a [TaskSpec], &'a [TaskRuntimeSnapshot]),
         time: EvaluationTime,
     ) -> Option<Self> {
@@ -82,7 +86,7 @@ impl<'a> CoveringRow<'a> {
             return None;
         }
         let fact = pool_fact(pool, facts)?;
-        let as_of_unix_ms = given.books().covering_since(fact)?;
+        let (as_of_unix_ms, last_run) = given.books().covering_since(fact)?;
         let current = fact.observed_at_unix_ms <= time.unix_ms
             && fact
                 .expires_at_unix_ms
@@ -97,6 +101,7 @@ impl<'a> CoveringRow<'a> {
         current.then_some(Self {
             instance,
             as_of_unix_ms,
+            last_run,
             tasks,
             runs,
         })
@@ -104,14 +109,15 @@ impl<'a> CoveringRow<'a> {
 
     /// Whether the row holds what `run`, a dispatch of `task_id` on `instance_id`, took and gave
     /// (module doc).
-    pub(super) fn covers(&self, task_id: &str, instance_id: &str, run: NotedRun) -> bool {
-        let (Some(dispatched), Some(ended)) = (run.dispatched_at_unix_ms, run.ended_at_unix_ms)
+    pub(super) fn covers(&self, task_id: &str, instance_id: &str, run: &NotedRun) -> bool {
+        let (Some((dispatched, run_id)), Some(ended)) = (&run.dispatched, run.ended_at_unix_ms)
         else {
             return false;
         };
         instance_id == self.instance.instance_id
-            && dispatched < self.as_of_unix_ms
-            && (self.as_of_unix_ms <= ended || self.handed_over(task_id, dispatched))
+            && *dispatched < self.as_of_unix_ms
+            && (run_id == self.last_run
+                || (ended <= self.as_of_unix_ms && self.handed_over(task_id, *dispatched)))
     }
 
     /// Whether every step the success of `task_id` hands the instance over to, by the chain links of

@@ -103,10 +103,10 @@ use super::list_reading::{ListWaits, unread_list};
 use super::tie_break::TieKey;
 use super::{
     Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, EvaluationTime, InstanceSnapshot,
-    PlacementCandidate, PlacementContext, PolicyEvaluationError, PolicyEvaluationResult,
-    PoolReading, SchedulingDecisionState, TaskRuntimeSnapshot, TaskWork, UnknownReasonToken,
-    pool_bound, project_pool_value, reason_with, scope_matches_identity, scope_matches_instance,
-    unknown_token, with_amount_source, with_values,
+    LiftingReads, PlacementCandidate, PlacementContext, PolicyEvaluationError,
+    PolicyEvaluationResult, PoolReading, SchedulingDecisionState, TaskRuntimeSnapshot, TaskWork,
+    UnknownReasonToken, pool_bound, project_pool_value, reason_with, scope_matches_identity,
+    scope_matches_instance, unknown_token, with_amount_source, with_values,
 };
 use crate::codes::{LinesSource, PolicyCode, PoolLineHold};
 use crate::resource_targets::{LineView, PoolLines};
@@ -456,14 +456,14 @@ pub(super) enum Disposition {
 
 /// A pool's hold of a candidate: its reason, and, Workflow #522 BOOK-B4a-2 (the coordinator's
 /// rulings of 12-26, ruling 2), the pool (by id) when it holds because that pool's amount is unknown,
-/// whose reading then lets the lines decide. BOOK-B4b-3: and the pools (by id) whose hard lines hold
-/// the candidate for nothing but a gain no reading showed, while no other line holds it for anything
-/// else than an unknown amount ([`Decided::normal_hold`]).
+/// whose reading then lets the lines decide. BOOK-B4b-3: and the readings that would lift it, of the
+/// pools whose hard lines hold the candidate though their covering rows hold enough, while no other
+/// line holds it for anything else than an unknown amount ([`Decided::normal_hold`]).
 #[derive(Debug, Clone)]
 pub(super) struct LineHold {
     pub(super) reason: DecisionReason,
     pub(super) unknown_pool: Option<String>,
-    pub(super) unread_gains: Vec<String>,
+    pub(super) reads: LiftingReads,
 }
 
 impl From<DecisionReason> for LineHold {
@@ -472,7 +472,7 @@ impl From<DecisionReason> for LineHold {
         Self {
             reason,
             unknown_pool: None,
-            unread_gains: Vec::new(),
+            reads: LiftingReads::default(),
         }
     }
 }
@@ -779,7 +779,7 @@ pub(super) fn plan(
                         decided[*index].held(LineHold {
                             reason: for_task(task_id, hold.clone()),
                             unknown_pool: unknown_pool.clone(),
-                            unread_gains: Vec::new(),
+                            reads: LiftingReads::default(),
                         });
                         if let Some(list) = list {
                             waits.note(&instance.instance_id, list, task_id, false);
@@ -830,7 +830,7 @@ pub(super) fn plan(
                             decided[*index].normal_hold(LineHold {
                                 reason: for_task(task_id, hold.clone()),
                                 unknown_pool: unknown_pool.clone(),
-                                unread_gains: Vec::new(),
+                                reads: LiftingReads::default(),
                             });
                         }
                         if let Some(list) = list {
@@ -896,12 +896,13 @@ pub(super) fn plan(
                     if crosses(lines.reading) {
                         let reason = hard_line_reason(&pool.id, lines, after);
                         let mut hold = LineHold::from(for_task(task_id, reason));
-                        // Workflow #522 BOOK-B4b-3: the row holds it too, and would not with the gain
-                        // no reading showed.
-                        if row
-                            .is_some_and(|row| crosses(row.without_gain) && !crosses(row.with_gain))
-                        {
-                            hold.unread_gains.push(pool.id.clone());
+                        // Workflow #522 BOOK-B4b-3: what the row holds would keep above the line, or
+                        // would with a gain no reading showed.
+                        if let Some(row) = row {
+                            let gain = crosses(row.without_gain);
+                            if !gain || !crosses(row.with_gain) {
+                                hold.reads.note(&pool.id, gain);
+                            }
                         }
                         decided[*index].normal_hold(hold);
                     }
@@ -989,8 +990,8 @@ pub(super) fn settle(
 struct Decided {
     held: Option<LineHold>,
     hold: Option<LineHold>,
-    /// Workflow #522 BOOK-B4b-3: whether a line holds it for something a reading of a gain or of an
-    /// unknown amount does not take away.
+    /// Workflow #522 BOOK-B4b-3: whether a line holds it for something no reading would lift: neither an
+    /// unknown amount nor one whose pool's covering row holds enough.
     firm: bool,
     member: Option<(KnownBenefit, CappedSlot)>,
     below_trigger: bool,
@@ -1006,12 +1007,12 @@ impl Decided {
         }
     }
 
-    /// The first hold is the one said. Workflow #522 BOOK-B4b-3: every pool whose hard line holds the
-    /// candidate for nothing but a gain no reading showed is kept with it.
+    /// The first hold is the one said. Workflow #522 BOOK-B4b-3: the readings that would lift each are
+    /// kept with it.
     fn normal_hold(&mut self, hold: LineHold) {
-        self.firm |= hold.unknown_pool.is_none() && hold.unread_gains.is_empty();
+        self.firm |= hold.unknown_pool.is_none() && hold.reads.is_empty();
         match &mut self.hold {
-            Some(first) => first.unread_gains.extend(hold.unread_gains),
+            Some(first) => first.reads.join(&hold.reads),
             None => self.hold = Some(hold),
         }
     }
@@ -1033,7 +1034,7 @@ impl Decided {
         let firm = self.firm;
         let hold = self.hold.map(|mut hold| {
             if firm {
-                hold.unread_gains.clear();
+                hold.reads = LiftingReads::default();
             }
             hold
         });
@@ -1192,21 +1193,21 @@ pub(super) struct RowReadings {
     pub(super) with_gain: i128,
 }
 
-/// Workflow #522 BOOK-B4b-3: what `pool` holds on `instance` at the evaluation by the row of its key,
-/// without and with the gain no reading showed, as the pools' lines read an amount ([`pool_amount`]);
-/// `None` where no covering row holds such a gain ([`super::PoolValues::unread_gain`]). No gate decides
-/// by them: they say whether the gain is all a held candidate lacks.
+/// Workflow #522 BOOK-B4b-3: what `pool` holds on `instance` at the evaluation by the covering row of
+/// its key, without and with a gain no reading showed, as the pools' lines read an amount
+/// ([`pool_amount`]); `None` without such a row ([`super::PoolValues::covering_row`]). They let nothing
+/// through: they say whether a reading would lift the hold of a held candidate.
 pub(super) fn row_readings(
     context: &PlacementContext<'_>,
     facts: &EvaluationFacts,
     instance: &InstanceSnapshot,
     pool: &PoolSpec,
 ) -> PolicyEvaluationResult<Option<RowReadings>> {
-    let Some(gain) = context.pool_values.unread_gain(&pool.id) else {
+    let Some(row) = context.pool_values.covering_row(&pool.id) else {
         return Ok(None);
     };
-    let without = pool_amount(context, facts, instance, pool, gain.without)?;
-    let with = pool_amount(context, facts, instance, pool, gain.with)?;
+    let without = pool_amount(context, facts, instance, pool, row.without_gain)?;
+    let with = pool_amount(context, facts, instance, pool, row.with_gain)?;
     Ok(without.zip(with).map(|(without, with)| RowReadings {
         without_gain: without.reading(),
         with_gain: with.reading(),

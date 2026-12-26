@@ -1074,17 +1074,20 @@ read it, and the candidate waits.
   whose trigger or feedback stop read a booked value lists the keys as
   `fact_keys` (`trigger_false`, `task_eligible`, `feedback_stop_true`).
   Given no book, every evaluation is the one before.
-  *A gain no reading showed* (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b): a
-  spending gate never counts on a gain a row only booked, so a candidate may be held for nothing but
-  that gain. Where the row is marked as covering the runs before it ("Pool lines", *A run its row
-  covers*), such a candidate raises demand for the pool's key, `fact_stale`, and its hold carries
-  `pool_amount_source` `book_gain_unread`: one a reserve holds (`resource_reserve_insufficient`), a pool's
-  hard line below its trigger line (`pool_line_held` `would_cross_hard_line`), or a line a person set
-  (`spend_line_pressed` of a candidate held as `policy_benefit_nonpositive`, which is not due). Nothing
-  but the gain: by the row's amount without it the gate would hold too, with it the candidate would
-  pass that gate, the pools' other lines and its own reserves, an unknown amount aside. It stays held
-  until the key is read, and then asks no more; a booked value that is short too asks for nothing, nor
-  does a hold by the record's reading alone.
+  *A hold its row would lift* (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b): a
+  spending gate reads the lower of the record's reading and the row's amount and never counts on a
+  gain a row only booked, so it may hold a candidate that what the row holds would let run. Where the
+  row is marked as covering the runs before it ("Pool lines", *A run its row covers*), such a candidate
+  raises demand for the pool's key, `fact_stale`: one a reserve holds (`resource_reserve_insufficient`),
+  a pool's hard line below its trigger line (`pool_line_held` `would_cross_hard_line`), or a line a
+  person set (`spend_line_pressed` of a candidate held as `policy_benefit_nonpositive` or
+  `benefit_within_tolerance`, which is not due). Either the record's reading alone is too low and the
+  row's amount without any such gain is enough, as after a run told its turns that made none of them;
+  or the row's amount is too low as well and only the gain in it makes it enough, and the hold then
+  carries `pool_amount_source` `book_gain_unread`. By what the rows hold the candidate must pass that
+  gate, the pools' other lines and its own reserves, an unknown amount aside. It stays held until the
+  key is read, and then asks no more. A booked value that is too low too asks for nothing, nor does a
+  hold on an unmarked row.
   Workflow #411 6438574534 follow-up 2 (since 0.12.26): a task's own placement
   never holds back the demand its undecided trigger or feedback stop raises.
   Whether the reading can be placed is R_I's own gates' to decide (below): an
@@ -1898,9 +1901,9 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   consumption off, read the lower of the two amounts themselves. A hold by the row's amount carries
   `pool_amount_source` `book`. Where the instance's books are in use a hold of case 1 asks for the
   pool's reading ("Fact Refresh"). BOOK-B4b-3: a run told its turns that a marked row covers makes no
-  reserved pool unknown ("Pool lines", *A run its row covers*), and a hold for nothing but a gain only
-  booked says `book_gain_unread` and asks for the reading that shows it ("Fact Refresh", *A gain no
-  reading showed*).
+  reserved pool unknown ("Pool lines", *A run its row covers*), and a hold that what a marked row holds
+  would lift asks for the pool's reading, saying `book_gain_unread` where a gain only booked is what it
+  lacks ("Fact Refresh", *A hold its row would lift*).
 - **Turns a goal bounds, its pool's row stopped** (Workflow #522 BOOK-B4a-2, the coordinator's ruling
   after its review). A candidate whose dispatch would be told a `run_cap` of at least 1, and that
   produces a pool on which a goal in force covering it would give the goal term of that `run_cap`, is
@@ -3399,16 +3402,18 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   marks one yet, and without the mark every evaluation is the one before. A run told its turns, or a
   goal's gap, that a marked row covers leaves the pool unread by neither rule above, for none of their
   readers: what it took and gave is in the row, once. Covered is a run of the key's own instance that
-  has ended, was dispatched before the row was last set (strictly before), and whose dispatch time the
-  host gives, while the row rests on the pool's own record and that record is current. A row that
-  stopped, a pool read from rows of a list and an expired reading cover nothing.
+  has ended, was dispatched before the row was last set (strictly before), and whose identifier and
+  dispatch time the host gives, while the row rests on the pool's own record and that record is
+  current; and that either set the row itself, the run the row's `last_run` names, or had ended when
+  another run set it. A row that stopped, a pool read from rows of a list and an expired reading cover
+  nothing.
   - *In a chain.* The head declares what the whole chain takes, though a later step may be the one that
     takes and books it ([../standard-pack-schedule.md](../standard-pack-schedule.md), "A chain is judged
-    once, at its head"). So a run is covered when the row was last set by its own end; or, once
-    another run set it, when every step its success hands the instance over to by a chain link ("Ties
-    and chain heads"), directly or further down, has succeeded in a dispatch of its own since. A row a
-    run beside the chain moves while the chain is on its way covers nothing of it. A step that does not
-    run in that round leaves the head uncovered: its pools wait for one reading, as without the mark.
+    once, at its head"). So a run is covered when it set the row itself (`last_run`); or, once another
+    run set it, when every step its success hands the instance over to by a chain link ("Ties and
+    chain heads"), directly or further down, has succeeded in a dispatch of its own since. A row a run
+    beside the chain moves while the chain is on its way covers nothing of it. A step that does not run
+    in that round leaves the head uncovered: its pools wait for one reading, as without the mark.
   - *What this keeps, in two parts.* Where no run was told its turns since the reading, nothing above
     changes: every spending gate reads the lower of the two amounts and lets nothing through that the
     reading alone would hold. Where one was, the pool would be unknown until it is read; with its row
