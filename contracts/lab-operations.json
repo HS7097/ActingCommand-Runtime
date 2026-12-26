@@ -4345,6 +4345,43 @@
       "notes": "#453 S9: the live build's actingd vision check --config <this root's configuration> --install-root <root> within 160 s (ended there) names the configured vision root, its provider and every manifest file with its size, SHA-256 and state; every file whose state is not ok is read below from first and compared by size and SHA-256 (one missing or different refuses vision_source_invalid with its path, nothing written; a file the manifest does not name is never read or copied, counted in ignored); then under the writer lock, with no operation unfinished, the update path's stopped rule (owner_lock_held, runtime_running, processes_unreadable); one journalled operation vision_place (off watchdog row 7a'' pass list): one vision_file step per file (<dst>.new-<ms>.part checked, a file in place kept as <dst>.old-<ms>, the part renamed in and checked again), then post_check, the same vision check: every file ok and every model's identity matching, else post_check_failed with undo as next; a complete root answers installation_changed false and opens no operation; nothing is fetched, deleted or named by address (contracts/install-cli.md, The Lab's rescue module; contracts/vision-model-folders.md, Placing a vision root from a folder); op resume and undo apply the stopped rule again; not used on the production root until LAB-7"
     },
     {
+      "name": "external-runner",
+      "module": "rescue",
+      "params": [
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, read in place of the root's own: no install root is needed, no Runtime is asked, and in_effect answers not_applicable"}
+      ],
+      "help": "Lists the external runners this root's configuration, or a candidate, registers, with the newest run of each when the Runtime runs.",
+      "output": "config {path, sha256, in_effect}, runners (each runner, in_effect, program, program_sha256_written, device_access, max_ms, files, files_sha256_written, last_run or null), runs {since_unix_ms, examined, complete} or null, and warnings when the Runtime could not be read; in_effect is yes, no, runtime_stopped, unknown or not_applicable",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "QueryRuns"],
+      "new": "External runners E2 (the programs an external step may run on this machine, for a person, the console and an installer)",
+      "slice": "EXTERNAL-E2",
+      "status": "planned",
+      "notes": "External runners E2 (contracts/install-cli.md, The external runners of a configuration): read only, with or without a running Runtime; the section is read as a start reads it, and a file that cannot be read or whose section a start would refuse is config_unreadable with that refusal as its cause; a file that registers none answers an empty list. in_effect: the file's SHA-256 against the config_sha256 of config.selection. last_run is looked for among the runs of the last seven days, newest first, at most 500 of them; runs.complete false says an older one may be missing"
+    },
+    {
+      "name": "external-runner check",
+      "module": "rescue",
+      "params": [
+        {"name": "runner", "form": "positional", "type": "string", "required": false, "note": "one runner's identifier; absent: every runner the configuration registers"},
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, read in place of the root's own: no install root is needed, no Runtime is asked, and in_effect answers not_applicable"}
+      ],
+      "help": "Checks every file of the external runners this root's configuration, or a candidate, registers, as the Runtime checks them before it starts one.",
+      "output": "config {path, sha256, in_effect}, ok, runners (each runner, in_effect, ok, files: each file's place, path, sha256_written, state ok, missing, sha256_mismatch or unreadable, and the cause of an unreadable one) and warnings when the Runtime could not be read",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot"],
+      "new": "External runners E2 (which files of a registered program keep it from running, all of them at once)",
+      "slice": "EXTERNAL-E2",
+      "status": "planned",
+      "notes": "External runners E2 (contracts/install-cli.md, The external runners of a configuration): the Lab reads the files itself by the code the host's recheck runs before each start of a program (crates/runtime-config), and lists every file, not only the first that does not pass; a file whose SHA-256 the configuration does not write is only found there (sha256_written false). install_command_done when every file passes, else external_runner_unavailable (a warning) for the first runner with one that does not, every other such runner its note; a runner the configuration does not register is install_command_refused with install_refusal runner_not_registered"
+    },
+    {
       "name": "watchdog install",
       "module": "rescue",
       "params": [],

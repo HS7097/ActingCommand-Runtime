@@ -243,6 +243,8 @@ pub use instance_change::{
 mod instance_discovery;
 // Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
 mod instance_remove;
+// Workflow #501 E1: the apply of an `ApplyInstanceChange` that changes the external runners alone.
+mod runner_change;
 // Workflow #389 MCP-4: the instance fact read (register W2).
 mod instance_fact_read;
 // Workflow #513 B1-0: the instance table, what the configuration gives each registered instance,
@@ -2515,6 +2517,9 @@ impl RuntimeHost {
             instance_registry: OnceLock::new(),
             instance_change_gate: Mutex::new(()),
             instance_change_admissions: Mutex::new(Vec::new()),
+            runner_change_gate: Mutex::new(()),
+            #[cfg(test)]
+            runner_change_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             instance_change_stop_for_test: Mutex::new(None),
             #[cfg(test)]
@@ -8380,6 +8385,15 @@ struct HostShared {
     // applied instance brought, after the scheduler workbench's next check; the shutdown joins
     // them.
     instance_change_admissions: Mutex<Vec<JoinHandle<RuntimeHostResult<()>>>>,
+    // Workflow #501 E1 (`runner_change.rs`): orders a run's note of the external runners its package
+    // names with a change of them: held by such a change from its look at the runs until the
+    // configuration over the file is in effect, and by a run only while it notes them. A run takes
+    // it holding no other lock.
+    runner_change_gate: Mutex<()>,
+    // Workflow #501 E1, test only: the hook the next change of the external runners runs once after
+    // its look at the runs, before its first record, holding that gate.
+    #[cfg(test)]
+    runner_change_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     // Workflow #513 B1-1b, test only: the step after which the next apply stops, as a Runtime
     // that ends there.
     #[cfg(test)]

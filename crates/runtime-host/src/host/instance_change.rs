@@ -6,7 +6,10 @@
 //! a dry run of a removal answers it as of any change, but a removal of a handset, of a member of
 //! a device group, or of an instance the Runtime does not hold is `unsupported_change` naming it
 //! (`HostShared::removal_refusal`), in a dry run and an apply alike, so it takes the restart path.
-//! A dry run is not refused because the instance is not quiet: only an apply judges that.
+//! A dry run is not refused because the instance is not quiet: only an apply judges that. Workflow
+//! #501 E1: a file that differs in the section `external_runners` alone is a change too, of no
+//! instance; its apply is `runner_change.rs`'s, and a dry run answers it as any change, without
+//! judging whether a run uses a runner it changes.
 //!
 //! - **The file is the one source.** The host does not know the daemon's configuration format.
 //!   The daemon hands it an [`InstanceReassembler`] (`RuntimeHostConfig::with_instance_reassembler`)
@@ -37,7 +40,13 @@
 //!   (`instances_count`, `instances_deferred_count`, `instances_startup_package_count`) every row's
 //!   value, source and `settable` must be as it is; a row that differs while the files differ in
 //!   that instance alone, or in none, is a disagreement of the two checks and refuses the change
-//!   (`checks_disagree`). Workflow #515 CONFIG-PREFLIGHT: last, each configuration fact an apply
+//!   (`checks_disagree`). Workflow #501 E1: the subsystem row `external_runners` is on or off by
+//!   the runners' files as they were on disk when a file was last read, so it moves when a program
+//!   is updated while the Runtime runs; it is compared by its name alone, or a program's file gone
+//!   bad would send every later change of an instance to the restart path. For a change of the
+//!   external runners that row and the parameter row `external_runners` are the change itself and
+//!   may differ, one side without them included; every other subsystem and row must be as it is.
+//!   Workflow #515 CONFIG-PREFLIGHT: last, each configuration fact an apply
 //!   of the file records over those rows (`HostShared::applied_config_facts`) must be one the
 //!   ledger takes (`candidate_invalid`, the record's refusal its cause: for a record list past its
 //!   bound `runtime_fact_record_list_too_large` naming the record and the bound), the apply's own
@@ -65,7 +74,7 @@
 use super::*;
 use crate::codes::{ConfigHostCode, InstanceChangeProblem};
 use actingcommand_contract::{InstanceChange, InstanceChangeKind};
-use actingcommand_runtime_config::{EffectiveConfig, RestoreNote};
+use actingcommand_runtime_config::{EXTERNAL_RUNNERS, EffectiveConfig, RestoreNote};
 
 /// The rows the manifest derives from the number of entries, which a change of one instance may
 /// change (actingd's manifest).
@@ -77,10 +86,11 @@ const INSTANCE_COUNT_ROWS: [&str; 3] = [
 
 /// What the daemon's reader made of a candidate file (module documentation): its sha256 as read,
 /// the kind of the change its canonical form makes against the configuration in use, the instance
-/// the change is of (alias and id; `None` for `unchanged`), the members of that instance's part
-/// that differ (for `change`), the manifest a start would hand the host for it, and the instances
-/// its assembly binds by discovery (`instance_index` or `instance_name`), which a start of it
-/// would register as such. Workflow #515 CATALOG-PREFLIGHT: and, of an instance it adds, the game
+/// the change is of (alias and id; `None` for `unchanged` and, Workflow #501 E1, for
+/// `external_runners`), the members of that instance's part that differ (for `change`; for
+/// `external_runners` the runners that do), the manifest a start would hand the host for it, and
+/// the instances its assembly binds by discovery (`instance_index` or `instance_name`), which a
+/// start of it would register as such. Workflow #515 CATALOG-PREFLIGHT: and, of an instance it adds, the game
 /// and server its policy facts bind that instance to (`policy.facts.instances`; `None` for any
 /// other change and for an instance without a row there).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,7 +360,7 @@ pub(super) fn is_sha256(value: &str) -> bool {
 }
 
 /// A subsystem of a manifest as the subsystem check compares it (module documentation): whether
-/// it is on, and its reason's code.
+/// it is on, and its reason's code. Workflow #501 E1: `external_runners` is always taken as on.
 type ComparedSubsystem<'a> = (bool, &'a str);
 
 /// Each subsystem of `manifest` by its name.
@@ -359,9 +369,12 @@ fn subsystems_by_name(manifest: &RuntimeConfigManifest) -> BTreeMap<&str, Compar
         .subsystems
         .iter()
         .map(|subsystem| {
+            // Workflow #501 E1 (module documentation): whether that row is on follows files on disk,
+            // never the configuration.
+            let enabled = subsystem.enabled || subsystem.name == EXTERNAL_RUNNERS;
             (
                 subsystem.name.as_str(),
-                (subsystem.enabled, subsystem.outcome.code().as_str()),
+                (enabled, subsystem.outcome.code().as_str()),
             )
         })
         .collect()
@@ -525,7 +538,11 @@ impl HostShared {
             }
         };
         let now = current.manifest();
-        let subsystems = differing_subsystems(&now, &candidate.manifest);
+        // Workflow #501 E1 (module documentation): the two rows a change of the external runners is
+        // of, which may differ for it and for no other change.
+        let runners_change = candidate.kind == InstanceChangeKind::ExternalRunners;
+        let mut subsystems = differing_subsystems(&now, &candidate.manifest);
+        subsystems.retain(|name| !(runners_change && name == EXTERNAL_RUNNERS));
         if !subsystems.is_empty() {
             return Ok(Err(InstanceChangeRefusal::new(
                 InstanceChangeProblem::SubsystemsChanged,
@@ -565,6 +582,7 @@ impl HostShared {
                 .filter(|key| {
                     !INSTANCE_COUNT_ROWS.contains(key)
                         && !of_target(key, target)
+                        && !(runners_change && *key == EXTERNAL_RUNNERS)
                         && now.get(key) != over.get(key)
                 })
                 .map(str::to_owned)

@@ -1648,18 +1648,22 @@ impl HostShared {
                     // EMU-HANG H1: an automatic single Stop waits the same way; read stopped, it
                     // counts as stopped and goes on below as a Stop that returned its emulator
                     // stopped; still running, its failure says why nothing let it stop.
+                    // A restart's old emulator that read stopped only in that wait is applied here as
+                    // the bounded read above applies a stopped one: until then the registry holds
+                    // what that read left, running or unknown.
                     let mut ended_processes = 0;
                     let mut exited = None;
                     if action == EmulatorInstanceAction::Stop
                         && mode.awaits_exit()
                         && error.code() == EMULATOR_CONTROL_WAIT_TIMEOUT
                     {
+                        let first = observed.as_ref().or(failure.last_state.as_ref());
                         match self.await_previous_instance_exit(
                             resolved,
                             mode,
                             &links,
                             record_action,
-                            observed.as_ref().or(failure.last_state.as_ref()),
+                            first,
                             &error,
                             effect,
                             stop_sent_unix_ms,
@@ -1673,6 +1677,20 @@ impl HostShared {
                                     error = error.with_more_outcome_values(|outcome| {
                                         outcome.ended_process_count(ended)
                                     });
+                                }
+                                if exited.is_none()
+                                    && first.is_none_or(|state| state.process_started)
+                                    && let Err(applied) = self.record_observed_stopped(instance_id)
+                                {
+                                    return Err(self.control_failed(
+                                        mode,
+                                        links,
+                                        record_action,
+                                        applied,
+                                        RuntimeReceiptState::Failed,
+                                        effect,
+                                        None,
+                                    ));
                                 }
                             }
                             PreviousExit::Running(Some(unstopped)) => {
@@ -2552,11 +2570,7 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         let instance_id = resolved.instance_id();
         match observed {
-            Some(state) if !state.process_started => {
-                self.bind_observed_endpoint(instance_id, None)?;
-                self.invalidate_backend_selfcheck_facts(instance_id)?;
-                self.record_observed_stopped(instance_id)
-            }
+            Some(state) if !state.process_started => self.record_observed_stopped(instance_id),
             Some(state) if state.running() => {
                 // Workflow #390 九处-1: the emulator runs as of this read, whether or not its
                 // port changed.
@@ -2607,8 +2621,13 @@ impl HostShared {
         }
     }
 
-    /// `device.connected` recorded false for a stopped instance, then the Stop invalidations.
+    /// An instance a failed control left stopped, by the bounded read after it or by a restart's
+    /// wait for its old emulator: the binding returns to pending and the registry reads the
+    /// emulator off, the self-check facts are dropped, `device.connected` is recorded false, then
+    /// the Stop invalidations.
     fn record_observed_stopped(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        self.bind_observed_endpoint(instance_id, None)?;
+        self.invalidate_backend_selfcheck_facts(instance_id)?;
         let observed_at_unix_ms = self.clock.sample()?.unix_ms;
         self.record_runtime_fact(RuntimeFactRecord {
             scope: RuntimeFactScope::Instance { instance_id },

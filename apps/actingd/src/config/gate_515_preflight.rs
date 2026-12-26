@@ -19,14 +19,24 @@
 //   (`host.config_overrides` and every `config.` record but the start's own `config.start` and the
 //   policy catalog's `config.catalog*`) are the keys of the records check-config's preflight checks
 //   of the same file and the same instructions; a key either side lacks is named.
+// - c4 (External runners E0): a runner that names 3500 files with a digest each, in a file under the
+//   configuration's own size bound, makes `config.parameters.top_level` larger than one snapshot
+//   part carries, which the first seal of a Runtime started on it would stop over. check-config
+//   refuses it at stage `config_validate`, without `--instructions` and with it,
+//   `runtime_fact_snapshot_payload_too_large` naming the record (`fact_key`) and its bytes
+//   (`actual_bytes`) against the bound (`limit_bytes`).
+// - c5 (External runners E0): the same record at exactly the bound passes check-config both ways;
+//   one byte more is refused both ways.
 // The ids, aliases and paths are made up.
 
 use super::*;
 use actingcommand_contract::{
-    CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY, CONFIG_START_FACT_KEY, ConfigParameter,
-    ConfigParameterSource, ConfigSettingChange, EventActor, EventSource, FactScalar, FactValue,
-    IdentifierIssuer, InstallConfigPurpose, MAX_RUNTIME_FACT_RECORD_ROWS, RuntimeConfigManifest,
-    RuntimeFactScope, config_instance_parameters_fact_key,
+    CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY, CONFIG_START_FACT_KEY,
+    CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
+    EventActor, EventSource, FactScalar, FactValue, IdentifierIssuer, InstallConfigPurpose,
+    MAX_RUNTIME_FACT_RECORD_ROWS, MAX_RUNTIME_FACT_SNAPSHOT_BYTES, OriginModule,
+    RuntimeConfigManifest, RuntimeFactScope, config_instance_parameters_fact_key,
+    config_parameters_fact_key,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::scheduling::INSTANCE_BLACKOUT;
@@ -36,7 +46,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// c1: the instance whose rows the hand-built manifests hold.
@@ -390,4 +400,135 @@ fn preflight_c3_check_config_checks_the_records_a_start_of_the_file_and_instruct
         "written by the start but not checked: {unchecked:?}; checked but not written by the \
          start: {unwritten:?}"
     );
+}
+
+/// c4: how many files the runner of the configuration names: with a digest each, more than one
+/// snapshot part carries, in a file under the configuration's own size bound.
+const RUNNER_FILES: usize = 3_500;
+
+/// c4, c5: the configuration file of one bare instance whose `external_runners` is `runner`, and
+/// an instructions file of no rows, both written into `root`.
+fn runner_files(root: &TempDir, id: &str, runner: &Value) -> (PathBuf, PathBuf) {
+    let state_root = root.path().join("state");
+    fs::create_dir_all(&state_root).expect("the state root");
+    let path = root.path().join("actingd.config.json");
+    let document = json!({
+        "schema_version": CONFIG_SCHEMA_VERSION,
+        "state_root": state_root,
+        "bind_host": "127.0.0.1",
+        "bind_port": 0,
+        "secret_fingerprint_salt": "0123456789abcdef",
+        "instances": [bare_entry("neutral.c4", id)],
+        "external_runners": {"neutral_runner": runner},
+    });
+    fs::write(&path, serde_json::to_vec(&document).expect("the JSON")).expect("the file");
+    let instructions = root.path().join("instructions.json");
+    let rows = json!({"schema": INSTRUCTIONS_SCHEMA, "rows": []});
+    fs::write(&instructions, serde_json::to_vec(&rows).expect("the JSON")).expect("the rows");
+    (path, instructions)
+}
+
+/// c4, c5: check-config of `path`, with `--instructions` when a file is given.
+fn checked(path: &Path, instructions: Option<&Path>) -> Result<(), Outcome> {
+    let mut arguments = vec![
+        OsString::from("check-config"),
+        OsString::from("--config"),
+        path.as_os_str().to_owned(),
+    ];
+    if let Some(instructions) = instructions {
+        arguments.push(OsString::from("--instructions"));
+        arguments.push(instructions.as_os_str().to_owned());
+    }
+    crate::check_config::run(arguments)
+        .map(|_| ())
+        .map_err(|error| error.outcome())
+}
+
+/// c4: a runner that names [`RUNNER_FILES`] files with a digest each; none of them is there.
+fn runner_of_many_files(root: &TempDir) -> Value {
+    let folder = root.path().join("neutral");
+    let files = (0..RUNNER_FILES)
+        .map(|index| {
+            json!({"path": folder.join(format!("part_{index:04}.bin")), "sha256": "a".repeat(64)})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "program": folder.join("neutral.exe"),
+        "files": files,
+        "max_ms": 1_000,
+        "device_access": "lent",
+    })
+}
+
+/// c4, c5: asserts that `refused` names the record of the top-level keys past the bound: its bytes.
+fn too_many_bytes(refused: Result<(), Outcome>) -> u64 {
+    let Err(outcome) = refused else {
+        panic!("check-config refuses the configuration");
+    };
+    assert_eq!(
+        outcome.code().as_str(),
+        "runtime_fact_snapshot_payload_too_large",
+        "{outcome}"
+    );
+    assert_eq!(outcome.value("stage"), Some(&json!("config_validate")));
+    assert_eq!(
+        outcome.value("fact_key"),
+        Some(&json!(config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION)))
+    );
+    assert_eq!(
+        outcome.value("limit_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES))
+    );
+    outcome
+        .value("actual_bytes")
+        .and_then(Value::as_u64)
+        .expect("the record's bytes")
+}
+
+#[test]
+fn preflight_c4_a_runner_of_too_many_files_is_refused_naming_the_record_its_bytes_and_the_bound() {
+    let root = TempDir::new().expect("tempdir");
+    let (path, instructions) = runner_files(&root, &instance_id(), &runner_of_many_files(&root));
+    for instructions in [None, Some(instructions.as_path())] {
+        let bytes = too_many_bytes(checked(&path, instructions));
+        assert!(bytes > MAX_RUNTIME_FACT_SNAPSHOT_BYTES as u64, "{bytes}");
+    }
+}
+
+/// c5: a runner with one argument of `argument` bytes.
+fn runner_of_argument(root: &TempDir, argument: usize) -> Value {
+    json!({
+        "program": root.path().join("neutral.exe"),
+        "args": ["x".repeat(argument)],
+        "max_ms": 1_000,
+        "device_access": "lent",
+    })
+}
+
+#[test]
+fn preflight_c5_a_record_at_the_bound_of_a_snapshot_part_passes_and_one_byte_more_is_refused() {
+    let root = TempDir::new().expect("tempdir");
+    let id = instance_id();
+    let (path, _) = runner_files(&root, &id, &runner_of_argument(&root, 0));
+    let read = load_for(&path, InstallConfigPurpose::CandidateCheck).expect("the file reads");
+    let assembly = crate::assemble_configuration(read)
+        .unwrap_or_else(|error| panic!("the file assembles: {}", error.outcome()));
+    let bytes = assembly
+        .manifest
+        .parameter_section_fact_record(CONFIG_TOP_LEVEL_SECTION, 0, OriginModule::Runtime)
+        .snapshot_part_bytes()
+        .expect("the record's bytes");
+    let room = MAX_RUNTIME_FACT_SNAPSHOT_BYTES - bytes;
+
+    let (path, instructions) = runner_files(&root, &id, &runner_of_argument(&root, room));
+    for instructions in [None, Some(instructions.as_path())] {
+        checked(&path, instructions).unwrap_or_else(|refused| panic!("at the bound: {refused}"));
+    }
+    let (path, instructions) = runner_files(&root, &id, &runner_of_argument(&root, room + 1));
+    for instructions in [None, Some(instructions.as_path())] {
+        assert_eq!(
+            too_many_bytes(checked(&path, instructions)),
+            MAX_RUNTIME_FACT_SNAPSHOT_BYTES as u64 + 1
+        );
+    }
 }

@@ -3356,6 +3356,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
         /// or a policy run registered on it, or its guard taken); nothing waited.
         InstanceNotQuiet => "instance_not_quiet",
+        /// Workflow #501 E1: the apply of a change of the external runners found a registered run
+        /// whose package names a runner the change removes or replaces; nothing waited.
+        ExternalRunnerInUse => "external_runner_in_use",
     }
 }
 

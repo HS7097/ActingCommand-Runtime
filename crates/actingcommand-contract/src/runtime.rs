@@ -222,7 +222,11 @@ pub use task_pause_lift::*;
 // (since 0.12.185; the owner's decision of 12-24 and the coordinator's rulings of 12-25 on the
 // foreground gate): revision 31's request member `Input.named_application_id` is removed; an `Input`
 // without it is byte for byte as before, one that carries it does not decode, and every other
-// request is answered as before; `min` stays 18, declared [18, 37].
+// request is answered as before; `min` stays 18, declared [18, 37]. Revision 38 (Workflow #501 E1,
+// since 0.12.190): `ApplyInstanceChange` answers `InstanceChangeKind::ExternalRunners` for a file
+// that differs in its section `external_runners` alone, which was refused `not_single_instance`
+// before; no client of 37 sends such a file, and every other request is answered as before; `min`
+// stays 18, declared [18, 38].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";

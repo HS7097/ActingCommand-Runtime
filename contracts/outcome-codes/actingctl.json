@@ -3209,7 +3209,8 @@
         "instance_index": "optional",
         "timeout_ms": "optional",
         "free_bytes": "optional",
-        "limit_bytes": "optional"
+        "limit_bytes": "optional",
+        "external_runner": "optional"
       },
       "review": "settled",
       "status": "active",
@@ -3847,6 +3848,22 @@
       "status": "active",
       "since": "0.12.117",
       "description": "Changing the device that drives a configured instance."
+    },
+    "install_external_runner": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.190",
+      "description": "Listing the external runners a configuration registers."
+    },
+    "install_external_runner_check": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.190",
+      "description": "Checking every file of the external runners a configuration registers."
     }
   }
 }

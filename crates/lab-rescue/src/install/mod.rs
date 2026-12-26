@@ -30,6 +30,8 @@ pub(crate) mod adopt;
 pub(crate) mod config_swap;
 // Workflow #421 INST-2: the stop, the start, the hold's release and the composite update.
 pub(crate) mod deploy;
+// External runners E2: the rescue module's `external-runner` and `external-runner check`.
+pub(crate) mod external_runner;
 pub(crate) mod files;
 pub(crate) mod guards;
 pub(crate) mod hold;
@@ -329,6 +331,10 @@ mod gate_515_preflight;
 // not expect the pause of an instance the file removed.
 #[cfg(test)]
 mod gate_515_catalog_preflight;
+// Test-only: External runners E2, the rescue rows `external-runner` and `external-runner check` on
+// a temporary root and the fake host's Runtime.
+#[cfg(test)]
+mod gate_external_e2;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

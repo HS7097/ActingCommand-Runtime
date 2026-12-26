@@ -1909,18 +1909,23 @@ fn append_takeover_invalidations(
 /// would be inserted or would replace an older observation. Workflow #515
 /// INSTANCE-FACTS (Fail Loud): a record list over its bound is refused naming
 /// the record's key and the bound it passes (`RuntimeFactRecord::with_refusal_values`).
+/// A record no snapshot part could carry is refused the same way, naming its key
+/// and its bytes against the bound, so the store never holds one a seal would
+/// stop the Runtime over.
 fn precheck_runtime_fact(
     store: &RuntimeFactStore,
     record: &RuntimeFactRecord,
 ) -> RuntimeHostResult<Option<RuntimeFactChange>> {
-    record.validate().map_err(|error| {
+    record.validate_for_append().map_err(|error| {
         let rejection = runtime_fact_rejection(
             &RuntimeFactError::Invalid { code: error.code() },
             HostLocation::RecordRuntimeFact,
         );
-        if error.code()
-            == actingcommand_contract::codes::SanitizationCode::RuntimeFactRecordListTooLarge.code()
-            && record.record_list_excess().is_some()
+        if error.code() == SharedCode::RuntimeFactSnapshotPayloadTooLarge.code()
+            || (error.code()
+                == actingcommand_contract::codes::SanitizationCode::RuntimeFactRecordListTooLarge
+                    .code()
+                && record.record_list_excess().is_some())
         {
             rejection.with_outcome_values(|outcome| record.with_refusal_values(outcome))
         } else {

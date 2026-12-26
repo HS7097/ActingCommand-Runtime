@@ -16,8 +16,10 @@
 //!   the
 //!   defaults file holds no runner, and a file that does not name the key renders no row and has
 //!   none. Not settable, as `store_foreground`: only a person widens the list, in the
-//!   configuration file, and the Runtime takes it at its next start, so no instruction can add a
-//!   program. No member names a working directory; the Runtime fixes it.
+//!   configuration file, and the Runtime takes it at its next start or (Workflow #501 E1) when that
+//!   file is applied while it runs (`ApplyInstanceChange` of a file that changes this section
+//!   alone), so no instruction can add a program. No member names a working directory; the Runtime
+//!   fixes it.
 //! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
 //!   host keeps of what the program reports during one external step and the most one step keeps:
 //!   `level` `off`, `events` or `frames` (the events and the images), by default `events`;
@@ -60,6 +62,10 @@
 //!   with
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
+//!
+//! External runners E2: [`ExternalRunner::failing_files`] reads the same files the same way for a
+//! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
+//! first.
 //!
 //! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
 //! of a run whose package has an external step, and again before each start of its program.
@@ -182,6 +188,8 @@ pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
     default: DefaultSource::None,
     // As `store_foreground.allowed_application_ids`: only a person widens the list, in the
     // configuration file, and the Runtime takes it (and checks its files) at its next start.
+    // Workflow #501 E1: or when it applies that file while it runs, which reads the file itself
+    // again; no instruction carries a value of this key, so the key stays not settable.
     settable: Settable::No(NotSettable::ReadAtAssembly),
     reader: "#501 S2",
     since: "0.12.165",
@@ -741,16 +749,28 @@ fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
 }
 
 impl ExternalRunner {
-    /// The program, then each file in order, each opened and checked; the first that does not
-    /// match refuses the runner.
-    fn open_files(&self) -> Result<Vec<File>, RunnerRefusal> {
+    /// The program (0) and each file of `files` (n, its n-th entry), each opened and checked when
+    /// the iterator reaches it.
+    fn opened(&self) -> impl Iterator<Item = Result<File, RunnerRefusal>> {
         std::iter::once(&self.program)
             .chain(&self.files)
             .enumerate()
-            .map(|(index, file)| {
+            .map(move |(index, file)| {
                 open_checked(file).map_err(|problem| RunnerRefusal::file(&self.id, index, problem))
             })
-            .collect()
+    }
+
+    /// The program, then each file in order, each opened and checked; the first that does not
+    /// match refuses the runner.
+    fn open_files(&self) -> Result<Vec<File>, RunnerRefusal> {
+        self.opened().collect()
+    }
+
+    /// External runners E2: every file of the runner that does not pass now, in the order of their
+    /// places, each read as [`ExternalRunners::recheck`] reads it; empty exactly when a recheck
+    /// now would pass. Nothing stays open.
+    pub fn failing_files(&self) -> Vec<RunnerRefusal> {
+        self.opened().filter_map(Result::err).collect()
     }
 }
 

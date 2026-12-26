@@ -434,6 +434,11 @@ admission guard and before the failure is recorded:
   invalidated; otherwise nothing changes, so a refusal that changed nothing keeps a running
   instance connected.
 
+A restart's Stop, or the rung's, whose old emulator reads stopped only in the wait for it to exit
+("Restart" above; its process ended or not) applies the first of these then, before its failure is
+recorded, so the registry reads that emulator off. Still running at the bound, or not read, it
+leaves what the one read applied.
+
 Each request still gets exactly one terminal.
 
 A control command that passed its own bound (#411 A38; device stage `mumu_manager_timeout`, the

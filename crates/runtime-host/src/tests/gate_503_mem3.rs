@@ -22,17 +22,20 @@
 //! access and the scripted emulators of `gate_idle1p` (emulator-controlled from their start), stuck
 //! recovery as the defaults file has it (on), every ladder starting at its third rung, the emulator
 //! restart, and respecting no cool-down, so a test drills an instance twice, and the emulator watch
-//! off. The rung is reached by a person's device drill (`DrillRecoveryLadder`), waited out as the
-//! drill gates wait for one. The manual clock moves a second before a drill's Stop, so the Stop's
-//! records come after the start's. A rung is held just before its Stop or its Start by the host's
-//! test hook (`run_before_rung_control_for_test`) until the test lets it go, so what happens while
-//! it is under way is the test's to drive, not a thread's to win. Every wait returns as soon as
-//! what it waits for has happened; `GATE_WAIT` only bounds a broken run. No clock is read in this
-//! file.
+//! off (but in 14, which starts it). The rung is reached by a person's device drill
+//! (`DrillRecoveryLadder`), waited out as the drill gates wait for one. The manual clock moves a second
+//! before a drill's Stop, so the Stop's records come after the start's. A rung is held
+//! just before its Stop or its Start by the host's test hook (`run_before_rung_control_for_test`)
+//! until the test lets it go, so what happens while it is under way is the test's to
+//! drive, not a thread's to win. Every wait returns as soon as what it waits for has happened;
+//! `GATE_WAIT` only bounds a broken run. No clock is read in this file.
 
 use super::emulator_controller::{ScriptedControl, stopped_state};
-use super::gate_369_s6c::{GATE_WAIT, connectivity, control, of_request, send, stop};
-use super::gate_idle1p::{emulator_starts, kept_rows, stops, x_state};
+use super::gate_369_s6c::{
+    GATE_WAIT, connectivity, control, head, instance_status, of_request, send, stop,
+};
+use super::gate_503_emu_unstop::{instance_zero, stop_wait_expired};
+use super::gate_idle1p::{emulator_starts, idle_records, kept_rows, stops, x_state};
 use super::instance_workers::{ladder_end_code, ladder_finished, phases, wait_until};
 use super::*;
 use crate::codes::HostCode;
@@ -40,9 +43,9 @@ use crate::host::{CommitReadForTest, CommitSampleForTest};
 use crate::idle_action::IdlePlan;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    ConfigSettingChange, EmulatorInstanceAction, FactScalar, RecoveryDrillMode,
-    RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome, RequestId, RuntimeConfigManifest,
-    RuntimeLifecyclePhase, RuntimePayload,
+    ConfigSettingChange, EmulatorInstanceAction, EmulatorRunningState, FactScalar,
+    RecoveryDrillMode, RecoveryLadderOutcome, RecoveryRung, RecoveryRungOutcome, RequestId,
+    RuntimeConfigManifest, RuntimeLifecyclePhase, RuntimePayload,
 };
 use actingcommand_device::DeviceProcessPresence;
 use actingcommand_device::codes::DeviceStage;
@@ -133,9 +136,9 @@ fn id_text(instance: InstanceId) -> String {
 }
 
 /// The configuration actingd assembles over the defaults file: each instance of `entries` names
-/// `start_emulator` and its idle action; the `emulator_control` section names the watch off and
-/// the members of `section` (an object); every ladder starts at the third rung, the emulator
-/// restart, and respects no cool-down. #503 MEM-4 (0.12.120): the section's
+/// `start_emulator` and its idle action; the `emulator_control` section names the watch off (unless
+/// `section` names it) and the members of `section` (an object); every ladder starts at the third
+/// rung, the emulator restart, and respects no cool-down. #503 MEM-4 (0.12.120): the section's
 /// `start_ramp_reserve_bytes` is 0 unless `section` names it, so that the gate is this file's,
 /// the reserve alone; the share of the emulators just started is `gate_503_mem4`'s. #503 MEM-5
 /// (0.12.190): its `start_spacing_ms` is `SPACING_MS` unless `section` names it, since the shipped
@@ -156,7 +159,9 @@ fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfi
         })
         .collect::<Vec<_>>();
     let mut emulator_control = section;
-    emulator_control["watch_enabled"] = json!(false);
+    if emulator_control.get("watch_enabled").is_none() {
+        emulator_control["watch_enabled"] = json!(false);
+    }
     if emulator_control.get("start_ramp_reserve_bytes").is_none() {
         emulator_control["start_ramp_reserve_bytes"] = json!(0);
     }
@@ -1418,4 +1423,96 @@ fn mem3_13_a_start_the_gate_held_that_goes_on_because_the_hand_off_is_refused_is
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
+}
+
+// A rung whose Stop did not confirm (production, 12-26). A's idle wake can bring it back, the
+// commit is 8 GiB. A's drill: the Stop's readiness wait expires, the one read after it finds the
+// old emulator running, and it is gone only in the rung's own wait for it, once ended by its
+// process at the bound and once by itself. The rung is then held after its Stop and A sleeps after
+// stop_emulator. The registry reads A's emulator off, its endpoint pending; the idle check does not
+// take it for one started meanwhile (no instance_idle_action) and leaves A asleep; the watch, its
+// poll reading the emulator stopped, requests and counts no restart.
+#[test]
+fn mem3_14_an_emulator_gone_in_the_rungs_own_wait_reads_off_and_is_left_to_its_wake() {
+    for (what, processes) in [
+        ("ended at the bound", Some(instance_zero(true))),
+        ("gone by itself", None),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let a = instance_id();
+        let a_state = x_state();
+        *a_state
+            .instance_processes
+            .lock()
+            .expect("the process table slot") = processes.clone();
+        let clock = Arc::new(ManualRuntimeClock::new(NOW, 0));
+        let commit = commit_at(8 * GIB);
+        let host = mem3_host(
+            &root,
+            &clock,
+            &commit,
+            &[(A, a, &a_state, Some(STOP))],
+            json!({"watch_enabled": true}),
+            |config| config,
+        );
+        clock.advance(LATER_MS);
+        stop_wait_expired(&a_state);
+        if processes.is_none() {
+            a_state.emulator.script_read(stopped_state());
+        }
+        let before = head(&host);
+
+        let events = drill(&host, A, 8_401);
+        assert_eq!(
+            (stops(&a_state), emulator_starts(&a_state)),
+            (1, 0),
+            "{what}: the rung's Stop and no Start"
+        );
+        if let Some(processes) = &processes {
+            assert_eq!(processes.ended(), vec![4_100], "{what}");
+        }
+        assert_commit_short(&held_after_the_stop(&events), 8 * GIB);
+        assert!(
+            matches!(
+                instance_status(&host, A).emulator_state(),
+                EmulatorRunningState::Off { .. }
+            ),
+            "{what}: the registry reads A's emulator off"
+        );
+        assert_eq!(
+            a_state.emulator.bound_port(),
+            None,
+            "{what}: the endpoint pending"
+        );
+
+        host.check_idle_instances_for_test(&plans(&[]))
+            .expect("the idle check");
+        assert!(
+            idle_records(&host, a, before).is_empty(),
+            "{what}: A is not taken for awake"
+        );
+        assert_eq!(
+            kept_rows(&host),
+            Some(vec![kept(A, STOP, None)]),
+            "{what}: A asleep after stop_emulator"
+        );
+
+        a_state.emulator.script_read(stopped_state());
+        host.start_emulator_watch().expect("the watch starts");
+        clock.advance(MINUTE_MS);
+        host.await_emulator_watch_polls_for_test(1, GATE_WAIT)
+            .expect("the watch's poll");
+        assert_eq!(
+            host.watch_requests_for_test(A).expect("the watch's count"),
+            (0, 0),
+            "{what}: no restart counted"
+        );
+        assert!(
+            idle_records(&host, a, before).is_empty(),
+            "{what}: no automatic start queued"
+        );
+        assert_eq!(emulator_starts(&a_state), 0, "{what}: A left to its wake");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close host");
+    }
 }
