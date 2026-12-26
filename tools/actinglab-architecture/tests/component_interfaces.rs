@@ -225,7 +225,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   `named_application` of an input intent's provenance, written only for a plain tap that names
 ///   the package of the window it is for; revision-3 to revision-17 ledgers are still read, so
 ///   [3, 18], one way. Since 0.12.185 the member is read only: nothing writes it, and the range
-///   stays.
+///   stays. The evidence of two color judgements raises `max` to 19: the optional members
+///   `color_share` and `color_compare` of a task-diagnostic target row, shapes and reader only;
+///   revision-3 to revision-18 ledgers are still read, so [3, 19], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -518,7 +520,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 18]),
+    ("ledger", [3, 19]),
     ("package", [3, 57]),
     ("runtime-client", [18, 38]),
     ("runtime-outcomes", [1, 1]),
