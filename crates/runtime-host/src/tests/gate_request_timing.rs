@@ -9,7 +9,8 @@
 //   (every read answers then, the goal page `not_checked_yet`), one fake device an instance. A read
 //   is handled on the test's own thread as its connection's thread handles it, and time passes by
 //   advancing that thread's lap clock: in a lock's wait (the seam of `gate_503_cyc1`) or before it.
-//   No assertion depends on the machine's clock, and nothing sleeps.
+//   No assertion depends on the machine's clock, nothing sleeps and no test starts a thread: the
+//   one wait for another thread is h3's for its connection's receipts, which its client bounds.
 
 use super::gate_pool_view::{place_game_root, root_inputs};
 use super::*;
@@ -210,16 +211,17 @@ fn schedule_explanation() -> RuntimeOperation {
     }
 }
 
-// A read that reaches the policy lock while another thread holds it, the time passing in that wait:
-// the wait is its `lock_wait_ms`, its whole time holds it and its own work does not. The same time
-// passing before the wait is its own work and no lock's.
+// A read of one lock, the policy's, the time passing in the wait for it: the wait is its
+// `lock_wait_ms`, its whole time holds it and its own work does not. The same time passing before
+// the wait is its own work and no lock's.
 #[test]
-fn request_timing_h1_a_read_behind_the_held_policy_lock_counts_the_wait_as_the_locks() {
+fn request_timing_h1_a_locks_wait_is_the_locks_and_the_time_before_it_the_reads_own() {
     let mut scene = Scene::start();
-    scene
-        .host
-        .read_behind_held_policy_for_test(DELAY, || scene.handle(schedule_explanation()))
-        .expect("the running host");
+    set_at_read_lock_for_test(Some(Box::new(|| {
+        plan_cycle_stretch_delay_for_test(CycleStretch::GatesWait, DELAY);
+    })));
+    scene.handle(schedule_explanation());
+    set_at_read_lock_for_test(None);
     let line = scene.line();
     let waited = entry(&line, Kind::ScheduleExplanation);
     assert_eq!(waited["count"], 1, "{line}");

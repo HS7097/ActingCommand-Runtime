@@ -264,38 +264,4 @@ impl RuntimeHost {
             .request_timings
             .line_at(now_ms))
     }
-
-    /// `read` run on this thread while another holds the policy lock, which it lets go only once
-    /// the read has reached its first lock; this thread's lap clock passes `delay` in that lock's
-    /// wait. The bound ends only a test whose read never reaches a timed lock.
-    pub(crate) fn read_behind_held_policy_for_test<T>(
-        &self,
-        delay: Duration,
-        read: impl FnOnce() -> T,
-    ) -> RuntimeHostResult<T> {
-        let policy = self
-            .shared_ref(crate::codes::test_spellings::TestLocation::ProcessTestRequest)?
-            .policy()?;
-        let (held, is_held) = std::sync::mpsc::channel();
-        let (reached, is_reached) = std::sync::mpsc::channel();
-        thread::scope(|scope| {
-            scope.spawn(move || {
-                let _policy = policy.lock().expect("the policy lock");
-                held.send(())
-                    .expect("the reading thread waits for the hold");
-                let _ = is_reached.recv_timeout(Duration::from_secs(30));
-            });
-            is_held.recv().expect("the policy lock is held");
-            set_at_read_lock_for_test(Some(Box::new(move || {
-                let _ = reached.send(());
-                crate::policy_host::plan_cycle_stretch_delay_for_test(
-                    crate::policy_host::CycleStretch::GatesWait,
-                    delay,
-                );
-            })));
-            let read = read();
-            set_at_read_lock_for_test(None);
-            Ok(read)
-        })
-    }
 }
