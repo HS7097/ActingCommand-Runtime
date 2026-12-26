@@ -3102,7 +3102,9 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
   `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
-  start found; nothing reads it to hold a run back.
+  start found; nothing reads it to hold a run back. External runners E2: the state of every file
+  now, not only the first, is the Lab's `external-runner check`
+  ([install-cli.md](install-cli.md), "The external runners of a configuration").
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,

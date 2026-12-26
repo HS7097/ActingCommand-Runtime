@@ -89,6 +89,11 @@
 //!   configured vision root's manifest it lacks or holds with another SHA-256, verified below the
 //!   folder a person gives before anything is written and placed while the Runtime is stopped, in
 //!   one journalled operation; nothing is fetched.
+//! - **`external-runner`** and **`external-runner check [<runner>]`** (External runners E2;
+//!   `crate::install::external_runner`), read only, whether or not a Runtime runs: the programs the
+//!   root's configuration registers, and every file of theirs with its state now. With `--config
+//!   <file>` they read that candidate instead, which needs no root and asks no Runtime
+//!   ([`against_candidate`]).
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -108,8 +113,8 @@ use crate::install::programs::{self, Deadline};
 use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
-    self, Answer, Face, config_swap, instance_add, instance_change, instance_device,
-    instance_remove, place, update,
+    self, Answer, Face, config_swap, external_runner, instance_add, instance_change,
+    instance_device, instance_remove, place, update,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
@@ -141,8 +146,9 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `instance add`; Workflow #434 LAB-5G5b: and the three MCP rows; Workflow #453 S10: and
 /// `emulators`; Workflow #453 S7: and `vision manifest` and `vision check`; Workflow #453 S4: and
 /// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
-/// #513 B1-3b: and `instance remove`).
-pub const SERVED: [&str; 41] = [
+/// #513 B1-3b: and `instance remove`; External runners E2: and `external-runner` and
+/// `external-runner check`).
+pub const SERVED: [&str; 43] = [
     "up",
     "restart",
     "down",
@@ -173,6 +179,8 @@ pub const SERVED: [&str; 41] = [
     "vision manifest",
     "vision check",
     "vision place",
+    external_runner::LIST_ROW,
+    external_runner::CHECK_ROW,
     "watchdog install",
     "watchdog uninstall",
     "agent add",
@@ -270,6 +278,9 @@ pub(crate) fn answer_with(
     if let Some(refused) = refused_parameter(params) {
         return Answered::Line(cli_line::failure(&refused, Some(USAGE)));
     }
+    if let Some(answered) = against_candidate(name, params) {
+        return answered;
+    }
     // Workflow #434 LAB-5B1b: each row through its constant (`crate::rescue_reads`), which its code
     // reads the parameters through and builds a command line from.
     if let Some(handed) = rescue_reads::agent(name) {
@@ -307,6 +318,9 @@ pub(crate) fn answer_with(
         "vision check" => vision_check(context),
         // Workflow #453 S9: the files the vision root lacks, placed from a folder while stopped.
         "vision place" => crate::install::vision::row(context, params),
+        // External runners E2: with `--config` answered above.
+        external_runner::LIST_ROW => external_runner::list_row(context),
+        external_runner::CHECK_ROW => external_runner::check_row(context, params),
         "watchdog install" => watchdog(context, crate::watchdog::Asked::Install),
         "watchdog uninstall" => watchdog(context, crate::watchdog::Asked::Uninstall),
         "mcp plan" => mcp_plan(context, params),
@@ -314,6 +328,22 @@ pub(crate) fn answer_with(
         "mcp config" => mcp_config(context, params),
         _ => unknown_row(name),
     })
+}
+
+/// External runners E2: the rows `external-runner` and `external-runner check` against the candidate
+/// configuration `--config` names, as `devices bind --config` reads one: neither the root's
+/// configuration nor its Runtime is read. `None` for every other row, and without the option.
+fn against_candidate(name: &str, params: &Map<String, Value>) -> Option<Answered> {
+    if ![external_runner::LIST_ROW, external_runner::CHECK_ROW].contains(&name) {
+        return None;
+    }
+    let read = rescue_reads::read_here(name, params)?;
+    let candidate = text(read, external_runner::CONFIG)?;
+    Some(Answered::Line(external_runner::against_candidate(
+        name,
+        read,
+        Path::new(candidate),
+    )))
 }
 
 /// The refusal of a name that is no row the module serves.
@@ -3938,9 +3968,17 @@ pub(crate) fn agent_words(
 /// root of the running program ([`actingcommand_lab_ops::locate::locate`]).
 pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator) -> Answered {
     // Workflow #453 S4: `new` builds the root it names, so it runs wherever the program does (the
-    // release's own program, before any root exists); the one row served without a located root.
+    // release's own program, before any root exists).
     if name == crate::install::new::ROW {
         return answer_new(&SystemHost::of(Some(initiator)), initiator, params);
+    }
+    // External runners E2: against a candidate no root is needed either (an installer checks one
+    // before the root's configuration is there). A parameter the module refuses on every row is
+    // refused below.
+    if refused_parameter(params).is_none()
+        && let Some(answered) = against_candidate(name, params)
+    {
+        return answered;
     }
     match actingcommand_lab_ops::locate::locate() {
         Ok(location) => answer(name, params, &location, initiator),

@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 24] = [
+pub static READ_HERE: [Reads; 26] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -122,6 +122,10 @@ pub static READ_HERE: [Reads; 24] = [
     reads("vision check", &[]),
     // Workflow #453 S9: the folder the files are placed from.
     reads("vision place", &["from"]),
+    // External runners E2: a candidate configuration in place of the root's own, and the one runner
+    // to check.
+    reads("external-runner", &["config"]),
+    reads("external-runner check", &["runner", "config"]),
     reads("watchdog install", &[]),
     reads("watchdog uninstall", &[]),
     reads("mcp plan", &["entry_protocol", "current_build"]),

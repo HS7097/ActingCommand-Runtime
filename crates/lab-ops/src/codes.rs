@@ -625,6 +625,11 @@ actingcommand_contract::outcome_locations! {
         // Workflow #479 INST-H (since 0.12.117): the rescue module's `instance device`, which
         // changes what device drives an instance of the root's configuration.
         InstanceDevice => "install_instance_device",
+        // External runners E2 (since 0.12.190): the rescue module's `external-runner`, the external
+        // runners a configuration registers, and `external-runner check`, every file of theirs with
+        // its state now; both read only.
+        ExternalRunner => "install_external_runner",
+        ExternalRunnerCheck => "install_external_runner_check",
     }
 }
 
@@ -757,6 +762,11 @@ actingcommand_contract::outcome_vocabulary! {
         // start returned by itself to the file it replaced and every step of that return ran
         // (`install_operation_id`; the new start's `runtime_start_failed` the cause).
         ConfigRolledBack => "config_rolled_back",
+        // External runners E2 (since 0.12.190; contracts/install-cli.md, "The external runners of a
+        // configuration"): the rescue module's `external-runner check` names a runner
+        // (`external_runner`, when it is of an identifier's form) the configuration (`path`) does
+        // not register.
+        RunnerNotRegistered => "runner_not_registered",
     }
 }
 

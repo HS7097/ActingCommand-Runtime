@@ -2542,6 +2542,46 @@ The rescue face:
     none of a game root.
   - Until 0.12.62 it fell under the operating rule that kept the module's rows off the production
     root ("Journals across versions" below).
+- **The external runners of a configuration** (External runners E2, since 0.12.190;
+  [runtime-config.md](runtime-config.md), "External runners"). Two rows, `writes` false, `runtime`
+  `optional`: they answer the same with a Runtime running and with none, but for what only a
+  running one knows.
+  - **Which configuration.** The root's own file as it is now, or, with `--config <file>`, a
+    candidate that is not swapped in (as `devices bind --config`,
+    [device-binding.md](device-binding.md)): an installer lists and checks one before the first
+    start. With it no install root is needed and no Runtime is asked. The section is read as a
+    start reads it. A file that cannot be read or decoded, or whose section a start would refuse
+    (`config_value_invalid`, `config_key` `external_runners` beside it), is `config_unreadable`
+    (`path`) with that failure as its cause. A file that registers no runner answers an empty
+    list, never an error.
+  - **`config` `{path, sha256, in_effect}`**, in both answers: the file read and its SHA-256
+    (`sha256:<hex>`). **`in_effect`** says whether it is the file the running Runtime uses (its
+    SHA-256 against the `config_sha256` of `config.selection`): `yes`; `no` (another file, or this
+    one as it was before a change); `runtime_stopped` (no Runtime runs; its next start reads the
+    root's file); `unknown` (a Runtime runs and what it uses could not be read, `warnings` saying
+    why, or it records none); `not_applicable` (`--config`). Each runner's row repeats it.
+  - **`external-runner`** answers `runners`, one row per runner in identifier order: `runner`,
+    `in_effect`, `program`, `program_sha256_written`, `device_access`, `max_ms`, `files` (how many
+    entries `files` has), `files_sha256_written` (how many of them write a SHA-256) and `last_run`,
+    the newest run that carries its tag, `{request_id, instance_id, device_access, state,
+    first_fact_unix_ms, terminal_unix_ms, failure_code}`, or `null`. The runs are asked of a
+    running Runtime only (`QueryRuns`), those of the last seven days, newest first, at most 500;
+    `runs` `{since_unix_ms, examined, complete}` says how far they were read (`complete` `false`: a
+    runner without a run here may have an older one in that week), `null` when none were asked or
+    they could not be read. A run refused before its external step began carries no tag.
+  - **`external-runner check [<runner>]`** answers `ok` and `runners`, each `{runner, in_effect,
+    ok, files}`, **every file** of it: `file` its place (0 the program, n the n-th entry of
+    `files`), `path`, `sha256_written` and `state`, `ok`, `missing`, `sha256_mismatch` or
+    `unreadable` (the operating system's failure as `cause`). The Lab reads the files itself, by
+    the code the host's recheck runs before each start of a program, which stops at the first file
+    that does not pass. A file without a written SHA-256 is only found there, never compared:
+    `state` `ok` with `sha256_written` `false`. The top is `install_command_done` when every file
+    passes; else `external_runner_unavailable` (a warning, exit 0; `external_runner`,
+    `external_runner_file`, `state`) for the first runner with a file that does not, each other
+    such runner a `note` of it. A runner the file does not register is `install_command_refused`
+    with `install_refusal` `runner_not_registered` (`path`, `external_runner`).
+  - A Runtime that holds the state root and does not answer, or refuses a read, is a warning
+    (`warnings`), never the row's refusal.
 - **`state-root claim [--new-identity]`** (Workflow #453 S12, since 0.12.60; register §1.368;
   [state-root-installation.md](state-root-installation.md), "Handing a state root over"; the
   coordinator's rulings on board #453, not the owner's words). `writes`, `irreversible`, `runtime`
@@ -3584,6 +3624,12 @@ the fragment registers, names the command.
   (`runtime_stop_failed`, `runtime_running`, `owner_lock_held`, `processes_unreadable`), and
   `install undo` answers the existing `swap_not_reversed` (`files`, caused by `build_invalid`) for a
   swap whose kept copy is gone; no code, location or key is new.
+- **External runners E2** (since 0.12.190; "The external runners of a configuration"): the
+  locations `install_external_runner` and `install_external_runner_check`; `install_refusal`
+  `runner_not_registered` (`path`, `external_runner`), which only `external-runner check` answers;
+  `install_command_refused` takes the existing key `external_runner`; the existing
+  `config_unreadable`, and `external_runner_unavailable`, the start's warning, as the check's top;
+  no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

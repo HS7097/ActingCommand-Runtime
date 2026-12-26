@@ -1120,6 +1120,17 @@ naming this file.
   `required` for one without a member and `unusable` for a member that is no owner epoch or no
   revision, `member` naming it.
 
+- **External runners** (External runners E2, 0.12.190; on Windows; `contracts/install-cli.md`, "The
+  external runners of a configuration"). `ac_external_runner` lists the programs an external step
+  may run on this machine, as the configuration registers them, with the newest run of each while
+  the Runtime runs; `ac_external_runner_check` (`runner` for one of them) reads every file they
+  name now and answers each one's `state`, `ok` false when one would keep its program from running.
+  Both only read and both answer while the Runtime is stopped. `in_effect` says whether the file
+  read is the one the running Runtime uses: on `no`, what they list is not what runs now. With
+  `config` they read a candidate file instead, before it is swapped in, and ask no Runtime
+  (`in_effect` `not_applicable`). A program is registered, changed or taken out in the
+  configuration file only, which is the person's decision (section 10).
+
 ## 9 Deploy and rollback
 
 - **Always detached.** On Windows, where the rescue module runs, `ac_deploy` (`target`, `dir`,

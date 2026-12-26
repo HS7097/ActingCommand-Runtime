@@ -3879,3 +3879,17 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_522_s4e::s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revision",
 ]
 incident = ["#522 S4e"]
+
+# External runners E2 (since 0.12.190; contracts/install-cli.md, "The external runners of a configuration"; contracts/lab-operations.json, external-runner and external-runner check), the rescue module on a temporary root whose configuration registers made-up programs, with the fake host's Runtime; every row run writes nothing and starts no program. With a Runtime running on the file the list has a row per runner with what the file declares, the newest run of the runner that has one, in_effect yes and how far the runs were read (l1); with none the same rows, in_effect runtime_stopped, no run asked, and the check reads the files all the same (l2); a file the Runtime does not use is in_effect no in both rows, and a Runtime whose runs or configuration facts cannot be read is a warning beside the answered rows, in_effect unknown for the second (l3). The check lists every file of every runner with its state: found and matching, another digest, not there, a folder in its place, found with no digest written; the files that do not pass are the ones ExternalRunner::failing_files names, the first of them the one ExternalRunners::recheck refuses, and the top is external_runner_unavailable for the first such runner, the other its note (c1). A configuration without the section or with an empty one answers empty lists and is done, a runner not registered is refused runner_not_registered with its name (without it when it is of no identifier's form), a section a start would refuse is config_unreadable caused by config_value_invalid (c2). With --config the candidate is read, the root's own file not there and its running Runtime not asked, in_effect not_applicable, and the same answer without a located root (c3). The newest run of each runner over two pages, newest first, is the first that carries its tag, a native run and a runner not asked about passed over (r1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_l1_the_list_of_a_running_runtime_names_each_runner_and_its_newest_run",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_l2_with_no_runtime_the_list_and_the_check_answer_from_the_file",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_l3_a_file_not_in_effect_and_a_runtime_that_cannot_be_read_are_said",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_c1_the_check_lists_every_file_with_its_state",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_c2_no_runner_is_an_empty_answer_and_a_name_not_registered_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_c3_a_candidate_is_read_without_the_root_or_its_runtime",
+    "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_r1_the_newest_run_of_each_runner_is_the_first_that_carries_its_tag",
+]
+incident = ["External runners E2"]

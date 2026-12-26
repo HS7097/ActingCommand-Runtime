@@ -6,8 +6,8 @@
 use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
-    ChangeFailed, Closed, ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen,
-    ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
+    ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen, PauseFailed,
+    PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
@@ -1367,6 +1367,10 @@ pub(super) struct FakeRuntime {
     /// sent by prefixes.
     pub(super) whole_over_frame: Cell<bool>,
     pub(super) config_reads: RefCell<Vec<bool>>,
+    /// External runners E2: what a read of the runners' newest runs answers (none by default: no
+    /// run found in a window read whole), and every such read, in order: the runners asked about.
+    pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
+    pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1503,6 +1507,8 @@ impl FakeRuntime {
             unanswered_resume: RefCell::new(Vec::new()),
             whole_over_frame: Cell::new(false),
             config_reads: RefCell::new(Vec::new()),
+            external_runs: RefCell::new(None),
+            external_runs_asked: RefCell::new(Vec::new()),
         }
     }
 
@@ -1828,6 +1834,25 @@ fn answered_unquiet(alias: &str) -> Outcome {
 }
 
 impl RuntimeLink for FakeRuntime {
+    fn external_runs(
+        &self,
+        _state_root: &Path,
+        runners: &BTreeSet<String>,
+        since_unix_ms: u64,
+    ) -> Result<ExternalRunsSeen, Outcome> {
+        if !self.running.get() {
+            return Err(refused());
+        }
+        self.external_runs_asked.borrow_mut().push(runners.clone());
+        self.external_runs.borrow().clone().unwrap_or_else(|| {
+            Ok(ExternalRunsSeen {
+                since_unix_ms,
+                complete: true,
+                ..ExternalRunsSeen::default()
+            })
+        })
+    }
+
     fn status(&self, _state_root: &Path) -> Result<Option<RuntimeSeen>, Outcome> {
         if !self.running.get() {
             return Ok(None);

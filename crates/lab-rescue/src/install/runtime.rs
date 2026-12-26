@@ -12,12 +12,14 @@
 use crate::watchdog::decide::{LiveOwner, OwnerLock};
 use crate::watchdog::observe;
 use crate::watchdog::start::{self, StartedProcess, Target, TickSeams};
-use actingcommand_contract::outcome::{Category, IoOp, Outcome};
+use actingcommand_contract::outcome::{Category, CodeStr, IoOp, Outcome};
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
-    CONFIG_START_FACT_KEY, ControlGateCode, DEVICE_LINK_FACT_KEY, FactScalar, FactValue,
-    InstanceChange, OwnerEpoch, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState,
-    RuntimeResult, ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
+    CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, DEVICE_LINK_FACT_KEY,
+    ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, MAX_QUERY_RUNS_ROWS,
+    OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow, RequestId,
+    RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
+    ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
@@ -292,6 +294,71 @@ impl ChangeFailed {
     }
 }
 
+/// External runners E2: the most pages of runs ([`MAX_QUERY_RUNS_ROWS`] each, newest first) one
+/// read of the runners' newest runs asks: five hundred runs, so that a person's list never reads a
+/// week of a busy Runtime's runs.
+const EXTERNAL_RUN_PAGES: usize = 5;
+
+/// External runners E2: one run an external runner took part in, as the run listing gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ExternalRunSeen {
+    pub(crate) request_id: RequestId,
+    pub(crate) instance_id: Option<InstanceId>,
+    /// How the program reached the device in that run.
+    pub(crate) device_access: ExternalDeviceAccess,
+    pub(crate) state: ContainedRunState,
+    /// When the run recorded its first fact, and its terminal once it has one.
+    pub(crate) first_fact_unix_ms: u64,
+    pub(crate) terminal_unix_ms: Option<u64>,
+    /// The code of the terminal's outcome, for a run that failed.
+    pub(crate) failure_code: Option<CodeStr>,
+}
+
+/// External runners E2: the newest run of each runner asked about, read from the runs that began
+/// from `since_unix_ms` on, newest first and at most [`EXTERNAL_RUN_PAGES`] pages of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ExternalRunsSeen {
+    pub(crate) since_unix_ms: u64,
+    /// How many runs were examined.
+    pub(crate) examined: usize,
+    /// Whether nothing newer can be missing: every runner's newest run was found, or every run of
+    /// the window was examined. `false`: a runner without a run here may have one before the runs
+    /// examined.
+    pub(crate) complete: bool,
+    /// By runner, its newest run; a runner none was found of is not here.
+    pub(crate) latest: BTreeMap<String, ExternalRunSeen>,
+}
+
+impl ExternalRunsSeen {
+    /// Examines `rows`, the runs after those examined, newest first: the first row that carries a
+    /// runner's tag is that runner's newest run. Whether every one of `runners` has its own now.
+    pub(crate) fn examine(&mut self, runners: &BTreeSet<String>, rows: &[QueryRunsRow]) -> bool {
+        for row in rows {
+            self.examined += 1;
+            for tag in &row.status.external {
+                if runners.contains(&tag.runner) {
+                    self.latest
+                        .entry(tag.runner.clone())
+                        .or_insert_with(|| ExternalRunSeen {
+                            request_id: row.status.request_id,
+                            instance_id: row.status.instance_id,
+                            device_access: tag.device_access,
+                            state: row.status.state,
+                            first_fact_unix_ms: row.first_fact_unix_ms,
+                            terminal_unix_ms: row.terminal_unix_ms,
+                            failure_code: row
+                                .status
+                                .terminal
+                                .as_ref()
+                                .and_then(|terminal| terminal.failure_code.clone()),
+                        });
+                }
+            }
+        }
+        self.latest.len() == runners.len()
+    }
+}
+
 /// One instance of the latest policy evaluation: its earliest wake, its selected decision and
 /// the due tasks that did not run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -501,6 +568,14 @@ pub(crate) trait RuntimeLink {
         part: Option<&str>,
         dry_run: bool,
     ) -> Result<InstanceChange, ChangeFailed>;
+    /// External runners E2: the newest run of each of `runners` among the runs that began from
+    /// `since_unix_ms` on (`QueryRuns`, `runtime-client` 32; [`ExternalRunsSeen`]).
+    fn external_runs(
+        &self,
+        state_root: &Path,
+        runners: &BTreeSet<String>,
+        since_unix_ms: u64,
+    ) -> Result<ExternalRunsSeen, Outcome>;
 }
 
 /// The machine's Runtime. Workflow #434 LAB-6S2-B1: every connection it makes declares the word
@@ -879,5 +954,42 @@ impl RuntimeLink for SystemRuntime {
                     .is_some_and(|receipt| receipt.state() == RuntimeReceiptState::Denied);
                 ChangeFailed::of(denied, error.outcome(), dry_run)
             })
+    }
+
+    fn external_runs(
+        &self,
+        state_root: &Path,
+        runners: &BTreeSet<String>,
+        since_unix_ms: u64,
+    ) -> Result<ExternalRunsSeen, Outcome> {
+        let client = connect(state_root, self.initiator)?;
+        let mut seen = ExternalRunsSeen {
+            since_unix_ms,
+            ..ExternalRunsSeen::default()
+        };
+        let mut cursor = None;
+        for _ in 0..EXTERNAL_RUN_PAGES {
+            let page = client
+                .query_runs(QueryRunsRequest {
+                    instance_id: None,
+                    since_unix_ms,
+                    until_unix_ms: None,
+                    cursor,
+                    limit: MAX_QUERY_RUNS_ROWS,
+                    states: Vec::new(),
+                    dispatch: None,
+                    task_prefix: None,
+                    package_prefix: None,
+                })
+                .map_err(|error| error.outcome())?;
+            let found_every = seen.examine(runners, &page.rows);
+            if found_every || page.next.is_none() {
+                seen.complete =
+                    found_every || page.coverage.state == QueryRunsCoverageState::Complete;
+                break;
+            }
+            cursor = page.next;
+        }
+        Ok(seen)
     }
 }
