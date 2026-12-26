@@ -415,6 +415,8 @@ const DECLARATIONS: &[(&str, Mode)] = &[
     // The coordinator's rulings of 12-25 on the unknown screen: it reads a game root, its feature
     // package and a saved frame and writes nothing.
     ("unknown-screen probe", Mode::NoEffect),
+    // It reads saved frames and writes nothing.
+    ("color probe", Mode::NoEffect),
     ("lab validate", Mode::NoEffect),
     ("lab status", Mode::NoEffect),
     ("lab receipt", Mode::NoEffect),

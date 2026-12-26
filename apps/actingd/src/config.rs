@@ -106,6 +106,10 @@ mod gate_mapp1;
 // Test-only: Workflow #453 S2, an entry's `start_paused` at assembly and in check-config.
 #[cfg(test)]
 mod gate_453_s2;
+// Test-only: the console's live view, S6, check-config's notes of the entries of
+// `live_view.display_stream.instances` that never get a stream.
+#[cfg(test)]
+mod gate_live_view_s6;
 // Test-only: Workflow #479 F-2, an iOS handset's `device.system`, its binding by key and its
 // registration, which opens nothing.
 #[cfg(test)]

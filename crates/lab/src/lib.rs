@@ -15,6 +15,8 @@
 #![allow(clippy::result_large_err)]
 
 mod codes;
+// The colors of a rectangle on saved frames, measured offline to set a threshold by.
+mod color_probe;
 mod context;
 // Workflow #392 DA-5cd: an offline scene that is a pure scale of its package, and a recording made
 // on a display that is not the base size.
@@ -249,6 +251,9 @@ mod gate_522_c_anchor;
 // judges as the Runtime does, says where a press lands and lists every text it read.
 #[cfg(test)]
 mod gate_unknown_screen_s4;
+// What the color probe answers of saved frames, of two groups of them, and what it refuses.
+#[cfg(test)]
+mod gate_color_probe;
 mod lab_run;
 mod lab_run_api;
 // Workflow #522 C: the layout boxes, where every box of a page lands on a display under a rule,
@@ -292,6 +297,13 @@ mod unknown_screen_probe;
 // #463 RC-1: and the words of a regression case's verdict.
 pub use codes::{
     LabCode, RegressionNotRun, RegressionProblem, RegressionResult, RegressionVerdict,
+};
+// The color probe: its request, its answer and its default tolerance.
+pub use color_probe::{
+    COLOR_PROBE_DEFAULT_TOLERANCE, ColorCompare, ColorCompareMoved, ColorFrame, ColorGroups,
+    ColorGroupsAnswer, ColorMain, ColorOnePixel, ColorProbeRequest, ColorProbeResponse, ColorRange,
+    ColorShare, ColorShareAt, ColorShareInset, ColorShareMoved, ColorSpan, SuggestedLuma,
+    SuggestedRgb, SuggestedShare, probe_colors,
 };
 pub use context::*;
 pub use display_base::{

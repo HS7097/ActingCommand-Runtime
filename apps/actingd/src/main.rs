@@ -306,7 +306,9 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// The console's live view, S6: a stream managed for the views opened or closed is one `INFO
     /// actingd:` line, one that failed or left something not confirmed closed one `WARN actingd:`
     /// line: `live_view_stream_opened`, `_closed`, `_failed`, `_unconfirmed` with the application's
-    /// alias, a failure's code and step, and numbers.
+    /// alias, a failure's code and step, and numbers. Since 0.12.190 an entry of
+    /// `live_view.display_stream.instances` that does nothing is one `WARN actingd:` line too,
+    /// `config_live_view_stream_instance_unusable`, with the entry and why.
     fn live_view_stream(&self, outcome: &Outcome) {
         write_stderr(&developer_line(outcome, None));
     }

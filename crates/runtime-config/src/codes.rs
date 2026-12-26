@@ -56,6 +56,11 @@ actingcommand_contract::outcome_codes! {
         /// unavailable (keys `external_runner`, `external_runner_file`, `state`); the Runtime
         /// starts all the same.
         ExternalRunnerUnavailable => "external_runner_unavailable": warning / none,
+        /// Warning (the console's live view, S6, since 0.12.190). An entry (`alias`) of the list
+        /// `config_key` (`live_view.display_stream.instances`) does nothing: no application has
+        /// that alias, or its application is on no emulator (`config_value_problem`). Nothing is
+        /// refused; a `note` of `check-config` and a daemon line.
+        ConfigLiveViewStreamInstanceUnusable => "config_live_view_stream_instance_unusable": warning / none,
     }
 }
 
@@ -98,7 +103,8 @@ actingcommand_contract::outcome_vocabulary! {
         RequiredMissing => "required_missing",
         /// A rule's kind outside the section's closed list.
         KindUnknown => "kind_unknown",
-        /// A rule's `instances` that is neither `*` nor a list of configured aliases.
+        /// A rule's `instances` that is neither `*` nor a list of configured aliases. A note,
+        /// never a refusal: an entry of `live_view.display_stream.instances` no application has.
         InstanceUnknown => "instance_unknown",
         /// A daily cap above the budget, or the budget above the rows `host.agent_wake` keeps.
         CapsExceed => "caps_exceed",
@@ -144,5 +150,8 @@ actingcommand_contract::outcome_vocabulary! {
         MemberUnknown => "member_unknown",
         /// An external runner's `probe.level` that is not `off`, `events` or `frames`.
         ProbeLevelUnknown => "probe_level_unknown",
+        /// A note, never a refusal: an entry of `live_view.display_stream.instances` whose
+        /// application is on a handset or is a simulation, which has no emulator.
+        EmulatorRequired => "emulator_required",
     }
 }

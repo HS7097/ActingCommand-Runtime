@@ -65,13 +65,15 @@ fn rd3i_t3_the_first_capture_after_an_input_has_its_completion_as_floor_and_poll
             Some(index as u64),
             "capture {index} must be newer than the frame delivered before it"
         );
-        if index == *captures_before_input {
+        // Workflow #515 S2a: the session bounds every capture after an input by it, not only the
+        // first; only the captures before it have no moment to be newer than.
+        if index < *captures_before_input {
+            assert_eq!(floor.after, None, "capture {index}");
+        } else {
             let after = floor
                 .after
-                .expect("the first capture after the input has the input's completion");
+                .expect("every capture after the input has a moment to be newer than");
             assert!(after >= *input_completed_at, "capture {index}");
-        } else {
-            assert_eq!(floor.after, None, "capture {index}");
         }
     }
 }

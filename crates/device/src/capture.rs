@@ -274,12 +274,23 @@ pub enum DeviceKind {
 /// #398 R1 §5.2 (RD-3i): the lower bound a capture must meet. `after` is the host time an
 /// input completed; `after_sequence` is the stream sequence of the frame delivered last. A
 /// snapshot backend acquires after the call anyway and meets any floor; a stream backend waits
-/// for a frame newer than both.
+/// for a frame newer than both. Workflow #515 S2a: the execution session gives `after` with every
+/// capture once it made an input, whoever asked for the capture, so no backend has to remember
+/// the input itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureFloor {
     pub after: Option<Instant>,
     pub after_sequence: Option<u64>,
 }
+
+/// Workflow #515 S2a: how old, when a capture asks for it, the latest frame of a stream backend
+/// may be where no input bounds it. The place of the number alone: nothing reads it yet. scrcpy
+/// goes on delivering its latest frame whatever its age (a still screen sends none, so its latest
+/// frame is the screen as it is), and a snapshot backend's frame is never older than the call. The
+/// handset's stream is the one to hold it, in its own `capture_fresh`, and beside a floor as well
+/// as without one: `after` is the last input's completion however long ago that was, so an old
+/// one bounds no frame's age.
+pub const STREAM_FRAME_MAX_AGE: Duration = Duration::from_secs(1);
 
 /// #398 R1 §5.2 (RD-3i): where a stream frame sits in its stream: its sequence (1, 2, ... per
 /// backend open), the device's presentation time and the host time the frame arrived.

@@ -620,6 +620,14 @@ impl HostShared {
         // Workflow #407 PF-1: a stream opened from now on takes the chunk in effect.
         self.refresh_stream_admit_chunk()
             .map_err(RequestFailure::poison_without_terminal)?;
+        // The console's live view, S6 (since 0.12.190): an instruction that sets the list of the
+        // managed streams is told which of its entries do nothing, as a start is.
+        if settings.iter().any(|setting| {
+            setting.key == actingcommand_runtime_config::live_view::DISPLAY_STREAM_INSTANCES
+        }) {
+            self.warn_unusable_displays()
+                .map_err(RequestFailure::poison_without_terminal)?;
+        }
         Ok(OperationSuccess {
             state: RuntimeReceiptState::Completed,
             terminal: Some(terminal(&event)),

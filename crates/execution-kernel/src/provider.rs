@@ -2097,6 +2097,16 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Workflow #515 S2a (`contracts/backend-open-observation.md`, "Stream backends and frame
+    /// freshness"): the monotonic instant a session reads when an input completed, which bounds
+    /// every capture after it (`CaptureFloor::after`). The default reads the process's monotonic
+    /// clock, the one a stream backend stamps a frame's arrival with
+    /// (`FrameStreamStamp::received_at`); a provider whose backends stamp their frames on a clock
+    /// of their own answers from that clock, so a floor and a frame are never of two clocks.
+    fn session_now(&self) -> Instant {
+        Instant::now()
+    }
+
     /// An application-lifecycle device write, admitted by the step witness the kernel
     /// carries from the Host; the provider passes it on to the device write it performs.
     fn control_application(

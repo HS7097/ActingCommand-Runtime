@@ -5926,13 +5926,14 @@ tests = [
 ]
 incident = ["#522 C2b"]
 
-# gate_live_view_s6 (configuration): the console's live view, slice S6 (since 0.12.185; actingd-config revision 63; the coordinator's rulings of 12-20 on S6, items 3 and 4; contracts/runtime-config.md, "The live_view section"), the five keys live_view.display_stream.*: from the shipped defaults file instances [], video_bit_rate 8000000, max_fps 60, retry_ms 30000 and linger_ms 5000, each row settable and of source default (c1); each number passes at both its bounds and is out_of_range one past either, a text wrong_type, at rendering; the list takes 64 applications, and refuses an entry that is no string (wrong_type), an empty alias and a 65th (out_of_range), one listed twice (section_check) and a value that is no list (wrong_type) (c2); an instruction sets the five in one request, and is refused a frame rate of 61 and an application twice (c3)
+# gate_live_view_s6 (configuration): the console's live view, slice S6 (since 0.12.185; actingd-config revision 63; the coordinator's rulings of 12-20 on S6, items 3 and 4; contracts/runtime-config.md, "The live_view section"), the five keys live_view.display_stream.*: from the shipped defaults file instances [], video_bit_rate 8000000, max_fps 60, retry_ms 30000 and linger_ms 5000, each row settable and of source default (c1); each number passes at both its bounds and is out_of_range one past either, a text wrong_type, at rendering; the list takes 64 applications, and refuses an entry that is no string (wrong_type), an empty alias and a 65th (out_of_range), one listed twice (section_check) and a value that is no list (wrong_type) (c2); an instruction sets the five in one request, and is refused a frame rate of 61 and an application twice (c3); since 0.12.190 a list of an application on no emulator, one on an emulator and an alias no application has passes the check, and the first and the last are one config_live_view_stream_instance_unusable warning each, in the list's order (config_key, alias, config_value_problem emulator_required and instance_unknown), an empty list none (c4)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-config::lib::gate_live_view_s6::s6_c1_the_five_keys_default_to_no_application_and_are_settable",
     "actingcommand-runtime-config::lib::gate_live_view_s6::s6_c2_each_number_keeps_its_bounds_and_the_list_its_shape",
     "actingcommand-runtime-config::lib::gate_live_view_s6::s6_c3_an_instruction_sets_the_five_keys_and_is_held_to_the_same_checks",
+    "actingcommand-runtime-config::lib::gate_live_view_s6::s6_c4_an_entry_that_never_gets_a_stream_is_a_warning_with_why_and_the_list_passes",
 ]
 incident = ["live view S6"]
 
@@ -6012,6 +6013,30 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_unknown_screen_s4::us4_the_trial_is_offered_and_its_texts_are_written_to_no_file",
 ]
 incident = ["unknown screen S4"]
+
+# The colors of an area and the Lab's offline `color probe` (the coordinator's rulings of 12-26 on two judgements of colors; contracts/actinglab-capabilities.md, "Colors of an area"). In the recognition crate: the share is keep_colors' own, 375 and 250 of its golden 4x2 region at tolerances 23 and 22 and equal to its kept_milli at every tolerance to 32 (1); no color, nine, one twice and a tolerance of 33 are refused (2); 39 added to both areas leaves the differences in luma and per channel, a cut at 255 shrinks them (3); a median stays while 9 of 20 pixels are covered (4); 3x12 holds 611 and refuses 700, 7x7 takes it, 3x3 loses its median, and a block measured on a frame a pixel each way has 611 (5); a way out of the frame is left out for both areas (6); an area outside the frame is refused by every measure, never clipped, and areas that share a pixel are not compared (7); the main colors are the same twice and whatever order the pixels lie in (8), one of them across two cubes (9). In the Lab: a thin strip's whole answer, the same twice, no file written (10); a frame of 1334x750 through the frame gate on 1280x720 keeps a flat block to the level, a smaller one is lab_scene_size_unsupported (11); two groups get the threshold halfway with its margins and whether a pixel loses it, overlapping ones none (12), the same by a second rectangle, below 0 too, and none where a tolerance above 32 were needed (13); the range over the frames of scene (14); each refusal names its argument, before a frame is read where no frame is needed to tell (15). On actinglab's command line: each argument refused by name (16); frames and colors repeat and are answered in order, under --dry-run alike (17). Adapted: gate_434_lab5b4::every_own_command_refuses_a_flag_it_does_not_read lists 42 own commands, color probe after unknown-screen probe
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-recognition::lib::color_area::tests::the_share_is_what_keep_colors_keeps",
+    "actingcommand-recognition::lib::color_area::tests::colors_and_tolerances_keep_colors_would_refuse_are_refused",
+    "actingcommand-recognition::lib::color_area::tests::one_constant_on_both_areas_leaves_their_difference_and_a_cut_at_255_shrinks_it",
+    "actingcommand-recognition::lib::color_area::tests::a_median_does_not_move_while_less_than_half_of_an_area_is_covered",
+    "actingcommand-recognition::lib::color_area::tests::what_an_areas_size_holds_a_pixel_off_is_what_a_frame_measures",
+    "actingcommand-recognition::lib::color_area::tests::areas_moved_out_of_the_frame_are_left_out_together",
+    "actingcommand-recognition::lib::color_area::tests::an_area_outside_the_frame_is_refused_never_clipped",
+    "actingcommand-recognition::lib::color_area::tests::the_main_colors_are_those_of_the_pixels_in_any_order",
+    "actingcommand-recognition::lib::color_area::tests::a_color_that_lies_across_two_cubes_is_one_main_color",
+    "actingcommand-lab::lib::gate_color_probe::cp_a_thin_strip_is_answered_as_it_measures",
+    "actingcommand-lab::lib::gate_color_probe::cp_a_device_frame_is_measured_on_the_base_by_the_frame_gate",
+    "actingcommand-lab::lib::gate_color_probe::cp_two_groups_are_told_apart_halfway_or_not_at_all",
+    "actingcommand-lab::lib::gate_color_probe::cp_two_rectangles_are_compared_over_the_groups",
+    "actingcommand-lab::lib::gate_color_probe::cp_the_range_spans_the_frames_of_scene",
+    "actingcommand-lab::lib::gate_color_probe::cp_what_cannot_be_measured_is_refused_by_its_argument",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_color_probe::cp_the_command_line_is_refused_by_its_argument",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_color_probe::cp_frames_and_colors_repeat_and_are_answered_in_order",
+]
+incident = ["color judgements S1"]
 
 # The offline trial since 0.12.188 (the coordinator's rulings of 12-26 on the unknown screen, items 38, 45 and 47; contracts/contained-page-observation.md, "The offline trial"), on the root of the gate above, whose feature package has two icons and whose frames have one pixel of another colour: the declared icons found on the frame are listed in the declaration's order with their boxes and device pixels, beside the positions or the word, and none on a screen that asks something; the reading names the back key where it is declared (38); a frame of one colour alone is blank, nothing looked for or read on it, a page's colour included (47); a frame of another shape is mapped by the root's own display-layout.json as a run maps it, a position by its anchor, the insets given its safe area's, a rule beside it refused, and without the file as before (45); on actinglab's command line the parts of a rule without a factor are refused as before over a root without the file, absent or not, and by the root's declaration over one with it (45)
 [[gate]]
@@ -6357,3 +6382,17 @@ tests = [
     "actingcommand-actinglab::package_offline::book_b6_d1_package_dry_run_lists_the_bookings_a_real_run_books",
 ]
 incident = ["#522 BOOK-B6"]
+
+# Workflow #515 S2a (contracts/backend-open-observation.md, "Stream backends and frame freshness" and "First actual capture in the opening request"), the session's worker over scripted backends (an input that takes 40 ms, a stream that holds a frame of before every input, a snapshot backend) on one clock the gate moves, which the session reads through its provider; nothing sleeps and every floor is asserted as its exact value: after a tap a capture without a frame, a monitor probe's and a Lab operation's, whose callers give no floor, are each asked with the moment the tap returned at, neither its start nor their own moment, and get the stream's next frame, never the one it held; so is a capture after the lease's input frames were forgotten, and a second tap moves the floor on; and an explicit open after a tap takes its first frame under the same floor. Without an input no floor stays none and a run's own floors arrive member for member, also after an input its backend refused before it sent anything; after one, a run's later moment is kept, an earlier one and a sequence alone are raised to the input's, the sequence kept. A snapshot backend tapped before each capture gives the frames, one new picture each, and the open reports of one never tapped. The report of an open the capture backend made itself inside a capture is kept on the frame after the kernel's own open, alone on a session already open, and on the failure when the memory admission refuses the frame, with the session's generation and its check as the backend made it. The scrcpy backend's stream (scripted, no device) asked twice with the one floor a session gives between two inputs, the input's moment and no sequence, on a still screen: the first capture resets and gets the new session's frame, the second, asked when another reset would be allowed, gets that same frame with no wait and no reset
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::capture::scrcpy::tests::still_the_same_time_floor_asked_again_takes_its_frame_at_once_and_resets_no_more",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_every_capture_after_an_input_is_bounded_by_it_whoever_asked",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_an_explicit_open_after_an_input_is_bounded_by_it_too",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_without_an_input_the_callers_floor_goes_on_as_it_came",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_the_later_of_the_callers_floor_and_the_inputs_is_asked_for",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_a_snapshot_backend_answers_after_an_input_as_without_one",
+    "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_an_open_the_capture_backend_made_itself_is_kept",
+]
+incident = ["#515 S2a"]

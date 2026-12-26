@@ -78,11 +78,12 @@ use serde_json::{Map, Value};
 /// S5 its rows `realtime pause`, `realtime resume` and `realtime step` (slice `REALTIME-S5`),
 /// since a pause lifted by hand its row `task lift` (slice `TASK-LIFT`), since the console's live
 /// view's probe its row `live-view probe` (slice `LIVE-VIEW-PROBE`), since Workflow #522 C its
-/// row `layout boxes` (slice `522-C`), and since the offline trial of an unknown screen its row
-/// `unknown-screen probe` (slice `UNKNOWN-SCREEN-S4`).
+/// row `layout boxes` (slice `522-C`), since the offline trial of an unknown screen its row
+/// `unknown-screen probe` (slice `UNKNOWN-SCREEN-S4`), and its row `color probe` (slice
+/// `COLOR-PROBE`).
 /// The rescue module's rows are those `crates/lab-rescue` serves (Workflow #434 LAB-3:
 /// [`rescue_served`]); a reserved row comes with the slice that opens it.
-pub(crate) const BUILT_SLICES: [&str; 31] = [
+pub(crate) const BUILT_SLICES: [&str; 32] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -98,6 +99,7 @@ pub(crate) const BUILT_SLICES: [&str; 31] = [
     "517-LOOK2",
     "517-TAKEOVER",
     "522-C",
+    "COLOR-PROBE",
     "LAB-1",
     "LAB-1b",
     "LAB-2",
