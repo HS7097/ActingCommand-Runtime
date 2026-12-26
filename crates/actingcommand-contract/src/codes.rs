@@ -609,6 +609,21 @@ crate::outcome_codes! {
         // server, `limit_ms` the `max_ms`, `required_ms` the time such a run needs). A warning of
         // `standard-pack check` alone: the root is checked as before.
         StandardPackUnknownScreenMovingShort => "standard_pack_unknown_screen_moving_short": warning / declaration_error,
+        // Workflow #522 BOOK-B6 (the coordinator's rulings of 12-20; since 0.12.190): a package of a
+        // game root books a key (`resource_bookings`) that neither a reading mark of its own nor one
+        // of its server's recognition maintenance package in `bundle.json` reads (keys `game`,
+        // `package_id`, `server`, `fact_key`, `json_pointer` the first booking of the key in the
+        // package's entry task): once the key's book stops, nothing the scheduler runs for it reads
+        // the key again. `standard-pack check` and `package bundle --schedule` warn, nothing is
+        // refused.
+        StandardPackBookingKeyUnread => "standard_pack_booking_key_unread": warning / declaration_error,
+        // BOOK-B6 (since 0.12.190): a rule of a game root's `schedule.json`, held or not, writes for
+        // one run another whole amount of a pool than its package books of the pool's key once per
+        // run, on the same side (keys `game`, `path`, `json_pointer` the effect's `amount`, in
+        // `pack-catalog.json` where the rule takes its business part from it, `task_id` the rule,
+        // `package_id` its package, `pool_id`, `fact_key`, `booked_amount`, `effect_amount`).
+        // `standard-pack check` and `package bundle --schedule` warn, nothing is refused.
+        StandardPackBookingAmountDiffers => "standard_pack_booking_amount_differs": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

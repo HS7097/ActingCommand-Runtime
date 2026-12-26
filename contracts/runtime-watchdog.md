@@ -210,7 +210,17 @@ Among the fatal start refusals row 5′ holds down are, since Workflow #453 S11 
 `state_root_installation_record_invalid` (that record or the installation's identity file cannot
 be read), both before the owner lock, so J stays untouched; after two starts raced the losing
 start refuses with the first after the lock and closes the epoch it opened, which row 5′ holds
-down as well. The watchdog itself reads neither file.
+down as well. The watchdog itself reads neither file. Row 5′ also holds down a start refused, after
+the lock, by a code the catalog files as fatal because the stored records it checks contradict each
+other, pass their bounds or cannot be read as what they are, and would refuse every later start of
+the same root too: of the release history in the state database and the ledger, for example
+`release_pointer_history_missing`, `release_boundary_already_present` (its other records without the
+baseline's document) and `release_transition_effect_unresolved` (a switch without an outcome),
+`state_document_history_missing`, and `catalog_migration_source_missing` (a catalog migration the
+ledger does not record); of the monitor registry's import, `monitor_import_conflict` (the ledger
+holds an import that does not follow from its earlier records), `monitor_import_source_conflict`
+(`monitor.journal` is not the one imported) and `monitor_journal_too_large`; and of the persisted
+scheduling pauses, `scheduling_pause_fact_invalid`.
 Rows 5 and 5′ never see a terminal outcome of an earlier owner: every later owner
 appended a record; only row 6′ looks back, past a close that no log covers. Rows 5
 and 5′ read only the terminal outcome's category, never its code, operation or links

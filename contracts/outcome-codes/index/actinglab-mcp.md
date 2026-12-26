@@ -9,4 +9,4 @@ hand. The [summary](README.md) says what each column means. 4 codes.
 | `mcp_identity_declaration_refused` | warning | none | 0.12.57 | retired | settled | written | An older actinglab-mcp recorded a client action after the Runtime refused its governance identity card. |
 | `mcp_job_started` | info | none | 0.12.57 | active | settled | written | actinglab-mcp returned a job handle rather than the final tool result. |
 | `mcp_look_image_not_attached` | warning | none | 0.12.151 | active | settled | written | actinglab-mcp received a look path but could not attach its image. |
-| `mcp_operation_unsupported` | error | none | 0.12.57 | active | pending | written | actinglab-mcp lists this tool, the tool of an operation table row, but this build serves no call of it: the call was refused before anything was sent, run or… |
+| `mcp_operation_unsupported` | error | none | 0.12.57 | active | settled | written | This guard would refuse an admitted tool with no handler before dispatch. |

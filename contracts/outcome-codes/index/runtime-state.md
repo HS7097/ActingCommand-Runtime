@@ -8,7 +8,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 |---|---|---|---|---|---|---|---|
 | `approval_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection changed. |
 | `approval_projection_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection encode failed. |
-| `approval_projection_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection fact mismatch. |
+| `approval_projection_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The transaction event differs from the prepared approval decision. |
 | `approval_projection_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection missing. |
 | `approval_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection owner required. |
 | `approval_projection_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection position mismatch. |
@@ -20,94 +20,94 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `catalog_state_too_large` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports catalog state too large. |
 | `fact_invalidation_publication_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact invalidation publication missing. |
 | `fact_invalidation_trigger_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact invalidation trigger missing. |
-| `fact_projection_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection encode failed. |
+| `fact_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode invalidation data to prepare or check a tombstone. |
 | `fact_projection_history_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection history order invalid. |
-| `fact_projection_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection origin invalid. |
+| `fact_projection_origin_invalid` | error | none | 0.12.0 | active | settled | written | A fact publication or invalidation failed the event type or origin checks for a tombstone. |
 | `fact_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection owner required. |
-| `fact_projection_payload_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection payload mismatch. |
+| `fact_projection_payload_mismatch` | error | none | 0.12.0 | active | settled | written | The event lacked the fact payload required by its type. |
 | `fact_projection_rollback_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection rollback failed. |
 | `fact_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection transaction failed. |
-| `fact_projection_work_poisoned` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact projection work poisoned. |
-| `fact_tombstone_identity_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact tombstone identity encode failed. |
+| `fact_projection_work_poisoned` | error | none | 0.12.0 | active | settled | written | The fact projection could not lock its record of the attempted invalidation because the mutex was poisoned. |
+| `fact_tombstone_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The fact store could not encode the identity used to derive a tombstone key. |
 | `fact_tombstone_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact tombstone projection changed. |
 | `fact_tombstone_projection_source_unproven` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports fact tombstone projection source unproven. |
 | `planning_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports planning projection owner required. |
 | `policy_detection_quota_projection_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection conflict. |
-| `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection encode failed. |
+| `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the detection quota row for a budget-bearing signal. |
 | `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection invalid. |
-| `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning checkpoint encode failed. |
-| `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning checkpoint invalid. |
+| `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the checkpoint for the new ledger position. |
+| `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The stored planning checkpoint could not be decoded or did not match its schema or ledger position. |
 | `policy_planning_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection changed. |
-| `policy_planning_projection_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection fact mismatch. |
+| `policy_planning_projection_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The planning observation differs from the prepared signal. |
 | `policy_planning_projection_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection origin invalid. |
 | `policy_planning_projection_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection position mismatch. |
-| `policy_planning_projection_rollback_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection rollback failed. |
+| `policy_planning_projection_rollback_failed` | error | none | 0.12.0 | active | settled | written | Planning recovery failed and SQLite also failed to confirm rollback of that interval. |
 | `policy_planning_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection transaction failed. |
-| `policy_planning_projection_unprepared` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection unprepared. |
-| `policy_planning_signal_projection_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning signal projection encode failed. |
+| `policy_planning_projection_unprepared` | error | none | 0.12.0 | active | settled | written | A planning operation requested a key outside its prepared row map. |
+| `policy_planning_signal_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the signal observation for storage after checking its budget requirements. |
 | `policy_planning_signal_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning signal projection invalid. |
 | `projection_entry_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry identity invalid. |
 | `projection_entry_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry integrity mismatch. |
 | `projection_entry_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry invalid. |
 | `projection_entry_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry payload invalid. |
 | `projection_entry_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry query failed. |
-| `projection_entry_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry read failed. |
+| `projection_entry_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan started but could not read a projection row. |
 | `projection_entry_sequence_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry sequence conflict. |
 | `projection_entry_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry write failed. |
 | `projection_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection sequence overflow. |
-| `release_active_history_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active history mismatch. |
+| `release_active_history_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active history mismatch. |
 | `release_active_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active missing. |
 | `release_already_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release already active. |
 | `release_artifact_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact cleanup failed. |
-| `release_artifact_hash_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact hash invalid. |
+| `release_artifact_hash_invalid` | error | none | 0.12.0 | active | settled | written | A release artifact digest failed the blob path syntax check. |
 | `release_artifact_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact hash mismatch. |
 | `release_artifact_publish_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact publish failed. |
 | `release_artifact_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact read failed. |
-| `release_artifact_root_create_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact root create failed. |
+| `release_artifact_root_create_failed` | error | none | 0.12.0 | active | settled | written | State initialization could not create the release artifact directory under the state root. |
 | `release_artifact_source_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact source invalid. |
 | `release_artifact_sources_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact sources mismatch. |
 | `release_artifact_stage_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact stage failed. |
 | `release_artifact_unavailable` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact unavailable. |
-| `release_baseline_active_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline active mismatch. |
-| `release_baseline_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline changed. |
-| `release_baseline_digest_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline digest mismatch. |
-| `release_baseline_member_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
-| `release_baseline_member_limit` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member limit. |
-| `release_baseline_member_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member size invalid. |
-| `release_baseline_members_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
+| `release_baseline_active_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline active mismatch. |
+| `release_baseline_changed` | error | none | 0.12.0 | active | settled | written | The release freeze recheck found a different snapshot or generation digest. |
+| `release_baseline_digest_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline digest mismatch. |
+| `release_baseline_member_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
+| `release_baseline_member_limit` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member limit. |
+| `release_baseline_member_size_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member size invalid. |
+| `release_baseline_members_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
 | `release_baseline_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline query failed. |
-| `release_boundary_already_present` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary already present. |
-| `release_boundary_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary fact mismatch. |
-| `release_boundary_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
-| `release_boundary_migration_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration conflict. |
-| `release_boundary_migration_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration invalid. |
-| `release_boundary_migration_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration mismatch. |
+| `release_boundary_already_present` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary already present. |
+| `release_boundary_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary fact mismatch. |
+| `release_boundary_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
+| `release_boundary_migration_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration conflict. |
+| `release_boundary_migration_invalid` | error | none | 0.12.0 | active | settled | written | The release boundary migration builder rejected its generated fields. |
+| `release_boundary_migration_mismatch` | error | none | 0.12.0 | active | settled | written | The migration returned during a release freeze differed from the prepared one. |
 | `release_boundary_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary missing. |
 | `release_boundary_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary query failed. |
-| `release_boundary_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source mismatch. |
-| `release_boundary_source_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source missing. |
-| `release_boundary_state_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary state missing. |
-| `release_critical_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release critical outcome mismatch. |
-| `release_generation_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation identity conflict. |
-| `release_generation_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation integrity mismatch. |
-| `release_generation_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation missing. |
+| `release_boundary_source_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source mismatch. |
+| `release_boundary_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source missing. |
+| `release_boundary_state_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary state missing. |
+| `release_critical_outcome_mismatch` | error | none | 0.12.0 | active | settled | written | The release outcome failed the transaction's critical intent check. |
+| `release_generation_identity_conflict` | error | none | 0.12.0 | active | settled | written | A generation identity conflicts with its manifest or is occupied at insertion. |
+| `release_generation_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation integrity mismatch. |
+| `release_generation_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation missing. |
 | `release_generation_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation query failed. |
 | `release_generation_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation read failed. |
 | `release_generation_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation unknown. |
 | `release_generation_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation write failed. |
 | `release_history_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history query failed. |
 | `release_history_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history read failed. |
-| `release_history_transition_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history transition missing. |
-| `release_intent_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release intent identity mismatch. |
+| `release_history_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history transition missing. |
+| `release_intent_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The verified intent was not earlier than the outcome or differed from the transition preview. |
 | `release_legacy_member_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release legacy member unknown. |
-| `release_manifest_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest encode failed. |
-| `release_manifest_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest hash mismatch. |
+| `release_manifest_encode_failed` | error | none | 0.12.0 | active | settled | written | Legacy release staging could not encode the validated manifest after processing its artifacts. |
+| `release_manifest_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Legacy staging checks whether the manifest digest agrees with the release identifier. |
 | `release_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest invalid. |
 | `release_pointer_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer changed. |
-| `release_pointer_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history conflict. |
-| `release_pointer_history_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history missing. |
+| `release_pointer_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history conflict. |
+| `release_pointer_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history missing. |
 | `release_pointer_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history write failed. |
-| `release_pointer_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer integrity mismatch. |
+| `release_pointer_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer integrity mismatch. |
 | `release_pointer_missing_after_transition` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer missing after transition. |
 | `release_pointer_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer query failed. |
 | `release_pointer_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer revision overflow. |
@@ -115,57 +115,57 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_pointer_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer write failed. |
 | `release_projection_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection query failed. |
 | `release_projection_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection read failed. |
-| `release_projection_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection size invalid. |
+| `release_projection_size_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection size invalid. |
 | `release_resource_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release resource unknown. |
 | `release_rollback_target_not_active_history` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release rollback target not active history. |
 | `release_rollback_without_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release rollback without active. |
-| `release_source_already_bound` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source already bound. |
-| `release_source_effect_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source effect mismatch. |
-| `release_source_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
-| `release_source_fact_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact missing. |
-| `release_source_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source identity conflict. |
-| `release_source_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source origin invalid. |
-| `release_source_payload_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source payload mismatch. |
+| `release_source_already_bound` | error | none | 0.12.0 | active | settled | written | Legacy release application found an existing source for a member prepared without one. |
+| `release_source_effect_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source effect mismatch. |
+| `release_source_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
+| `release_source_fact_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact missing. |
+| `release_source_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source identity conflict. |
+| `release_source_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source origin invalid. |
+| `release_source_payload_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source payload mismatch. |
 | `release_source_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source query failed. |
-| `release_source_set_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source set mismatch. |
-| `release_source_unclosed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source unclosed. |
-| `release_stage_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release stage fact mismatch. |
+| `release_source_set_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source set mismatch. |
+| `release_source_unclosed` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source unclosed. |
+| `release_stage_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The staging event does not carry the prepared release manifest. |
 | `release_state_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state changed. |
-| `release_state_decode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state decode failed. |
+| `release_state_decode_failed` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state decode failed. |
 | `release_state_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state encode failed. |
 | `release_state_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state owner required. |
 | `release_transaction_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transaction owner required. |
 | `release_transition_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition encode failed. |
-| `release_transition_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition history conflict. |
+| `release_transition_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition history conflict. |
 | `release_transition_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition identity conflict. |
-| `release_transition_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition integrity mismatch. |
+| `release_transition_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition integrity mismatch. |
 | `release_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition invalid. |
-| `release_transition_manifest_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition manifest changed. |
-| `release_transition_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
-| `release_transition_pointer_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition pointer missing. |
+| `release_transition_manifest_changed` | error | none | 0.12.0 | active | settled | written | The target manifest digest differs from the transition preview. |
+| `release_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
+| `release_transition_pointer_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition pointer missing. |
 | `release_transition_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition query failed. |
 | `release_transition_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition read failed. |
 | `release_transition_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition write failed. |
-| `state_document_history_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
-| `state_document_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document integrity mismatch. |
-| `state_document_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document invalid. |
+| `state_document_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
+| `state_document_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A current or historical state document failed its revision, payload digest or integrity tag check. |
+| `state_document_invalid` | error | none | 0.12.0 | active | settled | written | A stored state document failed the key, schema version, size or JSON checks before integrity verification. |
 | `state_document_json_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document json invalid. |
 | `state_document_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document missing. |
 | `state_document_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document query failed. |
-| `state_document_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document read failed. |
+| `state_document_read_failed` | error | none | 0.12.0 | active | settled | written | The validation scan could not read a current document row after opening the query. |
 | `state_document_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document size invalid. |
 | `state_document_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document write failed. |
 | `state_history_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history query failed. |
-| `state_history_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history read failed. |
+| `state_history_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan could not read a document history row. |
 | `state_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history write failed. |
 | `state_key_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state key invalid. |
 | `state_migration_content_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration content conflict. |
-| `state_migration_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration encode failed. |
+| `state_migration_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode the validated migration record as JSON. |
 | `state_migration_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration identity conflict. |
 | `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration integrity mismatch. |
 | `state_migration_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration invalid. |
 | `state_migration_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration query failed. |
-| `state_migration_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration read failed. |
+| `state_migration_read_failed` | error | none | 0.12.0 | active | settled | written | The migration inventory scan started but could not read a result row. |
 | `state_migration_record_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration record missing. |
 | `state_migration_schema_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
 | `state_migration_schema_unchanged` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema unchanged. |
@@ -176,7 +176,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `state_rollback_revision_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision invalid. |
 | `state_rollback_revision_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision missing. |
 | `state_rollback_revision_not_older` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision not older. |
-| `state_snapshot_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state snapshot failed. |
+| `state_snapshot_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while opening, reading or finishing the state snapshot used to calculate the maintenance digest. |
 | `state_snapshot_too_large` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state snapshot too large. |
 | `state_transaction_begin_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state transaction begin failed. |
 | `state_transaction_commit_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state transaction commit failed. |

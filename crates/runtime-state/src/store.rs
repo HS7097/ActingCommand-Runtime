@@ -1765,10 +1765,23 @@ impl RuntimeStateStore {
     }
 
     fn validate_all(&self) -> RuntimeStateResult<()> {
-        let connection = self.connection(StateLocation::ValidateRuntimeState.location())?;
-        validate_document_tables(self, &connection)?;
-        validate_projection_entries(self, &connection)?;
-        validate_pointer_tables(self, &connection)?;
+        let mut connection = self.connection(StateLocation::ValidateRuntimeState.location())?;
+        // One read snapshot: a document and the release pointer are each checked against a history
+        // read by another statement, and check-config reads a running Runtime's database without
+        // its owner lock. Read apart, a commit between the two shows the new row without its
+        // history, which is no damage of the stored records.
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|_| {
+                fatal(
+                    StateCode::StateTransactionBeginFailed.code(),
+                    StateLocation::ValidateRuntimeState.location(),
+                )
+            })?;
+        validate_document_tables(self, &transaction)?;
+        validate_projection_entries(self, &transaction)?;
+        validate_pointer_tables(self, &transaction)?;
+        drop(transaction);
         drop(connection);
         self.migrations()?;
         self.release_generations()?;

@@ -21,30 +21,30 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4105 |
+| active | 4107 |
 | retired | 168 |
-| all | 4273 |
+| all | 4275 |
 
 ## Active codes by category
 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 274 |
-| warning | 254 |
-| error | 3435 |
-| fatal | 15 |
+| info | 275 |
+| warning | 256 |
+| error | 3381 |
+| fatal | 68 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2353 |
+| `common_causes` and `handling` both written | 2576 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 1748 |
-| `settled` | 1686 |
-| `pending` | 2419 |
-| all active codes | 4105 |
+| neither written (`TBD` or empty) | 1527 |
+| `settled` | 1915 |
+| `pending` | 2192 |
+| all active codes | 4107 |
 
 ## By owner
 
@@ -53,30 +53,30 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actingctl](actingctl.md) | 217 | 202 | 202 | 202 |
 | [actingd](actingd.md) | 157 | 149 | 149 | 149 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
-| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
-| [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
-| [artifact-store](artifact-store.md) | 78 | 78 | 20 | 18 |
-| [contract](contract.md) | 963 | 923 | 923 | 923 |
-| [device](device.md) | 40 | 40 | 39 | 37 |
-| [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
+| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 3 |
+| [actingledger](actingledger.md) | 4 | 4 | 4 | 4 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 56 | 56 |
+| [contract](contract.md) | 965 | 925 | 925 | 923 |
+| [device](device.md) | 40 | 40 | 39 | 39 |
+| [display-adapter](display-adapter.md) | 4 | 4 | 4 | 3 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
-| [host-metrics](host-metrics.md) | 17 | 17 | 15 | 15 |
+| [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 35 | 0 |
-| [ledger](ledger.md) | 294 | 293 | 40 | 14 |
-| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 14 | 14 |
+| [ledger](ledger.md) | 294 | 293 | 84 | 58 |
+| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 51 | 51 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
-| [page-detector](page-detector.md) | 2 | 2 | 2 | 1 |
+| [page-detector](page-detector.md) | 2 | 2 | 2 | 2 |
 | [policy](policy.md) | 135 | 132 | 73 | 0 |
 | [recognition](recognition.md) | 6 | 6 | 6 | 6 |
 | [recognition-pack](recognition-pack.md) | 22 | 22 | 0 | 0 |
 | [resource-tooling](resource-tooling.md) | 119 | 117 | 41 | 0 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
-| [runtime-database](runtime-database.md) | 51 | 51 | 17 | 16 |
-| [runtime-host](runtime-host.md) | 1305 | 1219 | 429 | 47 |
-| [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
-| [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
+| [runtime-database](runtime-database.md) | 51 | 51 | 47 | 47 |
+| [runtime-host](runtime-host.md) | 1305 | 1219 | 464 | 82 |
+| [runtime-state](runtime-state.md) | 176 | 176 | 34 | 34 |
+| [scheduler](scheduler.md) | 14 | 14 | 13 | 13 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4273 | 4105 | 2353 | 1686 |
+| all | 4275 | 4107 | 2576 | 1915 |

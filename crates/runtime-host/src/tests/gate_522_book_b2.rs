@@ -604,7 +604,8 @@ fn book_b2_p3_max_runs_and_an_underflow_end_the_row() {
 // The coordinator's rulings of 12-20, rulings 1 and 5: an adjustment writes its key as before; when
 // the key's row in force rests on the record it adjusted, its change is booked on the row in its
 // order, as a run of the key, whether the run books the key or not, and the row then rests on the
-// write, its base the reading it opened on. A failed run whose write was published ends the row.
+// write, its base the reading it opened on. A failed run whose write was published ends the row,
+// which rests on that write (Workflow #522 BOOK-B4a-1): the write holds nothing the row booked.
 // The run's own reading followed by its own write opens a row on the reading that rests on the
 // write; a run that books nothing of a key it read opens nothing.
 #[test]
@@ -652,7 +653,8 @@ fn book_b2_p4_an_adjustment_in_force_and_the_run_s_own_reading() {
         })
     );
 
-    // A failure after the write was published: the row on the record before the run ends.
+    // A failure after the write was published: the row on the record before the run ends, on the
+    // write that replaced that record, its sums as they were.
     let mut failed = adjusted.clone();
     failed.outcome_key = None;
     let mut book = book_of(&[(KEY_A, live.clone())]);
@@ -660,7 +662,10 @@ fn book_b2_p4_an_adjustment_in_force_and_the_run_s_own_reading() {
     assert_eq!(
         book.row(KEY_A),
         Some(&stopped(
-            &live,
+            &ResourceBookRow {
+                base_event: "event-w".to_owned(),
+                ..live.clone()
+            },
             ResourceBookState::Ended,
             ResourceBookEndReason::RunUnbooked,
             Some("run-2")
@@ -717,7 +722,8 @@ fn book_b2_p4_an_adjustment_in_force_and_the_run_s_own_reading() {
 
 // The coordinator's rulings of 12-20, rulings 12 and 3: a key the run's catalog task consumes or
 // produces, with no booking of it, ends the row that rests on the record before the run, an
-// adjustment of it too; a run of no catalog task (a client's, the Lab's, the host's own) ends every
+// adjustment of it too (the ended row resting on that adjustment's write, Workflow #522
+// BOOK-B4a-1); a run of no catalog task (a client's, the Lab's, the host's own) ends every
 // row in force of a key its package does not book, whatever record it rests on, and books the key
 // it does.
 #[test]
@@ -774,7 +780,10 @@ fn book_b2_p5_a_key_changed_with_no_booking_stops_its_row() {
             (
                 KEY_A,
                 stopped(
-                    &live,
+                    &ResourceBookRow {
+                        base_event: "event-w".to_owned(),
+                        ..live.clone()
+                    },
                     ResourceBookState::Ended,
                     ResourceBookEndReason::RunUnbooked,
                     Some("run-2")
@@ -1288,6 +1297,24 @@ fn facts_of(host: &RuntimeHost) -> Vec<FactRecord> {
     .records
 }
 
+// The `fact.published` event of the latest record of `key` in the ledger, its text.
+fn latest_event_of(host: &RuntimeHost, key: &str) -> String {
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger's records");
+    let event = events
+        .iter()
+        .rev()
+        .find(|event| match event.payload() {
+            EventPayload::Fact(actingcommand_contract::FactPayload::Published(payload)) => {
+                payload.records().any(|record| record.key == key)
+            }
+            _ => false,
+        })
+        .expect("a record of the key");
+    event_text(event.event_id())
+}
+
 // Every record of the ledger, in order: its type, and whether it publishes the book.
 fn ledger_kinds(host: &RuntimeHost) -> Vec<(EventType, bool)> {
     host.query_persisted_events_for_test(EventQuery::default())
@@ -1651,7 +1678,8 @@ fn book_b2_e1_a_run_that_succeeded_books_its_changes() {
 // row in force on that key that another package opened, one whose instance holds no book at all
 // (its one book record is another instance's, so both ledgers are as long before the run). The run
 // reads, writes and records alike on both (the key written back as the reading + 20); on the one
-// with the row, the run of no catalog task stops it (ruling 10), its sums as they were. Both
+// with the row, the run of no catalog task stops it (ruling 10), its sums as they were, the row
+// resting on the run's write of the key (Workflow #522 BOOK-B4a-1). Both
 // hosts' devices stamp the runs' frames at their manual Runtime clocks (`frames_at_the_clock`).
 #[test]
 fn book_b2_e2_only_booked_never_used() {
@@ -1781,19 +1809,19 @@ fn book_b2_e2_only_booked_never_used() {
                 "a run of no catalog task stops the row of a key it does not book"
             );
             assert_eq!(
-                (
-                    row_c.base_event.as_str(),
-                    row_c.gains,
-                    row_c.value,
-                    row_c.runs
-                ),
-                (
-                    rested_on.as_deref().expect("the reading of c"),
-                    earlier.gains,
-                    earlier.value,
-                    earlier.runs
-                ),
+                (row_c.gains, row_c.value, row_c.runs),
+                (earlier.gains, earlier.value, earlier.runs),
                 "nothing of the run is booked"
+            );
+            let write = latest_event_of(&booking.host, KEY_C);
+            assert_ne!(
+                Some(write.as_str()),
+                rested_on.as_deref(),
+                "the run wrote the key"
+            );
+            assert_eq!(
+                row_c.base_event, write,
+                "the stopped row rests on the run's write of the key"
             );
             assert!(book.row(KEY_A).is_none());
         } else {

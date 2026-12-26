@@ -2703,8 +2703,8 @@ pub const MAX_RESOURCE_BOOKING_RUNS: u32 = 1_000;
 /// (`session.book`), as a loss (`consume`) or a gain (`gain`), once per run (`per: "run"`) or
 /// once per confirmation of the operation `per.operation_id` (the confirmation an adjustment reads,
 /// `ResourceBookingConfirmed`); at most `max_runs` runs on one real reading. The reading key itself
-/// is never written; the declaration never enters an event, artifact, report or the book, which
-/// holds only what was booked.
+/// is never written; a Runtime never writes the declaration into an event, artifact, report or the
+/// book, which holds only what was booked (BOOK-B6: the Lab's checks of a package list it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceBookingDeclaration {

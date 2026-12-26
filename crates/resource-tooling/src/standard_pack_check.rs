@@ -71,6 +71,13 @@
 //! without an activity profile one `standard_pack_activity_profile_missing`
 //! (`schedule_time_warnings`); nothing is refused.
 //!
+//! Workflow #522 BOOK-B6 (the coordinator's rulings of 12-20; contracts/resource-readings.md,
+//! "Bookings"): then, with or without `schedule.json`, the bookings the packages declare are held to
+//! the marks that read their keys and, with the file, to the amounts its rules write
+//! (`standard_pack_bookings`): one `standard_pack_booking_key_unread` per package and key, one
+//! `standard_pack_booking_amount_differs` per rule, side and pool; nothing is refused, and the answer
+//! lists every booking (`resource_bookings`). A root whose packages book nothing answers as before.
+//!
 //! Workflow #522: with or without `pages.json`, after the preprocessing warnings,
 //! `anchor_divergences` reports each conflicting display anchor across the packages of a
 //! shared page. A differing word or a missing one is a warning, never a refusal.
@@ -164,6 +171,9 @@ use crate::notices_directory::game_root_notices;
 use crate::package_directory::{PACK_DEADLINE, packs_empty};
 use crate::package_loading::{check_loading, refused, stale_copies};
 use crate::standard_pack_anchors::anchor_divergences;
+use crate::standard_pack_bookings::{
+    declared_bookings, differing_booking_amounts, unread_booking_keys,
+};
 use crate::standard_pack_display_calibration::{
     display_calibration_issues, read_display_calibration_file,
 };
@@ -615,11 +625,11 @@ pub(crate) fn check_standard_pack_root_with_catalog(
     // #503 SPC-1: and, deferred, the rule outcomes the packages do not declare (Workflow #482
     // K1-C: and the stops on an uncertain end).
     let mut deferred = DeferredRuleOutcomes::default();
+    let maintenance = bytes(STANDARD_PACK_BUNDLE_FILE)
+        .and_then(|bundle| serde_json::from_slice::<BundleIndex>(bundle).ok())
+        .map(|index| index.maintenance().to_vec())
+        .unwrap_or_default();
     if let Some(schedule) = bytes(STANDARD_PACK_SCHEDULE_FILE) {
-        let maintenance = bytes(STANDARD_PACK_BUNDLE_FILE)
-            .and_then(|bundle| serde_json::from_slice::<BundleIndex>(bundle).ok())
-            .map(|index| index.maintenance().to_vec())
-            .unwrap_or_default();
         // Workflow #455 G-R2s: with every package of the root read as the goal check reads it,
         // so the composition marks what the Runtime's would.
         let irreversible = root_irreversibility(&checked, &|directory: &str| root.join(directory));
@@ -716,6 +726,25 @@ pub(crate) fn check_standard_pack_root_with_catalog(
             &schedule_path,
         )?);
     }
+    // Workflow #522 BOOK-B6: the bookings the packages declare, listed, and one warning per booked
+    // key that nothing reads; with `schedule.json`, one per rule's amount that is not the one its
+    // package books. Warnings only.
+    warnings.extend(unread_booking_keys(
+        &game,
+        &checked,
+        &maintenance,
+        &admitted,
+    )?);
+    if let Some(schedule) = bytes(STANDARD_PACK_SCHEDULE_FILE) {
+        warnings.extend(differing_booking_amounts(
+            &game,
+            &checked,
+            schedule,
+            &root.join(STANDARD_PACK_SCHEDULE_FILE),
+            &admitted,
+        )?);
+    }
+    let resource_bookings = declared_bookings(&checked, &admitted)?;
     // Workflow #463 V1 (register §1.378): the root check of the variables the packages declare,
     // before the goal declaration that places them. Each problem is one
     // `standard_pack_root_invalid` naming the package's `control.json`, and no variable of that
@@ -818,6 +847,7 @@ pub(crate) fn check_standard_pack_root_with_catalog(
         notices,
         models,
         variable_provenance,
+        resource_bookings,
         catalog,
     };
     Ok((response, compiled, deferred))
@@ -920,25 +950,16 @@ pub(crate) fn catalog_refused(
     }
 }
 
-/// The cross-check of one game root (module doc): the report's warnings, or the first package
-/// that does not fit its part. `pack_directory` is where a registry entry's directory lies;
-/// `admitted` holds the packages the caller already admitted by their path. Workflow #411 B15:
-/// the remedy report follows, with or without `pages.json`.
-pub(crate) fn cross_check(
-    game: &str,
-    root: &StandardPackRoot,
-    pack_directory: &dyn Fn(&str) -> PathBuf,
-    admitted: BTreeMap<String, NavigationPackageDescriptor>,
-) -> LabResult<Vec<Outcome>> {
-    cross_check_admitted(game, root, pack_directory, admitted).map(|(warnings, _)| warnings)
-}
-
 /// Workflow #453 S8: the packages a cross-check admitted, by package id.
 pub(crate) type Admitted = BTreeMap<String, NavigationPackageDescriptor>;
 
-/// Workflow #453 S8: [`cross_check`], and the packages it admitted by package id (every package
-/// of the registry, each once, with those the caller gave), which [`required_models`] reads.
-fn cross_check_admitted(
+/// The cross-check of one game root (module doc): the report's warnings, or the first package
+/// that does not fit its part. `pack_directory` is where a registry entry's directory lies;
+/// `admitted` holds the packages the caller already admitted by their path. Workflow #411 B15:
+/// the remedy report follows, with or without `pages.json`. Workflow #453 S8: and the packages it
+/// admitted by package id (every package of the registry, each once, with those the caller gave),
+/// which [`required_models`] and (Workflow #522 BOOK-B6) the check of the bookings read.
+pub(crate) fn cross_check_admitted(
     game: &str,
     root: &StandardPackRoot,
     pack_directory: &dyn Fn(&str) -> PathBuf,

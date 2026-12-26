@@ -17,12 +17,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler's configuration breaks a bound or relation (for example the cooldown against the heartbeat interval).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler rejected a claim, handoff or renewal lifetime, a scheduler limit or generated lease data. A severe failure can halt the Runtime.",
+      "common_causes": "A requested lifetime must exceed the maximum heartbeat interval and must not exceed that interval plus the maximum response deadline. This build uses built-in scheduler settings; defensive checks also cover invalid settings and malformed tokens or queue status.",
+      "handling": "Check the actual lifetime in milliseconds and its source, including the recovery ladder hold margin on renewal, against the built-in heartbeat and deadline bounds. Check generated token and queue values if the lifetime is valid. If host_halted is true or the worker stopped the host without a receipt, resolve the trigger and verify leases after restart."
     },
     "invalid_connection_id": {
       "category": "error",
@@ -109,12 +109,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the lease named for an expiry-only action has not expired.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The expiry guard would refuse a matching lease whose deadline is still ahead. This build selects only due tokens on a monotonic clock. A failure escaping the expiry sweep would halt the Runtime.",
+      "common_causes": "The same unchanged token would have to appear unexpired after selection as due. A renewed token fails the identity check first.",
+      "handling": "Preserve the selected and submitted tokens, monotonic samples and deadline. Report an invariant failure rather than forcing expiry. If the sweep halted the host, verify the new owner and lease state after restart before allowing further work."
     },
     "lease_queue_full": {
       "category": "error",

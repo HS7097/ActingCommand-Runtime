@@ -13,7 +13,7 @@ use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
 use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
-use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
@@ -1167,6 +1167,9 @@ pub(super) enum FakeStart {
     Ready { after_ms: u64 },
     /// Exits before it answers, with this exit code.
     Exits { code: i32 },
+    /// Exits before it answers, refused by the code spelled so, as actingd ends a start: its log
+    /// ends with that terminal outcome, whose category (the catalog's) gives the exit code.
+    Refused { spelling: &'static str },
     /// Neither answers nor exits: left running at its deadline.
     Hangs,
 }
@@ -1690,6 +1693,9 @@ impl StartedProcess for FakeStarted {
     fn state(&mut self) -> Result<StartedState, Outcome> {
         Ok(match self.0 {
             FakeStart::Exits { code } => StartedState::Exited(Some(code)),
+            FakeStart::Refused { spelling } => StartedState::Exited(Some(i32::from(
+                Outcome::relayed(spelling).category().exit_code(),
+            ))),
             FakeStart::Ready { .. } | FakeStart::Hangs => StartedState::Running,
         })
     }
@@ -2130,7 +2136,13 @@ impl RuntimeLink for FakeRuntime {
             "category": "info", "values": {"sql_read_ms": 0, "verify_ms": 0, "material_ms": 0,
             "restore_ms": 0, "meta_ms": 10, "tail_ms": 20, "index_ms": 1_000, "import_ms": 0,
             "timeout_ms": 600_000}});
-        fs::write(log, format!("OUTCOME actingd: {open}\n")).expect("write the start log");
+        let mut lines = format!("OUTCOME actingd: {open}\n");
+        if let FakeStart::Refused { spelling } = behaviour {
+            let refusal = serde_json::to_string(&Outcome::relayed(spelling).envelope(Detail::Full))
+                .expect("the refusal's envelope");
+            lines.push_str(&format!("OUTCOME actingd: {refusal}\n"));
+        }
+        fs::write(log, lines).expect("write the start log");
         *self.pending.borrow_mut() = Some((self.clock.get(), behaviour, build));
         Ok(Box::new(FakeStarted(behaviour)))
     }

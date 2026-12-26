@@ -2454,6 +2454,31 @@ fn scope_covers(
     }
 }
 
+/// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 6): when a timeline reset of
+/// `catalog` last cleared the fact `key` of the instance `instance`, at or before `time`: the latest
+/// occurrence of the events that cover the instance and invalidate the key; `None` when none has
+/// occurred. A record of the key in the instance's scope observed at or before that instant is gone
+/// from an evaluation at `time`, by the same rule ([`survives_resets`]).
+pub fn latest_fact_reset(
+    catalog: &CompiledCatalog,
+    instance: &InstanceSnapshot,
+    key: &str,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<Option<u64>> {
+    let scope = ScopeSelector::Instance {
+        instance_id: instance.instance_id.clone(),
+    };
+    let mut latest: Option<u64> = None;
+    for event in &catalog.catalog().timeline.events {
+        if event.invalidates_key(key)
+            && scope_covers(&event.scope, &scope, std::slice::from_ref(instance))
+        {
+            latest = latest.max(invalidation_occurrences(event, time)?.0);
+        }
+    }
+    Ok(latest)
+}
+
 /// Evaluates one pinned snapshot without reading clocks, storage, devices, or process state.
 pub fn evaluate(
     catalog: &CompiledCatalog,
