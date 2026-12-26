@@ -167,9 +167,9 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `state_migration_query_failed` | error | none | 0.12.0 | active | settled | written | The state store could not look up a migration record by its id or begin reading the migration table. |
 | `state_migration_read_failed` | error | none | 0.12.0 | active | settled | written | The migration inventory scan started but could not read a result row. |
 | `state_migration_record_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration record missing. |
-| `state_migration_schema_conflict` | error | none | 0.12.0 | active | settled | written | A state migration found the current document holding the migration's payload under a schema version that is neither its source nor its target, and wrote… |
+| `state_migration_schema_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
 | `state_migration_schema_unchanged` | error | none | 0.12.0 | active | settled | written | A state migration was refused before any write because its source and target schema versions were the same. |
-| `state_migration_state_conflict` | error | none | 0.12.0 | active | settled | written | A state migration found its own record already stored while the current document still held the payload under the source schema version, and wrote nothing. |
+| `state_migration_state_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state conflict. |
 | `state_migration_state_missing` | error | none | 0.12.0 | active | settled | written | The store has the record of the active catalog's migration from the old pointer file, but not the catalog document that record describes. |
 | `state_migration_write_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused to insert the record of a state migration after its document revision was written in the same transaction. |
 | `state_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state revision overflow. |

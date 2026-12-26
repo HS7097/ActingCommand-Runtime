@@ -3234,12 +3234,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A state migration found the current document holding the migration's payload under a schema version that is neither its source nor its target, and wrote nothing. No path in this build emits this code.",
-      "common_causes": "None in this build. The active catalog pointer is only ever stored under the target version, and a release baseline that already exists is refused earlier as release_boundary_already_present. A document row altered by hand is refused earlier as state_document_invalid or state_document_integrity_mismatch.",
-      "handling": "If it appears, an internal invariant of the state store broke. Keep the state database, the ledger and the daemon output, report a defect and do not retry. Both versions are fixed in the program, so there is no other migration to choose; do not edit the stored version, and infer nothing else from the code."
+      "description": "The runtime state store reports state migration schema conflict.",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "state_migration_schema_unchanged": {
       "category": "error",
@@ -3274,12 +3274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A state migration found its own record already stored while the current document still held the payload under the source schema version, and wrote nothing. No path in this build emits this code.",
-      "common_causes": "None in this build. No writer stores a document under either migration's source version: the active catalog pointer is only ever stored under the target version, and a release baseline that already exists is refused earlier as release_boundary_already_present.",
-      "handling": "If it appears, an internal invariant of the state store broke. Keep the state database, the ledger and the daemon output, report a defect and do not retry. Do not edit or remove the migration record or the document to get past it, and infer nothing else from the code."
+      "description": "The runtime state store reports state migration state conflict.",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "state_migration_state_missing": {
       "category": "error",
