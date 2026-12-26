@@ -519,12 +519,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Workflow #411 A29: the frame cleaner removed a due frame or moved an error or Lab frame into its kept folder, but could not delete the frame's use lock artifact-use-locks/<name>.lock in the state root. The frame counts as removed or moved; the lock file stays. Reported once per object per process.",
-      "common_causes": "Another program (a backup or indexing tool, security software) holds the lock file open without delete sharing; access to the state root's artifact-use-locks folder denied.",
-      "handling": "Close or exclude whatever holds the state root's artifact-use-locks folder; a lock file left there is harmless."
+      "description": "The frame cleaner deleted a due frame or diagnostic JSON object, or moved a frame into its kept folder, but could not delete its use lock file. The removal or move stands and is counted; the file artifact-use-locks/<artifact_id>.lock stays in the state root. Reported once per object per process.",
+      "common_causes": "Another program, such as a backup or indexing tool or security software, holds the lock file open without sharing it for deletion, or access to the state root's artifact-use-locks folder is denied.",
+      "handling": "Nothing has to be repeated: the frame or object is already deleted or moved, and a lock file left behind does no harm. artifact_id names the lock file. entry, when present, is not the lock's place but the kept folder the deleted frame was in. If this comes back, use os_error or io_kind to find what holds or protects artifact-use-locks, and close or exclude it. Delete a left lock file by hand only while the Runtime is stopped."
     },
     "emulator_restart_stop_failed": {
       "category": "error",
@@ -3389,12 +3389,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog generation source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded activation or rollback whose version or lineage does not follow from the generation active before it. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "A catalog.activated record kept the catalog id without a higher version, or a catalog.rolled_back record led neither to a lower version of the same id nor to another id's generation that had been active before. This build does not plan such a transition, so another build may have written the record.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the catalog.activated and catalog.rolled_back records in ledger order. If a newer build wrote them, run that build again; otherwise restore the whole state root from a backup made before the record and report the defect. Do not edit the ledger or repeat the switch."
     },
     "catalog_hash_invalid": {
       "category": "error",
@@ -3429,12 +3429,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog intent identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded catalog transition intent without an action id, so no outcome can be matched to it. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "This build refuses to write a transition intent without an action id, so the record may come from another build or from a Runtime defect. A ledger row edited by hand fails the ledger's own record check first, with another code.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same record, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Keep the ledger as evidence, find the catalog.transition_intent record without an action id and the build that wrote it, and report the defect. Restore the whole state root from a backup made before that record. Do not edit the ledger or repeat the switch."
     },
     "catalog_intent_source_conflict": {
       "category": "error",
@@ -3449,12 +3449,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog intent source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a transition intent that the Runtime's policy module did not record, or whose action id an earlier intent without an outcome already holds. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The record names another source, module or actor, or an action id was used twice. This build gives every catalog switch a new action id and a fixed origin, so the record may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the origin and action id of the catalog.transition_intent records in ledger order; an intent that an interrupted switch left without an outcome is not by itself the fault. Report the defect and restore the whole state root from a backup made before the conflicting record. Do not edit the ledger or add an outcome."
     },
     "catalog_legacy_pointer_pending": {
       "category": "error",
@@ -3549,12 +3549,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog migration source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Evidence of the one-time move of the active catalog pointer from its legacy file into the state database conflicts with itself or with the catalog history in the ledger. operation says which: migrate_active_catalog is the move itself, only at a Runtime start; project_policy_catalog is the replay of the recorded move.",
+      "common_causes": "At migrate_active_catalog, active.json names another generation than the ledger's records, for example a stale copy put back after later switches. At project_policy_catalog, a state.migrated record of the pointer is repeated, has another origin or target schema, or names another generation than the one active before it; this build writes none of these.",
+      "handling": "At a start the Runtime does not start, and restarting alone does not help. At migrate_active_catalog the legacy file is still in place: compare active.json in the state root's policy/catalogs directory with the ledger's catalog records. If the ledger already holds the pointer's state.migrated record, or this state root never had that file, it is a leftover: move it out of the state root, keep it, and start again. Otherwise restore the whole state root from a backup made before the conflict and report the defect. At project_policy_catalog look at the pointer's state.migrated record first: if its target schema version is not actingcommand.catalog-state.v1, another Runtime build most likely wrote it, so run that build; in every other case restore the whole state root from such a backup and report the defect. host_halted true means a project interface read met it while the Runtime ran and the whole Runtime stopped; in check-config only that check fails. Do not edit the ledger or the state database."
     },
     "catalog_migration_source_missing": {
       "category": "fatal",
@@ -3569,12 +3569,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog migration source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime refused to start: its state database holds a migration of the active policy catalog for which the ledger has no state.migrated record. The two are written in one transaction, so the stored records contradict each other, and the same records refuse every later start. An ordinary state document's migration missing there would be recorded during the start; the catalog's is not.",
+      "common_causes": "Part of runtime-state.sqlite, which holds both the state tables and the ledger, was restored, replaced or edited apart from the rest, or a defect left the two out of step.",
+      "handling": "Restarting does not help, and the watchdog holds this fatal outcome instead of starting the Runtime again. Keep the whole state root unchanged as evidence. Compare the state_migrations row whose data names the state key policy.catalog.active with the ledger's state.migrated records: its migration_id is missing there. This version has no command that adds the record. Restore the state root from a backup in which the two agree, or report a defect; do not add or delete either record by hand."
     },
     "catalog_outcome_identity_missing": {
       "category": "error",
@@ -3589,12 +3589,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded activation, rollback or failed transition without an action id, so its intent cannot be found. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "This build checks that an outcome carries its intent's action id before it writes the outcome, so the record may come from another build or from a Runtime defect. A ledger row edited by hand fails the ledger's own record check first, with another code.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same record, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Keep the ledger as evidence, find the catalog.activated, catalog.rolled_back or catalog.transition_failed record without an action id and the build that wrote it, and report the defect. Restore the whole state root from a backup made before that record. Do not edit the ledger or repeat the switch."
     },
     "catalog_outcome_intent_missing": {
       "category": "error",
@@ -3609,12 +3609,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome intent missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded transition outcome whose action id belongs to no earlier intent that still lacks an outcome. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The intent is absent or comes later in the ledger, or an earlier outcome already answered it. This build records the intent durably before its single outcome, so the records may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the action ids of the catalog.transition_intent, catalog.activated, catalog.rolled_back and catalog.transition_failed records in ledger order. Report the defect and restore the whole state root from a backup made before the unmatched outcome. An intent added later cannot repair it; do not edit the ledger."
     },
     "catalog_outcome_source_conflict": {
       "category": "error",
@@ -3629,12 +3629,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded transition outcome that shares its intent's action id but not its other details. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The two records differ in origin, links, action, catalog id, version or hash, previous catalog hash or promotion. This build writes both from the same data, so the records may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the outcome with the catalog.transition_intent record of the same action id, member by member, and report the defect with both. Restore the whole state root from a backup made before the outcome. Do not edit either record or repeat the switch."
     },
     "catalog_plan_generation_mismatch": {
       "category": "error",
@@ -3709,12 +3709,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog pointer generation mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog generation loaded by the pointer's hash is not the generation the pointer describes, so the pointer was refused. operation names the pointer: load_active_catalog the active one in the state database, migrate_active_catalog the legacy file, project_policy_catalog the one a recorded migration stored.",
+      "common_causes": "The generation's manifest.json may have been edited, or its directory replaced by a copy staged elsewhere, so that the source records differ while the catalog content still matches its hash. For the legacy file, active.json itself may have been edited. A changed database row fails its integrity check first, with another code.",
+      "handling": "Restore the whole generation directory the pointer names from a copy of the same state root; do not write a manifest by hand. It is under policy/catalogs/generations in the state root, named by the hex digits of the pointer's catalog hash; operation says where that hash is. For load_active_catalog it is the catalog_hash of the newest catalog.activated or catalog.rolled_back record, never of a catalog.transition_intent or catalog.transition_failed; without such a record, look as for project_policy_catalog. For project_policy_catalog it is the generation active when the pointer was migrated: the catalog_hash of the last catalog.activated or catalog.rolled_back before the pointer's state.migrated record, else the previous_catalog_hash of the first catalog record after it; with neither, restore the whole generations directory. For migrate_active_catalog it is the catalog_hash in active.json in policy/catalogs, and that file may be what needs restoring; but if the ledger already holds the pointer's state.migrated record, or this state root never had that file, it is a leftover: move it out of the state root, keep it, and start again. At a start the Runtime does not start until this is repaired, and restarting alone does not help. With host_halted true the whole Runtime stopped while running: a catalog switch (load_active_catalog) was rolled back and the earlier generation stays active, or a project interface read (project_policy_catalog) failed. In check-config only that check fails."
     },
     "catalog_pointer_invalid": {
       "category": "error",
@@ -3729,12 +3729,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog pointer invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog pointer was read but could not be decoded as a catalog pointer, so the active generation could not be loaded. operation names the pointer: load_active_catalog the active one in the state database, migrate_active_catalog the legacy file, project_policy_catalog the one a recorded migration stored.",
+      "common_causes": "The legacy active.json may be damaged, cut short or hand-edited. A pointer in the state database may hold members this build does not accept because another build wrote it; a damaged database row fails its integrity check first, with another code.",
+      "handling": "At a start the Runtime does not start, and restarting alone does not help. For migrate_active_catalog look at active.json in the state root's policy/catalogs directory: if the ledger already holds the pointer's state.migrated record, the file is a leftover, so move it out of the state root, keep it, and start again; otherwise restore the file from a backup. For the other two, run the build that wrote the state root, or restore the whole state root from a backup. With host_halted true the whole Runtime stopped while running, on a catalog switch that was rolled back or on a project interface read; the next start will refuse too. In check-config only that check fails."
     },
     "catalog_pointer_version_unsupported": {
       "category": "error",
@@ -3749,12 +3749,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog pointer version unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog pointer, or the state document that holds it, declares a schema version this build does not read, so the active generation could not be loaded. operation names the pointer: load_active_catalog the active one in the state database, migrate_active_catalog the legacy file, project_policy_catalog the one a recorded migration stored.",
+      "common_causes": "Another build wrote the pointer in another format, for example a newer Runtime before this older one was put back. The legacy active.json may also have been edited or come from elsewhere.",
+      "handling": "This build has no converter for another version, so restarting it does not help: at a start the Runtime does not start. For migrate_active_catalog look at active.json in the state root's policy/catalogs directory: if the ledger already holds the pointer's state.migrated record, or this state root never had that file, it is a leftover, so move it out of the state root, keep it, and start again; otherwise run the build that wrote its schema_version, or restore that file from a backup. For the other two, run the build that wrote the state root, or restore the whole state root from a backup this build wrote. Do not change the version by hand. With host_halted true the whole Runtime stopped while running, on a catalog switch that was rolled back or on a project interface read; the next start will refuse too. In check-config only that check fails."
     },
     "catalog_previous_source_mismatch": {
       "category": "error",
@@ -3769,12 +3769,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog previous source mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Replaying the ledger's catalog history, the host met a successful transition whose previous catalog hash is not the generation active just before it (either one may be absent). The active catalog was not derived.",
+      "common_causes": "An earlier catalog activation, rollback or migration record is missing or altered, or the transition's own record is. The Runtime records a transition only over the generation that is active, so the other cause is a Runtime defect.",
+      "handling": "A start and actingd check-config refuse the state root, and every restart replays the same records and is refused again. A running Runtime meets it while answering a ProjectInterface request and halts (host_halted true). Keep the state root; restore it from a backup whose catalog history is whole, or report a defect. Do not edit the ledger or repeat the transition."
     },
     "catalog_projection_identity_mismatch": {
       "category": "error",
@@ -3889,12 +3889,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog rollback source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Replaying the ledger's catalog history, the host met a successful rollback that names no previous generation before any activation or migration had made a catalog active. The active catalog was not derived.",
+      "common_causes": "The rollback record was altered or a Runtime defect wrote it: the Runtime records a rollback only while a catalog is active, and names that catalog. A rollback that names a missing previous generation is catalog_previous_source_mismatch instead.",
+      "handling": "A start and actingd check-config refuse the state root, and every restart replays the same records and is refused again. A running Runtime meets it while answering a ProjectInterface request and halts (host_halted true). Keep the state root; restore it from a backup whose catalog history is whole, or report a defect. Do not edit the ledger or repeat the rollback."
     },
     "catalog_source_hash_mismatch": {
       "category": "error",
@@ -6681,12 +6681,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports eligible since unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A note on a policy decision: this task and instance were found waiting in the first evaluation after a Runtime start, so how long they had waited before is unknown and their waiting time counts from this evaluation. The note is added after the decision was made; it changes no decision and holds back no dispatch.",
+      "common_causes": "Waiting times are kept in memory only and are not rebuilt from the ledger, so every pair that is waiting in the first evaluated cycle after a start gets this note.",
+      "handling": "Nothing to do. The decision's own reasons, listed before this note, say why the task did or did not run. Later evaluations count the waiting time normally and do not repeat the note."
     },
     "empty_execution_backend_registry": {
       "category": "error",
@@ -6761,12 +6761,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control adb not ready.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An emulator start reached the running state and its reported ADB port was bound, but adbd on that port did not answer within the ADB wait, or a shutdown request ended the wait. The launch was made and the emulator most likely runs; whether the instance becomes usable is not confirmed. No connection preparation, device.connected fact or startup package follows, and the binding keeps the reported port. A restart whose Stop was confirmed fails with this code as it stands.",
+      "common_causes": "adbd inside the emulator came up slowly after MuMuManager reported the instance running, or the host's adb could not connect to the reported port.",
+      "handling": "Do not send another start or restart blindly: the emulator was already launched. Read the raw_text of the foreign_other_error link for the port, the time waited, whether a shutdown ended the wait and the last ADB error. Then run a self-check (actinglab emu selfcheck): it reads the emulator's status and, once ADB answers, prepares the instance without another start. The emulator watch does the same by itself while emulator_control.watch_enabled is true and no pause holds the instance. Start or restart only when that check finds the emulator stopped or ADB still silent."
     },
     "emulator_control_busy": {
       "category": "error",
@@ -6801,12 +6801,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control endpoint unresolved.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Defensive check: an emulator start was accepted as running, but its result carries no usable ADB port, so no endpoint is bound and the action fails with its effect unconfirmed. No path in this version emits it: the device layer accepts a start as running only once MuMuManager reports a nonzero ADB port, so a start without one ends as emulator_control_wait_timeout.",
+      "common_causes": "None in this version. An emulator provider that answers a start as running without an ADB port would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke. Keep the request's records and the Runtime version and report a defect; conclude nothing else from it. Do not start or restart the emulator again on the strength of it: the launch had already been made when it was raised. Read the instance's actual state first (actinglab emu selfcheck)."
     },
     "emulator_control_failed": {
       "category": "error",
@@ -6829,12 +6829,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control failed. Workflow #469 V0 (since 0.12.62): stage, when present, is the step of the emulator control the failure arose at, and device_category the device diagnostic's category. Workflow #469 H3 (since 0.12.62): every provider control failure built under this code carries stage, the step its primary detail records (a MuMuManager step: the control command's exit, error envelope or launch error; the tool's run, timeout or path; an info reader stage; without a device diagnostic the default mumu_manager_control), and device_category when the failure carries a device diagnostic. The receipt and a settled timeout's cause carry both; the ledger's runtime.failed record gains only device_category, its stage stays the lifecycle stage runtime_lifecycle_operation_cleanup, so a reader who needs the device stage reads the receipt. The cause a failed restart wraps is a newly built outcome and carries neither.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A MuMuManager start or stop of an emulator instance failed for a reason other than an expired readiness wait. Unless MuMuManager could not be run at all, the command was sent and whether it still took effect is not confirmed. On the receipt, stage names the step that failed and device_category its kind; the ledger's runtime.failed record carries device_category but keeps its lifecycle stage in stage, and names the step in its diagnostic detail. As a caused_by link it is no failure of its own: under emulator_control_timeout_settled the step counted as done, and under emulator_restart_stop_failed or emulator_restart_start_failed it names the failed phase and carries neither value.",
+      "common_causes": "MuMuManager could not be run, did not answer within its time bound, exited with an error (exit_code) or answered an error envelope; the instance reported a launch error; or a status read during a stop was refused.",
+      "handling": "Do not send the start or stop again blindly. Read stage, exit_code and the raw_text of the foreign_mumu_manager_error or foreign_other_error link: with an exit_code, or with the stage mumu_manager_timeout, the command was sent and may have worked. Then read the instance's present state (actinglab emu selfcheck reads the emulator's status). If the wanted state holds, send nothing more; otherwise correct what the link names and send the control once. Under emulator_control_timeout_settled there is nothing to do."
     },
     "emulator_control_instance_unconfirmed": {
       "category": "error",
@@ -6849,12 +6849,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control instance unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Defensive check: an emulator control answered success, but the state it returned is not the requested one or it names another instance index than the instance's binding, so the endpoint is not rebound and the action fails with its effect unconfirmed. No path in this version emits it: the control runs on the index of the same binding, and the device layer answers success only after reading the requested state.",
+      "common_causes": "None in this version. An emulator provider that answers a control for another instance, or success without the requested state, would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke. Keep the request's records and the Runtime version and report a defect; conclude nothing else from it, not even which instance was driven. Do not send the control again on the strength of it: a command had already been sent. Read the actual state of the instance, and of any other emulator instance on the host, before further control."
     },
     "emulator_control_wait_timeout": {
       "category": "error",
@@ -6878,12 +6878,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports emulator control wait timeout. #503 EMU-UNSTOP (since 0.12.128): a restart's Stop (an operator's restart or the stuck-recovery ladder's emulator-restart rung) whose old emulator still ran at emulator_control.restart_exit_wait_ms, whose one own emulator process the Runtime then ended (emulator_instance_process_ended) and whose status then read stopped, carries ended_process_count. EMU-HANG H1 (since 0.12.139; the coordinator's rulings of 12-06): an automatic Stop (the idle action's stop_emulator, relief's stop among them) whose readiness wait expired waits and ends the same way and is no failure once its status reads stopped; still running at the bound it fails with this code, carrying instance_process_problem (unread with emulator_control.end_unstoppable_instance false; instance_held when, at the end, a scheduling pause or an operator's request had come to hold the instance since the Stop was sent, fix round 1; processes_unlisted, root_unknown, command_line_unreadable, created_unreadable, not_found, several_found, end_failed with os_error, or still_running with ended_process_count), absent only when a shutdown cut the wait short.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "MuMuManager accepted a start or stop of an emulator instance, but the instance did not read running or stopped within the readiness wait. The command was sent; whether it takes effect later is not confirmed. process_started, android_started and adb_port_present are the last status read during the wait, absent when none answered; device_process_present says whether a stop's last process listing still showed the instance's device process. An automatic stop (the idle action's) fails with this code only after it also waited for the old emulator to exit, and then carries instance_process_problem unless a shutdown cut that wait short. It is also the caused_by link of a failed emulator restart.",
+      "common_causes": "The emulator was slow to boot or hung while stopping, the started instance reported no ADB port, or MuMuManager's status reads did not answer or, during a start, kept failing.",
+      "handling": "Do not send the start or stop again blindly. Read the instance's present state first (actinglab emu selfcheck reads the emulator's status). After a start: if it runs now, the self-check prepares it; start again only when it reads stopped. After a stop: if it reads stopped, nothing is left to do; if it still runs, read device_process_present and instance_process_problem (with os_error or ended_process_count) for what kept it: instance_held means a pause or an operator's request has taken the instance over, unread that the Runtime did not read its processes, as with emulator_control.end_unstoppable_instance false. A stop by hand ends no process; while that key is true, an emulator restart ends the instance's own hung emulator process. In a recovery ladder's emulator restart, the stop's record alone does not mean the restart failed: its start follows once the old emulator has exited."
     },
     "event_fingerprinter_failed": {
       "category": "error",
@@ -8001,12 +8001,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports fenced step not reclaimed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime could not end the fenced device step of an input, an application command or a session close, because something still held the step's write authority. Whether that device call has finished acting is not confirmed. The Runtime records the failure, marks its resources unconfirmed in the owner journal and halts: a receipt says host_halted true, and every instance stops, not only the one concerned.",
+      "common_causes": "A device call outlived its time bound and has not returned, for example a MuMu (Nemu) library call of an input or of the session's close.",
+      "handling": "Do not send the input, the application command or the close again: it may have taken effect, or may still do so. Read the ledger first: when the step's own terminal says it was committed or completed, the action took effect and only its end failed; any other end leaves its effect open. The watchdog does not start the Runtime again after this (watchdog_owner_retained_unconfirmed). Make sure the old actingd process has exited, then start the Runtime deliberately; that start releases the retained owner. Afterwards run a self-check of the instance and look at its screen before any further action. If it repeats, report it with the touch and capture backends in use."
     },
     "fixture_capture_outside_simulation_scope": {
       "category": "error",
@@ -9276,12 +9276,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input.",
-      "common_causes": "The after_page given to ac_lab_do (actinglab do --after-page) is not spelled as one of the package's page ids: a short or misspelled id, or a page of another package.",
-      "handling": "Give after_page the full page id as the package declares it, or leave it out; nothing ran on the device."
+      "description": "A Lab do on a live instance named an arrival page (after_page) that is not a page id of the package the request gave. The Runtime denied the request before it took a lease, captured a frame or sent any input.",
+      "common_causes": "after_page is a shortened or misspelled page id, or the id of a page of another package; ids are compared exactly.",
+      "handling": "Give after_page the full page id exactly as the package declares it, check that the request names the intended package, or leave after_page out, in which case the operation takes one frame after the input and waits for no page. Nothing reached the device, so the corrected request can be sent."
     },
     "lab_arrival_shutdown": {
       "category": "error",
@@ -10301,12 +10301,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor import conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime refused to start: while it rebuilt the monitor registry from the ledger, it met a recorded monitor import that differs from the import recorded before it. The ledger contradicts itself, and the same ledger refuses every later start. Only a start that replays the history makes this check, that is one on a state root whose ledger has no tagged_state_enabled record yet; a start that loads the tagged records does not.",
+      "common_causes": "The ledger holds two different monitor imports, for example after records of two state roots were brought together, or through a defect. The Runtime itself records one import and afterwards only repeats that same one.",
+      "handling": "Restarting does not help, and the watchdog holds this fatal outcome instead of starting the Runtime again; each refused start only adds another runtime.failed record. Keep the whole state root unchanged as evidence. Find the ledger records whose runtime state is monitor_imported and compare their source hash, revision and instances with each other and with the file monitor.journal in the state root, to tell which import does not belong. This version has no command that removes or corrects a ledger record. Restore the state root from a backup taken before the second import, or report a defect; do not edit or delete monitor.journal to get past it."
     },
     "monitor_import_source_conflict": {
       "category": "fatal",
@@ -10321,12 +10321,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor import source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, monitor.journal in the state root is not the file the ledger records as imported. The Runtime refuses to start. The start compares the file's presence, length, SHA-256, final revision and monitors with the recorded import; a missing file counts as an empty import. Neither the file nor the import is changed.",
+      "common_causes": "The file was added, edited, replaced or removed after its one-time import, or the state root was copied or restored without it: ledger-maintenance restore does not copy this file.",
+      "handling": "Restarting does not help: every start repeats the comparison, and the watchdog holds this fatal stop. Read the ledger's monitor_imported state record. Its import source gives the sha256 and length the file must have; no source means that no file existed. Put the recorded file back, or move a file that was not there out of the state root, then start actingd yourself. No command of this build imports the file again. If the recorded file is lost, keep the state root and report it."
     },
     "monitor_instance_unknown": {
       "category": "error",
@@ -10361,12 +10361,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor journal too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, monitor.journal in the state root is longer than the 4 MiB import limit. Its content is not read and the Runtime refuses to start. The start reads this file whether or not an import is already recorded; a recorded import was always within the limit, so with one the file has changed since.",
+      "common_causes": "The file grew or was replaced after its import, or an old state root whose journal exceeds 4 MiB meets its first import.",
+      "handling": "Restarting does not help: the file is measured at every start, and the watchdog holds this fatal stop. The limit is not a setting. If the ledger has a monitor_imported state record, put back the file with the sha256 and length of its import source, or move the file out of the state root when the record names no source; then start actingd yourself. Without such a record, keep the file unedited and report it: this build cannot import it, and a start without the file records an empty import for good."
     },
     "monitor_ledger_failure": {
       "category": "error",
@@ -11591,12 +11591,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner revision overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The last record of the owner journal already carries the largest 64-bit revision, so the next owner record could not be numbered. The host wrote no record for the change it was making.",
+      "common_causes": "Each owner record raises the revision by one, so ordinary use cannot reach the limit. The journal (owner.lock in the state root) was most likely altered or damaged in a way its own checks accept.",
+      "handling": "Restarting does not help: every start and every offline command that writes the owner journal (ledger-maintenance, claim-state-root, unlock-owner) reads the same record and is refused. If host_halted is true, a running Runtime halted while granting or ending a lease or while opening or closing a device: reconcile that work first. Keep a copy of the state root, then restore it from a backup or report the damage. Do not edit or reset the revision."
     },
     "owner_sync_failed": {
       "category": "error",
@@ -11734,12 +11734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's own check refused the performance monitor's settings. The start was refused before the state root was touched, or actingd check-config failed; nothing was written.",
+      "common_causes": "In this build only a performance.monitor.control_freshness_multiplier so large that its product with performance.monitor.sample_interval_ms does not fit in 64 bits gets this far. Every other bad monitor value is refused earlier by the configuration check, which names its key.",
+      "handling": "Lower performance.monitor.control_freshness_multiplier in the configuration file, or leave it out for the default, and run actingd check-config before starting. Starting again with the same file is refused again. If that value is ordinary, keep the file and report a defect: the host's check and the configuration check disagree."
     },
     "performance_contention_dispatch_deferred": {
       "category": "error",
@@ -11834,12 +11834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The performance controller's settings are invalid. With operation validate_performance_control_config a start or actingd check-config was refused and nothing was written; with apply_performance_control_resources a running Runtime found the heavy-dispatch limits in effect invalid and halted.",
+      "common_causes": "At a start or in check-config: performance.pacing.clock_jump_ms below the controller's fixed 4000 ms cooldown, which the configuration check accepts. While running there is no cause in this build: a zero limit, or a paused limit above the normal one, is refused when the file or an instruction is checked.",
+      "handling": "For a refused start or check-config, set performance.pacing.clock_jump_ms to 4000 or more, or leave it out for the default, and run actingd check-config again; the same file is refused at every start. For apply_performance_control_resources an internal invariant is broken: keep the ledger and the configuration in effect, report a defect and do not repeat the request."
     },
     "performance_control_duration_overflow": {
       "category": "error",
@@ -12589,12 +12589,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance threshold invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's own check found the performance monitor's pressure, severity or stutter thresholds inconsistent. No path in this build emits it: the configuration check refuses the same values first.",
+      "common_causes": "None in this build. The configuration check applies the same rules to performance.pressure.thresholds, performance.pressure.severity and performance.monitor.stutter_frame_gap_ms before the host receives them, and its refusal names the key.",
+      "handling": "If it appears, an internal invariant is broken: the start or actingd check-config was refused before anything was written. Keep the configuration file and the output and report a defect. Do not start again with the same file, and do not infer from this code which threshold is wrong."
     },
     "planning_document_invalid": {
       "category": "error",
@@ -15162,12 +15162,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Rebuilding scheduling outcomes from the ledger, the host found a scheduled run recorded as completed with success but no task terminal of that run before the completion record. The rebuild stopped; the run was not repeated.",
+      "common_causes": "The terminal record is absent, or its instance, correlation, task, run or lease identity differs from the completion's. The ledger may be damaged or altered, or a Runtime defect may have recorded a completion without its terminal.",
+      "handling": "If the Runtime did not start, restarting does not help: every start reads the same records. If a running Runtime halted while reconciling settlements, its next start meets them too. Compare the latest successful run of each task and instance, and earlier runs of tasks that declare a remedy, with its task terminal. Keep the state root; restore it from a backup or report a defect. Do not rerun the task or add a terminal to fill the gap."
     },
     "policy_run_terminal_not_unique": {
       "category": "error",
@@ -16904,12 +16904,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery environment not ready.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A recovery ladder's application or emulator restart rung could not prepare a working device connection, so the rung failed before running the startup package. The Runtime keeps running.",
+      "common_causes": "The connection check failed after the application restart rung stopped the application of an instance under a resource fence, before starting it again; or, after the emulator restart rung started the emulator and Android had booted, the check failed in a way that is not retried, or the readiness window ended after at least one failed check.",
+      "handling": "The ladder goes on to its next configured rung by itself; do not control the instance while the ladder holds it. Then read the rung's record and the instance's preparation records for the side that failed, capture or touch. After the application rung the application may still be stopped and the fence still in place; after the emulator rung the emulator was restarted. Verify that state and restore the connection before starting the application again."
     },
     "recovery_ladder_adb_not_ready": {
       "category": "error",
@@ -17204,12 +17204,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release fact identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the release reconciliation found two ledger records where only one may exist. The Runtime refuses to start. The pair is two state.migrated records of release.legacy.baseline, two staged, activated or rolled_back records of one release member frozen in that baseline, or two release.transition_failed records of one switch intent. The start chooses neither and deletes nothing.",
+      "common_causes": "This build looks for an existing record before it writes a baseline or member record, so the second one may come from another build or program, or from records copied into the ledger. No command or request of this build starts a release switch, so a pair of failure records has such a source too.",
+      "handling": "Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build removes or corrects a ledger record. Keep the whole state root. In a copy of runtime-state.sqlite compare the event_id, sequence, links and payload of the two records, and report both. Do not delete one to get past the check. Without a fix, the only way back is a complete copy of the state root made before the second record, which loses every later record."
     },
     "release_failure_fact_undurable": {
       "category": "error",
@@ -17224,12 +17224,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release failure fact undurable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A release switch was rolled back, but its failure record could not be built, written or read back, which halts the host. No path in this build emits it: no program switches a release set.",
+      "common_causes": "None in this build: only tests call the switch. In the code it follows a failed draft, check or append of the failure record, or a failed observation after the append, so the failure may already be recorded.",
+      "handling": "If it appears, an internal invariant is broken: keep the state root and report a defect. Do not switch again. If the failure was not recorded, the switch's intent has no outcome and every start is refused with release_transition_effect_unresolved, so a restart does not clear it. Do not infer the active release from this code."
     },
     "release_failure_identity_mismatch": {
       "category": "fatal",
@@ -17264,12 +17264,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release intent origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, a release.transition_intent record in the ledger names a source, module or actor other than the Runtime. The Runtime refuses to start. The switch's outcome has not been looked up at this point, so the code does not say whether the switch took effect.",
+      "common_causes": "The record was not written by the Runtime's own release switch, which always names the Runtime as source, module and actor. It may come from another build or program, or from records copied into the ledger.",
+      "handling": "Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build corrects a ledger record. Keep the whole state root. In a copy of runtime-state.sqlite read the origin of the release.transition_intent records and the outcome or failure record with the same transition_id, and report them. Do not switch releases and do not infer from this code whether the recorded switch happened."
     },
     "release_intent_outcome_order_invalid": {
       "category": "fatal",
@@ -17304,12 +17304,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release intent payload invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, a record of type release.transition_intent was read without a transition-intent payload. The Runtime refuses to start. No path of this build emits this code: the ledger validates each record it reads and refuses one whose type and payload differ before the release reconciliation sees it.",
+      "common_causes": "None in this build. It would mean that the ledger's check of record type against payload no longer holds.",
+      "handling": "Seeing it means an internal invariant broke. Keep the whole state root and the start's log, and report the defect. Do not restart to clear it: the same ledger is read again and the watchdog holds this fatal stop. Do not infer from it whether a release switch took effect."
     },
     "release_outcome_identity_mismatch": {
       "category": "fatal",
@@ -17344,12 +17344,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release outcome payload invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the record chosen as the outcome of a release switch had neither an activated nor a rolled_back payload. The Runtime refuses to start. No path of this build emits this code: the ledger refuses a record whose type and payload differ when it reads it, and the outcome is looked up by the type activated or rolled_back.",
+      "common_causes": "None in this build. It would mean that the ledger's check of record type against payload no longer holds.",
+      "handling": "Seeing it means an internal invariant broke. Keep the whole state root and the start's log, and report the defect. Do not restart to clear it: the same ledger is read again and the watchdog holds this fatal stop. Do not infer from it whether a release switch took effect."
     },
     "release_recovery_cursor_invalid": {
       "category": "error",
@@ -17364,12 +17364,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release recovery cursor invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Reading release records at a start, the host received one whose ledger sequence was not after the last one read, or was past the head it reads through. The start is refused. No stored record can cause it in this build.",
+      "common_causes": "None in this build: the ledger reader selects only sequences inside the requested range, in order, and refuses a row whose stored sequence is not its record's (ledger_record_mismatch) before the host sees it. Only a defect in that reader could.",
+      "handling": "If it appears, an internal invariant is broken: keep the state root and the daemon's output and report a defect. A restart of the same build reads the same records, so do not rely on it. Do not edit the ledger or conclude from this code that a release record is damaged."
     },
     "release_recovery_member_invalid": {
       "category": "error",
@@ -17404,12 +17404,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release transition effect unresolved.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the ledger does not settle whether a recorded release switch took effect. The Runtime refuses to start. The switch's intent has neither an outcome nor a failure record that belongs to it, or has both, or its one failure record is not later than the intent, has another origin or other transition data, or does not say not_performed.",
+      "common_causes": "The process stopped or a ledger write failed after the intent was written and before an outcome or failure was. No command or request of this build starts a release switch, so the intent itself may come from another build, or from a program that calls the host's switch methods.",
+      "handling": "Do not switch or roll back again, and do not assume either result. Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build settles or removes an intent. Keep the whole state root. In a copy of runtime-state.sqlite find the intent's transition_id in the release records and in release_transitions, and read release_pointer: a completed switch writes its outcome record, its row and the pointer in one transaction. A repeated switch can reuse the transition_id, so pair the records by correlation and action id as well. Report what these show; the start does not decide from them."
     },
     "request_terminal_event_duplicated": {
       "category": "error",
@@ -19495,12 +19495,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduler cleanup state mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler refused to end a lease as missing or mismatched, yet its list of active leases still holds that exact token. Whether the lease has ended is not confirmed, and lease.transition_failed records the effect as indeterminate. No path of this build emits this code: the scheduler changes a lease and its lookup entry together, and no caller passes this step the explicit release reason that it refuses.",
+      "common_causes": "The scheduler's lookup of leases and its active leases disagree about one token, which means that an internal invariant broke. A lease that is really gone is recorded as already ended instead.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger records of the lease and report the defect. Do not repeat the lease end and do not treat the instance as free. When a request or run meets it, that instance is fenced: instance_resources_fenced names this code as its cause and other instances go on. When the end of a client connection or the lease sweep meets it, the whole Runtime halts. Before new work on the instance, read the Runtime status for its lease and fence, and check the device's own state."
     },
     "scheduling_already_paused": {
       "category": "error",
@@ -19676,12 +19676,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause fact clock overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored pause list (the runtime fact host.scheduling_pause) carries the largest 64-bit observation time, so no later record of it can be written. The new pause list was not recorded.",
+      "common_causes": "Only the Runtime writes this record, at its clock's time or one millisecond after the previous record, so ordinary use cannot reach the limit. The stored record was most likely altered or damaged, or written by a defect.",
+      "handling": "If host_halted is true, a pause, a resume, an automatic lift, or adding or removing an instance failed and the Runtime halted: do not send it again. After a failed removal that instance's session may already be closed, so check how far the change got before going on. Restarting does not help: a start with a pause to restore or hold is refused by the same record, and one without meets it at the next pause or resume. Keep the state root; restore it from a backup or report the damaged record. Do not edit the database by hand."
     },
     "scheduling_pause_fact_invalid": {
       "category": "fatal",
@@ -19696,12 +19696,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports scheduling pause fact invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup could not read the stored list of scheduling pauses (the runtime fact host.scheduling_pause), so the Runtime refused to start. No pause was restored, no instance was prepared and nothing was recorded over the fact. The fact is in the ledger, so every later start on the same state root is refused the same way.",
+      "common_causes": "A row lacks its scope, reason, start time or owner epoch or holds a value of another type, two rows hold the same pause, or the global pause has a deadline. The fact may also have another source or shape, for example when another build wrote it or it was changed outside the Runtime.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Read the newest host.scheduling_pause with actingledger facts and compare each row with the members listed in contracts/scheduling-pause.md. If this began with a change of build, the build that wrote the fact may still start; lift the pauses there first. No command of this build rewrites the fact while the Runtime is down: keep the whole state root, put back an earlier complete copy of it if there is one, knowing that later records are lost, and report a defect. After a repair, check which instances should be paused before work runs."
     },
     "scheduling_pause_origin_missing": {
       "category": "error",
@@ -21740,12 +21740,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A standard-pack game directory or root file, or the root directory itself (then without game), could not be read (an I/O failure other than a root file's absence; the OS error is the cause). Recorded at startup; a run that needs the root is refused in preparation (Workflow #373 NAV-6). A broken root never stops the Runtime.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not read the configured standard-pack root directory (then without game) or something in a game's root, or could not carry a scheduled package's path in a task request. path names the place.",
+      "common_causes": "The root directory is absent, or access to it, a root file or the tables folder failed; the linked cause is the OS error. A root file that is merely absent is not this code. Without a linked cause the package path is longer than 32 KiB or holds a NUL character.",
+      "handling": "Read path, game and the linked OS error, and restore access to that place. With an OS error the Runtime keeps running: a start or a schedule check records it and goes on, and only the run, Lab request or view that needed the root is refused. The root is read again each time, so no restart is needed. Without one the policy driver ends and the Runtime stops: shorten standard_packs.root or the package's directory before starting again."
     },
     "standard_pack_table_missing": {
       "category": "error",
@@ -22177,12 +22177,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start the recorded host.config_overrides fact is not of the shape this build writes; the start fails, and every later start until the ledger is repaired. Workflow #513 B1-1a: also an ApplyInstanceChange whose restore of the Runtime's own instruction values over the candidate refuses them as not of that shape, the Runtime's own failure (fatal), never the candidate's.",
-      "common_causes": "A ledger written by another build; for an ApplyInstanceChange, instruction values in effect that this build cannot restore, a defect of the Runtime.",
-      "handling": "Restore a ledger this build wrote, or move the state root aside."
+      "description": "At a start, the stored host.config_overrides fact is not a list of instruction rows this build can read, so the settings changed by instruction cannot be restored and the start fails. An instance change runs the same check on rows the Runtime has just generated; those always pass, so a failure there would be the Runtime's own defect and would halt it.",
+      "common_causes": "The fact is not the Runtime's own record list, or a row repeats a key, lacks a field it needs or holds a field, base source or channel this build does not know; a newer build may have written it. A key that is gone or a value that no longer fits only leaves a note and never gives this code.",
+      "handling": "Read operation. For restore_config_overrides, a restart reads the same fact and fails again: keep the state root and run the build that wrote the rows, or bring back a verified backup of the whole root. For apply_instance_change, nothing of the change was written and neither the candidate nor the stored fact is at fault: keep the request, the instruction values in effect and the first failure, and report a Runtime defect. If host_halted is true, check after the restart which settings and instances are in effect before trying another change."
     },
     "host_config_overrides_persist_failed": {
       "category": "error",
@@ -24325,12 +24325,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "A message of the Runtime to a registered channel failed, or the worker's own iteration did (Workflow #432 AGT-1b; contracts/agent-wake.md): agent_delivery_state says how the wake ended (failed, unknown, expired, body_failed) and agent_delivery_problem why. A runtime.failed record with system links and no instance link, at most one per wake and one per backoff, so it reaches no ladder, fence or pause; only its operation fails. The client's own words are in the wake's delivery detail file.",
-      "common_causes": "The channel's session refused the message or could not be reached for delivery.give_up_ms; a Runtime stop while a write was under way (unknown); a body folder that cannot be written.",
-      "handling": "Read the wake's row in host.agent_wake and its <body file>.delivery.json. An unknown wake may have arrived and is never sent again; send anew only if it did not."
+      "description": "A message of the Runtime to a registered channel was not confirmed as delivered, or the worker that sends these messages failed at its own work. agent_delivery_state, when present, says where that message stands: unknown means one write may have reached the channel's session, and the Runtime never sends it again. No instance, schedule or pause is affected. As the refusal of a wake test it means the queue was full and nothing was queued.",
+      "common_causes": "The session refused the message, the write broke off, or the channel stayed unavailable for agent_wake.delivery.give_up_ms (state expired). The Runtime stopped while a write was under way (interrupted_by_stop, reported by the next start). The message body, its detail file or their folder could not be written, or too many triggers filled the queue.",
+      "handling": "Read agent_delivery_state and agent_delivery_problem, then the message's row in the fact host.agent_wake and, beside the body that file names, its .delivery.json. For unknown, look in the channel's session for the message before passing it on in any other way. failed, expired and body_failed were not delivered and are not tried again: fix the named problem, then pass the message on yourself. With detail_unwritable only the detail file is missing; the state shown is the message's own. Without a state the worker itself failed: wake_queue_full dropped triggers that will make no message, worker_spawn_failed stops all messages until the next start, and after worker_panicked a row left in sending may have been written too."
     },
     "agent_wake_message_too_long": {
       "category": "error",
@@ -25974,12 +25974,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.116",
-      "description": "An input of an iOS handset through acib failed, or its backend refused it before anything was sent (Workflow #479 IOS-RUN, contracts/device-binding.md \"An iOS handset\", \"The input\"): a tap, a long tap, a swipe or a drag (one acib tap, long-tap, swipe or drag child, on the frame and the orientation acib front read for it), a reset (one acib release), or the input's open (one read-only acib hid-probe). It is the caused_by link of input_backend_operation_failed (input_backend_open_failed for the open), with the existing failure records. Its one cause is the required ios_input_problem; beside it acib's own word of the device or the tunnel (acib_problem); Workflow #437 GROUP-PROBE (0.12.136): of a failed open whose acib hid-probe answered its parts and named no problem, the first part that was not answered and acib's words for it (acib_probe_part, for example stream_status:no_answer), the cause unchanged; never acib's error text, its standard error, its session number or the command line. The Runtime never ends a touching child before its wait, which is longer than acib's own deadline. A gesture whose child ended without an answer saying its press was lifted has an unknown result (its effect indeterminate), and every later coordinate input of the handset is denied input_ios_press_unsettled until its application was stopped and launched again. Fix round 2: such a gesture is followed by one bounded acib release that stops the screen's stream a killed child left on the phone (none while the gesture's child may still run); it changes nothing of the input's result, and when it fails, its own input_ios_failed with its cause is this cause's cleanup link. A child whose end the Runtime cannot confirm (acib_not_ended) fences that instance alone. Workflow #479 IOS-INPUT (0.12.136; the coordinator's rulings of 12-05): an ask that pressed nothing (a word of a step before the press with no gesture or one not pressed, or a child the system could not start), and an open's probe whose tunnel was built and a service in it did not answer, is asked again within the same input, three asks at most (each ask again an input_ios_retried warning of the daemon's log); this cause is then the last ask's. A press not known to have ended is never asked again.",
-      "common_causes": "The phone is not plugged in or not trusted by this host (ios_device_not_listed, ios_not_paired); Apple's device service does not answer (ios_device_service_unreachable); the tunnel, the display service or the HID service failed (ios_tunnel_failed, ios_touch_service_failed); the screen's stream did not start (ios_stream_start_failed); acib was killed or crashed during a gesture (acib_answer_incomplete); acib is not at the install root's tools\\acib.exe (acib_missing).",
-      "handling": "Look at a frame of the handset. When the cause says the press may still be held (ios_release_failed, or a child that is gone), restart the application (app restart) before the next press; a reset does not end it. Otherwise act on the cause's word as for application_ios_failed and press again."
+      "description": "An input to an iOS handset through the acib helper failed or was refused, and ios_input_problem says why. A gesture can fail after it touched the screen, so the press may have landed and may even still be held. The same code covers the read-only probe that opens the input and the release sent by a reset, which press nothing. It is the linked cause of input_backend_operation_failed or input_backend_open_failed; as a cleanup link it is the release that followed an unconfirmed gesture and failed too.",
+      "common_causes": "The phone is unplugged, not trusted by this host, or its tunnel, touch service or screen stream did not answer. acib.exe is missing from the install root's tools folder. acib was ended, crashed or gave no readable answer during a gesture.",
+      "handling": "Read ios_input_problem on the link that is not the cleanup link. For a gesture, ios_release_failed, acib_no_answer_in_time, acib_answer_incomplete, acib_answer_unreadable, acib_answer_too_long, acib_errors_unreadable, acib_state_unreadable, acib_readers_not_started and acib_not_ended leave the result unknown; ios_gesture_cut may have touched the screen, and ios_stream_stop_failed follows a complete gesture. In all these cases do not send the gesture again before a fresh frame shows what happened. While a press may still be held, the Runtime refuses further gestures (input_ios_press_unsettled) until the handset's application is stopped and launched again, for example with actinglab app restart; restarting the Runtime forgets that guard but lifts no finger. acib_not_ended also fences the instance. The other problems pressed nothing, and the Runtime already repeated what it could: fix the step they name, with acib_problem or acib_probe_part as detail, then ask again."
     },
     "input_ios_frame_required": {
       "category": "error",
@@ -26636,12 +26636,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: the Runtime ended the process tree of a linear_steps external step (at its exit, its limit, a stop of its run, a handshake or a protocol that failed) and could not confirm, within its bound, that the tree's job holds no process any more; what the program started may still drive the device. Fix round 1: count how many processes the last count of the job found, when it read one, and os_error the system's error of the tree's end, when it gave one. The operation: the instance alone is fenced (instance_resources_fenced, caused by this code), its run ends with the fence as its failure, no effect completion is written and its failed or cancelled terminal carries the program's result; every other instance goes on. The instance stays marked lent (a keyless observation refused device_lent_external, its monitor probe waiting) until that fence is lifted. Where no registered instance takes the fence any more (it was removed meanwhile), the run ends alone with this code; a fence that cannot be written stops the Runtime, as every containment that fails does. The fence is handed on as every fence is, to a resource_fence ladder or to a person.",
-      "common_causes": "A process of the tree that the system cannot end (a process stuck in a driver call), or the job's count that could not be read.",
-      "handling": "Look at the instance's processes; end what the program left by hand, then let the fence's self-check or a person's resume lift the fence."
+      "description": "The Runtime ended an external program that a package step had started, but could not confirm that all its processes are gone. They may still act on the device, and what the program did is not recorded as a completed step. The instance is fenced and gets no new work: instance_resources_fenced carries this code as its cause, and the other instances go on. If the instance was removed meanwhile, only the run fails, with this code.",
+      "common_causes": "A process of the program did not end within the Runtime's bound, for example one stuck in a driver call, or the processes still running could not be counted. count is how many the last count found and os_error the system's error, each present only when it was read.",
+      "handling": "Do not run the step again yet. On the host, look for processes of the program configured as external_runner and end what is left. Do this before a resume or a self-check: a passing self-check lifts the fence without looking at these processes, and a recovery ladder or the fence's own recheck can run one too. Then read the program's result in the run's failed or cancelled terminal and look at the game's screen before deciding whether the step named by pack_operation_id has to be repeated. If the fence itself cannot be recorded, the Runtime halts under that failure's code."
     },
     "device_lent_external": {
       "category": "error",
@@ -27028,12 +27028,12 @@
         "alias": "required",
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.185",
-      "description": "The console's live view, S6 (contracts/live-view.md, \"The managed stream\"; the coordinator's rulings of 12-20 on S6, item 6): a stream for the live views of the device of the application alias was closed, or did not open, and count of its resources are not confirmed closed: the process on this host that runs its server through adb, its adb forward, or an adb command of its open that was not seen to end. The application is not fenced and its work goes on. The process and the forward are tried again before the next stream of the application is opened, which is not opened while either remains, once when the application is removed, and a last time at the shutdown; a command of an open is counted once and cannot be tried again. A daemon line only, never a record or an answer; it names no device.",
-      "common_causes": "adb did not answer while the stream was opened or closed, or the process did not end within its bound.",
-      "handling": "Nothing to do for one line: what was left is tried again. When it repeats, check that adb on this host answers; a left forward holds one local port and nothing else."
+      "description": "A video stream the Runtime had opened only for the console's live views was closed, or failed to open, and count of its resources could not be confirmed gone. They are the stream's server process on this host, its adb port forward, or an adb command of the open. The application named by alias is not fenced and its work goes on. This is a line in the daemon log only.",
+      "common_causes": "adb did not answer while the stream was being opened or closed, or the server process did not end in time.",
+      "handling": "A single line needs nothing. The Runtime tries the server process and the forward again before the next stream of that application, which it does not open while either is left, and also when the application is removed and at shutdown. An adb command that did not end is counted once and cannot be tried again. If the line repeats, check that adb on this host answers. The shutdown's final line for an application follows the last try: what is left then holds only a process on this host or a local port, and can be ended by hand once the Runtime is down."
     },
     "realtime_not_pressed": {
       "category": "error",
@@ -27082,12 +27082,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Realtime S3 (runtime-client 35; the coordinator's rulings of 12-20, item 1, and on S3, items 1, 3, 4 and 5; contracts/runtime-interface.md, RealtimeControl): a realtime judgement of the application (alias) pressed its set's (realtime_set) pause or resume click (realtime_press) presses times and did not see the page the click leads to (the set's paused page after a pause; its battle page without a paused page after a resume) within the set's confirm_within_ms after the last press (realtime_limit confirm) or the request's own bound (total), over captures frames and waited_ms; for a step, a paused page of the set still shown at the entry's settle_within_ms after its resume was pressed; or a failure came after the press (a capture, an evaluation, an input, the lease or the hold; its own outcome the caused_by link, realtime_limit absent). The press was sent and must not be sent again blindly; the game's state is not known. Failed (operation realtime_control); the answer, with the last frames read, rides on the failed receipt and is written as the request's terminal record. A realtime declaration that ends so still stands, its answer naming the declaration.",
-      "common_causes": "A pause menu or a countdown that takes longer than confirm_within_ms to show; a paused page or a battle page the declaration's package does not recognise on this device; a click that lands beside its button, or a battle that takes no press while paused; a frame or the device failing right after the press.",
-      "handling": "Look at the frames of the answer and its caused_by before pressing anything; if the game runs, judge again (a press of the same click within repress_after_ms waits) or pause it by hand. Give the set the confirm_within_ms its screens need, or the package a paused page that is recognised; repress_after_ms and max_presses bound a press sent again."
+      "description": "A realtime takeover pressed the game's pause or resume control but could not confirm the result, so the game may be paused or running. realtime_press names the control and presses counts the presses that were sent. The request failed; its answer, with the last frames read, is on the receipt. If the same request declared the takeover realtime, that declaration still stands.",
+      "common_causes": "The expected page did not appear within confirm_within_ms of the set (realtime_limit confirm) or within the request's own bound (total), for example because of a slow menu, a countdown or a page the package does not recognise. Without realtime_limit, either a step still saw the pause page after its resume, or a capture, an input, the lease or the hold failed after the press and is linked as the cause.",
+      "handling": "Do not press the control again on the strength of this code. Look at the answer's last frames and any linked cause, then take a fresh frame to see whether the game is paused or running; an input linked as the cause is not counted in presses and may have landed as well. After that, act by hand or ask for a new realtime pause or resume, which reads the screen first and presses only on the page that press belongs to. If the right page was on screen but was not recognised or came late, correct the package's page or the confirm_within_ms of realtime_set in the game's realtime.json."
     },
     "contained_task_unknown_screen_pressed": {
       "category": "warning",
@@ -33735,10 +33735,10 @@
     "navigation_route": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Finding the fewest-hops route from the located page to a run's entry over navigation.json's edges (Workflow #373 NAV-5)."
+      "description": "Planning and checking a contained task's navigation to its entry page: entry pages the navigation data does not list, the route from the located page, the hop, locate and step limits, and the last check of the entry before the task's own package runs."
     },
     "navigation_hop": {
       "owner": "runtime-host",
@@ -34255,10 +34255,10 @@
     "recovery_ladder_drill": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: a person's drill of an instance's stuck-recovery ladder (DrillRecoveryLadder, Workflow #390 DRILL-1)."
+      "description": "Admitting a requested recovery ladder drill: checking that the device system supports it, that stuck recovery is enabled for the instance, and that no cooldown, other ladder, shutdown, pause, wait for a person, capacity limit or blackout holds it back."
     },
     "agent_wake_worker": {
       "owner": "runtime-host",
@@ -34359,10 +34359,10 @@
     "apply_instance_change": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.131",
-      "description": "A Runtime host operation (Workflow #513 B1-1a, ApplyInstanceChange): the reading of the named configuration file as the start reads it, and its comparisons with the configuration in use."
+      "description": "Checking a candidate configuration file's change of one instance in a dry run that changes nothing, or checking and applying the addition or removal of one instance while the Runtime runs. A UI-channel refusal of the request can also name this operation."
     },
     "apply_restored_backends": {
       "owner": "runtime-host",

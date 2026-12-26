@@ -65,7 +65,9 @@
 //! - **Before the gate** ([`HostShared::run_book_before_gate`]): for each key whose first record was
 //!   such a reading, how it is compared, from the catalog in force under the policy lock
 //!   ([`HostShared::book_rules`]): exactly, or in a range by the one rule of regeneration of its
-//!   pools of exactly the instance's scope and the capacity an evaluation holds them to now.
+//!   pools of exactly the instance's scope and the capacity an evaluation holds them to now; and
+//!   (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6) when a timeline reset of
+//!   that catalog last cleared the key by the reading's frame: a row based before it is not compared.
 //! - **After the terminal** ([`HostShared::record_book_notes`]): one Warning `resource_book_drift`
 //!   per reading that did not match, under the run's links, naming how far outside its expectation
 //!   it lay; the daemon's log line names no number (ruling 23).
@@ -254,6 +256,15 @@ pub(super) struct RunBookNotes {
     catalog_task: Option<String>,
     uncounted: Option<Outcome>,
     booking: RunBooking,
+}
+
+/// How the readings of one run's end are compared ([`HostShared::book_rules`]), read in one hold of
+/// the policy lock: each key's rule (Workflow #522 BOOK-B3), and (BOOK-B4a-1) when a timeline reset
+/// last cleared it by its reading's frame, for a key one did.
+#[derive(Debug, Default)]
+struct ReadingRules {
+    rules: BTreeMap<String, BookRule>,
+    resets: BTreeMap<String, u64>,
 }
 
 /// What one edit of a book reads beside the book: each key's active record, and whether the
@@ -616,7 +627,10 @@ impl HostShared {
         }
         if !trails.readings.is_empty() {
             match self.book_rules(&alias, &trails.readings) {
-                Ok(rules) => notes.booking.rules = rules,
+                Ok(read) => {
+                    notes.booking.rules = read.rules;
+                    notes.booking.resets = read.resets;
+                }
                 Err(error) => failed(error),
             }
         }
@@ -732,23 +746,38 @@ impl HostShared {
     /// capacity an evaluation holds them to now (a number the catalog writes, or its capacity fact
     /// read as the evaluation reads it). A key that pools of different rules or of a wider scope
     /// regenerate, one whose capacity fact gives no capacity, and every key while no catalog is in
-    /// force are left out: they are not compared. A catalog or a clock that cannot be read fails
-    /// the whole, and nothing is compared.
+    /// force are left out: they are not compared. Workflow #522 BOOK-B4a-1 (the coordinator's rulings
+    /// of 12-26, ruling 6): with each key's rule, when a timeline reset of that catalog last cleared
+    /// the key on the instance, at or before the reading's frame, as an evaluation judges a reset
+    /// (`actingcommand_policy::latest_fact_reset`, the instance's server and game those the policy
+    /// names it by); the clock is read only for a key a reset of the catalog names. A catalog or a
+    /// clock that cannot be read fails the whole, and nothing is compared.
     fn book_rules(
         &self,
         alias: &str,
         readings: &BTreeMap<String, BookReading>,
-    ) -> RuntimeHostResult<BTreeMap<String, BookRule>> {
+    ) -> RuntimeHostResult<ReadingRules> {
         #[cfg(test)]
         self.book_use.refused_rules_for_test()?;
+        let (server_id, game_id) = self.silence_identity(alias)?;
+        let instance = InstanceSnapshot {
+            instance_id: alias.to_owned(),
+            server_id,
+            game_id,
+            host_id: String::new(),
+            available: true,
+            capability_operation_ids: Vec::new(),
+            preferred_task_ids: Vec::new(),
+        };
         let policy = lock(self.policy()?, ResourceBookLocation::BookRun)?;
         let Some(catalog) = policy.active_loaded() else {
-            return Ok(BTreeMap::new());
+            return Ok(ReadingRules::default());
         };
         let pools = &catalog.compiled().catalog().pools.pools;
-        let mut rules = BTreeMap::new();
+        let events = &catalog.compiled().catalog().timeline.events;
+        let mut read = ReadingRules::default();
         let mut now = None;
-        for fact_key in readings.keys() {
+        for (fact_key, reading) in readings {
             self.book_use.note_reconciliation_read();
             let rule = match key_regeneration(pools, alias, fact_key) {
                 KeyRegeneration::Never => Some(BookRule::Exact),
@@ -757,11 +786,39 @@ impl HostShared {
                 }
                 KeyRegeneration::Unknown => None,
             };
-            if let Some(rule) = rule {
-                rules.insert(fact_key.clone(), rule);
+            let Some(rule) = rule else {
+                continue;
+            };
+            if events.iter().any(|event| event.invalidates_key(fact_key)) {
+                let at = time_at(self.book_time(&mut now)?, reading.observed_at_unix_ms);
+                let reset = actingcommand_policy::latest_fact_reset(
+                    catalog.compiled(),
+                    &instance,
+                    fact_key,
+                    at,
+                )?;
+                if let Some(reset) = reset {
+                    read.resets.insert(fact_key.clone(), reset);
+                }
             }
+            read.rules.insert(fact_key.clone(), rule);
         }
-        Ok(rules)
+        Ok(read)
+    }
+
+    /// The Runtime clock's time one read of the rules judges at ([`Self::book_rules`]), sampled
+    /// once, the first time it is needed.
+    fn book_time(&self, now: &mut Option<EvaluationTime>) -> RuntimeHostResult<EvaluationTime> {
+        if let Some(time) = *now {
+            return Ok(time);
+        }
+        let sample = self.runtime_clock_sample()?;
+        let time = EvaluationTime {
+            unix_ms: sample.unix_ms,
+            monotonic_ms: sample.monotonic_ms,
+        };
+        *now = Some(time);
+        Ok(time)
     }
 
     /// Workflow #522 BOOK-B3 (ruling 22): the range rule of a key the pool `pool` of the instance
@@ -781,18 +838,7 @@ impl HostShared {
         let capacity = match &pool.capacity {
             actingcommand_policy::PoolCapacity::Constant(capacity) => Some(*capacity),
             actingcommand_policy::PoolCapacity::Fact(reference) => {
-                let time = match *now {
-                    Some(time) => time,
-                    None => {
-                        let sample = self.runtime_clock_sample()?;
-                        let time = EvaluationTime {
-                            unix_ms: sample.unix_ms,
-                            monotonic_ms: sample.monotonic_ms,
-                        };
-                        *now = Some(time);
-                        time
-                    }
-                };
+                let time = self.book_time(now)?;
                 self.book_use.note_reconciliation_read();
                 let record = lock(&self.facts, ResourceBookLocation::BookRun)?
                     .active_record(
@@ -1304,6 +1350,18 @@ impl HostShared {
             outcome = outcome.schema_version(schema_version.as_str());
         }
         self.record_resource_book_warning(outcome, ResourceBookLocation::Write);
+    }
+}
+
+/// Workflow #522 BOOK-B4a-1: the evaluation time of the instant `at_unix_ms` by the sample `now` of
+/// the Runtime clock: its monotonic coordinate as far from the sample's as the instant is.
+fn time_at(now: EvaluationTime, at_unix_ms: u64) -> EvaluationTime {
+    EvaluationTime {
+        unix_ms: at_unix_ms,
+        monotonic_ms: now
+            .monotonic_ms
+            .saturating_add(at_unix_ms.saturating_sub(now.unix_ms))
+            .saturating_sub(now.unix_ms.saturating_sub(at_unix_ms)),
     }
 }
 

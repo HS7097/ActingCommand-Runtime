@@ -8,7 +8,7 @@ means. 40 codes.
 |---|---|---|---|---|---|---|---|
 | `candidate_absent` | error | environment_fault | 0.12.0 | active | settled | written | The selected MuMu installation holds none of the candidate files the resolver checks for a needed backend file (the capture DLL, the adb or MuMuManager.exe;… |
 | `candidate_outside_root` | error | environment_fault | 0.12.0 | active | settled | written | A backend file candidate (capture DLL, adb or MuMuManager.exe) resolved outside the selected MuMu installation root, for example through a link. |
-| `capture_frame_stale` | error | environment_fault | 0.12.0 | active | pending | TBD | #398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within… |
+| `capture_frame_stale` | error | environment_fault | 0.12.0 | active | settled | written | An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. |
 | `capture_identity_uncoordinated` | error | environment_fault | 0.12.0 | active | settled | written | Nemu capture has no coordinated MuMu installation identity (folder and DLL) to open with, because the resolution that should have supplied it did not. |
 | `capture_ios_retried` | warning | none | 0.12.125 | active | settled | written | The iOS capture backend selected another screenshot attempt after a completed helper reported screenshot_failed. |
 | `configured_adb_identity_unrecognized` | error | none | 0.12.0 | active | settled | written | The configured adb does not identify a MuMu installation root, so it cannot be tied to the installation Nemu capture uses; adb and capture must share one… |

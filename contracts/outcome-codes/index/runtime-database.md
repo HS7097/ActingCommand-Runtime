@@ -28,7 +28,7 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `maintenance_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The monotonic deadline could not be represented. |
 | `maintenance_limits_invalid` | error | none | 0.12.0 | active | settled | written | A maintenance limit was outside its accepted range. |
 | `maintenance_material_changed` | error | none | 0.12.0 | active | settled | written | Maintenance read a different number of bytes than the file length recorded before hashing. |
-| `maintenance_path_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance path invalid. |
+| `maintenance_path_invalid` | error | none | 0.12.0 | active | settled | written | An offline ledger-maintenance command met a file or directory name, under a ledger or release-blobs directory, that cannot be used as a material path. |
 | `maintenance_path_unsafe` | error | none | 0.12.0 | active | settled | written | Maintenance found a link or reparse point while listing material and stopped before following it. |
 | `maintenance_paths_overlap` | error | none | 0.12.0 | active | settled | written | The resolved maintenance roots coincide or one contains the other. |
 | `maintenance_size_overflow` | error | none | 0.12.0 | active | settled | written | A page size calculation or material byte total exceeded the unsigned 64-bit range. |
@@ -38,21 +38,21 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `sqlite_backup_busy` | warning | none | 0.12.0 | active | settled | written | SQLite reported Busy on the first contested backup step. |
 | `sqlite_backup_locked` | warning | none | 0.12.0 | active | settled | written | The backup loop would warn if the first contention result were Locked. |
 | `state_connection_busy` | error | none | 0.12.0 | active | settled | written | The shared connection was busy during joint commit readback. |
-| `state_connection_poisoned` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state connection poisoned. |
+| `state_connection_poisoned` | error | none | 0.12.0 | active | settled | written | Access to the shared state database connection was refused because an earlier panic happened while a thread held it. |
 | `state_database_config_failed` | error | none | 0.12.0 | active | settled | written | During fresh database creation SQLite could not apply connection settings before the state schema was initialized. |
 | `state_database_corrupt` | error | none | 0.12.0 | active | settled | written | SQLite's integrity check returned a result other than ok. |
 | `state_database_inspect_failed` | error | none | 0.12.0 | active | settled | written | The database file guard could not inspect a required database, key, manifest or material file. |
 | `state_database_journal_invalid` | error | none | 0.12.0 | active | settled | written | SQLite reported a journal mode other than WAL for a writable existing database or a separate read snapshot. |
 | `state_database_open_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not open the database during fresh initialization after the integrity key was obtained. |
 | `state_database_sync_config_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not set or verify SQLite synchronization around an observational batch. |
-| `state_database_sync_relaxed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database sync relaxed. |
+| `state_database_sync_relaxed` | error | none | 0.12.0 | active | settled | written | The shared database connection was refused: an earlier ledger batch had lowered its commit synchronization and the return to FULL was never confirmed. |
 | `state_database_unsafe` | error | none | 0.12.0 | active | settled | written | A required database, key, manifest or material path failed the regular-file safety check. |
 | `state_integrity_check_failed` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not obtain SQLite's integrity check result after creating the state schema. |
 | `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | settled | written | The clock was before the Unix epoch when a fresh state root needed its integrity key. |
 | `state_integrity_key_create_failed` | error | none | 0.12.0 | active | settled | written | Fresh database initialization could not create the new integrity key file exclusively. |
 | `state_integrity_key_invalid` | error | none | 0.12.0 | active | settled | written | A stored integrity key was not 32 bytes, or a bootstrap seed was outside 16 to 1024 bytes. |
 | `state_integrity_key_missing` | error | none | 0.12.0 | active | settled | written | The initializer saw a database without its integrity key and refused to mint a replacement. |
-| `state_integrity_key_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key read failed. |
+| `state_integrity_key_read_failed` | error | none | 0.12.0 | active | settled | written | Opening a state database failed because its integrity key file could not be measured or read, although the path had just been seen to be a regular file. |
 | `state_integrity_key_write_failed` | error | none | 0.12.0 | active | settled | written | Fresh initialization created a new key file but could not finish writing or synchronizing it. |
 | `state_schema_initialize_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not finish applying the built-in state schema to a newly initialized database. |
 | `state_schema_metadata_missing` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not read the schema version after applying the schema. |

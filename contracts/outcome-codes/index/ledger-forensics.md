@@ -38,7 +38,7 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `runtime_facts_not_available` | error | none | 0.12.0 | active | settled | written | The forensic command returned an unavailable status because the requested fact position lies beyond the opened ledger head. |
 | `runtime_facts_position_missing` | error | none | 0.12.0 | active | settled | written | An in-range fact lookup returned no event timestamp. |
 | `runtime_facts_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Offline fact reconstruction reached its deadline before requesting the next ledger page. |
-| `runtime_facts_source_incomplete` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts source incomplete. |
+| `runtime_facts_source_incomplete` | error | none | 0.12.0 | active | settled | written | The offline runtime fact read refused because the ledger as a whole was not completely readable, even if the damage lies after the requested position. |
 | `stability_artifact_too_large` | error | none | 0.12.0 | active | settled | written | A diagnostic exceeded the stability reader's 16 KiB limit before its schema could be checked. |
 | `stability_fields_invalid` | error | none | 0.12.0 | active | settled | written | A recognized stability comparison failed typed decoding or the supported comparison and result checks. |
 | `stability_schema_unsupported` | error | none | 0.12.0 | active | settled | written | The stability reader recognized the comparison schema family but not the declared version. |

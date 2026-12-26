@@ -480,58 +480,58 @@
     "candidate_search_repeated_anchor": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Enumerating the anchor matches of a repeated_anchor candidate layout (SceneEvaluation::evaluate_target_all)."
+      "description": "Search the repeated layout's anchor template across the declared scales and suppress overlapping matches before deriving candidate instances."
     },
     "text_locate_evaluate": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Comparing a locate OCR target's blocks with its expected values and declared cells (Workflow #396 REC-1)."
+      "description": "Evaluate the returned OCR blocks against the locate target's text, confidence and cell requirements before accepting a location."
     },
     "text_read_request": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking one consumer's text read budget before calling the OCR provider (Workflow #396 REC-1)."
+      "description": "Check call count and cumulative region area before a new OCR request for a locate target, a value operand or a retained page reading."
     },
     "target_match_unique": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Searching a second place within the declared margin of a unique target's best match, or the exact score map that search reads (Workflow #396 REC-2)."
+      "description": "Score templates that require a second-place check, or compare an eligible template match or located text hit with competing positions before accepting uniqueness."
     },
     "target_match_exact": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scoring a masked template target that declares no unique on its exact score map (Workflow #396 REC-7)."
+      "description": "Score a masked or scaled template on exact score maps when the target requires no second-place search."
     },
     "value_test_evaluate": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading, parsing and comparing the sides of a value test (Workflow #396 REC-6)."
+      "description": "Judge a value test from its operand readings for one frame or from the final agreed readings, distinguishing an unresolved side from a failed comparison."
     },
     "text_read_shared": {
       "owner": "recognition-pack",
       "layer": "vision",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading a candidate layout's shared OCR request for the targets it serves (Workflow #396 REC-8)."
+      "description": "Check whether a shared candidate-layout OCR read returned a complete block set before distributing the restored results to the targets it serves."
     }
   }
 }
