@@ -658,12 +658,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "#402 RD-3: the scrcpy server the executable carries does not match the SHA-256 pinned in scripts/windows-tools/windows-tool-sources.v1.json, or the build embedded none; the scrcpy capture backend of the instance that opens it does not open, and the server is never pushed to the device. A damaged or incomplete installation. Only that instance's scrcpy capture backend is unavailable; the Runtime goes on (coordinator ruling 10-13, board #403 direction).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The embedded scrcpy server or its local staging copy failed the pinned SHA-256 check. This open did not push that copy to the device.",
+      "common_causes": "The build may lack the expected server bytes, or the file read back from local staging may differ from them.",
+      "handling": "Check the installed build and local staging integrity. Restore the matching distribution before reopening this backend; do not substitute an unverified server."
     },
     "scrcpy_server_start_failed": {
       "category": "error",
@@ -678,12 +678,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "#402 RD-3: the scrcpy capture backend could not start: pushing the server, the adb forward, starting the server, connecting to it, its stream header or its first frame failed within the start timeout. The open fails as capture_backend_open_failed. Only that instance's run fails and the recovery ladder handles it; the Runtime goes on (coordinator ruling 10-13, the instance-level rule of board #403).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scrcpy capture or live-view backend could not complete startup. The server may already have been copied, forwarded or launched.",
+      "common_causes": "Configuration or display sizing may be unusable, or setup, connection, header validation or the wait for the first frame may fail or be stopped.",
+      "handling": "Check the failed startup step and any ADB or cleanup diagnostics. Reconcile outstanding forwards, processes and sockets before reopening; do not assume startup left no resources."
     },
     "scrcpy_stream_ended": {
       "category": "error",
@@ -698,12 +698,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "#402 RD-3: the scrcpy video stream stopped: the server exited, the socket closed, a packet was malformed or H.264 decoding failed. No frame is delivered from a stream that ended; the capture fails instead of falling back to another backend. Only that instance's run fails and the recovery ladder handles it; the Runtime goes on (coordinator ruling 10-13, the instance-level rule of board #403).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scrcpy stream ended or its reader or shared state became unusable. A fresh frame cannot be obtained from that stream.",
+      "common_causes": "A socket, packet, video reset or H.264 decoder may have failed, or the reader, stream handle or state lock may have been lost.",
+      "handling": "Stop using cached frames from that stream. Inspect the server, socket and decoder diagnostics and confirm resource closure before opening a replacement. Recheck the screen before input."
     },
     "scrcpy_video_size_mismatch": {
       "category": "error",
@@ -718,12 +718,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "#402 RD-3: the scrcpy stream's video size is not the unscaled size requested (the display, or its centred crop to the size alignment), so its frames would be scaled; the stream is refused instead of downsampled. When it happens at the start, the open fails as capture_backend_open_failed. Only that instance's run fails and the recovery ladder handles it; the Runtime goes on (coordinator ruling 10-13 09:2x: every scrcpy code is instance-level).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scrcpy session dimensions did not match the requested unscaled display or crop, or a decoded picture disagreed with the current session size.",
+      "common_causes": "The server may have scaled the video, or the decoded width and height may differ from those announced for this session.",
+      "handling": "Check the display size, aligned crop, orientation and decoded dimensions. Discard the incompatible picture and obtain a new verified frame before mapping any input."
     },
     "capture_frame_stale": {
       "category": "error",
@@ -760,12 +760,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A device-state read of a handset (model-398 section 7.1) failed, or its answer has a shape the parser does not know; device_state_probe names the read. When adb answered, the foreign_adb_error link keeps adb's failure output or the answer that could not be read; when adb could not run or did not finish there is no link. The state is never guessed.",
-      "common_causes": "The phone left adb (unplugged, offline, unauthorized); the phone vendor prints another dumpsys format than the parser knows.",
-      "handling": "Check the device link; for an unknown shape, add a neutral sample of the new format to the parser."
+      "description": "The handset state check could not obtain a usable reading for the named probe. No value was inferred for that reading.",
+      "common_causes": "The provider or ADB command failed, or the returned text did not match a supported state format.",
+      "handling": "Use device_state_probe and any retained ADB cause or provider diagnostic to check access and response format. Obtain a fresh reading before acting; do not repeat an earlier wake or dismissal blindly."
     },
     "device_wake_failed": {
       "category": "error",
@@ -781,12 +781,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The handset's screen was still not awake after one KEYCODE_WAKEUP and the configured settle time (device_state.wake_settle_ms). The run does not start and no other input is sent.",
-      "common_causes": "The settle time is shorter than the phone needs to turn the screen on; the wake key failed.",
-      "handling": "Raise device_state.wake_settle_ms, or check the phone."
+      "description": "The handset readiness check could not establish that the screen was awake after attempting the wake command.",
+      "common_causes": "The ADB wake command failed, or a successful command was followed by a nonawake reading after the configured settling interval.",
+      "handling": "Check device_label, the ADB cause if present and current screen state. Require a fresh awake reading before continuing; do not send another wake command blindly."
     },
     "device_keyguard_dismiss_failed": {
       "category": "error",
@@ -802,12 +802,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A keyguard without a credential still showed on the handset after one wm dismiss-keyguard and the settle time. The run does not start.",
-      "common_causes": "The phone does not dismiss its keyguard from the shell.",
-      "handling": "Set device_state.keyguard_insecure to wait, or remove the keyguard on the phone."
+      "description": "The handset readiness check could not confirm dismissal of a keyguard that initially required no credential.",
+      "common_causes": "The dismissal command failed, or the follow-up reading after settling still showed an insecure keyguard.",
+      "handling": "Check device_label, any ADB cause and the current lock state. Have a person clear the keyguard if needed and confirm readiness before continuing; do not repeat dismissal blindly."
     },
     "device_locked": {
       "category": "warning",
@@ -823,12 +823,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A keyguard waits for a person on the handset: it asks for a credential (PIN, pattern, password or biometric), or it asks for none and device_state.keyguard_insecure is wait. The code covers \"locked, and a person is needed\", whether because of a secure lock or the wait policy. Nothing is sent; the Runtime never enters a credential. Its ladder class is planned_stop (#469 D4a, since 0.12.62), as device_thermal_hold, device_battery_low and device_in_use are: the run stops on purpose, so the errors view's run-recovery grouping counts its record as no failure. A ladder rung whose entry it holds is skipped device_not_ready as theirs is (under recovery_ladder.rules.entry_unavailable skip, the default), and no default trigger item matches it.",
-      "common_causes": "The phone locked itself after its screen timeout.",
-      "handling": "Unlock the phone."
+      "description": "A handset keyguard requires a person to clear it, so the readiness gate stops work or reports the resulting hold.",
+      "common_causes": "The keyguard requires a credential, possibly after a dismissal attempt, or policy requires waiting even for an insecure keyguard.",
+      "handling": "Have a person unlock the handset identified by device_label. Resume only after the readiness check permits work; never submit credentials through the Runtime."
     },
     "device_asleep": {
       "category": "warning",
@@ -845,12 +845,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.170",
-      "description": "Workflow #515 NO-WAKE: the handset's screen was not awake (asleep, dozing or dreaming) and device_state.screen_asleep is wait, its default. Nothing is sent: no wake key, and the Runtime never presses the power key. At a run's start the run does not start; before an input of a run, when the latest reading of the screen (the start gate's, or a later sample's, at most device_state.fact_ttl_ms old) found it not awake, the run ends there and sends nothing more, no command reaching the handset. The handset is unavailable under device_state:asleep until a sample reads its screen awake. Its ladder class is planned_stop, as device_locked's: the run stops on purpose, a ladder rung whose entry it holds is skipped device_not_ready, and no default trigger item matches it. Workflow #515 ACIPB-WIRE: also the open or the input of a handset whose touch is ACIPB when the session's hello says input is not available (acipb_problem input_unavailable): nothing is sent, nothing wakes the phone, a person wakes it.",
-      "common_causes": "The phone went to sleep: its own screen timeout, or a person pressed its power key.",
-      "handling": "Wake the phone by hand; the next sample that reads it awake makes it available again. To have the Runtime wake it instead, set device_state.screen_asleep to wake."
+      "description": "The handset gate stopped work for a nonawake screen or the touch service reported that input was unavailable before a press.",
+      "common_causes": "A current reading or existing hold blocked work under a wait policy, or ACIPB reported unavailable input or a noninteractive display before or at a rejected press.",
+      "handling": "Check device_label and acipb_problem when present. Let a person wake the handset, then confirm current readiness and observe a new frame before deciding on input. Do not replay a gesture automatically."
     },
     "vendor_stdio_redirect_busy": {
       "category": "error",
@@ -865,12 +865,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Workflow #411 A36a: a vendor library call (the Nemu capture library's load, connect, capture, input or disconnect) waited at the process's vendor gate longer than its bounded wait (3 s) while another call or load held it. One vendor call or library load is in progress in the process at a time (FOREIGN-WRITE: the gate keeps each call's text in the vendor sink its own; no call redirects the standard streams); this call is not made, except the release calls (disconnect, finger up, key up), which are made anyway and report this failure. Until B5 types the device layer, the device error carries the spelling as its message.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The process-wide vendor gate remained occupied through the bounded wait for a library load, native call or Lab output diagnostic.",
+      "common_causes": "Another library load or call may still hold the gate after the three-second wait.",
+      "handling": "Check the operation, outstanding vendor calls and any release or cleanup evidence. A disconnect, finger lift or key release can still run. Reconcile the actual input and resource state before any further action."
     },
     "capture_ios_retried": {
       "category": "warning",
@@ -887,12 +887,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.125",
-      "description": "Workflow #503 IOS-SHOT-RETRY (contracts/device-binding.md \"An iOS handset\"): an acib screenshot child of an iOS handset's capture ended with its answer screenshot_failed (the phone's picture request failed), and the capture asks a new child, after 200 ms before its second ask and 400 ms before its third, three asks in all; attempts is the number of the ask it starts (2 or 3), acib_problem the word. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. A capture that has used more than 3 s asks no more. When an ask again gives the picture the frame is returned as usual; when the capture still takes no frame it ends with capture_ios_failed as before, its attempts beside the cause.",
-      "common_causes": "The phone's screen capture service refused one picture request now and then while it otherwise answers.",
-      "handling": "None for a line now and then. If capture_ios_failed with ios_screen_capture_failed and attempts 3 follows often, unplug and plug the phone in again, or restart it."
+      "description": "The iOS capture backend selected another screenshot attempt after a completed helper reported screenshot_failed. The warning does not confirm a frame.",
+      "common_causes": "The previous child ended with acib_problem set to screenshot_failed, no unconfirmed resources and at most three seconds elapsed at the retry decision.",
+      "handling": "Use attempts to identify the upcoming second or third request. Wait for the capture result and check the final cause if it fails. This diagnostic requires no new input."
     },
     "input_ios_retried": {
       "category": "warning",
@@ -911,12 +911,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.136",
-      "description": "Workflow #479 IOS-INPUT (contracts/device-binding.md \"An iOS handset\", \"The input\" and \"The preparation\"; the coordinator's rulings of 12-05): an ask of an iOS handset's input failed before anything was pressed and the input asks a new acib child of the same command, on the same reading of its frame, after 200 ms before its second ask and 400 ms before its third, three asks in all. Before each ask again of an input the foreground is read once more as the gate reads it (fix round 1): only an application still in front in the orientation first read is asked again, else the input ends with its last ask's failure and no line. An ask pressed nothing when its answer names a word of a step before the press (the device, the tunnel, the display or HID service, the stream's start, the list of surfaces, the clearing, the time left, acib's deadline before the stream, a refused call) and no gesture or one whose pressed is false, or when the system could not start its child; of the open's acib hid-probe, only a tunnel built with a service in it not answering (ios_touch_service_failed with no acib_problem). attempts is the number of the ask it starts (2 or 3); ios_input_problem, acib_problem and acib_probe_part are the failed ask's. It is one warning line of the daemon's log per ask again, with no device identifier, no acib error text, standard error, command line or salt; nothing is recorded in the ledger and nothing failed. An input that has used more than 11 s (a probe: 3 s) asks no more. When an ask again is done the input is done; when the last ask still fails the input ends with input_ios_failed and that ask's cause, as before. A press not known to have ended is never asked again.",
-      "common_causes": "The phone was still busy right after an application was brought up, so the screen's stream did not start in time (ios_no_time_left, ios_stream_start_failed), or a service in the tunnel did not answer once.",
-      "handling": "None for a line now and then. If input_ios_failed with the same cause follows often, look at the phone and plug it in again, or restart it."
+      "description": "The iOS input backend selected another read-only HID probe or another gesture attempt after confirming the previous attempt made no press.",
+      "common_causes": "A probe reported service failure without an acib_problem, or a gesture helper failed to start or failed before pressing and the foreground and orientation were rechecked.",
+      "handling": "Use attempts and ios_input_problem to identify the next attempt and prior cause. Wait for the final result. Do not issue another gesture yourself or retry an unsettled press."
     },
     "vendor_output_cut_refused": {
       "category": "warning",
@@ -929,12 +929,12 @@
         "os_error": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.159",
-      "description": "FOREIGN-WRITE fix round 1 (X1; contracts/nemu-owned-resource-close.md \"Vendor output\"): when a vendor call or a library load ended with the vendor sink (vendor-output.log) past its bound of 1 MiB, cutting it back to empty failed: its length could not be read, or the system refused the cut (os_error, such as 1224 while another process maps the file). The bound is soft: the call or the load ends as it would without the cut, nothing failed, and the next end of a call or a load tries again. count is the refusals since the last such warning; the process gives at most one in 10 minutes. The host writes it as its daemon lines and a Warning runtime.failed record.",
-      "common_causes": "A viewer, a search tool or a virus scanner keeps the vendor output file open or mapped while the Runtime runs.",
-      "handling": "Close whatever holds vendor-output.log in the state root. Nothing is needed for a line now and then; the file grows past 1 MiB only while the cut is refused."
+      "description": "The vendor output sink could not check its length or truncate an oversized log. This warning does not change the native operation's result.",
+      "common_causes": "Reading file metadata failed, or the system refused to truncate a file larger than 1 MiB, possibly because it was mapped.",
+      "handling": "Check count, any os_error, disk space and access to the sink. Later call or load completions check the bound again; do not repeat a vendor operation to force cleanup."
     },
     "vendor_library_changed": {
       "category": "warning",
@@ -945,12 +945,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.159",
-      "description": "FOREIGN-WRITE fix round 1 (X3; contracts/nemu-owned-resource-close.md \"Vendor output\"): a vendor capture library the process loaded stays loaded until the Runtime restarts. When a worker takes it again for its path, the file at that path is no longer the one it loaded: its file identity, its length or its last write time differs, or it can no longer be read. The worker goes on with the copy the process loaded; nothing failed. Given once for each state of the file. The host writes it as its daemon lines and a Warning runtime.failed record.",
-      "common_causes": "The emulator was updated in place while the Runtime ran.",
-      "handling": "Restart the Runtime, so the emulator's new library is loaded. Restart the Runtime before and after updating the emulator."
+      "description": "The file at a cached vendor library path no longer matched the state recorded at load. The worker kept using the loaded copy.",
+      "common_causes": "File identity, length, modification time or readability may have changed since the library was loaded.",
+      "handling": "Check the installed library and its availability. If a new version is intended, arrange a controlled Runtime restart after reconciling active work; do not assume the process reloaded it."
     },
     "vendor_output_sink_in_temp": {
       "category": "warning",
@@ -990,58 +990,58 @@
     "ensure_device": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device layer step: confirming that the adb target answers device (adb get-state, with one connect attempt when allowed) before a backend opens or a capture runs."
+      "description": "Confirm the selected ADB target is in device state before opening a capture or input backend or proceeding with capture."
     },
     "screen_size": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Step of the adb shell input backend's connect: reading the screen size."
+      "description": "Read the Android display size through ADB during shell input setup, after target readiness and before converting the touch bounds."
     },
     "bounds_conversion": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Step of the adb shell input backend's connect: turning the screen size into touch bounds."
+      "description": "Parse the reported display size and convert the natural width and height to signed touch limits before applying rotation."
     },
     "device_rotation": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Step of the adb shell input backend's connect: reading the display rotation."
+      "description": "Read the device rotation after deriving natural touch bounds and before calculating the logical input dimensions."
     },
     "bounds_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of the adb shell input backend's connect: deriving and validating the touch bounds."
+      "description": "Obtain and validate natural touch bounds for the ADB shell input connection before resolving rotation."
     },
     "installation_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Nemu capture operation: resolving the MuMu installation (root, adb and capture DLL)."
+      "description": "Locate a MuMu installation root and capture library for the Nemu backend before creating a native capture worker."
     },
     "capture_identity": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Nemu capture operation: coordinating the capture's MuMu installation identity with the target and its adb."
+      "description": "Check that the selected MuMu installation and library form a consistent capture identity with the configured backend before opening Nemu IPC."
     },
     "target_resolve": {
       "owner": "device",
@@ -1054,810 +1054,810 @@
     "segmented_swipe": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Input operation: a segmented swipe; the capability check refuses it when the selected input backend does not support it."
+      "description": "Check support for a prepared segmented drag and pass the plan to the selected input backend, with frame context when supplied."
     },
     "rotation_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of the adb shell input backend's connect that the device error's diagnostic context names when the display rotation cannot be resolved."
+      "description": "Resolve the display orientation used to turn the natural touch limits into logical bounds during ADB shell input setup."
     },
     "adb_ensure_device_get_state": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: adb get-state while confirming that the target answers device."
+      "description": "Read the target's ADB state and check for a device response, including a second state read after an allowed connection attempt."
     },
     "adb_input_bounds_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the adb shell input backend reading or validating the touch bounds, or refusing an action outside them."
+      "description": "Validate the display limits at ADB input setup and check requested touch coordinates against those limits before sending a command."
     },
     "adb_input_rotation_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the adb shell input backend resolving the display rotation at connect."
+      "description": "Resolve Android rotation during ADB input connection before converting the natural screen size to logical touch bounds."
     },
     "adb_launch_activity_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.170",
-      "description": "Device stage: an Android handset's launch read no launcher activity of the instance's package under its Android user (cmd package resolve-activity answered none of the package: not installed for that user, no launcher activity, or a chooser between several); nothing was started (Workflow #515 T3)."
+      "description": "Resolve the launcher activity for the selected package and Android user when no launch component was supplied."
     },
     "adb_launch_activity_start": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.170",
-      "description": "Device stage: an Android handset's am start of the launcher activity under the instance's Android user printed an Error: line, whatever its exit status (Workflow #515 T3)."
+      "description": "Start the selected Android launcher component for the specified user and check both command output streams for an activity manager error."
     },
     "capture_frame_layout": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: validating a captured frame's dimensions and pixel buffer length."
+      "description": "Validate captured frame dimensions, pixel layout and buffer length, or check an ACIPB frame's header and PNG before accepting the image."
     },
     "capture_scrcpy_config": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the scrcpy capture backend's configuration check before it starts."
+      "description": "Validate scrcpy alignment, video settings, remote path and timing limits before checking or pushing the embedded server."
     },
     "capture_scrcpy_connect": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: connecting to the scrcpy server's sockets."
+      "description": "Connect through the forwarded scrcpy port, check the video connection byte and establish any enabled control connection before the stream header."
     },
     "capture_scrcpy_crop": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: computing the scrcpy capture crop from the display size; of a stream opened for the live views (since 0.12.185) also reading that size."
+      "description": "Determine the natural display size and compute a nonempty centered crop for the scrcpy alignment before server transfer."
     },
     "capture_scrcpy_first_frame": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: waiting for the first scrcpy frame after the start."
+      "description": "Wait for the first decoded scrcpy frame after starting the stream reader and before returning a ready backend."
     },
     "capture_scrcpy_forward": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: creating the adb forward to the scrcpy server or reading its port."
+      "description": "Request a local ADB forward to the scrcpy session socket and parse the allocated port before starting the server."
     },
     "capture_scrcpy_fresh_wait": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: waiting for a scrcpy frame encoded after the capture floor."
+      "description": "Wait for an available scrcpy frame meeting any required sequence and encoding-time limits before delivering a capture."
     },
     "capture_scrcpy_header": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the scrcpy stream header (device name and codec)."
+      "description": "Read the scrcpy video header after connecting the sockets, discard the device name field and check the H.264 codec identifier."
     },
     "capture_scrcpy_server_digest": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: checking the scrcpy server file the build carries before it is pushed."
+      "description": "Compare the embedded scrcpy server and its local staging copy with the pinned SHA-256 before pushing the server."
     },
     "capture_scrcpy_server_exited": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the scrcpy server process exited before its sockets connected."
+      "description": "Check whether the scrcpy server process has exited while waiting for it to accept the initial video connection."
     },
     "capture_scrcpy_server_local_copy": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: writing the carried scrcpy server to a local file for the push."
+      "description": "Prepare, write and reread a local copy of the embedded scrcpy server for transfer and remove the copy at the end of staging or push."
     },
     "capture_scrcpy_server_push": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: pushing the scrcpy server to the device."
+      "description": "Transfer the locally verified scrcpy server to the device through ADB before requesting the session forward."
     },
     "capture_scrcpy_server_spawn": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the scrcpy server process through adb."
+      "description": "Launch the scrcpy server through the device shell after obtaining the forwarded port and before connecting the video socket."
     },
     "capture_scrcpy_socket": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: configuring, reading or writing a scrcpy socket."
+      "description": "Configure and duplicate scrcpy video or control sockets at startup, or send a video reset through the open control socket."
     },
     "capture_scrcpy_stream_decode": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: decoding a scrcpy video packet."
+      "description": "Decode an H.264 media packet and validate the picture planes and color information before offering a frame to the stream slot."
     },
     "capture_scrcpy_stream_decoder_open": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: opening the scrcpy video decoder."
+      "description": "Create the H.264 decoder in the scrcpy video reader before processing the first stream packet."
     },
     "capture_scrcpy_stream_protocol": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a malformed scrcpy stream packet."
+      "description": "Check that a scrcpy video session has been announced and that the next media packet has a nonzero, bounded payload before reading it."
     },
     "capture_scrcpy_stream_server_exited": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the scrcpy server exited while streaming."
+      "description": "Check for a scrcpy server exit after the video reader reports socket closure while processing the stream."
     },
     "capture_scrcpy_stream_socket_closed": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the scrcpy video socket closed while streaming."
+      "description": "Read scrcpy packet headers and payloads and classify a lost stream reader or connection when no server exit is confirmed."
     },
     "capture_scrcpy_stream_spawn": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the scrcpy stream reader or the reader of its control channel."
+      "description": "Start the scrcpy control-message drain or video packet reader thread after setting up its socket."
     },
     "capture_scrcpy_stream_state": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the scrcpy stream's shared state."
+      "description": "Access the shared scrcpy frame slot or live-stream handle when waiting for a frame or checking stream availability."
     },
     "capture_scrcpy_stream_video_size": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the scrcpy encoder's video size differs from the requested crop."
+      "description": "Check announced scrcpy dimensions against the requested display or crop and compare each decoded picture with its session before publication."
     },
     "input_nemu_capability": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the selected Nemu input capability is unavailable for the operation."
+      "description": "Check support, required state and native capabilities for the selected Nemu input operation, including key and contact release paths."
     },
     "input_sdk_level": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.6",
-      "description": "Step of the adb shell input backend's connect: reading the device's Android SDK level, which decides whether segmented plans can be sent with input motionevent (Workflow #406)."
+      "description": "Read the Android SDK level after ADB touch geometry setup to determine support for segmented motion commands."
     },
     "input_segmented_swipe_capability": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the selected input backend does not support segmented swipe."
+      "description": "Check that the selected backend supports the prepared segmented swipe before dispatching the gesture."
     },
     "maatouch_handshake_aborted": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MaaTouch reported Aborted during its handshake."
+      "description": "Check for the explicit MaaTouch startup abort line while scanning stdout for the handshake header."
     },
     "maatouch_handshake_channel_receive": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: receiving the MaaTouch handshake from its reader."
+      "description": "Receive the MaaTouch parser's result over the worker channel before validating the configured pressure."
     },
     "maatouch_handshake_pid_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: parsing the MaaTouch pid line."
+      "description": "Check the MaaTouch process identifier line for its dollar-sign and space prefix and extract the remaining text."
     },
     "maatouch_handshake_pid_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the MaaTouch pid line."
+      "description": "Read the MaaTouch process identifier line from stdout after validating the capability header."
     },
     "maatouch_handshake_pressure_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: checking the configured MaaTouch default pressure against the device range."
+      "description": "Compare the configured MaaTouch pressure with the handshake's maximum before accepting the input parameters."
     },
     "maatouch_handshake_stdout_eof": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MaaTouch stdout ended before the handshake."
+      "description": "Check for the end of MaaTouch stdout while waiting for the first capability header."
     },
     "maatouch_handshake_timeout": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MaaTouch handshake did not arrive in time."
+      "description": "Apply the configured wait limit while the MaaTouch reader thread parses the startup handshake."
     },
     "maatouch_handshake_version_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: parsing the MaaTouch version value."
+      "description": "Parse the whitespace-separated values following the MaaTouch capability header marker as signed 32-bit integers."
     },
     "maatouch_handshake_version_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the MaaTouch handshake line."
+      "description": "Read successive MaaTouch stdout lines to locate the startup capability header before parsing its numeric fields."
     },
     "maatouch_handshake_version_shape": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MaaTouch version line has an unexpected shape."
+      "description": "Check that the parsed MaaTouch header has exactly four values before validating the contact and coordinate limits."
     },
     "maatouch_handshake_version_value_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: validating the MaaTouch handshake values."
+      "description": "Require positive MaaTouch contact, X and Y limits before reading the process identifier."
     },
     "maatouch_install_chmod": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: making the pushed MaaTouch binary executable."
+      "description": "Set executable permissions on the remote MaaTouch binary after any optional transfer and before starting the backend."
     },
     "maatouch_install_local_file_metadata": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the local MaaTouch file's metadata."
+      "description": "Read metadata for the configured local MaaTouch binary before checking the path type and transferring it."
     },
     "maatouch_install_local_file_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: validating the local MaaTouch file."
+      "description": "Check that the local MaaTouch source path is not a directory before passing it to the ADB push operation."
     },
     "maatouch_install_push": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: pushing the MaaTouch binary to the device."
+      "description": "Push the checked local MaaTouch binary to the configured remote path before changing its permissions."
     },
     "maatouch_operation_inactive": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: an operation on a MaaTouch backend that is not connected."
+      "description": "Check that the MaaTouch backend is open and has both a child process and an input pipe before polling the child."
     },
     "maatouch_process_exited": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MaaTouch process exited unexpectedly."
+      "description": "Check the MaaTouch child's returned exit status before sending the next command batch."
     },
     "maatouch_process_missing": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MaaTouch child process is missing."
+      "description": "Obtain the MaaTouch child handle for the status poll after the initial connection check."
     },
     "maatouch_process_poll": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: polling the MaaTouch process status."
+      "description": "Poll the MaaTouch child without blocking to determine whether it is still running before the next write."
     },
     "maatouch_process_spawn": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the MaaTouch process."
+      "description": "Launch MaaTouch through the ADB shell with piped input, output and diagnostics before reading the handshake."
     },
     "maatouch_stdin_flush": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: flushing a MaaTouch command."
+      "description": "Flush the MaaTouch input pipe after writing a command batch, before returning from that send."
     },
     "maatouch_stdin_missing": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MaaTouch stdin is missing."
+      "description": "Obtain the MaaTouch command input pipe after checking that the backend and its child are active."
     },
     "maatouch_stdin_write": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: writing a MaaTouch command."
+      "description": "Write the current MaaTouch command batch to the child input pipe before flushing it."
     },
     "minitouch_handshake_channel_receive": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: receiving the minitouch handshake from its reader."
+      "description": "Receive the minitouch handshake parser's result through the worker channel before checking pressure and building the coordinate mapper."
     },
     "minitouch_handshake_max_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: parsing the minitouch max line."
+      "description": "Check the minitouch limits line for the leading caret before splitting it into fields."
     },
     "minitouch_handshake_max_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the minitouch max line."
+      "description": "Read the minitouch limits line from stdout between the version and process identifier lines."
     },
     "minitouch_handshake_max_shape": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch max line has an unexpected field count."
+      "description": "Check that the minitouch limits line contains exactly four fields after the caret and before integer conversion."
     },
     "minitouch_handshake_max_value_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: parsing a minitouch max value."
+      "description": "Convert the four minitouch limits for contacts, X, Y and pressure to signed 32-bit integers."
     },
     "minitouch_handshake_max_value_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch handshake values are not positive."
+      "description": "Require positive contact, coordinate and pressure limits in the parsed minitouch handshake before processing the PID line."
     },
     "minitouch_handshake_pid_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: parsing the minitouch pid line."
+      "description": "Check the minitouch PID line for a leading dollar sign and trim the remaining text before checking that it is nonempty."
     },
     "minitouch_handshake_pid_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the minitouch pid line."
+      "description": "Read the third minitouch startup line for the process identifier after reading the version and limits lines."
     },
     "minitouch_handshake_pid_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch pid line is empty."
+      "description": "Check that the minitouch PID text is nonempty after removing the dollar sign and trimming whitespace."
     },
     "minitouch_handshake_pressure_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: checking the configured minitouch default pressure against the device range."
+      "description": "Compare the configured minitouch pressure with the reported maximum before creating the screen coordinate mapper."
     },
     "minitouch_handshake_timeout": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch handshake did not arrive in time."
+      "description": "Limit how long the backend waits for the minitouch worker to return its parsed handshake."
     },
     "minitouch_handshake_version_parse": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch version line is invalid."
+      "description": "Check the first minitouch startup line for the leading version marker before parsing the limits line."
     },
     "minitouch_handshake_version_read": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the minitouch version line."
+      "description": "Read the initial minitouch version line from stdout before reading the limits and PID lines."
     },
     "minitouch_install_chmod": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: making the pushed minitouch binary executable."
+      "description": "Apply executable permissions to the remote minitouch file after any optional push and before spawning the process."
     },
     "minitouch_install_local_file_metadata": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the local minitouch file's metadata."
+      "description": "Read filesystem metadata for the configured local minitouch binary when installation requires a push."
     },
     "minitouch_install_local_file_validate": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: validating the local minitouch file."
+      "description": "Verify that the local minitouch source is a file after its metadata is available and before ADB transfer."
     },
     "minitouch_install_push": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: pushing the minitouch binary to the device."
+      "description": "Send the checked local minitouch binary to the configured remote destination through ADB before setting permissions."
     },
     "minitouch_operation_inactive": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: an operation on a minitouch backend that is not connected."
+      "description": "Check that minitouch is open and owns a child and command pipe before polling the child for the next batch."
     },
     "minitouch_process_exited": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch process exited unexpectedly."
+      "description": "Inspect an exit status returned by the minitouch child poll before sending the next command batch."
     },
     "minitouch_process_missing": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch child process is missing."
+      "description": "Obtain the minitouch child handle for a status poll after the initial connection check."
     },
     "minitouch_process_poll": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: polling the minitouch process status."
+      "description": "Poll the minitouch child without blocking to check its status before writing another command batch."
     },
     "minitouch_process_spawn": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting the minitouch process."
+      "description": "Start the remote minitouch executable through an ADB shell child with piped streams before obtaining its handshake."
     },
     "minitouch_stdin_flush": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: flushing a minitouch command."
+      "description": "Flush the minitouch command pipe after writing the current batch and before returning from that send."
     },
     "minitouch_stdin_missing": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the minitouch stdin is missing."
+      "description": "Acquire the minitouch command pipe after confirming the backend is active and polling the child."
     },
     "minitouch_stdin_write": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: writing a minitouch command."
+      "description": "Write a minitouch contact, movement, release or reset batch to the child input pipe before flushing it."
     },
     "mumu_manager_control_errcode": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager control exited 0 with an errcode envelope whose errcode is not 0."
+      "description": "Inspect MuMuManager control output for a reported error after a zero exit and before waiting for the requested instance state."
     },
     "mumu_manager_control_exit": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager control exited non-zero."
+      "description": "Check the completed MuMuManager launch or shutdown command's exit status before accepting its response for state polling."
     },
     "mumu_manager_decode": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager stdout is not valid UTF-8."
+      "description": "Check that a successful MuMuManager read returned losslessly decoded UTF-8 stdout before parsing JSON."
     },
     "mumu_manager_discover": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager instance discovery."
+      "description": "Resolve the MuMuManager installation, check its version and enumerate instances for the discovery report."
     },
     "mumu_manager_entry": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a MuMuManager info entry carries an errcode envelope."
+      "description": "Inspect an individual entry in a MuMuManager instance map for an error envelope before parsing that instance's fields."
     },
     "mumu_manager_errcode": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager exited 0 with an errcode envelope."
+      "description": "Check the top-level MuMuManager response for an error envelope before interpreting instance inventory, state or application information."
     },
     "mumu_manager_exit": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a MuMuManager read command exited non-zero."
+      "description": "Check the MuMuManager query process exit status after bounding its output and before accepting stdout for JSON parsing."
     },
     "mumu_manager_json": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager stdout is not JSON."
+      "description": "Parse the decoded stdout of a successful MuMuManager query as JSON before checking its response shape."
     },
     "mumu_manager_launch_error": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager info reported a launch error code that is not 0."
+      "description": "Check the launch error reported by a polled instance after a control command and before testing for the requested state."
     },
     "mumu_manager_output_bound": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager output passed its byte bound."
+      "description": "Check the byte length of MuMuManager query stdout against the output limit before interpreting exit status or parsing the response."
     },
     "mumu_manager_path": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the MuMuManager path is not usable."
+      "description": "Convert the resolved MuMuManager executable path to UTF-8 before starting a query or control command."
     },
     "mumu_manager_registry": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: reading the uninstall registry to find the MuMu installation."
+      "description": "Read Windows uninstall registry keys and values to locate MuMu installations when no earlier source has resolved the manager."
     },
     "mumu_manager_restart_refused": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a vendor restart verb refused before any command (a restart is a shutdown then a launch)."
+      "description": "Check that an instance control request is a single launch or shutdown before selecting a MuMuManager verb."
     },
     "mumu_manager_run": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: starting or polling a MuMuManager process."
+      "description": "Launch and monitor a MuMuManager query or control process before checking its returned output and exit status."
     },
     "mumu_manager_shape": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a MuMuManager document has an unexpected shape."
+      "description": "Validate the structure and fields of a parsed MuMuManager version, inventory, instance state or application state response."
     },
     "mumu_manager_timeout": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: a MuMuManager command passed its time bound."
+      "description": "Apply the per-command deadline while waiting for one MuMuManager query or control process to exit."
     },
     "mumu_manager_version": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager version is not a four-part numeric version."
+      "description": "Parse the MuMuManager version response's string into four numeric components before comparing it with the required minimum."
     },
     "mumu_manager_version_floor": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: MuMuManager version is below the Runtime's minimum."
+      "description": "Compare the parsed MuMuManager version with the Runtime's minimum supported version before enumerating instances."
     },
     "mumu_manager_wait_timeout": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: the emulator control's readiness wait passed its deadline."
+      "description": "Wait after an accepted MuMuManager command for the instance to reach the requested running or stopped state."
     },
     "nemu_capture_identity": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: coordinating the Nemu capture identity with the target."
+      "description": "Check the association of the MuMu capture installation, library and configured ADB identity while preparing a Nemu backend."
     },
     "nemu_installation_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: resolving the MuMu installation for Nemu."
+      "description": "Resolve the MuMu installation and capture library paths needed to initialize Nemu IPC before starting its worker."
     },
     "nemu_target_resolve": {
       "owner": "device",
@@ -1870,10 +1870,10 @@
     "input_tap": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: a tap."
+      "description": "Handle a single tap at the requested point through the selected input backend, including the ADB coordinate check before dispatch."
     },
     "input_swipe": {
       "owner": "device",
@@ -1886,42 +1886,42 @@
     "input_long_tap": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: a long tap."
+      "description": "Ask the selected input backend to hold a touch at one point for the specified duration and release it."
     },
     "input_key": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: a key press."
+      "description": "Pass a key request to the selected input backend, using the current frame context when required by that backend."
     },
     "input_text": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: text input."
+      "description": "Submit a text input request to the selected backend for validation and dispatch if supported."
     },
     "input_reset": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: resetting the touch state."
+      "description": "Ask the selected input backend to reset its input state, including any required release of an outstanding contact."
     },
     "input_close": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: closing the backend."
+      "description": "Close the selected input backend under the supplied close authority and collect its resource disposition."
     }
   }
 }
