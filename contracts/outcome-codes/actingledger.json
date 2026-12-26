@@ -36,12 +36,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger reports stability export incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "actingledger wrote and flushed a stability report containing evidence gaps. The export does not establish complete coverage.",
+      "common_causes": "Source coverage may be incomplete. Verification of any material checked across the ledger can fail, even outside this page, or a diagnostic on the page may be unreadable or lack its schema.",
+      "handling": "Inspect the reported gaps, failures and covered range. Check the identified material and diagnostics, including failures outside the comparisons on this page, before treating the report as complete."
     },
     "task_evidence_export_incomplete": {
       "category": "error",

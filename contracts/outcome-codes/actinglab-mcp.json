@@ -10,12 +10,12 @@
       "values": {
         "mcp_tool": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.57",
-      "description": "actinglab-mcp lists this tool, the tool of an operation table row, but this build serves no call of it: the call was refused before anything was sent, run or written; mcp_tool names the tool.",
-      "common_causes": "None in this build, on any platform: since Workflow #434 LAB-6S0 (0.12.58) actinglab-mcp serves every row it offers, the rows actinglab's CLI module serves and, on Windows, the rescue rows the rescue module serves in its own process (deploy and rollback among them, detached, the detached run carrying Lab-MCP beside the marker ACTINGCOMMAND_DETACHED_RUN), and every other offered row through an actinglab serve --stdio --front mcp child; a rescue row where the rescue module does not run is not offered. The code stays registered for the server's check of a call it would not serve: an offered rescue row of slice LAB-5 the rescue module does not serve, or a tool name its catalog does not hold once the call was admitted.",
-      "handling": "Run the operation with actinglab (actinglab --json and the row's words) until a build of actinglab-mcp that serves the tool is installed; sending the same call again answers the same."
+      "description": "This guard would refuse an admitted tool with no handler before dispatch. This build offers only supported tools from the same catalog, so it does not emit this code.",
+      "common_causes": "A lookup would have to disagree with admission or a refused operation would have to be offered. Platform and rescue filters exclude those rows.",
+      "handling": "Preserve mcp_tool, the offered tool list, platform and server build. Report a catalog or dispatch inconsistency rather than retrying the call. This guard does not report a child operation failure."
     },
     "mcp_identity_declaration_refused": {
       "category": "warning",

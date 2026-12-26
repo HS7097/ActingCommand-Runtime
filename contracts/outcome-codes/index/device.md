@@ -42,7 +42,7 @@ means. 40 codes.
 | `target_process_ambiguous` | error | environment_fault | 0.12.0 | active | settled | written | More than one running MuMu device process matches the target instance (count_kind matched_target_processes, count a lower bound: count_known false). |
 | `vendor_library_changed` | warning | none | 0.12.159 | active | settled | written | The file at a cached vendor library path no longer matched the state recorded at load. |
 | `vendor_output_cut_refused` | warning | none | 0.12.159 | active | settled | written | The vendor output sink could not check its length or truncate an oversized log. |
-| `vendor_output_sink_in_temp` | warning | none | 0.12.159 | active | pending | written | FOREIGN-WRITE fix round 1 (X4; contracts/nemu-owned-resource-close.md "Vendor output"): the daemon's start could not open its vendor sink, vendor-output.log in… |
-| `vendor_output_sink_moved` | warning | none | 0.12.159 | active | pending | written | FOREIGN-WRITE fix round 1 (X5; contracts/nemu-owned-resource-close.md "The session's facts"): a vendor stdio session's close found the handle a vendor library's… |
+| `vendor_output_sink_in_temp` | warning | none | 0.12.159 | active | settled | written | The daemon could not install the state-root vendor output sink. |
+| `vendor_output_sink_moved` | warning | none | 0.12.159 | active | settled | written | At session close the vendor output writer handle could not be verified against its recorded state. |
 | `vendor_stdio_redirect_busy` | error | environment_fault | 0.12.9 | active | settled | written | The process-wide vendor gate remained occupied through the bounded wait for a library load, native call or Lab output diagnostic. |
 | `version_mismatch` | error | environment_fault | 0.12.0 | active | settled | written | The adb (or the running MuMu executable) and the Nemu capture DLL carry different engine versions (nx_device/\<version>); they must match. |

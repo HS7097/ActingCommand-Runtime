@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection fact mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The transaction event differs from the prepared approval decision. The configured path uses the same decision for both, so this guard normally stays inactive. A failure there halts the host.",
+      "common_causes": "The event may carry another decision or a different payload variant.",
+      "handling": "Preserve the prepared decision and event identity and report a transaction pairing defect. If host_halted=true is reported, verify the transaction during recovery; do not replay the decision."
     },
     "approval_projection_missing": {
       "category": "error",
@@ -294,12 +294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fact store could not encode invalidation data to prepare or check a tombstone. A fatal failure during live fact synchronization halts the host.",
+      "common_causes": "The JSON encoder may reject invalidation data supplied for a new entry or recovered from an event.",
+      "handling": "Check the invalidation record and encoding support. Reconcile the event and any existing tombstone before attempting to invalidate again. If host_halted=true is reported, verify the original publication and invalidation on recovery."
     },
     "fact_projection_history_order_invalid": {
       "category": "error",
@@ -334,12 +334,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A fact publication or invalidation failed the event type or origin checks for a tombstone. A fatal failure during live fact synchronization halts the host.",
+      "common_causes": "The type or producing module may be wrong. Runtime source and actor are required except on the publication used for expiry reclamation.",
+      "handling": "Verify original event types and origins and the basis for reclamation. Do not use or recreate the tombstone until its provenance is established. If host_halted=true is reported, verify the original publication and invalidation on recovery."
     },
     "fact_projection_owner_required": {
       "category": "error",
@@ -374,12 +374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection payload mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The event lacked the fact payload required by its type. Ledger validation normally rejects that mismatch before tombstone checks. A fatal synchronization failure halts the host.",
+      "common_causes": "The payload variant may disagree with the event type at the publication or tombstone check.",
+      "handling": "Preserve the original event and tombstone and report a broken type invariant. If host_halted=true is reported, verify the source history after recovery. Do not recreate the invalidation."
     },
     "fact_projection_rollback_failed": {
       "category": "error",
@@ -434,12 +434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact projection work poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fact projection could not lock its record of the attempted invalidation because the mutex was poisoned. A fatal failure during live fact synchronization halts the host.",
+      "common_causes": "A thread may have panicked while holding the projection's in-memory work lock.",
+      "handling": "Find the original panic. Recover the owner and reconcile the invalidation event and tombstone before deciding whether any work remains. If host_halted=true is reported, verify the original publication and invalidation on recovery."
     },
     "fact_tombstone_identity_encode_failed": {
       "category": "error",
@@ -454,12 +454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports fact tombstone identity encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fact store could not encode the identity used to derive a tombstone key. A fatal failure during live fact synchronization halts the host.",
+      "common_causes": "The encoder may not support the supplied scope, fact key or source snapshot representation.",
+      "handling": "Check the identity against the original publication and encoder. Restore consistent key derivation before looking up or writing a tombstone. If host_halted=true is reported, verify the original publication and invalidation on recovery."
     },
     "fact_tombstone_projection_changed": {
       "category": "error",
@@ -554,12 +554,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy detection quota projection encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Planning could not encode the detection quota row for a budget-bearing signal. A fatal error during live signal recording halts the host.",
+      "common_causes": "The JSON encoder may not represent the window identity or cumulative usage in the stored quota format.",
+      "handling": "Check the budget record and storage format. Resume preparation only with an encodable row consistent with the signal. If host_halted=true is reported, check the durable checkpoint and quota after recovery."
     },
     "policy_detection_quota_projection_invalid": {
       "category": "error",
@@ -594,12 +594,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning checkpoint encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Planning could not encode the checkpoint for the new ledger position. A fatal error during live signal recording halts the host.",
+      "common_causes": "The encoder may have rejected the checkpoint representation while staging a signal or recovery interval.",
+      "handling": "Verify the supported checkpoint format and last persisted position before preparing the interval again. Do not advance the cursor by hand. If host_halted=true is reported, check the durable checkpoint and quota after recovery."
     },
     "policy_planning_checkpoint_invalid": {
       "category": "error",
@@ -614,12 +614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning checkpoint invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored planning checkpoint could not be decoded or did not match its schema or ledger position. This blocks startup replay and halts the host if encountered while recording a live signal.",
+      "common_causes": "The checkpoint may have an incompatible layout or schema, or its claimed position may differ from the position on the projection row.",
+      "handling": "Check the first failure and host_halted if a receipt is available. Restarting with the same checkpoint cannot fix it. Use supported storage recovery, then verify the store, checkpoint replay and quota reconciliation. Do not edit SQLite, reset the cursor or resubmit signals blindly."
     },
     "policy_planning_projection_changed": {
       "category": "error",
@@ -654,12 +654,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning projection fact mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The planning observation differs from the prepared signal. The live host drafts the same signal it prepares, so this guard normally stays inactive. A fatal recording error halts the host.",
+      "common_causes": "The event may carry different identity, observation, outcome or budget data.",
+      "handling": "Preserve the prepared observation and event and report a broken planning transaction invariant. If host_halted=true is reported, reconcile the event and quota on recovery before further work."
     },
     "policy_planning_projection_origin_invalid": {
       "category": "error",
@@ -714,12 +714,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning projection rollback failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Planning recovery failed and SQLite also failed to confirm rollback of that interval.",
+      "common_causes": "A failure while checking or writing the recovery page was followed by a rollback error.",
+      "handling": "Preserve both errors. Verify database health, checkpoint and persisted quota against history before resuming at a confirmed position."
     },
     "policy_planning_projection_transaction_failed": {
       "category": "error",
@@ -754,12 +754,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning projection unprepared.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A planning operation requested a key outside its prepared row map. Current constructors preload every required key, so this guard is normally inactive. The live recording path halts the host on this failure.",
+      "common_causes": "An internal preparation defect would have to omit a required checkpoint, quota or signal key, not merely find its stored row absent.",
+      "handling": "Preserve the affected interval and prepared keys and report an internal preparation defect. If host_halted=true is reported, verify the checkpoint and quota on recovery before recording more signals."
     },
     "policy_planning_signal_projection_encode_failed": {
       "category": "error",
@@ -774,12 +774,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning signal projection encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Planning could not encode the signal observation for storage after checking its budget requirements. A fatal error during live signal recording halts the host.",
+      "common_causes": "The encoder may reject the stored representation of a new or recovered observation.",
+      "handling": "Check the observation and stored signal format. Preserve the original event and resume preparation only when its full data can be encoded. If host_halted=true is reported, check the durable checkpoint and quota after recovery."
     },
     "policy_planning_signal_projection_invalid": {
       "category": "error",
@@ -914,12 +914,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports projection entry read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state validation scan started but could not read a projection row.",
+      "common_causes": "SQLite may fail while advancing the scan or a column may have an incompatible type or range.",
+      "handling": "Inspect database health and projection column types. Require successful full validation before using the store."
     },
     "projection_entry_sequence_conflict": {
       "category": "error",
@@ -1074,12 +1074,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release artifact hash invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A release artifact digest failed the blob path syntax check. Normal staging and lookup validate the same digest syntax in the manifest first, so this guard is not normally reached.",
+      "common_causes": "A caller would have to pass a digest without the required prefix or 64 lowercase hexadecimal digits despite manifest validation.",
+      "handling": "Preserve the original manifest and path-derivation diagnostic and report a broken validation invariant. Do not rename files, edit digests or retry publication blindly."
     },
     "release_artifact_hash_mismatch": {
       "category": "error",
@@ -1154,12 +1154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release artifact root create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "State initialization could not create the release artifact directory under the state root.",
+      "common_causes": "The root may be unwritable or another entry may have appeared at the directory path.",
+      "handling": "Check ownership, available storage and the directory type. Confirm a safe root before restarting initialization."
     },
     "release_artifact_source_invalid": {
       "category": "error",
@@ -1274,12 +1274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The release freeze recheck found a different snapshot or generation digest. The prior state fingerprint and validated release identities normally exclude this mismatch.",
+      "common_causes": "An internal inconsistency would have to survive the state fingerprint comparison or the generation identity check.",
+      "handling": "Preserve both snapshots and the original generation and transaction evidence. Report a broken consistency invariant before another freeze; do not restage the release."
     },
     "release_baseline_digest_mismatch": {
       "category": "fatal",
@@ -1494,12 +1494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary migration invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The release boundary migration builder rejected its generated fields. The fixed labels and formatted digests in this build normally satisfy all constructor checks.",
+      "common_causes": "An internal mismatch between the boundary builder and migration validator would be required.",
+      "handling": "Preserve the boundary record and build identity and report a migration construction defect. If host_halted=true is reported, verify the boundary against ledger history on recovery. Do not force a new migration."
     },
     "release_boundary_migration_mismatch": {
       "category": "error",
@@ -1514,12 +1514,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary migration mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The migration returned during a release freeze differed from the prepared one. Both builders normally use the same payload, schema pair and identity rules, so this guard is not expected to fire.",
+      "common_causes": "An internal defect would have to make preparation and transaction work derive different migration records from identical input.",
+      "handling": "Retain the prepared migration, boundary payload and transaction evidence. Report the inconsistent derivation and confirm persisted state before any new freeze; do not replay the migration blindly."
     },
     "release_boundary_missing": {
       "category": "error",
@@ -1634,12 +1634,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release critical outcome mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The release outcome failed the transaction's critical intent check. The host already checks the proposed success event before submitting it, so this repeated guard normally passes. A fatal switch failure halts the host.",
+      "common_causes": "An internal pairing defect could change the event type, identity links or performed disposition after preflight.",
+      "handling": "Preserve the original intent, proposed outcome and rollback evidence and report an internal pairing defect. If host_halted=true is reported, verify the pointer and durable outcomes on recovery; do not repeat the switch blindly."
     },
     "release_generation_identity_conflict": {
       "category": "error",
@@ -1654,12 +1654,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release generation identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A generation identity conflicts with its manifest or is occupied at insertion. The host normally validates both manifests and checks the prepared fingerprint first. A fatal staging conflict halts the host.",
+      "common_causes": "A conflicting validated identity or an unexpected occupied row would indicate an internal consistency defect rather than an ordinary repeat of the same stage.",
+      "handling": "Preserve both manifests and transaction evidence and report the identity invariant violation. If host_halted=true is reported, verify the generation and its ledger fact on recovery. Never overwrite the ID."
     },
     "release_generation_integrity_mismatch": {
       "category": "fatal",
@@ -1854,12 +1854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release intent identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The verified intent was not earlier than the outcome or differed from the transition preview. The normal host path appends this preview's intent first, so the guard is defensive. A fatal switch failure halts the host.",
+      "common_causes": "An internal pairing defect could supply a different persisted intent or break ledger order.",
+      "handling": "Preserve the preview, intent and outcome sequence evidence and report the pairing defect. If host_halted=true is reported, reconcile the pointer and intent on recovery. Do not issue another intent blindly."
     },
     "release_legacy_member_unknown": {
       "category": "error",
@@ -1894,12 +1894,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release manifest encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Legacy release staging could not encode the validated manifest after processing its artifacts.",
+      "common_causes": "The JSON encoder may have rejected the release set representation.",
+      "handling": "Check manifest encoding and already published artifacts. Verify the generation inventory before resuming staging through the appropriate owner."
     },
     "release_manifest_hash_mismatch": {
       "category": "error",
@@ -1914,12 +1914,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release manifest hash mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Legacy staging checks whether the manifest digest agrees with the release identifier. This build derives both values identically from that identifier, so the mismatch is not expected to occur.",
+      "common_causes": "A difference would require an internal defect in the two equivalent identifier conversions; this check does not compare the serialized bytes independently.",
+      "handling": "Preserve the validated manifest, release identity and staging evidence and report an internal invariant violation. Check existing blobs before further staging; do not republish blindly."
     },
     "release_manifest_invalid": {
       "category": "error",
@@ -2274,12 +2274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source already bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Legacy release application found an existing source for a member prepared without one. The initial binding check and fingerprint comparison normally exclude this case.",
+      "common_causes": "An internal inconsistency would have to leave an occupied source after both preparation and the transaction's state comparison.",
+      "handling": "Retain the prepared baseline, binding and event details and report the invariant violation. Verify the transaction and original ledger fact before resuming; do not add a duplicate."
     },
     "release_source_effect_mismatch": {
       "category": "fatal",
@@ -2474,12 +2474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release stage fact mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The staging event does not carry the prepared release manifest. Normal host staging drafts the event from that same manifest, so this guard is defensive. A fatal staging failure halts the host.",
+      "common_causes": "An internal transaction pairing defect could associate a different event or manifest with the prepared work.",
+      "handling": "Keep both manifest identities and the transaction evidence and report the pairing defect. If host_halted=true is reported, reconcile the ledger and published blobs on recovery before any new stage."
     },
     "release_state_changed": {
       "category": "error",
@@ -2694,12 +2694,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition manifest changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The target manifest digest differs from the transition preview. Both normally derive from the same validated release ID, so this check is defensive. A fatal switch failure halts the host.",
+      "common_causes": "An internal inconsistency would have to survive the release ID lookup and manifest validation before the digest comparison.",
+      "handling": "Preserve the preview, target manifest and intent evidence and report a broken identity invariant. If host_halted=true is reported, verify the active pointer and ledger on recovery; do not repeat the switch blindly."
     },
     "release_transition_missing": {
       "category": "fatal",
@@ -2834,12 +2834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A current or historical state document failed its revision, payload digest or integrity tag check. Startup rejects the store. A failure during a live catalog switch or an API release readiness check halts the host.",
+      "common_causes": "The payload digest or its tag may disagree with the stored fields, including the predecessor digest. A zero revision also fails this check, but the current schema normally excludes it.",
+      "handling": "Check host_halted if a receipt is available. Restarting the unchanged store cannot repair the mismatch. Use supported recovery for the database and matching key, then verify current and historical revisions against ledger evidence. Do not edit SQLite or repeat a switch without reconciling its intent."
     },
     "state_document_invalid": {
       "category": "error",
@@ -2854,12 +2854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored state document failed the key, schema version, size or JSON checks before integrity verification. Startup cannot accept the store. A catalog switch or API release readiness check that hits this error halts the host.",
+      "common_causes": "The stored key or version may violate the length or character rules, or the payload may be empty, exceed 1 MiB or fail JSON decoding.",
+      "handling": "Check the producer's format and any reported host_halted value. Restarting with the same invalid row will fail again. Use supported storage recovery, then run full offline verification and check revision history before resuming. Do not edit SQLite or replay a pending change blindly."
     },
     "state_document_json_invalid": {
       "category": "error",
@@ -2934,12 +2934,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The validation scan could not read a current document row after opening the query.",
+      "common_causes": "The cursor may fail or a column such as the stored revision may not convert.",
+      "handling": "Check document columns and database integrity. Complete the current-row and history checks before using this store."
     },
     "state_document_size_invalid": {
       "category": "error",
@@ -3014,12 +3014,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state history read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state validation scan could not read a document history row.",
+      "common_causes": "SQLite may have failed while stepping through history or decoding a revision's columns.",
+      "handling": "Inspect the database and revision column types. Complete history validation before relying on current documents or attempting rollback."
     },
     "state_history_write_failed": {
       "category": "error",
@@ -3094,12 +3094,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state store could not encode the validated migration record as JSON.",
+      "common_causes": "The encoder may not support the representation produced by the migration builder.",
+      "handling": "Check the migration data and encoder compatibility. Verify any surrounding transaction before preparing another migration."
     },
     "state_migration_identity_conflict": {
       "category": "error",
@@ -3194,12 +3194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The migration inventory scan started but could not read a result row.",
+      "common_causes": "The SQLite cursor or conversion of a migration column may have failed.",
+      "handling": "Inspect database health and migration column types. Require a complete verified inventory before reconciling state and ledger history."
     },
     "state_migration_record_missing": {
       "category": "error",
@@ -3414,12 +3414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state snapshot failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite failed while opening, reading or finishing the state snapshot used to calculate the maintenance digest.",
+      "common_causes": "The table layout or ordered values may be unreadable, or the read transaction may fail to start or finish.",
+      "handling": "Use the operation and available SQLite detail to check database integrity. Require a verified digest before accepting a backup or restored root."
     },
     "state_snapshot_too_large": {
       "category": "error",

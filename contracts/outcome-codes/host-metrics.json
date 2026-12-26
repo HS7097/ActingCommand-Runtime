@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the process entry structure size does not fit the API.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A defensive check would reject a Windows process snapshot entry too large for its 32-bit length field. This build uses fixed layouts that fit.",
+      "common_causes": "The compiled layout would have to exceed the length field before calling the API. This cannot occur with the current bindings.",
+      "handling": "Preserve the build, target and structure size for process enumeration. Report a layout or binding defect rather than retrying. Treat the reading as unavailable."
     },
     "performance_process_enumeration_failed": {
       "category": "error",
@@ -174,12 +174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the memory status structure size, or (Workflow #407 PERF-READ) that of the process memory counters, does not fit the API.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A defensive check would reject a Windows system or process memory structure too large for its 32-bit length field. This build uses fixed layouts that fit.",
+      "common_causes": "The compiled layout would have to exceed the length field before calling the API. This cannot occur with the current bindings.",
+      "handling": "Preserve the build, target and structure size for memory sampling. Report a layout or binding defect rather than retrying. Treat the reading as unavailable."
     },
     "performance_memory_status_failed": {
       "category": "error",

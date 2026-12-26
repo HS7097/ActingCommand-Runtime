@@ -8,5 +8,5 @@ hand. The [summary](README.md) says what each column means. 4 codes.
 |---|---|---|---|---|---|---|---|
 | `ledger_view_source_incomplete` | error | none | 0.12.0 | active | settled | written | actingledger wrote and flushed a view page but could not confirm a complete source read. |
 | `output_failed` | error | none | 0.12.0 | active | settled | written | actingledger encountered an I/O error while writing or flushing a report or catalog listing. |
-| `stability_export_incomplete` | error | none | 0.12.0 | active | pending | TBD | actingledger reports stability export incomplete. |
+| `stability_export_incomplete` | error | none | 0.12.0 | active | settled | written | actingledger wrote and flushed a stability report containing evidence gaps. |
 | `task_evidence_export_incomplete` | error | none | 0.12.0 | active | settled | written | actingledger wrote and flushed a task evidence report with gaps. |
