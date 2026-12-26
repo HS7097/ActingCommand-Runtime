@@ -3629,7 +3629,7 @@ the fragment registers, names the command.
   `runner_not_registered` (`path`, `external_runner`), which only `external-runner check` answers;
   `install_command_refused` takes the existing key `external_runner`; the existing
   `config_unreadable`, and `external_runner_unavailable`, the start's warning, as the check's top;
-  no code or key is new.
+  the vocabulary `config_in_effect`, the words of the answers' `in_effect`; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

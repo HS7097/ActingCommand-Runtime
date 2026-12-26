@@ -10,9 +10,9 @@
 //!   (`ExternalRunners::parse`); a file that cannot be read or whose section a start would refuse is
 //!   `config_unreadable` with that refusal as its cause. A file that registers no runner answers an
 //!   empty list.
-//! - **`in_effect`** ([`InEffect`]): whether that file is the one the running Runtime uses, its
-//!   SHA-256 against the `config_sha256` of `config.selection`; a word for each case, never left
-//!   out.
+//! - **`in_effect`** ([`ConfigInEffect`]): whether that file is the one the running Runtime uses,
+//!   its SHA-256 against the `config_sha256` of `config.selection`; a word for each case, never
+//!   left out.
 //! - **The list** adds, from a running Runtime, the newest run each runner took part in
 //!   (`super::runtime::ExternalRunsSeen`, a bounded read of its newest runs).
 //! - **The check** is the module's own: it reads each program and file by the code the host's
@@ -24,7 +24,7 @@
 use super::files;
 use super::runtime::ExternalRunsSeen;
 use crate::cli_line::{self, Exit};
-use crate::codes::{InstallLocation, InstallRefusal};
+use crate::codes::{ConfigInEffect, InstallLocation, InstallRefusal};
 use crate::rescue::Context;
 use actingcommand_contract::outcome::{CauseRelation, Detail, FileState, Outcome};
 use actingcommand_lab_ops::core_reads::Params;
@@ -44,34 +44,6 @@ pub(crate) const CONFIG: &str = "config";
 const RUNNER: &str = "runner";
 /// How far back the newest run of each runner is looked for: a week.
 const RUNS_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
-
-/// Whether the file read is the configuration the running Runtime uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InEffect {
-    /// The running Runtime uses this file as it is now.
-    Yes,
-    /// The running Runtime uses another file, or this one as it was before a change.
-    No,
-    /// No Runtime runs; its next start reads the root's file.
-    RuntimeStopped,
-    /// A Runtime runs and what it uses could not be read (the answer's `warnings` say why), or it
-    /// records none.
-    Unknown,
-    /// The file is a candidate named by `--config`; no Runtime was asked.
-    NotApplicable,
-}
-
-impl InEffect {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Yes => "yes",
-            Self::No => "no",
-            Self::RuntimeStopped => "runtime_stopped",
-            Self::Unknown => "unknown",
-            Self::NotApplicable => "not_applicable",
-        }
-    }
-}
 
 /// A configuration file as it is now, and the external runners it registers.
 struct Registered {
@@ -105,7 +77,7 @@ impl Registered {
     }
 
     /// The members both rows answer: the file, its hash and whether it is in effect.
-    fn members(&self, in_effect: InEffect) -> Map<String, Value> {
+    fn members(&self, in_effect: ConfigInEffect) -> Map<String, Value> {
         let mut members = Map::new();
         members.insert(
             CONFIG.to_owned(),
@@ -148,28 +120,28 @@ fn read_in_effect(
     context: Option<&Context<'_>>,
     sha256: &str,
     warnings: &mut Vec<Outcome>,
-) -> (InEffect, bool) {
+) -> (ConfigInEffect, bool) {
     let Some(context) = context else {
-        return (InEffect::NotApplicable, false);
+        return (ConfigInEffect::NotApplicable, false);
     };
     let (runtime, location) = (context.host.runtime(), context.location);
     match runtime.status(&location.state_root) {
-        Ok(None) => return (InEffect::RuntimeStopped, false),
+        Ok(None) => return (ConfigInEffect::RuntimeStopped, false),
         Ok(Some(_)) => {}
         Err(unread) => {
             warnings.push(unread);
-            return (InEffect::Unknown, false);
+            return (ConfigInEffect::Unknown, false);
         }
     }
     let in_effect = match runtime.config(&location.state_root, &location.root) {
         Ok(seen) => match seen.selection {
-            Some(selection) if selection == sha256 => InEffect::Yes,
-            Some(_) => InEffect::No,
-            None => InEffect::Unknown,
+            Some(selection) if selection == sha256 => ConfigInEffect::Yes,
+            Some(_) => ConfigInEffect::No,
+            None => ConfigInEffect::Unknown,
         },
         Err(unread) => {
             warnings.push(unread);
-            InEffect::Unknown
+            ConfigInEffect::Unknown
         }
     };
     (in_effect, true)
@@ -231,7 +203,11 @@ fn list(file: &Path, context: Option<&Context<'_>>) -> Result<Exit, Outcome> {
 }
 
 /// One runner of the list.
-fn listed(runner: &ExternalRunner, in_effect: InEffect, runs: Option<&ExternalRunsSeen>) -> Value {
+fn listed(
+    runner: &ExternalRunner,
+    in_effect: ConfigInEffect,
+    runs: Option<&ExternalRunsSeen>,
+) -> Value {
     json!({
         "runner": runner.id,
         "in_effect": in_effect.as_str(),
@@ -299,7 +275,7 @@ fn check(file: &Path, context: Option<&Context<'_>>, params: Params<'_>) -> Resu
 fn checked(
     runner: &ExternalRunner,
     failing: &[RunnerRefusal],
-    in_effect: InEffect,
+    in_effect: ConfigInEffect,
     detail: Detail,
 ) -> Value {
     let failing = failing

@@ -912,6 +912,27 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 
+actingcommand_contract::outcome_vocabulary! {
+    /// External runners E2 (since 0.12.190; contracts/install-cli.md, "The external runners of a
+    /// configuration"): whether the configuration file a row of the rescue module read is the one
+    /// the running Runtime uses (vocabulary `config_in_effect`, the member `in_effect` of the
+    /// answers of `external-runner` and `external-runner check`; no value of an outcome). The word
+    /// `runtime_stopped` is of this vocabulary, not actingd's code of that spelling.
+    pub enum ConfigInEffect: "config_in_effect" {
+        /// The running Runtime uses this file as it is now.
+        Yes => "yes",
+        /// The running Runtime uses another file, or this one as it was before a change.
+        No => "no",
+        /// No Runtime runs; its next start reads the root's file.
+        RuntimeStopped => "runtime_stopped",
+        /// A Runtime runs and what it uses could not be read (the answer's `warnings` say why), or
+        /// it records none.
+        Unknown => "unknown",
+        /// The file is a candidate named by `--config`; no Runtime was asked.
+        NotApplicable => "not_applicable",
+    }
+}
+
 // ---- Workflow #421 INST-0 (end) ----
 
 // ---- Workflow #467 RPT-1 fix round 1 (begin): the vocabularies of `report export`'s codes

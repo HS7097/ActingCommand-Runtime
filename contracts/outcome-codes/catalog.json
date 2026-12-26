@@ -13250,6 +13250,31 @@
           "description": "The screen stands still and shows one choice word and no other declared word, as a download or a connection shows beside its progress the word that breaks it off. Nothing of it is pressed, no position either; the run does not try the same screen again and goes on, its wait with the time of this handling back, and what the wait does with it in the end follows. With a second declared word the run ends instead (contained_task_unknown_screen_choice); with another application in front the word is other_application; on a screen that does not stand still nothing is recorded (the coordinator's rulings of 12-26 on the unknown screen, items 48, 49 and 53, since 0.12.188)."
         }
       }
+    },
+    "config_in_effect": {
+      "description": "Whether the configuration file a row of the Lab's rescue module read is the one the running Runtime uses, the member in_effect of the answers of external-runner and external-runner check (External runners E2, contracts/install-cli.md \"The external runners of a configuration\", since 0.12.190).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "ConfigInEffect"
+      },
+      "tokens": {
+        "yes": {
+          "description": "The running Runtime uses this file as it is now."
+        },
+        "no": {
+          "description": "The running Runtime uses another file, or this one as it was before a change."
+        },
+        "runtime_stopped": {
+          "description": "No Runtime runs; its next start reads the root's file. A word of this vocabulary, not actingd's code of that spelling."
+        },
+        "unknown": {
+          "description": "A Runtime runs and what it uses could not be read (the answer's warnings say why), or it records none."
+        },
+        "not_applicable": {
+          "description": "The file is a candidate named by --config; no Runtime was asked."
+        }
+      }
     }
   },
   "domains": {
