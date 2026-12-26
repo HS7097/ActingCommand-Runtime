@@ -8,12 +8,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger reports ledger view source incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "actingledger wrote and flushed a view page but could not confirm a complete source read. Even an empty page cannot prove absence.",
+      "common_causes": "The page lacked a read scope or the scope marked the read incomplete, for example at a source or read budget limit.",
+      "handling": "Inspect the page's read limits and scanned position. Use rows only within verified coverage and obtain a complete read before ruling anything out."
     },
     "output_failed": {
       "category": "error",
@@ -22,12 +22,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger reports output failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "actingledger encountered an I/O error while writing or flushing a report or catalog listing. The destination may contain partial output.",
+      "common_causes": "The output stream may have closed or run out of space, including during streaming JSON serialization.",
+      "handling": "Check the output destination and available space. Capture the read again to a working destination and verify the entire result before using it."
     },
     "stability_export_incomplete": {
       "category": "error",
@@ -50,70 +50,70 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger reports task evidence export incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "actingledger wrote and flushed a task evidence report with gaps. Missing links in the report do not prove that an action never occurred.",
+      "common_causes": "Task provenance or related records may be missing or inconsistent, or the source or supporting material could not be verified.",
+      "handling": "Check the reported gaps and the links between steps, inputs and captures. Resolve them against the source evidence before drawing conclusions or repeating any action."
     }
   },
   "locations": {
     "export_stability": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: export stability."
+      "description": "Check the stability report for evidence gaps after actingledger writes and flushes it and before returning command status."
     },
     "export_task_evidence": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: export task evidence."
+      "description": "Check whether the task evidence export has gaps after flushing the report and before returning command status."
     },
     "parse_arguments": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: parse arguments."
+      "description": "Decode and validate the actingledger command, options and values before dispatching a request."
     },
     "replay_signatures": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: replay signatures."
+      "description": "Check evidence completeness for read-only signature replay after flushing the replay report and before returning command status."
     },
     "serialize_forensic_report": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: serialize forensic report."
+      "description": "Encode a machine report or embedded catalog listing as JSON for the actingledger output stream, distinct from writing the bytes."
     },
     "write_forensic_output": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: write forensic output."
+      "description": "Write and flush report or catalog output, including bytes streamed during JSON encoding, before actingledger returns command status."
     },
     "read_outcome_catalog": {
       "owner": "actingledger",
       "layer": "process",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingledger's operation or stage: read the outcome catalog this build embeds (actingledger codes, #378 A8b)."
+      "description": "Read the outcome catalog embedded in actingledger and select the requested entries and display fields for the codes command."
     }
   }
 }

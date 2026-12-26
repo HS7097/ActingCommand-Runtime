@@ -3369,12 +3369,12 @@
         "alias": "required",
         "pause_reason": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Realtime S4 (the coordinator's rulings of 12-20; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: takeover --mode realtime was asked of an application (alias) that another party's pause without a deadline holds (pause_reason). A takeover borrows such a pause and holds nothing of its own on that application, so it has no hold to declare its mode under, whether the application is alone on its device or beside members the takeover could hold. The operation: refused after the takeover's status and facts reads, before any member is held and before any RealtimeControl is sent; nothing was held or changed, and the game was left as it was.",
-      "common_causes": "A person's pause, another tool's pause without a deadline, or a pause whose reason merely looks like a takeover id, on the application named.",
-      "handling": "Have whoever made that pause resume it, then take the application over again in realtime mode; or take it over in normal mode (borrowing the pause), where no pause is pressed after a press."
+      "description": "Lab refused realtime takeover because the named application already had an indefinite pause. Lab acquired no holds and sent no realtime control.",
+      "common_causes": "The existing pause would be borrowed, leaving no takeover hold on that application under which to declare realtime mode.",
+      "handling": "Use pause_reason to identify the existing pause. Have its owner release it before a realtime takeover, or use normal mode if borrowing is sufficient."
     },
     "lab_realtime_status_unread": {
       "category": "warning",
@@ -3385,12 +3385,12 @@
       "values": {
         "alias": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: a press of the application (alias) was sent and answered as before, but the one status read the press makes first had failed (its failure is the cause), so the Lab could not tell whether the application is under a realtime takeover. The operation: no after-press judgement was asked and nothing was paused; if the takeover is realtime, the game may be running.",
-      "common_causes": "The Runtime did not answer the status read in time, or the connection for it failed, while the press's own connection still reached the Runtime.",
-      "handling": "Look at the screen (look). Under a realtime takeover, pause the game with realtime pause before thinking long; do not send the press again."
+      "description": "Lab could not read status before a press that was or may have been sent. It skipped the realtime check after the press.",
+      "common_causes": "The status connection or read failed, leaving the takeover mode unknown even though the press could proceed.",
+      "handling": "Check the separate press result and inspect the application with a fresh look. Do not repeat the input to obtain a status check. If realtime control is active, check whether a pause is needed."
     },
     "lab_realtime_takeover_missing": {
       "category": "error",
@@ -3402,12 +3402,12 @@
         "alias": "required",
         "pause_reason": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, \"Taking an application over\"): the result: realtime pause, realtime resume or realtime step was asked of an application (alias) whose status shows no takeover's hold: no pause, or a pause (pause_reason) whose reason is no takeover id or whose deadline is not that id's. The row takes the takeover id from that pause alone. The operation: refused after the status read, before any RealtimeControl was sent; nothing was pressed or changed.",
-      "common_causes": "The application was never taken over, the takeover was handed back or reached its deadline, or a person's pause took the takeover's place.",
-      "handling": "Take the application over with takeover --mode realtime (or switch a takeover with takeover mode), then ask again."
+      "description": "Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request.",
+      "common_causes": "There was no pause, or the pause reason and deadline did not identify the same takeover.",
+      "handling": "Check the current pause and any pause_reason with its owner. Establish a valid realtime takeover before requesting control."
     },
     "run_index_not_covering": {
       "category": "warning",
@@ -3419,12 +3419,12 @@
         "ledger_sequence": "optional",
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "A run reader's answer was read the old way, run by run, because the Runtime's run index does not answer its question (Workflow #468 S5, the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: the answer beside this warning (a page of runs, the run sections of diagnose, an instance's run listing in report export) was read from the window's listing facts; it holds the runs that way holds, and it is slower, the more so the longer the window. ledger_sequence is the first ledger sequence the index covers when it covers the window from there on only (its coverage partial); without it the index covers none of the window (unavailable: missing, untrusted, or not reaching the read's snapshot), the Runtime does not know QueryRuns, which is then the caused_by link (runtime_operation_unsupported), or (the coordinator's ruling of 12-20 on the review) the Runtime, still answering, denied that first page with ledger_index_mismatch (a row of the index does not match the record it names) or writer_unavailable (no reader pool serves the index's pages), the denial then the caused_by link. In report export alias names the instance, once an instance. In runs, each later page of a question asked with package (its cursor r1) carries this warning again, without values and without caused_by: that page too was read run by run and kept by package in the Lab, by each run's main package, and the warning says nothing of the index's coverage then. Read so, a page reads on through the run list's pages until it holds limit rows, so it holds fewer only at the window's end or when incomplete (or truncated to an MCP answer's budget). The operation: the Lab's first QueryRuns page of the question, sent before any other run read; nothing was changed, and every later page of the question is read the old way too (its next_cursor starts r1).",
-      "common_causes": "A run index still being filled after an update or a ledger restore, a window that starts before the index's first sequence, a window whose index was set aside as untrusted or reset until it is rebuilt, a row of the index that does not match its record (until the ledger's scrub has the index reset), a ledger whose reader pool does not serve, or a Runtime older than the Lab.",
-      "handling": "Nothing to do for the answer, which is whole. For a faster read ask again later, once the index covers the window (ledger_sequence goes down as the index is filled back; a window is given by time, since or since_unix_ms, not by a sequence); a denial as caused_by is the ledger's own to mend, by the scrub's reset of the index, and asks nothing of the caller; with an older Runtime, update the Runtime to the Lab's release."
+      "description": "Lab used the run listing instead of the index for this query. A repeated warning on a package-filtered listing page does not recheck coverage.",
+      "common_causes": "The first indexed page lacked full coverage or QueryRuns was unsupported or denied for index mismatch or reader unavailability. A filtered continuation retains that choice.",
+      "handling": "Check separate completeness warnings before inferring absence. Continue with the supplied cursor, or start a fresh query after index coverage recovers. If present, ledger_sequence marks where coverage starts."
     },
     "run_index_coverage_changed": {
       "category": "error",
@@ -3435,12 +3435,12 @@
       "values": {
         "ledger_sequence": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole, or (the coordinator's ruling of 12-20 on the review) because the Runtime, still answering, denied it with ledger_index_mismatch or writer_unavailable (Workflow #468 S5, the coordinator's ruling of 12-20; contracts/global-ledger-query.md, \"The Lab's readers\"). The result: that page (a runs cursor starting r2; a further QueryRuns page runs asks to fill one page of limit rows, a page without a cursor among them; or a later QueryRuns page of diagnose's or report export's run reads) was not answered; ledger_sequence is the first sequence it covers now when it covers the window in part, absent when it covers none of it, and a Runtime that no longer knows QueryRuns (runtime_operation_unsupported) or the Runtime's denial is the caused_by link. No row of that page is answered: the rest of the window is neither answered short nor read run by run, whose order may repeat or skip a run of the pages already given. In diagnose the run sections it was read for are incomplete with it as their warning; in report export the instance's listing is missing (read_failed) caused by it. The operation: the Lab's QueryRuns read of that page, at the question's snapshot; nothing was changed. Exit 1 for runs.",
-      "common_causes": "The run index was reset between two pages: most often in place, without a restart, when the ledger's scrub found a row of it that does not match its record and the fill reset it (until then each page that meets that row is denied ledger_index_mismatch, its caused_by), or at a start of the Runtime that found it untrusted; the ledger's reader pool stopped serving (writer_unavailable); or the Runtime was rolled back to a release that does not know QueryRuns. A ledger restored to a point before the cursor's snapshot refuses the cursor itself (invalid_query_runs, member cursor), not with this code.",
-      "handling": "Ask the question again from its first page, without the cursor: it is then read by the index again where it covers the window, or the old way with run_index_not_covering."
+      "description": "Lab stopped an indexed run query because a later page could no longer provide full coverage. It did not switch to listing order.",
+      "common_causes": "Coverage became partial or unavailable, QueryRuns was no longer supported, or the Runtime denied the page for index mismatch or reader unavailability.",
+      "handling": "Restart the query from the first page without a cursor. Do not splice a new listing into earlier indexed pages; runs could be missed or repeated. Treat affected diagnostic sections or an omitted export listing as incomplete."
     },
     "lab_live_view_surface_unreadable": {
       "category": "error",
@@ -3453,12 +3453,12 @@
         "os_error": "optional",
         "alias": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.183",
-      "description": "The console's live view, the Lab's probe (the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/lab-two-entries.md section 9.3, \"A live view probe\"): the result: live-view probe opened a view of the device of the application alias, and the shared memory surface the Runtime named for it could not be mapped or read in the Lab's process; live_view_probe_step names the step (opening the section by its name, mapping it, reading its size, its layout, a read of its header or of its latest frame's members), os_error the system's code where a call refused. No number of the view is answered. The operation: the view was closed at once (CloseLiveView), and the line carries the view_id and either closed with the Runtime's counts or close_failed with the close's outcome; nothing was recorded, and no pixel was read.",
-      "common_causes": "A Lab process in another logon session than the Runtime's (open_file_mapping with the system's file-not-found code: a surface's name is local to its session), memory or the paging file exhausted (map_view_of_file), or a Runtime and a Lab of builds whose surface layouts differ (layout, header, frame).",
-      "handling": "Run the Lab in the logon session the Runtime runs in, or free memory, and probe again; a layout, header or frame step asks for a Lab of the Runtime's own release."
+      "description": "The Runtime opened a live view for alias, but the Lab probe could not open or read its shared surface. Lab attempted to close the view.",
+      "common_causes": "The platform may not support the mapping, or its name, layout, header or frame metadata could not be read as required.",
+      "handling": "Check live_view_probe_step, any os_error and the separate close result. Confirm the view ended and check platform, session and build compatibility before probing again."
     }
   },
   "locations": {

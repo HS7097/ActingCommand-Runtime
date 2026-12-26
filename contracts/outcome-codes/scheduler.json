@@ -40,12 +40,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler was given a connection identifier it cannot use.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler rejected connection ID zero. At the Runtime listener this stops the accept loop and latches the host.",
+      "common_causes": "The caller supplied the reserved zero value, for example if the connection sequence wrapped.",
+      "handling": "Check the connection sequence and shutdown diagnostics. After restart, verify the new host and connection identity before acquiring a lease. Do not reuse the old connection."
     },
     "identifier_issuance_failed": {
       "category": "error",
@@ -63,12 +63,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler could not issue a lease or request identifier.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not initialize its lease ID issuer or mint an ID. The failure can block startup or halt lease processing on the host.",
+      "common_causes": "The system clock may precede the Unix epoch at initialization, or the issuer or lease sequence may be exhausted.",
+      "handling": "Check the system clock and ID allocator. If host_halted is true, verify the Runtime restarted with a working issuer. Reconcile the original grant or transfer and current owner before requesting a lease."
     },
     "lease_expiry_overflow": {
       "category": "error",
@@ -86,12 +86,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A lease expiry or queue deadline overflowed the scheduler's monotonic clock.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A cooldown, queue deadline, lease expiry or claim lifetime overflowed the scheduler's millisecond range. This can halt the Runtime.",
+      "common_causes": "Adding a duration to the monotonic clock overflowed, or the heartbeat and maximum response allowance exceeded the representable range.",
+      "handling": "Check duration units, monotonic samples and heartbeat settings. If host_halted is true, verify the clock and lease state after restart. Reconcile outstanding claims; never wrap or clamp a deadline."
     },
     "lease_not_expired": {
       "category": "error",
@@ -132,12 +132,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the instance's lease queue is at its configured depth.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler refused another lease request or claim because the shared device queue had reached its depth limit.",
+      "common_causes": "Outstanding requests for the instance or other members on the same device fill the configured queue.",
+      "handling": "Inspect pending claims on that device. Wait for capacity and recheck eligibility before submitting needed work; a free slot does not guarantee a grant."
     },
     "lease_queue_missing": {
       "category": "error",
@@ -155,12 +155,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the queued lease request is not in the queue.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not find the expected lease queue entry. This does not establish whether the request was previously granted or removed.",
+      "common_causes": "A grant or removal may have won a race, or the request no longer identifies an entry in this queue.",
+      "handling": "Check the original request on its connection, any terminal result and the current lease. Reconcile them before queuing again or assuming cancellation."
     },
     "lease_queue_request_mismatch": {
       "category": "error",
@@ -178,12 +178,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the queued lease request belongs to another request.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler rejected a claim, replay or transfer whose request identity or release details conflict with the expected state.",
+      "common_causes": "An ID may already belong to another claim, or a handoff or release no longer matches its preparation.",
+      "handling": "Compare the original request, holder, instance and priority with the live queue and release reason. Reconcile ownership before preparing a new transfer or claim."
     },
     "lease_queue_timeout_invalid": {
       "category": "error",
@@ -201,12 +201,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the queue timeout is outside the allowed range.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler refused a zero queue wait or one above its configured maximum before considering the lease request.",
+      "common_causes": "The client supplied no positive wait or requested more milliseconds than this scheduler allows.",
+      "handling": "Choose a positive wait no greater than the configured queue limit. Check any earlier request with the same identity before submitting a correction."
     },
     "lease_queue_sequence_overflow": {
       "category": "error",
@@ -224,12 +224,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler's queue sequence counter overflowed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not allocate an arrival sequence or represent a queue position. This can halt the Runtime.",
+      "common_causes": "The arrival counter is exhausted, or an internal queue index exceeds the range of reported positions.",
+      "handling": "Stop new submissions and check queue order. If host_halted is true, reconcile the original request and active lease after restart. A missing position does not prove the request was never queued."
     },
     "lease_step_sequence_overflow": {
       "category": "error",
@@ -247,12 +247,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler's destructive step sequence counter overflowed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler could not issue a nonzero step ID for a write or resource close. It did not authorize this step and the Runtime can halt.",
+      "common_causes": "The step counter reached its upper bound or contains the reserved zero value.",
+      "handling": "Stop writes and inspect the step counter. If host_halted is true, verify the current owner after restart. Check effects of earlier steps and obtain fresh authorization before continuing."
     },
     "lease_transfer_not_safe": {
       "category": "error",
@@ -270,12 +270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the lease cannot be transferred safely in its current state.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested operation could not proceed across a lease handoff. Ownership may already have moved to another holder.",
+      "common_causes": "A queued claimant or active step blocked the transition, or preemption completed before input or application control could continue.",
+      "handling": "Check current ownership, pending claims and any active step. Reconcile earlier actions and obtain valid authority before more input or release; do not replay on the old token."
     },
     "destructive_state_mismatch": {
       "category": "error",
@@ -316,12 +316,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the lease is limited to closing its resources.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler refused to mix a dedicated resource-close lease with ordinary writes or reuse an existing lease for a dedicated close.",
+      "common_causes": "A write presented a close-only token, or the dedicated acquisition matched an existing request, holder and connection.",
+      "handling": "Check the active lease and the pending close. Use the dedicated close path for cleanup and obtain ordinary write authority separately before input."
     }
   }
 }
