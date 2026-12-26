@@ -4470,7 +4470,8 @@ the admission record. Not behind the switch.
   `outcome_keys`, `blackouts` and `handed_runs` (under the evaluation's policy lock, before the
   evaluation is entered; #455 RR3c, since 0.12.98: `handed_runs` gives the evaluation the list
   read once with the needs under the gates, "Pool lines"), then `cadence`, `remedy_table` (the instances waiting for a client update
-  and the remedy table when it is due), `evaluation_cost`, `random_delays`, `immediate_retries`,
+  and the remedy table: the comparison of its packages' files when its interval has passed, and its
+  build when it is due), `evaluation_cost`, `random_delays`, `immediate_retries`,
   `fact_refresh_inputs`, `remedy_plan` (the remedy journal and plan), `variable_plan`, `run_slots`,
   `rerun_plan`, `instance_holds`, `pack_schedule` and `no_progress`. Two waits a call can make are
   timed apart from the call that made them and named on their own: `catalog_memo_wait`, the waits

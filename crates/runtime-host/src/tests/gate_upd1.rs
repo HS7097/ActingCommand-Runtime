@@ -22,6 +22,10 @@
 // - B6: a store update package placed in place of a task's package (the catalog unchanged) is
 //   known as one once the remedy table is rebuilt, at `lift_check_min_interval_ms`; a package the
 //   table cannot read is no store task.
+// - B7, B8 (REMEDY-FILES; `contracts/remedies.md` section 7.1): while an instance waits, the
+//   interval has the packages' files compared with those the table was built from, and the table
+//   is rebuilt only when one differs (B7), or at every interval while it holds a package it could
+//   not read (B8).
 //
 // The policy fixture's one instance; a catalog of one task (`t_update`, due at every evaluation)
 // whose procedure is bound to a package location, as actingd binds a scheduled procedure; B4 adds
@@ -29,6 +33,7 @@
 
 use super::*;
 use crate::codes::{ApplicationUpdateCode, HostCode};
+use crate::remedy::TableCounts;
 use crate::schedule_explanation::ScheduleExplanationTable;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_policy::{
@@ -351,6 +356,14 @@ impl Bench {
             .expect("a full evaluation")
     }
 
+    /// REMEDY-FILES: how many remedy tables were built, and how many times the interval had their
+    /// packages' files compared.
+    fn counts(&self) -> TableCounts {
+        self.host
+            .remedy_table_counts_for_test()
+            .expect("the policy host")
+    }
+
     fn set(&self, required: bool) {
         self.host
             .record_application_update_for_test(POLICY_INSTANCE_ALIAS, required)
@@ -565,6 +578,119 @@ fn upd1_b6_a_store_update_package_placed_in_place_is_known_at_the_next_rebuild()
     assert!(
         dispatched(&store).is_some(),
         "known as a store update task at the rebuild: {store:#?}"
+    );
+    bench.close();
+}
+
+/// B7: while the instance waits and no file changes, each interval compares the files and builds
+/// nothing. The store update package placed in place, of another length, is known at the next
+/// interval, one build later, and not before it.
+#[test]
+fn upd1_b7_while_an_instance_waits_the_table_is_rebuilt_only_for_a_changed_file() {
+    let ordinary = neutral_contained_task_package(true);
+    let store = super::gate_store_fg2::store_package();
+    assert_ne!(
+        ordinary.len(),
+        store.len(),
+        "the length alone tells the two packages apart"
+    );
+    let bench = Bench::new(&ordinary);
+    bench.evaluate(POLICY_NOW_UNIX_MS, 1);
+    bench.set(true);
+    let start = bench.counts();
+    for (minutes, seed, compared) in [(1, 2, 1), (2, 3, 2)] {
+        assert_held(
+            &bench.evaluate(POLICY_NOW_UNIX_MS + minutes * MINUTE_MS, seed),
+            "nothing changed",
+        );
+        assert_eq!(
+            bench.counts(),
+            TableCounts {
+                built: start.built,
+                compared: start.compared + compared,
+            },
+            "{minutes} min after the build"
+        );
+    }
+
+    fs::write(&bench.package, &store).expect("place the store update package");
+    let compared_at = POLICY_NOW_UNIX_MS + 2 * MINUTE_MS;
+    assert_held(
+        &bench.evaluate(compared_at + 1_000, 4),
+        "before the next interval",
+    );
+    let known = bench.evaluate(compared_at + MINUTE_MS, 5);
+    assert!(
+        dispatched(&known).is_some(),
+        "known as a store update task at the interval: {known:#?}"
+    );
+    assert_eq!(
+        bench.counts(),
+        TableCounts {
+            built: start.built + 1,
+            compared: start.compared + 3,
+        }
+    );
+    bench.close();
+}
+
+/// B8: the package's location is gone at an interval, so its files cannot be listed: the table is
+/// rebuilt, lists the package unreadable and has the line that says its files could not be listed.
+/// While it does, every interval rebuilds it, with no comparison, though nothing changes; a
+/// package placed there again is read at the next one, and there is no such line.
+#[test]
+fn upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until_it_reads() {
+    let bench = Bench::new(&neutral_contained_task_package(true));
+    bench.evaluate(POLICY_NOW_UNIX_MS, 1);
+    bench.set(true);
+    let start = bench.counts();
+    let table = || {
+        bench
+            .host
+            .remedy_table_for_test()
+            .expect("the policy host")
+            .expect("the remedy table")
+    };
+    let unlisted = format!(
+        "actingd remedy_table unlisted error_kind=NotFound os_error=2 path={}",
+        bench.package.display()
+    );
+    fs::rename(&bench.package, bench.package.with_extension("aside"))
+        .expect("take the package away");
+    for (minutes, seed) in [(1, 2), (2, 3)] {
+        assert_held(
+            &bench.evaluate(POLICY_NOW_UNIX_MS + minutes * MINUTE_MS, seed),
+            "no package",
+        );
+        assert_eq!(
+            bench.counts(),
+            TableCounts {
+                built: start.built + minutes,
+                compared: start.compared + 1,
+            },
+            "{minutes} min after the first build"
+        );
+        let built = table();
+        assert_eq!(built.unreadable.len(), 1, "the table names the package");
+        assert_eq!(built.unlisted_lines(), [unlisted.as_str()]);
+    }
+
+    fs::write(&bench.package, super::gate_store_fg2::store_package())
+        .expect("place the store update package");
+    let read = bench.evaluate(POLICY_NOW_UNIX_MS + 3 * MINUTE_MS, 4);
+    assert!(
+        dispatched(&read).is_some(),
+        "read, a store update task: {read:#?}"
+    );
+    let built = table();
+    assert!(built.unreadable.is_empty(), "{:?}", built.unreadable);
+    assert!(built.unlisted_lines().is_empty(), "its files are listed");
+    assert_eq!(
+        bench.counts(),
+        TableCounts {
+            built: start.built + 3,
+            compared: start.compared + 1,
+        }
     );
     bench.close();
 }
