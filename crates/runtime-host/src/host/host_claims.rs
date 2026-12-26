@@ -969,6 +969,12 @@ impl HostShared {
     /// the bound is not renewed, so a claim granted a moment ago (its TTL already that bound)
     /// does not renew at once. A refusal (`lease_expired`, `lease_missing`) ends the hold at the
     /// caller.
+    ///
+    /// LADDER-RENEW: the scheduler takes a claim TTL only above its heartbeat bound, and refuses
+    /// any other as a failure of the whole. A renewal that is due (`lease_ttl_ms` as asked decides
+    /// it) with a TTL not above that bound is made to the shortest TTL the scheduler takes, a
+    /// millisecond above the bound its own check reads (its configuration's), so the key lasts at
+    /// least as long as asked.
     pub(super) fn renew_host_key(
         &self,
         key: &mut HostKey,
@@ -994,6 +1000,7 @@ impl HostShared {
         {
             return Ok(());
         }
+        let lease_ttl_ms = lease_ttl_ms.max(reserve.saturating_add(1));
         let validated = key.request.validate().map_err(|_| {
             RequestFailure::poison_without_terminal(RuntimeHostError::fatal(
                 HostCode::HostKeyRequestInvalid,
