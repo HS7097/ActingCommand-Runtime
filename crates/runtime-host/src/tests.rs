@@ -969,6 +969,10 @@ mod gate_live_view_s3;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// The console's live view (0.12.190): a view opened before any session took a frame of its device
+// shows the first one (Windows only, as the surface).
+#[cfg(windows)]
+mod gate_live_first_frame;
 // Workflow #479 APP-SYS (0.12.116): `close_app` takes the application the game's table declares
 // for the instance's device system, and refuses one that is not the instance's as before.
 mod gate_479_app_sys;
