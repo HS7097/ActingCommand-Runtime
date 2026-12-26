@@ -76,7 +76,7 @@ const CLOCK_SLOT_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;
 /// them all.
 const CLOCK_SLOT_LIMIT: usize = 200;
 /// The `signal_id` prefix of a clock-slot record (#372 K2).
-const CLOCK_SLOT_SIGNAL_PREFIX: &str = "signal:clock_slot:";
+pub(crate) const CLOCK_SLOT_SIGNAL_PREFIX: &str = "signal:clock_slot:";
 /// Workflow #411 B15 R7: `remedies` keeps a lifted stop while its lift is within this span of
 /// the ledger's latest event; a stop in effect is kept whatever its age.
 const REMEDY_LIFT_WINDOW_MS: u64 = 48 * 60 * 60 * 1000;

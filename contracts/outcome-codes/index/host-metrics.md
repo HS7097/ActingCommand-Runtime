@@ -6,20 +6,20 @@ hand. The [summary](README.md) says what each column means. 17 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `performance_memory_status_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the physical memory status, or (Workflow #407 PERF-READ) the Runtime process's own memory counters, could not be read. |
+| `performance_memory_status_failed` | error | none | 0.12.0 | active | settled | written | Windows supplied no usable physical memory, commit or current process memory reading for the requested sample. |
 | `performance_memory_structure_invalid` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the memory status structure size, or (Workflow #407 PERF-READ) that of the process memory counters, does not fit the API. |
-| `performance_pdh_open_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the performance counter query could not be opened. |
-| `performance_pdh_seed_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the first collection of the performance counter query failed. |
-| `performance_process_enumeration_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the process enumeration stopped before its end. |
-| `performance_process_snapshot_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the process snapshot could not be taken. |
+| `performance_pdh_open_failed` | error | none | 0.12.0 | active | settled | written | The Windows sampler could not open a performance counter query to initialize host monitoring. |
+| `performance_pdh_seed_failed` | error | none | 0.12.0 | active | settled | written | The Windows sampler opened its counter query but could not collect the initial readings needed to start monitoring. |
+| `performance_process_enumeration_failed` | error | none | 0.12.0 | active | settled | written | Windows could not read the first process entry or stopped the snapshot walk before its normal end. |
+| `performance_process_snapshot_failed` | error | none | 0.12.0 | active | settled | written | Windows did not provide the process snapshot needed for a performance scan or a search by image name. |
 | `performance_process_structure_invalid` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the process entry structure size does not fit the API. |
-| `performance_sampler_unsupported` | error | none | 0.12.0 | active | pending | TBD | Host performance sampling is not supported on this platform. |
-| `performance_system_counter_invalid` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the system CPU times did not advance consistently. |
-| `performance_system_times_failed` | error | none | 0.12.0 | active | pending | TBD | A host performance sample failed: the system CPU times could not be read. |
-| `process_creation_time_invalid` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: its creation time is not a valid time. |
-| `process_exit_code_unavailable` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: its exit code could not be read. |
-| `process_id_reserved` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: the process id is reserved. |
-| `process_open_failed` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: the process could not be opened. |
-| `process_probe_unsupported` | error | none | 0.12.0 | active | pending | TBD | Process probes are not supported on this platform. |
-| `process_query_refused` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: the operating system refused the limited query. |
-| `process_times_unavailable` | error | none | 0.12.0 | active | pending | TBD | A process probe could not decide whether the process runs: its creation time could not be read. |
+| `performance_sampler_unsupported` | error | none | 0.12.0 | active | settled | written | This build cannot supply the requested Windows performance sampler or memory measurement on this platform. |
+| `performance_system_counter_invalid` | error | none | 0.12.0 | active | settled | written | The host CPU counters showed no advance in total time or more idle time than total time, so the sampler rejected the interval. |
+| `performance_system_times_failed` | error | none | 0.12.0 | active | settled | written | Windows could not supply the idle, kernel and user times needed for the host CPU baseline or the next interval. |
+| `process_creation_time_invalid` | error | none | 0.12.0 | active | settled | written | The Windows process probe read a creation time at or before the Unix epoch and could not verify process identity. |
+| `process_exit_code_unavailable` | error | none | 0.12.0 | active | settled | written | The Windows probe opened the process but could not read its exit status. |
+| `process_id_reserved` | error | none | 0.12.0 | active | settled | written | The Windows process probe rejected the reserved process ID zero before opening a process. |
+| `process_open_failed` | error | none | 0.12.0 | active | settled | written | Windows could not open the process for a liveness check, with no specific indication of absence or access denial. |
+| `process_probe_unsupported` | error | none | 0.12.0 | active | settled | written | This platform lacks the Windows process probe needed to check a process identity or list processes by image name. |
+| `process_query_refused` | error | none | 0.12.0 | active | settled | written | Windows denied limited query access to the process, leaving its liveness and creation time unknown. |
+| `process_times_unavailable` | error | none | 0.12.0 | active | settled | written | The process appeared active, but Windows did not return the process times needed to verify its creation time. |

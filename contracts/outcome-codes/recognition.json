@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A color digest declaration names an algorithm other than color_digest.v1.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The color digest parser rejected an algorithm name other than color_digest.v1. It selected no default.",
+      "common_causes": "A declaration uses a different version, spelling or case.",
+      "handling": "Check the algorithm used to produce the reference. Use the exact supported name and regenerate incompatible reference data before validation."
     },
     "color_digest_grid_invalid": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A color digest grid is refused: an axis lies outside 1..=32 cells, or the grid has more cells than the region has pixels on an axis.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The digest grid has an invalid axis, exceeds the pixel region or addresses a cell outside an axis.",
+      "common_causes": "An axis is outside 1 to 32 cells or has more cells than pixels. A cell span can also be requested at or past the cell count.",
+      "handling": "Check column and row counts against width and height in pixels and use zero-based indices. Regenerate reference cells if the grid changes."
     },
     "color_digest_region_invalid": {
       "category": "error",
@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A color digest region is refused: it does not lie inside the frame or its bounds overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The digest sampler could not represent the pixel bounds or fit the entire requested rectangle inside the frame.",
+      "common_causes": "The origin is negative, a side is nonpositive or an edge exceeds the frame. A span end or full-frame side can also exceed its integer range.",
+      "handling": "Check the mapped pixel rectangle against the sampled frame and the coordinate limits. Correct the bounds before sampling; a missing score says nothing about motion."
     },
     "color_digest_cells_invalid": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A color digest's cells are refused: the hex encoding has the wrong length, is not lowercase hex, or holds a channel above the quantized maximum.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The digest parser could not decode the declared cells as one quantized RGB triple per grid cell.",
+      "common_causes": "The length differs from six lowercase hex digits per cell, a digit is invalid or a decoded channel exceeds 0x1f.",
+      "handling": "Regenerate all cells in row order from the reference region and grid. Encode each RGB channel as two lowercase hex digits from 00 through 1f, including excluded cells."
     },
     "color_digest_exclude_cells_invalid": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A color digest's exclude_cells list is refused: an index lies outside the grid, the list is not strictly ascending, or it leaves no active cell.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The digest exclusion list violates grid indexing or ordering rules, or leaves no cell to compare.",
+      "common_causes": "An index exceeds the last cell, repeats or goes backwards, or the list covers the whole grid.",
+      "handling": "Check zero-based indices in row order. Supply a strictly increasing list below the cell count and leave at least one active cell before comparing."
     },
     "color_digest_grid_mismatch": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Two color digests cannot be compared because their grids differ.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The two digests differ in column or row count, so the comparison produced no distance.",
+      "common_causes": "The samples used different grids. Frame-change sampling caps each grid at 16 columns and 9 rows and reduces either axis to fit a smaller region.",
+      "handling": "Compare both grid shapes and sampled regions. Obtain comparable digests before judging a match or motion; do not substitute zero change."
     }
   }
 }

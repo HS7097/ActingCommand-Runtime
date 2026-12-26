@@ -39,36 +39,36 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2215 |
+| `common_causes` and `handling` both written | 2254 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 1886 |
-| `settled` | 1509 |
-| `pending` | 2596 |
+| neither written (`TBD` or empty) | 1847 |
+| `settled` | 1575 |
+| `pending` | 2530 |
 | all active codes | 4105 |
 
 ## By owner
 
 | Owner | Codes | Active | Text written | Settled |
 |---|---:|---:|---:|---:|
-| [actingctl](actingctl.md) | 217 | 202 | 202 | 196 |
+| [actingctl](actingctl.md) | 217 | 202 | 202 | 202 |
 | [actingd](actingd.md) | 157 | 149 | 149 | 149 |
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
-| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 0 |
-| [actingledger](actingledger.md) | 4 | 4 | 0 | 0 |
+| [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
+| [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
-| [contract](contract.md) | 963 | 923 | 923 | 910 |
+| [contract](contract.md) | 963 | 923 | 923 | 923 |
 | [device](device.md) | 40 | 40 | 34 | 23 |
-| [display-adapter](display-adapter.md) | 4 | 4 | 3 | 0 |
+| [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
-| [host-metrics](host-metrics.md) | 17 | 17 | 0 | 0 |
+| [host-metrics](host-metrics.md) | 17 | 17 | 15 | 15 |
 | [lab](lab.md) | 37 | 37 | 35 | 0 |
 | [ledger](ledger.md) | 294 | 293 | 27 | 0 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 0 | 0 |
-| [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 0 |
+| [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
-| [page-detector](page-detector.md) | 2 | 2 | 2 | 0 |
+| [page-detector](page-detector.md) | 2 | 2 | 2 | 1 |
 | [policy](policy.md) | 135 | 132 | 73 | 0 |
-| [recognition](recognition.md) | 6 | 6 | 0 | 0 |
+| [recognition](recognition.md) | 6 | 6 | 6 | 6 |
 | [recognition-pack](recognition-pack.md) | 22 | 22 | 0 | 0 |
 | [resource-tooling](resource-tooling.md) | 119 | 117 | 41 | 0 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
@@ -76,7 +76,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
 | [runtime-host](runtime-host.md) | 1305 | 1219 | 394 | 12 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
-| [scheduler](scheduler.md) | 14 | 14 | 0 | 0 |
+| [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
-| [vision-ffi](vision-ffi.md) | 4 | 4 | 1 | 0 |
-| all | 4273 | 4105 | 2215 | 1509 |
+| [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
+| all | 4273 | 4105 | 2254 | 1575 |

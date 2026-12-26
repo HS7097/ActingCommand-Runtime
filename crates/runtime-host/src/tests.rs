@@ -309,6 +309,9 @@ mod gate_503_cyc2;
 // window its run was admitted in, so the remedy journal reads no catalog generation for it after a
 // start; a run admitted before is read once, as in CYC-2.
 mod gate_503_cyc3;
+// LATENCY-B: a catalog's outcome keys are read out of it once, and a cycle asks the store nothing
+// about a clock-slot record the last cycle found or wrote; one not found is asked about each time.
+mod gate_latency_b;
 // #503 GOAL-1 (0.12.88; register §1.531): on a game with two instances a goal names its pool as
 // the game root's files write it, and no value of a request stops the Runtime.
 mod gate_503_goal1;
