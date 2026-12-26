@@ -2505,7 +2505,7 @@ pub fn pool_view_rows(
     let projected = project_time_validity(catalog, facts, time)?;
     let mut given = project_given_validity(catalog, readings, &facts.instances, time)?;
     given.give_books(GivenBooks::default());
-    Ok(instance_pools(catalog, instance)
+    Ok(viewed_pools(catalog, instance)
         .into_iter()
         .map(|(pool_id, pool)| pool_view_row(&projected, &given, instance, pool, pool_id, time))
         .collect())
@@ -2513,7 +2513,7 @@ pub fn pool_view_rows(
 
 /// POOL-VIEW: the pools of `catalog` that `instance` uses, in the catalog's order, each once and
 /// beside the name the game root's files write ([`pool_view_rows`]).
-fn instance_pools<'c>(
+fn viewed_pools<'c>(
     catalog: &'c CompiledCatalog,
     instance: &InstanceSnapshot,
 ) -> Vec<(&'c str, &'c PoolSpec)> {
@@ -2572,7 +2572,7 @@ pub fn pool_view_books(
     }
     let projected = project_time_validity(catalog, facts, time)?;
     let given = project_given_validity(catalog, readings, &facts.instances, time)?;
-    Ok(instance_pools(catalog, instance)
+    Ok(viewed_pools(catalog, instance)
         .into_iter()
         .filter_map(|(pool_id, pool)| {
             pool_booked(&projected, &given, instance, pool, time)
