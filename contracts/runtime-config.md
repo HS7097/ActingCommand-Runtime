@@ -1633,18 +1633,24 @@ since 0.12.189; the coordinator's ruling of 12-26), and neither rests anything. 
 whose front the Runtime left down has nothing to rest: a switch that failed after its stops, the
 ladder's application restart that failed, the stop at a maintenance page, or another stop that
 succeeded ([device-group.md](device-group.md), "The member in front"), until a switch or a start
-puts a member in front again, or a scheduling pause ends, after which what is in front is not known.
-And a task or a reading due while the latest evaluation selected work of the instance or of its
-device, whose dispatch takes it next, gives no `task_due` or `reading_due` before the instance has
-stayed free so for `idle.return_home_min_gap_ms`. A selection never dispatched does, and so does one
-its admission refuses each time: between a refusal and the next evaluation the word is
-`run_uncounted`, and the time since the first selection runs on; only a plan that counts every run
-with nothing selected, or the end of the stretch, starts it anew. A task or a reading due with
-nothing selected gives its word at once. The record carries `idle_action`, `at_unix_ms` (when the
-stretch began), `next_occurrence_unix_ms` (the plan's next task or reading), `idle_hold_alias` (the
-member of a device of several the word is about), for `task_due` `task_id`, and since 0.12.188, for
-`task_due` and `reading_due`, `gate_code` (the code that task or reading waits with, the last reason
-of its decision in the latest evaluation; none when it was selected); nothing of an account. A
+puts a member in front again, or until a switch read what is in front and was then refused, or a
+scheduling pause ends, after either of which what is in front is not known. And a task or a reading
+due while the latest evaluation selected work of the instance or of its device, whose dispatch takes
+it next, gives no `task_due` or `reading_due` before the instance has stayed free so for
+`idle.return_home_min_gap_ms`. A selection never dispatched does, and so does one its admission
+refuses each time: between a refusal and the next evaluation the word is `run_uncounted`, and the
+time since the first selection runs on; only a plan that counts every run with nothing selected, or
+the end of the stretch, starts it anew. Once the stretch has said `task_due` or `reading_due`, and
+for as long as that time runs, `run_uncounted` and `plan_outdated` give no record: they say no more
+than that the work due is not dispatched, and would come in turn with its word at every evaluation.
+A plan that counts every run with nothing selected and nothing due, or the end of the stretch, ends
+that: they are recorded as before, and so is the due word when it lasts for the threshold again. A
+task or a reading due with nothing selected gives its word at once. The record carries
+`idle_action`, `at_unix_ms` (when the stretch began), `next_occurrence_unix_ms` (the plan's next task
+or reading), `idle_hold_alias` (the member of a device of several the word is about), for `task_due`
+`task_id`, and since 0.12.188, for `task_due` and `reading_due`, `gate_code` (the code that task or
+reading waits with, the last reason of its decision in the latest evaluation; none when it was
+selected); nothing of an account. A
 device of several is recorded once: under its member in front when that member names
 `return_home`, otherwise under its first member in id order that does. The words, one for each way
 the check decides no rest, in the order it reads them: `paused` (a scheduling pause of the instance,

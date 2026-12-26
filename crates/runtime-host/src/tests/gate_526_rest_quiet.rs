@@ -13,7 +13,9 @@
 //! - The planner: a task due beside a selection is not said, does not count as the word said last,
 //!   and is said once it has lasted for the threshold or once nothing is selected (p1); a front left
 //!   down takes no step and says nothing on any plan, and the member in front rests again (p2); a
-//!   selection its admission refuses each time is said after the threshold too (p3).
+//!   selection its admission refuses each time is said after the threshold too, and nothing after it
+//!   for as long as that lasts (p3); once nothing was selected meanwhile, the same is said again, a
+//!   task's and a reading's (p4).
 //! - Through a host of two members A and B of one device, A bound to a running emulator under
 //!   `return_home` and B under `none`, by real switches, starts, stops, a ladder's drill and runs: a
 //!   switch whose startup package fails (h1), the ladder's application restart whose startup package
@@ -84,6 +86,8 @@ const MAINTENANCE: &str = "contained_task_maintenance";
 
 /// The decisions of an evaluation at a time.
 type DecisionsAt = fn(u64) -> Vec<TaskDecision>;
+/// The plan of an evaluation at a time.
+type PlanAt = fn(u64) -> IdlePlan;
 
 /// A plan evaluated at `at`: no task due, the next one at `next`.
 const fn idle_plan(at: u64, next: u64) -> IdlePlan {
@@ -102,6 +106,16 @@ const fn due_plan(at: u64) -> IdlePlan {
         due_now: true,
         next_wake_unix_ms: None,
         reading_due_unix_ms: None,
+    }
+}
+
+/// A plan evaluated at `at` with a reading due and no task.
+const fn due_reading_plan(at: u64) -> IdlePlan {
+    IdlePlan {
+        evaluated_at_unix_ms: at,
+        due_now: false,
+        next_wake_unix_ms: None,
+        reading_due_unix_ms: Some(at),
     }
 }
 
@@ -124,6 +138,23 @@ fn free() -> IdleView {
         app_wakeable: true,
         emulator_wakeable: true,
         ..IdleView::default()
+    }
+}
+
+/// [`free`] as work of it is selected.
+fn selected() -> IdleView {
+    IdleView {
+        work_selected: true,
+        ..free()
+    }
+}
+
+/// [`selected`] once the selection's admission refused it: its dispatch, opened since, is not
+/// counted by the plan until the next evaluation.
+fn refused() -> IdleView {
+    IdleView {
+        run_uncounted: true,
+        ..selected()
     }
 }
 
@@ -225,8 +256,9 @@ fn quiet_p2_a_front_left_down_takes_no_step_and_says_nothing() {
 // p3: every evaluation selects the task and its admission refuses it, which leaves the plan not
 // counting that dispatch until the next evaluation: the check a second later reads it so, and one
 // after it a plan older than the work before the stretch. Neither says that nothing is selected, so
-// the time since the first selection runs on, and once it reaches the threshold the task is said. A
-// plan that counts every run with nothing selected starts the time anew.
+// the time since the first selection runs on, and once it reaches the threshold the task is said.
+// The refusals and the selections that go on for the threshold after it add nothing: `task_due` is
+// the only word of the whole stretch.
 #[test]
 fn quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_threshold() {
     let config = return_home();
@@ -249,20 +281,17 @@ fn quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_thresh
         );
         planner.take_rest_withheld(NODE).map(|told| told.hold)
     };
-    let selected = IdleView {
-        work_selected: true,
-        ..free()
-    };
-    let uncounted = IdleView {
-        run_uncounted: true,
-        ..selected
-    };
 
-    for minute in 0..HOME_MS / MINUTE_MS {
+    let threshold = HOME_MS / MINUTE_MS;
+    for minute in 0..=2 * threshold {
         let at = T0 + minute * MINUTE_MS;
-        assert_eq!(said(at, due_plan(at), selected), None, "selected at {at}");
         assert_eq!(
-            said(at + 1_000, due_plan(at), uncounted),
+            said(at, due_plan(at), selected()),
+            (minute == threshold).then_some(IdleHold::TaskDue),
+            "selected at {at}: said once it has been for the threshold"
+        );
+        assert_eq!(
+            said(at + 1_000, due_plan(at), refused()),
             None,
             "refused at {at}"
         );
@@ -272,24 +301,57 @@ fn quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_thresh
             "a plan older than the last work, at {at}"
         );
     }
-    let at = T0 + HOME_MS;
-    assert_eq!(
-        said(at, due_plan(at), selected),
-        Some(IdleHold::TaskDue),
-        "selected for the threshold, refused each time"
-    );
+}
 
-    let at = at + MINUTE_MS;
-    assert_eq!(
-        said(at, idle_plan(at, at + NEAR_MS), free()),
-        Some(IdleHold::NextWorkClose)
-    );
-    let at = at + MINUTE_MS;
-    assert_eq!(
-        said(at, due_plan(at), selected),
-        None,
-        "selected anew: about to be dispatched"
-    );
+// p4: a selection refused each time as in p3, said once it has lasted for the threshold; then an
+// evaluation counts every run and selects nothing, its next task near, which starts the time anew;
+// then the same again. The instance has long been free by then, so the second time the first refusal
+// is said too, and after the threshold the due word once more: neither is kept quiet for good. So
+// for a task and for a reading.
+#[test]
+fn quiet_p4_a_selection_refused_for_the_threshold_anew_is_said_again() {
+    let shapes: [(IdleHold, PlanAt); 2] = [
+        (IdleHold::TaskDue, due_plan),
+        (IdleHold::ReadingDue, due_reading_plan),
+    ];
+    let config = return_home();
+    // The selections of a round last for the threshold and two minutes more.
+    let cleared = HOME_MS + 3 * MINUTE_MS;
+    let again = T0 + cleared + MINUTE_MS;
+    for (word, due) in shapes {
+        let mut planner = IdlePlanner::default();
+        let mut told = Vec::new();
+        let mut check = |at: u64, plan: IdlePlan, view: IdleView| {
+            assert_eq!(
+                planner.check(NODE, &config, view, Some(plan), at),
+                None,
+                "{word:?}: nothing rests at {at}"
+            );
+            if let Some(withheld) = planner.take_rest_withheld(NODE) {
+                told.push((at, withheld.hold));
+            }
+        };
+        for began in [T0, again] {
+            for minute in 0..cleared / MINUTE_MS {
+                let at = began + minute * MINUTE_MS;
+                check(at, due(at), selected());
+                check(at + 1_000, due(at), refused());
+            }
+            let at = began + cleared;
+            check(at, idle_plan(at, at + NEAR_MS), free());
+        }
+        assert_eq!(
+            told,
+            [
+                (T0 + HOME_MS, word),
+                (T0 + cleared, IdleHold::NextWorkClose),
+                (again + 1_000, IdleHold::RunUncounted),
+                (again + HOME_MS, word),
+                (again + cleared, IdleHold::NextWorkClose),
+            ],
+            "{word:?}: once each time"
+        );
+    }
 }
 
 // ---- The host.

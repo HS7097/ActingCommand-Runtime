@@ -240,8 +240,10 @@
 //! (`RestWatch::selected_since_unix_ms`), which a selection never dispatched does. Fix round 1 (the
 //! review's M1): one its admission refuses each time too, although a refused dispatch leaves the
 //! plan not counting it (`run_uncounted`) until the next evaluation, which selects it again: only a
-//! plan that counts every run with nothing selected, or the stretch's end, starts the time anew. The
-//! steps are those of before.
+//! plan that counts every run with nothing selected, or the stretch's end, starts the time anew. Fix
+//! round 2: while that time runs and once the due word was said, `run_uncounted` and `plan_outdated`
+//! are not said (`RestWatch::due_said`): such a selection would otherwise add two records at every
+//! evaluation, the two words in turn. The steps are those of before.
 
 use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -895,6 +897,11 @@ struct RestWatch {
     /// nothing selected clears it; one whose plan does not count them says nothing of it, and
     /// leaves it as it is (fix round 1).
     selected_since_unix_ms: Option<u64>,
+    /// Workflow #526 rest quiet, fix round 2: a task or a reading due was said in the stretch.
+    /// While the time above runs, a plan that does not count every run ([`counts_all_work`]) says
+    /// nothing after it. A check that clears that time clears this too, unless the work is still due
+    /// there.
+    due_said: bool,
     /// The word recorded last in the stretch.
     said: Option<IdleHold>,
     /// The record due for the host ([`IdlePlanner::take_rest_withheld`]).
@@ -910,6 +917,7 @@ impl RestWatch {
             forgone: false,
             abandoned: false,
             selected_since_unix_ms: None,
+            due_said: false,
             said: None,
             due: None,
         }
@@ -954,7 +962,11 @@ pub(crate) fn rest_threshold_ms(config: &IdleConfig, view: IdleView) -> Option<u
 /// let go. It changes no step. Workflow #526 rest quiet (0.12.189): a task or a reading due with
 /// work of the device selected ([`IdleView::work_selected`]) makes none due before work has been
 /// selected so for the threshold (`RestWatch::selected_since_unix_ms`): the dispatch that takes the
-/// device ends the stretch first, unless it never comes.
+/// device ends the stretch first, unless it never comes. Fix round 2: once a task or a reading due
+/// was said, and while that time runs, `run_uncounted` and `plan_outdated` make none due
+/// (`RestWatch::due_said`): a selection refused each time reads `run_uncounted` until the next
+/// evaluation selects it again, and the two words would be recorded in turn for as long as that
+/// lasts.
 fn watch_rest(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -984,24 +996,33 @@ fn watch_rest(
     };
     // Workflow #526 rest quiet: whether the work due is about to be dispatched, and for how long it
     // has been so.
+    let work_due = matches!(hold, Some(IdleHold::TaskDue | IdleHold::ReadingDue));
     let mut about_to_run = false;
     if counted && !view.work_selected {
         watch.selected_since_unix_ms = None;
-    } else if view.work_selected && matches!(hold, Some(IdleHold::TaskDue | IdleHold::ReadingDue)) {
+        watch.due_said &= work_due;
+    } else if view.work_selected && work_due {
         let selected_since_unix_ms = *watch.selected_since_unix_ms.get_or_insert(now_unix_ms);
         about_to_run = now_unix_ms.saturating_sub(selected_since_unix_ms) < threshold_ms;
     }
     let Some(hold) = hold else {
         return;
     };
+    // Fix round 2: a plan that does not count every run says no more than the work due, said while
+    // it is selected and not dispatched.
+    let told_by_due = watch.due_said
+        && watch.selected_since_unix_ms.is_some()
+        && matches!(hold, IdleHold::RunUncounted | IdleHold::PlanOutdated);
     if already_decided
         || view.rest_told_by_other
         || now_unix_ms.saturating_sub(since_unix_ms) < threshold_ms
         || about_to_run
+        || told_by_due
         || watch.said == Some(hold)
     {
         return;
     }
+    watch.due_said |= work_due;
     watch.said = Some(hold);
     watch.due = Some(RestWithheld {
         hold,
