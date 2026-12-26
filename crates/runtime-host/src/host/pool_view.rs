@@ -20,6 +20,7 @@
 //! refusal names its code and place, never a reading.
 
 use super::planning::planning_request_failure;
+use super::request_timing::lock_for_read;
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::{
@@ -64,10 +65,10 @@ impl HostShared {
         let game_id = self.page_game(instance_alias, OPERATION)?;
         let tables = self.standard_pack_goal_tables(&game_id)?;
         let (as_of_ledger_position, catalog_hash, rows) = {
-            let _outcome_gate = lock(&self.policy_outcome_gate, OPERATION)?;
-            let mut policy = lock(self.policy()?, OPERATION)?;
+            let _outcome_gate = lock_for_read(&self.policy_outcome_gate, OPERATION)?;
+            let mut policy = lock_for_read(self.policy()?, OPERATION)?;
             let outcome_keys = policy.outcome_key_snapshot()?;
-            let _fact_gate = lock(&self.fact_write_gate, OPERATION)?;
+            let _fact_gate = lock_for_read(&self.fact_write_gate, OPERATION)?;
             let (facts, _, readings) = self.project_authoritative_policy_inputs_under_gate(
                 &mut policy,
                 OPERATION,

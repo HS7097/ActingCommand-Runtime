@@ -91,6 +91,7 @@
 //!   (ruling 3): every other check reads again the marks of a binding that could not be read,
 //!   until they read.
 
+use super::request_timing::lock_for_read;
 use super::standard_pack::{RootFailure, read_root_file};
 use super::*;
 use crate::codes::{GoalsFailure, HostCode, HostLocation, StandardPackGoalsCode};
@@ -2369,7 +2370,7 @@ impl HostShared {
         let Some(workbench) = self.standard_packs.schedule.as_ref() else {
             return Ok(None);
         };
-        let state = lock(&workbench.state, HostLocation::StandardPackRead)?;
+        let state = lock_for_read(&workbench.state, HostLocation::StandardPackRead)?;
         Ok(Some(StandardPackGoalRoots {
             roots: state.roots.clone(),
             table: Arc::clone(&state.variable_table),
@@ -2390,7 +2391,8 @@ impl HostShared {
         let Some(workbench) = self.standard_packs.schedule.as_ref() else {
             return Ok(None);
         };
-        Ok(lock(&workbench.state, HostLocation::StandardPackRead)?
+        let state = lock_for_read(&workbench.state, HostLocation::StandardPackRead)?;
+        Ok(state
             .roots
             .get(game)
             .and_then(|root| root.goal_tables.accepted())
