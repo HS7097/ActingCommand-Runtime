@@ -32,8 +32,8 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | success | 127 |
 | info | 275 |
 | warning | 256 |
-| error | 3380 |
-| fatal | 69 |
+| error | 3378 |
+| fatal | 71 |
 
 ## Text and review of the active codes
 

@@ -3222,7 +3222,7 @@
       "handling": "TBD"
     },
     "state_migration_schema_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -3262,7 +3262,7 @@
       "handling": "TBD"
     },
     "state_migration_state_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",

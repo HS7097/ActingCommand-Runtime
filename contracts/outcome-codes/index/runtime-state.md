@@ -167,9 +167,9 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `state_migration_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration query failed. |
 | `state_migration_read_failed` | error | none | 0.12.0 | active | settled | written | The migration inventory scan started but could not read a result row. |
 | `state_migration_record_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration record missing. |
-| `state_migration_schema_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
+| `state_migration_schema_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
 | `state_migration_schema_unchanged` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema unchanged. |
-| `state_migration_state_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state conflict. |
+| `state_migration_state_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state conflict. |
 | `state_migration_state_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state missing. |
 | `state_migration_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration write failed. |
 | `state_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state revision overflow. |
