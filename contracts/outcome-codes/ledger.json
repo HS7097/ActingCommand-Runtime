@@ -4230,12 +4230,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release ledger source reference invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a stored release source reference with an unknown schema version or sequence 0, so the ledger record it should name cannot be looked up. The Runtime refuses to start; the check itself writes nothing.",
+      "common_causes": "The state database was last written by a Runtime build with another reference format, or a defect stored a wrong reference. A row changed by hand is refused earlier, as projection_entry_integrity_mismatch.",
+      "handling": "Starting again gives the same refusal, and the watchdog holds a fatal stop instead of starting the Runtime again. Keep the whole state root. On a copy of runtime-state.sqlite read the references in projection_entries, namespace release.sources.v1 (schema_version, sequence, event_id, record_sha256), and compare each with the ledger_events row that has its event_id; the sequence column there holds a sequence N as N - 9223372036854775808. No command of this build repairs one: run the build that wrote it, or put back a complete copy of the state root made before the damage if there is one, knowing that later records are lost, else report a defect. ledger-maintenance restore does not help: it refuses a state root that differs from its backup. Never edit or guess a sequence. Start the Runtime by hand after the repair."
     },
     "release_ledger_source_reference_mismatch": {
       "category": "fatal",
@@ -4250,12 +4250,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release ledger source reference mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found that the ledger record at a stored release source reference's sequence has another event id or record hash than the reference. The record is intact in its own chain, so state and ledger contradict each other. The Runtime refuses to start; the check itself writes nothing.",
+      "common_causes": "The release rows of the state tables and the ledger rows come from different copies or moments of the state root, for example after only part of runtime-state.sqlite was replaced. A defect that stored the wrong reference is possible too.",
+      "handling": "Starting again gives the same refusal, and the watchdog holds a fatal stop instead of starting the Runtime again. Keep the whole state root. On a copy of runtime-state.sqlite compare event_id and record_sha256 of the references in projection_entries, namespace release.sources.v1, with the ledger_events rows at their sequences; the sequence column there holds a sequence N as N - 9223372036854775808. ledger-maintenance verify --full checks the ledger and the state tables each on its own, so its success does not clear this. No command of this build repairs it: put back a complete copy of the state root, never one half of it, made before the damage if there is one, knowing that later records are lost, or report a defect. ledger-maintenance restore does not help: it refuses a state root that differs from its backup. Start the Runtime by hand after the repair."
     },
     "release_ledger_source_storage_missing": {
       "category": "fatal",
@@ -4290,12 +4290,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release ledger source type unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a stored release source reference that names an intact ledger record of the wrong kind: neither a release result nor the release baseline migration. The Runtime refuses to start; the check itself writes nothing. This build cannot store such a reference itself: it checks the record's kind before it stores one.",
+      "common_causes": "The state database was written by another Runtime build that accepted other records, or by a defect. Only release.staged, release.activated, release.rolled_back and the state.migrated record of the release baseline are accepted.",
+      "handling": "Starting again gives the same refusal, and the watchdog holds a fatal stop instead of starting the Runtime again. Keep the whole state root. On a copy of runtime-state.sqlite find the reference in projection_entries, namespace release.sources.v1, whose event_id names a ledger_events row of another event type; the sequence column there holds a sequence N as N - 9223372036854775808. No command of this build repairs it: run the build that wrote it, or put back a complete copy of the state root made before the damage if there is one, knowing that later records are lost, else report a defect. ledger-maintenance restore does not help: it refuses a state root that differs from its backup. Do not stage or switch a release to create a new record. Start the Runtime by hand after the repair."
     },
     "repair_recovery_event_mismatch": {
       "category": "error",
@@ -7052,10 +7052,10 @@
     "read_ledger_view": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read ledger view."
+      "description": "Decode the identifiers and sequences in rows selected from the ledger's event and link tables, and the run identifiers in rows of its run index, before they are used: Lab relations, the closure scopes read when the writer opens, the runs a Runtime start may have to settle, and the instances and runs a QueryRuns page considers."
     },
     "read_ledger_view_sequence": {
       "owner": "ledger",
