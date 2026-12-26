@@ -4663,7 +4663,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// 0.12.189, while work of the device is selected, only once it has stayed so for the
         /// threshold.
         TaskDue => "task_due",
-        /// A fact-refresh reading is due (`gate_code`, why it was not dispatched).
+        /// A fact-refresh reading is due (`gate_code`, why it was not dispatched). Since 0.12.189,
+        /// while work of the device is selected, as for a task.
         ReadingDue => "reading_due",
         /// The next task or reading (`next_occurrence_unix_ms`) is closer than
         /// `idle.return_home_min_gap_ms`.

@@ -38,22 +38,26 @@
 //!
 //! Workflow #437 ORD-1c (register §1.373; `contracts/device-group.md`, "The member in front"):
 //! the member in front. The function the switch's two entries share notes what its own steps left
-//! in front of the member's device, in one in-memory map by device key (`HostShared::note_front`,
-//! its one writer): the member once its application is in front or started, none once the switch
-//! was refused or failed. Fix round 1: one remover, [`HostShared::forget_front`], at a
-//! Runtime-level failure of the switch and where what is in front changes without a switch (a stop
-//! or a failed start of a member, a ladder rung, the idle action's close). Fix round 2: a task
-//! step's own application effect by the same rule, a start of it that succeeded noting the member
-//! through the one writer ([`HostShared::front_after_own_application_effect`]). A policy cycle reads
-//! the map for the order within one device (`HostShared::policy_device_groups`); a start begins
-//! with none, and a stale entry costs at most one switch, which reads the real foreground.
+//! in front of the member's device, in one in-memory map by device key: the member once its
+//! application is in front or started (`HostShared::note_front`, the one writer of a member into
+//! it), none once the switch was refused or failed. Fix round 1: one remover of a member,
+//! [`HostShared::forget_front`], at a switch's refusal or failure and where what is in front changes
+//! without a switch (a stop or a failed start of a member, a ladder rung, the idle action's close).
+//! Fix round 2: a task step's own application effect by the same rule, a start of it that succeeded
+//! noting the member through the one writer ([`HostShared::front_after_own_application_effect`]). A
+//! policy cycle reads the map for the order within one device
+//! (`HostShared::policy_device_groups`); a start begins with none, and a stale entry costs at most
+//! one switch, which reads the real foreground.
 //!
 //! Workflow #526 rest quiet (0.12.189; the coordinator's ruling of 12-26): the map tells a front that
-//! is not known from one the Runtime left down ([`DeviceFront::Down`]): a switch that failed after
-//! its stops, a member in front whose application was stopped (a person's stop, a step's, the stop
-//! at a maintenance page) or whose start failed (the ladder's application restart among them). The
-//! order within one device reads both as none in front; the idle check rests neither and records a
-//! withheld rest of the first alone.
+//! is not known from one the Runtime left down ([`DeviceFront::Down`]): a switch or the ladder's
+//! application restart that failed after its stops, a member in front whose application was stopped
+//! (a person's stop, a step's, the stop at a maintenance page). The order within one device reads
+//! both as none in front; the idle check rests neither and records a withheld rest of the first
+//! alone. Fix round 1: a member's start whose own command failed, like a stop that failed, leaves
+//! what is in front not known (the command may never have reached the application in front); so
+//! does a switch refused once it had read what is in front, and the end of a scheduling pause makes
+//! a front that was down not known again ([`HostShared::front_after_pause`]).
 //!
 //! Workflow #479 IOS-ENTRY (0.12.119; `contracts/device-group.md`, "A group of one is today"): the
 //! switch before a run (and only it) takes an iOS handset alone on its device too
@@ -223,8 +227,8 @@ impl RunNeed {
 pub(super) enum DeviceFront {
     /// This member's application is in front, or was started.
     Member(InstanceId),
-    /// No member's application that works: the Runtime stopped the one in front, or the one it
-    /// started failed. The order within the device reads it as none in front
+    /// No member's application that works: the Runtime stopped the one in front, or stopped it to
+    /// start another and failed. The order within the device reads it as none in front
     /// ([`HostShared::device_fronts`]); the idle check, that there is nothing to rest.
     Down,
 }
@@ -234,17 +238,21 @@ pub(super) enum DeviceFront {
 /// it leaves the front down ([`DeviceFront::Down`]) or not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FrontLoss {
-    /// The member's own application stopped, or failed after it was started: the device's front is
-    /// down if the member was the one in front.
+    /// The member's own application stopped: the device's front is down if the member was the one in
+    /// front.
     Member,
-    /// A stop of the member's own application failed: it may still be in front, so the front is
+    /// A command on the member's own application failed (a stop, a launch or a restart; fix round
+    /// 1): it may never have been sent, and the application may still be in front, so the front is
     /// not known if the member was the one in front.
-    StopFailed,
-    /// A switch failed after it had stopped every member it had to stop: the front is down,
-    /// whoever was in front.
+    CommandFailed,
+    /// A switch, or the ladder's application restart, failed after it had stopped every member it
+    /// had to stop: the front is down, whoever was in front.
     SwitchFailed,
-    /// A switch failed before that (its foreground read, the key's time, a stop): the front is not
-    /// known, whoever was in front; one that was down stays down.
+    /// A switch failed with what is in front not read (its foreground read itself, or before it):
+    /// the front is not known, whoever was in front; one that was down stays down.
+    SwitchUnread,
+    /// Fix round 1: a switch failed once it had read what is in front, before its stops were done
+    /// (the key's time, a stop): the front is not known, whoever was in front, down or not.
     SwitchRefused,
     /// Every application of the device may have stopped (an emulator restart, a switch's
     /// Runtime-level failure): the front is not known, whoever was in front.
@@ -253,20 +261,42 @@ pub(super) enum FrontLoss {
 
 impl FrontLoss {
     /// What the application command `action` on a member, which `succeeded` or not, does to the
-    /// member in front; none when it started the member's application.
+    /// member in front; none when it started the member's application. Fix round 1 (the review's
+    /// M2): a failed command says nothing of what is in front, whatever it was to do: the key may
+    /// have gone before it was sent, or the stop a restart begins with may be what failed.
     pub(super) const fn after_effect(
         action: ApplicationLifecycleAction,
         succeeded: bool,
     ) -> Option<Self> {
         match (action, succeeded) {
+            (_, false) => Some(Self::CommandFailed),
+            (ApplicationLifecycleAction::Stop, true) => Some(Self::Member),
             (ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart, true) => {
                 None
             }
-            (ApplicationLifecycleAction::Stop, false) => Some(Self::StopFailed),
-            (ApplicationLifecycleAction::Stop, true)
-            | (ApplicationLifecycleAction::Launch | ApplicationLifecycleAction::Restart, false) => {
-                Some(Self::Member)
-            }
+        }
+    }
+}
+
+/// Workflow #526 rest quiet: how far the steps of a switch came ([`HostShared::switch_steps`]),
+/// which says what a switch that failed leaves in front ([`Self::loss`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwitchReach {
+    /// What is in front was not read.
+    Unread,
+    /// What is in front was read; a member the switch had to stop may still run.
+    FrontRead,
+    /// Every member the switch had to stop is stopped.
+    OthersStopped,
+}
+
+impl SwitchReach {
+    /// What a switch that failed having come so far does to the front.
+    const fn loss(self) -> FrontLoss {
+        match self {
+            Self::Unread => FrontLoss::SwitchUnread,
+            Self::FrontRead => FrontLoss::SwitchRefused,
+            Self::OthersStopped => FrontLoss::SwitchFailed,
         }
     }
 }
@@ -923,7 +953,8 @@ impl HostShared {
     /// Runtime-level failure (`Err`), since a stop may already have run then too. A lease renewal
     /// after the steps (`HostShared::switch_before_run`) changes nothing here: the device's state
     /// is what counts. Workflow #526 rest quiet: a switch that failed once its stops were done left
-    /// the front down, one that failed before them leaves it not known ([`FrontLoss`]).
+    /// the front down, one that failed before them leaves it not known ([`SwitchReach`],
+    /// [`FrontLoss`]).
     ///
     /// Workflow #479 IOS-ENTRY (0.12.119): a run's switch (`startup`) takes an iOS handset alone
     /// on its device too ([`Self::switches_before_run`]), which has no other member to stop and
@@ -948,8 +979,8 @@ impl HostShared {
         if !applies {
             return Ok(Ok(ApplicationSwitch::default()));
         }
-        let mut others_stopped = false;
-        let steps = self.switch_steps(links, token, connection_id, startup, &mut others_stopped);
+        let mut reach = SwitchReach::Unread;
+        let steps = self.switch_steps(links, token, connection_id, startup, &mut reach);
         #[cfg(test)]
         let steps = self.take_switch_steps_failure_for_test().map_or(steps, Err);
         let switched = match steps {
@@ -962,10 +993,8 @@ impl HostShared {
         if several {
             if switched.is_ok() {
                 self.note_front(member)?;
-            } else if others_stopped {
-                self.forget_front(member, FrontLoss::SwitchFailed)?;
             } else {
-                self.forget_front(member, FrontLoss::SwitchRefused)?;
+                self.forget_front(member, reach.loss())?;
             }
         }
         Ok(switched)
@@ -976,10 +1005,11 @@ impl HostShared {
     /// and where what is in front of `member`'s device changes without a switch, each
     /// call one line: `FrontLoss::Device` forgets the
     /// device's entry whoever it names (an emulator restart, a switch's Runtime-level failure),
-    /// `FrontLoss::Member` forgets it only while it names `member` (its application stopped, or
-    /// started and then failed). Workflow #526 rest quiet: what is left is a front that is down or
-    /// one that is not known, as each [`FrontLoss`] says. Nothing for an instance alone on its
-    /// device. The map's lock is a leaf: nothing else is taken while it is held.
+    /// `FrontLoss::Member` and `FrontLoss::CommandFailed` forget it only while it names `member`
+    /// (its application stopped, or a command on it failed). Workflow #526 rest quiet: what is left
+    /// is a front that is down or one that is not known, as each [`FrontLoss`] says. Nothing for an
+    /// instance alone on its device. The map's lock is a leaf: nothing else is taken while it is
+    /// held.
     pub(super) fn forget_front(
         &self,
         member: InstanceId,
@@ -994,11 +1024,11 @@ impl HostShared {
         let was_in_front = held == Some(DeviceFront::Member(member));
         let left = match loss {
             FrontLoss::Member if was_in_front => Some(DeviceFront::Down),
-            FrontLoss::StopFailed if was_in_front => None,
-            FrontLoss::Member | FrontLoss::StopFailed => held,
+            FrontLoss::CommandFailed if was_in_front => None,
+            FrontLoss::Member | FrontLoss::CommandFailed => held,
             FrontLoss::SwitchFailed => Some(DeviceFront::Down),
-            FrontLoss::SwitchRefused => held.filter(|front| *front == DeviceFront::Down),
-            FrontLoss::Device => None,
+            FrontLoss::SwitchUnread => held.filter(|front| *front == DeviceFront::Down),
+            FrontLoss::SwitchRefused | FrontLoss::Device => None,
         };
         match left {
             Some(front) => {
@@ -1008,6 +1038,20 @@ impl HostShared {
                 fronts.remove(&device);
             }
         }
+        Ok(())
+    }
+
+    /// Workflow #526 rest quiet, fix round 1 (the review's S1; the coordinator's ruling of 12-26;
+    /// `contracts/device-group.md`, "The member in front"): a scheduling pause of `member` ended (by
+    /// a resume, a person's or a tool's that hands the instance back, or at its deadline), or the
+    /// global one did (none). Someone may have put an application in front by hand meanwhile, so a
+    /// front held as down, of the member's device or of every device, is not known any more. A
+    /// member held in front stays so, as the pause itself left it. Nothing reaches the device.
+    pub(super) fn front_after_pause(&self, member: Option<InstanceId>) -> RuntimeHostResult<()> {
+        let device = member.map(|member| self.device_key(member));
+        lock(&self.device_fronts, HostLocation::SwitchApplication)?.retain(|key, front| {
+            *front != DeviceFront::Down || device.is_some_and(|device| device != *key)
+        });
         Ok(())
     }
 
@@ -1085,15 +1129,15 @@ impl HostShared {
     }
 
     /// The switch's steps for `token`'s member, a member of a device group of several
-    /// ([`Self::switch_front`]). Workflow #526 rest quiet: `others_stopped` is set once every
-    /// member the switch had to stop is stopped.
+    /// ([`Self::switch_front`]). Workflow #526 rest quiet: `reach` is moved on as they go: once what
+    /// is in front was read, and once every member the switch had to stop is stopped.
     fn switch_steps(
         &self,
         links: EventLinksDraft,
         token: &LeaseToken,
         connection_id: ConnectionId,
         startup: Option<(&ValidatedRuntimeRequest<'_>, RunNeed)>,
-        others_stopped: &mut bool,
+        reach: &mut SwitchReach,
     ) -> RuntimeHostResult<Result<ApplicationSwitch, RuntimeHostError>> {
         let member = token.instance_id();
         let Some(resolved) = self.switch_registration(member)? else {
@@ -1128,6 +1172,7 @@ impl HostShared {
                 )));
             }
         };
+        *reach = SwitchReach::FrontRead;
         // The coordinator's rulings of 12-25 on the foreground gate, item 4: the switch before a
         // run writes `application.foreground`; a start outside a run writes none, and an iOS
         // handset has no such fact.
@@ -1196,7 +1241,7 @@ impl HostShared {
                 Err(failure) => return Ok(Err(failure)),
             }
         }
-        *others_stopped = true;
+        *reach = SwitchReach::OthersStopped;
         // Workflow #437 MAPP-2b: before a start outside a run the caller's own action starts the
         // member's application; only a run's switch runs its startup package.
         let Some((request, need)) = startup else {

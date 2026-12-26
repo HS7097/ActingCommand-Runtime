@@ -323,6 +323,8 @@ impl HostShared {
             Ok((lift, noted)) => {
                 let end = noted.unwrap_or_else(|| expired.pause_stage(seen_stage));
                 self.record_pause_moment(self.pause_record_links(links, instance_id), end);
+                // Workflow #526 rest quiet, fix round 1: as after a resume.
+                self.front_after_pause(Some(instance_id))?;
                 Ok(lift)
             }
             // The pause still holds: the mark goes; no end was noted before the change.

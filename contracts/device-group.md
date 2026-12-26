@@ -1132,14 +1132,23 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
   idle check reads it to take the one member whose rest is the device's ("Device-level actions",
   row 3); with none in front nothing rests. Workflow #526 rest quiet (since 0.12.189): with none in
   front the map tells two cases apart, for the idle check alone (the order within one device reads
-  both as none in front). *Down*: the Runtime stopped the application in front, or the one it
-  started failed, so there is nothing to rest, and no withheld rest is recorded. *Not known* (no
+  both as none in front). *Down*: the Runtime stopped the application in front, or a switch failed
+  after its stops, so there is nothing to rest, and no withheld rest is recorded. *Not known* (no
   entry): since the start, or since something whose result the host cannot tell; the withheld rest
-  is recorded as `front_unknown`. Down until a switch or a start puts a member in front again: a
-  switch that failed after it had stopped every member it had to stop; the *member* cases below but
-  a stop that failed. Not known: a switch that failed before that (its foreground read, the key's
-  time, a stop; a front already down stays down), a stop of the member in front that failed (its
-  application may still be in front), and the *device* cases below.
+  is recorded as `front_unknown`. Down: a switch that failed after it had stopped every member it
+  had to stop; the ladder's application restart rung that failed after it stopped the others,
+  whatever it failed at (its own stop of the member's application included); the stop at a
+  maintenance page and the idle action's close, whatever the stop's result; and an
+  `ApplicationLifecycle` `stop`, or a step's own, that succeeded. Not known: such a stop that
+  failed, and a `launch` or `restart` (the request's or a step's) whose command failed, since the
+  command may never have been sent and the member's application may still be in front; a switch that
+  failed before its stops were done; and the *device* cases below. But for those, a front already
+  down stays down until a switch or a start puts a member in front again, also through a switch
+  whose foreground read failed, with two ends more. It is not known again once a switch read what is
+  in front and was then refused (the key's time, a stop that failed); and once a scheduling pause of
+  a member of the device, or the global one, ends (by a resume, which is also how a person hands an
+  instance back, or at the pause's deadline; `front_after_pause`, `host/switch.rs`), since someone
+  may have put an application in front by hand meanwhile. Nothing is read from the device for it.
 - **Who forgets it** (register §1.373, fix round 1; the coordinator's ruling). One remover,
   `forget_front` (`host/switch.rs`), called in one line where what is in front changes without a
   switch's result (since 0.12.189 at a switch's refusal or failure too, as above). It forgets the
@@ -1153,7 +1162,7 @@ fact, a snapshot or a decision identity, and an instance alone on its device nev
     (`host/contained_task.rs`, through `front_after_own_application_effect`; member; fix round 2);
   - the ladder's application restart rung when it fails after it stopped the others, and (fix
     round 2) when it ends with a Runtime-level failure after the stop, forgotten before that error
-    is returned as it is (`host/recovery_ladder.rs`; member);
+    is returned as it is (`host/recovery_ladder.rs`; since 0.12.189 whoever the entry names);
   - the stop of the member's application at a maintenance page its run met, before the stop is
     sent (`host/maintenance_hold.rs`; member);
   - the ladder's emulator restart rung, before its Stop (`host/recovery_ladder.rs`; device);

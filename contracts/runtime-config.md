@@ -1631,12 +1631,16 @@ record under the instance and the same report line) names what held it, `idle_ho
 in the same stretch only when the word changes. Two cases say nothing (Workflow #526 rest quiet,
 since 0.12.189; the coordinator's ruling of 12-26), and neither rests anything. A device of several
 whose front the Runtime left down has nothing to rest: a switch that failed after its stops, the
-ladder's application restart that failed, the stop at a maintenance page, another stop, or a start
-that failed ([device-group.md](device-group.md), "The member in front"), until a switch or a start
-puts a member in front again. And a task due while the latest evaluation selected work of the
-instance or of its device, whose dispatch takes it next, gives no `task_due` before the instance
-has stayed free so for `idle.return_home_min_gap_ms` (a selection never dispatched does); a task
-due with nothing selected gives it at once. The record carries `idle_action`, `at_unix_ms` (when the
+ladder's application restart that failed, the stop at a maintenance page, or another stop that
+succeeded ([device-group.md](device-group.md), "The member in front"), until a switch or a start
+puts a member in front again, or a scheduling pause ends, after which what is in front is not known.
+And a task or a reading due while the latest evaluation selected work of the instance or of its
+device, whose dispatch takes it next, gives no `task_due` or `reading_due` before the instance has
+stayed free so for `idle.return_home_min_gap_ms`. A selection never dispatched does, and so does one
+its admission refuses each time: between a refusal and the next evaluation the word is
+`run_uncounted`, and the time since the first selection runs on; only a plan that counts every run
+with nothing selected, or the end of the stretch, starts it anew. A task or a reading due with
+nothing selected gives its word at once. The record carries `idle_action`, `at_unix_ms` (when the
 stretch began), `next_occurrence_unix_ms` (the plan's next task or reading), `idle_hold_alias` (the
 member of a device of several the word is about), for `task_due` `task_id`, and since 0.12.188, for
 `task_due` and `reading_due`, `gate_code` (the code that task or reading waits with, the last reason

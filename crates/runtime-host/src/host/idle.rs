@@ -247,14 +247,16 @@
 //!   given up there.
 //! - **When a withheld rest says nothing** (Workflow #526 rest quiet, 0.12.189; the coordinator's
 //!   ruling of 12-26; nothing of whether anything rests changes). A device whose front the Runtime
-//!   left down (`switch::DeviceFront::Down`: it stopped the application in front, or the one it
-//!   started failed) has nothing to rest: nothing rests on it, as before, and nothing is recorded,
-//!   until a switch or a start puts a member in front again (`MemberRest::Down`). One whose front is
-//!   not known, as after a start, still says `front_unknown`. And a task due on plans whose
-//!   evaluation selected work of the device (`IdleNotRun::selected`), whose dispatch takes the device
-//!   next, says nothing yet (`IdleView::work_selected`): only once the device has stayed free with
-//!   work selected for `idle.return_home_min_gap_ms` does it say `task_due`. A task due with nothing
-//!   of the device selected is recorded as before.
+//!   left down (`switch::DeviceFront::Down`: it stopped the application in front, or a switch failed
+//!   after its stops) has nothing to rest: nothing rests on it, as before, and nothing is recorded,
+//!   until a switch or a start puts a member in front again (`MemberRest::Down`) or (fix round 1) a
+//!   scheduling pause ends, after which the front is not known. One whose front is not known, as
+//!   after a start of the Runtime, still says `front_unknown`. And a task or (fix round 1) a reading
+//!   due on plans whose evaluation selected work of the device (`IdleNotRun::selected`), whose
+//!   dispatch takes the device next, says nothing yet (`IdleView::work_selected`): only once the
+//!   device has stayed free with work selected for `idle.return_home_min_gap_ms`, whatever its
+//!   admission answered meanwhile, does it say `task_due` or `reading_due`. One due with nothing of
+//!   the device selected is recorded as before.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};

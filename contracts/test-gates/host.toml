@@ -7545,21 +7545,27 @@ tests = [
 ]
 incident = ["#526 rest undispatchable"]
 
-# gate_526_rest_quiet: Workflow #526 rest quiet (since 0.12.189; the coordinator's ruling of 12-26; contracts/runtime-config.md, "The idle section"; contracts/device-group.md, "The member in front"), a manual clock alone. Two records of a withheld rest are no longer made, and nothing of whether anything rests changes. A device of several whose front the Runtime left down rests nothing and says nothing: a switch that failed at its startup package, the ladder's application restart that failed, the stop at a maintenance page; once a member is in front again it rests; after a restart the front is not known and front_unknown is said as before; a switch that failed at its foreground read or a stop that failed leaves the front not known; a front down by the time a rest holds its key gives the rest up. A task that comes due as work of the device is selected adds no task_due, also beside another member's; one with nothing selected is recorded at once with its gate_code, and a selection never dispatched after the threshold.
+# gate_526_rest_quiet: Workflow #526 rest quiet (since 0.12.189; the coordinator's ruling of 12-26; contracts/runtime-config.md, "The idle section"; contracts/device-group.md, "The member in front"), a manual clock alone. Two records of a withheld rest are no longer made, and nothing of whether anything rests changes. A device of several whose front the Runtime left down rests nothing and says nothing: a switch that failed at its startup package, the ladder's application restart that failed, the stop at a maintenance page; once a member is in front again it rests; after a restart the front is not known and front_unknown is said as before; a switch that failed at its foreground read or a stop, launch or restart that failed leaves the front not known, and the ladder's application restart whose startup package's own command failed still leaves it down; a front down is not known again after a pause ends (a resume of a member or the global one, a hold's deadline) and after a switch refused once it had read what is in front; a front down by the time a rest holds its key gives the rest up. A task or a reading that comes due as work of the device is selected adds no task_due or reading_due, also beside another member's; one with nothing selected is recorded at once with its gate_code, and a selection never dispatched after the threshold, also when its admission refuses it each time.
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p1_a_task_due_beside_a_selection_is_said_only_once_it_has_lasted",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p2_a_front_left_down_takes_no_step_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_threshold",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h1_a_failed_switch_leaves_nothing_to_rest_and_says_nothing",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h2_a_failed_application_restart_leaves_nothing_to_rest_and_says_nothing",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h3_an_application_stopped_at_a_maintenance_page_says_nothing",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h4_after_a_restart_the_front_is_unknown_again_and_says_so",
-    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h5_only_what_the_runtime_stopped_or_failed_to_start_leaves_the_front_down",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h5_only_an_application_the_runtime_stopped_leaves_the_front_down",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h6_a_front_down_on_the_rests_key_gives_the_rest_up",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h7_a_task_that_comes_due_as_the_device_is_taken_adds_no_record",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h8_a_task_due_that_cannot_be_dispatched_is_recorded_at_once_with_its_code",
     "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h9_a_task_selected_and_never_dispatched_is_recorded_after_the_threshold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h10_a_reading_that_comes_due_as_the_device_is_taken_adds_no_record",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h11_a_reading_selected_and_never_dispatched_is_recorded_after_the_threshold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h12_the_end_of_a_pause_leaves_a_front_that_was_down_not_known",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h13_a_switch_refused_after_its_foreground_read_leaves_the_front_not_known",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h14_a_failed_application_restart_leaves_the_front_down_when_its_start_command_failed",
 ]
 incident = ["#526 rest quiet"]
 

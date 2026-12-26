@@ -5,31 +5,35 @@
 //! front"): two records of a withheld rest that said nothing worth reading are no longer made, and
 //! nothing of whether anything rests changes. A device of several whose front the Runtime left down
 //! (a switch that failed after its stops, the ladder's application restart that failed, the stop at
-//! a maintenance page, a stop, a start that failed) has nothing to rest; one whose front is not
-//! known, as after a start, still says `front_unknown`. A task due while work of the device is
-//! selected, whose dispatch takes the device next, says `task_due` only once the device has stayed
-//! free so for `idle.return_home_min_gap_ms`.
+//! a maintenance page, a stop) has nothing to rest; one whose front is not known, as after a start
+//! of the Runtime, still says `front_unknown`. A task or a reading due while work of the device is
+//! selected, whose dispatch takes the device next, says `task_due` or `reading_due` only once the
+//! device has stayed free so for `idle.return_home_min_gap_ms`.
 //!
 //! - The planner: a task due beside a selection is not said, does not count as the word said last,
 //!   and is said once it has lasted for the threshold or once nothing is selected (p1); a front left
-//!   down takes no step and says nothing on any plan, and the member in front rests again (p2).
+//!   down takes no step and says nothing on any plan, and the member in front rests again (p2); a
+//!   selection its admission refuses each time is said after the threshold too (p3).
 //! - Through a host of two members A and B of one device, A bound to a running emulator under
 //!   `return_home` and B under `none`, by real switches, starts, stops, a ladder's drill and runs: a
 //!   switch whose startup package fails (h1), the ladder's application restart whose startup package
-//!   fails (h2), a run that meets a maintenance page (h3): nothing rests, nothing is recorded; once
-//!   a member is in front again it rests (h1, h2). A restart after such a switch: `front_unknown`
-//!   (h4). Which failures leave the front down and which leave it not known (h5).
+//!   fails (h2), or whose own start command fails (h14), a run that meets a maintenance page (h3):
+//!   nothing rests, nothing is recorded; once a member is in front again it rests (h1, h2). A
+//!   restart after such a switch: `front_unknown` (h4). Which failures leave the front down and
+//!   which leave it not known (h5); a front down is not known again after a pause (h12) and after a
+//!   switch refused once it had read what is in front (h13).
 //! - Through the device group of `gate_526_a3a`: a front down by the time a rest holds its key gives
 //!   the rest up (h6). On the scheduler's latest plans as `gate_526_rest_undispatchable` puts them:
 //!   the task that comes due as the device is taken adds no record, also beside another member's
-//!   (h7); a task due that nothing was selected beside is recorded at once with its code (h8); a
-//!   selection never dispatched is recorded after the threshold (h9).
+//!   (h7), and neither does a reading (h10); a task due that nothing was selected beside is recorded
+//!   at once with its code (h8); a selection never dispatched is recorded after the threshold, a
+//!   task's (h9) and a reading's (h11).
 //!
 //! The lease sweep's own idle check is spent before a test checks. Every wait returns as soon as
 //! what it waits for has happened; `GATE_WAIT` only bounds a broken run. Nothing reads a clock but
 //! the manual one; neutral names only.
 
-use super::gate_369_s6c::{GATE_WAIT, claims_after, head, send};
+use super::gate_369_s6c::{GATE_WAIT, claims_after, head, instance_scope, pause, resume, send};
 use super::gate_373_nav3a::{AWAY, MENU, RETURN_HOME, screens};
 use super::gate_373_nav6::{Overlay, RED, away_to_home, clock_now, frame, script};
 use super::gate_526_a3a as group;
@@ -43,7 +47,8 @@ use crate::codes::{HostCode, IdleHold};
 use crate::idle_action::{IdlePlan, IdlePlanner, IdleStep, IdleView, MemberRest};
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, FactScalar, InstanceStuckRecovery, RecoveryDrillMode,
-    RecoveryRung, RecoveryRungOutcome, RuntimeConfigManifest,
+    RecoveryRung, RecoveryRungOutcome, RuntimeConfigManifest, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_policy::{
     EligibilityState, FACT_REFRESH_TASK_ID, PolicyCode, SchedulingDecisionState, TaskDecision,
@@ -214,6 +219,76 @@ fn quiet_p2_a_front_left_down_takes_no_step_and_says_nothing() {
             next_due_unix_ms: Some(T0 + 30 * DAY_MS),
             within_ms: HOME_MS,
         })
+    );
+}
+
+// p3: every evaluation selects the task and its admission refuses it, which leaves the plan not
+// counting that dispatch until the next evaluation: the check a second later reads it so, and one
+// after it a plan older than the work before the stretch. Neither says that nothing is selected, so
+// the time since the first selection runs on, and once it reaches the threshold the task is said. A
+// plan that counts every run with nothing selected starts the time anew.
+#[test]
+fn quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_threshold() {
+    let config = return_home();
+    let mut planner = IdlePlanner::default();
+    let in_use = IdleView {
+        leased: true,
+        ..free()
+    };
+    let work_ended = T0 - 1;
+    assert_eq!(
+        planner.check(NODE, &config, in_use, None, work_ended),
+        None,
+        "work on the instance"
+    );
+    let mut said = |at: u64, plan: IdlePlan, view: IdleView| {
+        assert_eq!(
+            planner.check(NODE, &config, view, Some(plan), at),
+            None,
+            "nothing rests at {at}"
+        );
+        planner.take_rest_withheld(NODE).map(|told| told.hold)
+    };
+    let selected = IdleView {
+        work_selected: true,
+        ..free()
+    };
+    let uncounted = IdleView {
+        run_uncounted: true,
+        ..selected
+    };
+
+    for minute in 0..HOME_MS / MINUTE_MS {
+        let at = T0 + minute * MINUTE_MS;
+        assert_eq!(said(at, due_plan(at), selected), None, "selected at {at}");
+        assert_eq!(
+            said(at + 1_000, due_plan(at), uncounted),
+            None,
+            "refused at {at}"
+        );
+        assert_eq!(
+            said(at + 2_000, due_plan(work_ended - 1), free()),
+            None,
+            "a plan older than the last work, at {at}"
+        );
+    }
+    let at = T0 + HOME_MS;
+    assert_eq!(
+        said(at, due_plan(at), selected),
+        Some(IdleHold::TaskDue),
+        "selected for the threshold, refused each time"
+    );
+
+    let at = at + MINUTE_MS;
+    assert_eq!(
+        said(at, idle_plan(at, at + NEAR_MS), free()),
+        Some(IdleHold::NextWorkClose)
+    );
+    let at = at + MINUTE_MS;
+    assert_eq!(
+        said(at, due_plan(at), selected),
+        None,
+        "selected anew: about to be dispatched"
     );
 }
 
@@ -411,6 +486,17 @@ impl Bench {
         );
     }
 
+    /// A stop of `alias`, in front of the device, which leaves the front down.
+    fn stop(&self, alias: &str, connection: u64) {
+        let stopped = self.lifecycle(alias, ApplicationLifecycleAction::Stop, connection);
+        assert_eq!(
+            stopped.state(),
+            RuntimeReceiptState::Completed,
+            "{stopped:?}"
+        );
+        self.assert_front_down("a stop");
+    }
+
     /// A direct run of the package at `path` on `alias`, on `connection`.
     fn direct_run(&self, alias: &str, path: &Path, connection: u64) -> RuntimeReceipt {
         let ids = IdentifierIssuer::new().expect("identifier issuer");
@@ -454,6 +540,67 @@ impl Bench {
             .lock()
             .expect("one-shot application error") =
             Some(DeviceError::transient("fixture application command failed"));
+    }
+
+    /// `alias`'s next application command succeeds and the one after it fails, as a transient ADB
+    /// failure.
+    fn fail_command_after_next(&self, alias: &str) {
+        let state = self.state(alias);
+        let sent = state.application_count.load(Ordering::Acquire);
+        state.fail_application_on.store(sent + 2, Ordering::Release);
+    }
+
+    /// `alias`'s device answers `application` in front from now on.
+    fn show_in_front(&self, alias: &str, application: &'static str) {
+        *self
+            .state(alias)
+            .foreground_script
+            .lock()
+            .expect("foreground script") = Some(Arc::new(move |_: usize, _: usize| {
+            Some(application.to_owned())
+        }));
+    }
+
+    /// A device drill of B's ladder, asked on `connection`, to its end and its key's release: the
+    /// application restart fails, and B has no emulator to restart.
+    fn drill_b(&self, connection: u64) {
+        let receipt = send(
+            &self.host,
+            RuntimeOperation::DrillRecoveryLadder {
+                instance_alias: B.to_owned(),
+                mode: RecoveryDrillMode::Device,
+            },
+            connection,
+        );
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+        wait_until("the drill's end and its release", || {
+            ladder_finished(&all_events(&self.host)).is_some()
+                && self
+                    .host
+                    .instance_claims_for_test(B)
+                    .expect("B's claims")
+                    .0
+                    .is_none()
+        });
+        let rungs = rung_outcomes(&all_events(&self.host));
+        for (rung, result) in [
+            (
+                RecoveryRung::ApplicationRestart,
+                RecoveryRungOutcome::Failed,
+            ),
+            (RecoveryRung::EmulatorRestart, RecoveryRungOutcome::Skipped),
+        ] {
+            assert!(
+                rungs
+                    .iter()
+                    .any(|(finished, outcome, _)| *finished == rung && *outcome == result),
+                "{rung:?} {result:?}: {rungs:?}"
+            );
+        }
     }
 
     /// Whether the device's rest is `alias`'s own now, as the idle check reads it.
@@ -578,6 +725,27 @@ impl Bench {
         assert!(told.is_empty(), "nothing said: {told:?}");
     }
 
+    /// Idle checks past the threshold rest nothing on A and make one record: `front_unknown`, under
+    /// A, the one member whose action rests it, naming no member.
+    fn assert_front_unknown_told(&self) {
+        let before = head(&self.host);
+        self.check_past_the_threshold();
+        assert_eq!(
+            plans::told(&self.host, before),
+            [plans::Told {
+                instance: Some(self.parts.ids[A]),
+                hold: Some(IdleHold::FrontUnknown.as_str().to_owned()),
+                member: None,
+                task_id: None,
+                gate: None,
+            }]
+        );
+        assert!(
+            claims_after(&self.host, self.parts.ids[A], before).is_empty(),
+            "no rest"
+        );
+    }
+
     /// The next check rests A once: one claim of A, ended.
     fn assert_a_rests(&self) {
         let before = head(&self.host);
@@ -656,43 +824,7 @@ fn quiet_h2_a_failed_application_restart_leaves_nothing_to_rest_and_says_nothing
     let start = head(&bench.host);
     bench.launch(B, 911);
     screens(bench.state(B), vec![NO_PAGE]);
-    let receipt = send(
-        &bench.host,
-        RuntimeOperation::DrillRecoveryLadder {
-            instance_alias: B.to_owned(),
-            mode: RecoveryDrillMode::Device,
-        },
-        912,
-    );
-    assert_eq!(
-        receipt.state(),
-        RuntimeReceiptState::Completed,
-        "{receipt:?}"
-    );
-    wait_until("the drill's end and its release", || {
-        ladder_finished(&all_events(&bench.host)).is_some()
-            && bench
-                .host
-                .instance_claims_for_test(B)
-                .expect("B's claims")
-                .0
-                .is_none()
-    });
-    let rungs = rung_outcomes(&all_events(&bench.host));
-    for (rung, result) in [
-        (
-            RecoveryRung::ApplicationRestart,
-            RecoveryRungOutcome::Failed,
-        ),
-        (RecoveryRung::EmulatorRestart, RecoveryRungOutcome::Skipped),
-    ] {
-        assert!(
-            rungs
-                .iter()
-                .any(|(finished, outcome, _)| *finished == rung && *outcome == result),
-            "{rung:?} {result:?}: {rungs:?}"
-        );
-    }
+    bench.drill_b(912);
     bench.assert_front_down("a failed application restart");
     bench.check_past_the_threshold();
     bench.assert_quiet(start);
@@ -736,33 +868,20 @@ fn quiet_h4_after_a_restart_the_front_is_unknown_again_and_says_so() {
     bench.assert_front_down("a failed switch");
 
     let bench = bench.restart();
-    let start = head(&bench.host);
     bench.assert_front_unknown("a start");
-    bench.check_past_the_threshold();
-    assert_eq!(
-        plans::told(&bench.host, start),
-        [plans::Told {
-            instance: Some(bench.parts.ids[A]),
-            hold: Some(IdleHold::FrontUnknown.as_str().to_owned()),
-            member: None,
-            task_id: None,
-            gate: None,
-        }]
-    );
-    assert!(
-        claims_after(&bench.host, bench.parts.ids[A], start).is_empty(),
-        "no rest"
-    );
+    bench.assert_front_unknown_told();
     bench.close();
 }
 
 // h5: what each failure leaves in front, no idle check run. A switch that failed at its foreground
-// read stopped nothing, so what is in front is not known; so after a stop of the member in front
-// that failed. A start of the member in front whose command failed leaves the front down, and a
-// switch that then fails at its foreground read leaves it so. A stop that succeeded leaves it down.
+// read stopped nothing, so what is in front is not known; so after a command on the member in front
+// that failed, which need not have reached its application: a stop, a launch or a restart, the
+// request's own or a run's step's. A stop that succeeded leaves the front down, and a switch that
+// then fails at its foreground read, which says nothing of what is in front, leaves it so.
 #[test]
-fn quiet_h5_only_what_the_runtime_stopped_or_failed_to_start_leaves_the_front_down() {
+fn quiet_h5_only_an_application_the_runtime_stopped_leaves_the_front_down() {
     let bench = Bench::start(Packs::None, false);
+    let switch_failed = HostCode::ApplicationSwitchFailed.as_str();
     bench.assert_front_unknown("a start");
     bench.launch(A, 941);
 
@@ -770,40 +889,55 @@ fn quiet_h5_only_what_the_runtime_stopped_or_failed_to_start_leaves_the_front_do
     let failed = bench.lifecycle(A, ApplicationLifecycleAction::Launch, 942);
     assert_eq!(
         failed.outcome().code().as_str(),
-        HostCode::ApplicationSwitchFailed.as_str(),
+        switch_failed,
         "{failed:?}"
     );
     bench.assert_front_unknown("a switch that failed at its foreground read");
 
-    bench.launch(A, 943);
-    bench.fail_next_command(A);
-    let failed = bench.lifecycle(A, ApplicationLifecycleAction::Stop, 944);
-    assert_ne!(failed.state(), RuntimeReceiptState::Completed, "{failed:?}");
-    bench.assert_front_unknown("a stop that failed");
+    for (action, connection) in [
+        (ApplicationLifecycleAction::Stop, 943),
+        (ApplicationLifecycleAction::Launch, 945),
+        (ApplicationLifecycleAction::Restart, 947),
+    ] {
+        bench.launch(A, connection);
+        bench.fail_next_command(A);
+        let failed = bench.lifecycle(A, action, connection + 1);
+        assert_ne!(failed.state(), RuntimeReceiptState::Completed, "{failed:?}");
+        assert_ne!(
+            failed.outcome().code().as_str(),
+            switch_failed,
+            "the {action:?}'s own command failed: {failed:?}"
+        );
+        bench.assert_front_unknown(&format!("a {action:?} that failed"));
+    }
 
-    bench.launch(A, 945);
+    bench.launch(A, 949);
+    screens(bench.state(A), vec![NO_PAGE]);
     bench.fail_next_command(A);
-    let failed = bench.lifecycle(A, ApplicationLifecycleAction::Launch, 946);
+    let failed = bench.direct_run(A, &bench.parts.startup, 950);
     assert_ne!(failed.state(), RuntimeReceiptState::Completed, "{failed:?}");
     assert_ne!(
         failed.outcome().code().as_str(),
-        HostCode::ApplicationSwitchFailed.as_str(),
-        "the switch passed and the launch's own command failed: {failed:?}"
+        switch_failed,
+        "the switch passed and the step's restart failed: {failed:?}"
     );
-    bench.assert_front_down("a start that failed");
-    bench.fail_next_front_read(A);
-    let failed = bench.lifecycle(A, ApplicationLifecycleAction::Launch, 947);
-    assert_ne!(failed.state(), RuntimeReceiptState::Completed, "{failed:?}");
-    bench.assert_front_down("a switch that stopped nothing, on a front that was down");
-
-    bench.launch(A, 948);
-    let stopped = bench.lifecycle(A, ApplicationLifecycleAction::Stop, 949);
     assert_eq!(
-        stopped.state(),
-        RuntimeReceiptState::Completed,
-        "{stopped:?}"
+        bench.actions(A).last(),
+        Some(&ApplicationLifecycleAction::Restart),
+        "the run's step restarted A's application"
     );
-    bench.assert_front_down("a stop");
+    bench.assert_front_unknown("a run's step whose restart failed");
+
+    bench.launch(A, 951);
+    bench.stop(A, 952);
+    bench.fail_next_front_read(A);
+    let failed = bench.lifecycle(A, ApplicationLifecycleAction::Launch, 953);
+    assert_eq!(
+        failed.outcome().code().as_str(),
+        switch_failed,
+        "{failed:?}"
+    );
+    bench.assert_front_down("a switch that read nothing, on a front that was down");
     bench.close();
 }
 
@@ -859,6 +993,170 @@ fn quiet_h6_a_front_down_on_the_rests_key_gives_the_rest_up() {
     device.close();
 }
 
+// h12: A stopped, the front down. A pause of A, of B or of everything leaves it down while it lasts;
+// its end by a resume, which is also how a person hands the device back, leaves what is in front
+// not known, since the person may have put an application there: past the threshold one record says
+// so. So does the end of a tool's hold at its deadline. A member in front stays there through a
+// pause.
+#[test]
+fn quiet_h12_the_end_of_a_pause_leaves_a_front_that_was_down_not_known() {
+    let bench = Bench::start(Packs::None, false);
+    let completed = |receipt: RuntimeReceipt| {
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+    };
+    bench.launch(A, 961);
+    completed(pause(&bench.host, instance_scope(A), 962));
+    completed(resume(&bench.host, instance_scope(A), 963));
+    assert_eq!(
+        bench.member_rest(A),
+        Some(MemberRest::InFront),
+        "a pause of the member in front"
+    );
+
+    for (scope, connection) in [
+        (instance_scope(A), 964),
+        (instance_scope(B), 968),
+        (SchedulingPauseScope::Global, 972),
+    ] {
+        bench.launch(A, connection);
+        bench.stop(A, connection + 1);
+        completed(pause(&bench.host, scope.clone(), connection + 2));
+        bench.assert_front_down(&format!("{scope:?} paused"));
+        completed(resume(&bench.host, scope.clone(), connection + 3));
+        bench.assert_front_unknown(&format!("{scope:?} resumed"));
+    }
+    bench.assert_front_unknown_told();
+
+    bench.launch(A, 976);
+    bench.stop(A, 977);
+    let deadline = clock_now(&bench.parts.clock) + NEAR_MS;
+    completed(send(
+        &bench.host,
+        RuntimeOperation::PauseScheduling {
+            scope: instance_scope(A),
+            pause_reason: SchedulingPauseReason::new("quiet_hold").expect("pause reason"),
+            drain_timeout_ms: 5_000,
+            pause_mode: SchedulingPauseMode::QuietOrLift,
+            expires_at_unix_ms: Some(deadline),
+        },
+        978,
+    ));
+    bench.assert_front_down("a tool's hold");
+    bench.parts.clock.set_unix_ms(deadline);
+    bench
+        .host
+        .pause_expiry_tick_for_test()
+        .expect("one tick of the lift at a deadline");
+    // The lift is made on the key of its reconnect, which is let go once the reconnect is done.
+    wait_until("the hold's end at its deadline and its reconnect's", || {
+        bench.member_rest(A) != Some(MemberRest::Down)
+            && bench
+                .host
+                .instance_claims_for_test(A)
+                .expect("A's claims")
+                .0
+                .is_none()
+    });
+    bench.assert_front_unknown("a tool's hold ended at its deadline");
+    bench.close();
+}
+
+// h13: a front down is not known again once a switch read what is in front and was then refused,
+// whatever it read: B's launch reads A in front and A's stop fails; A's switch before a run reads B
+// in front on a key with too little time left for its startup run, refused before any stop.
+#[test]
+fn quiet_h13_a_switch_refused_after_its_foreground_read_leaves_the_front_not_known() {
+    let bench = Bench::start(Packs::None, false);
+    let switch_failed = HostCode::ApplicationSwitchFailed.as_str();
+    bench.launch(A, 981);
+    bench.stop(A, 982);
+    bench.show_in_front(B, APP_A);
+    bench.fail_next_command(A);
+    let failed = bench.lifecycle(B, ApplicationLifecycleAction::Launch, 983);
+    assert_eq!(
+        failed.outcome().code().as_str(),
+        switch_failed,
+        "{failed:?}"
+    );
+    assert_eq!(
+        bench.actions(A),
+        [
+            ApplicationLifecycleAction::Launch,
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Stop,
+        ],
+        "the switch's stop of A reached its device"
+    );
+    bench.assert_front_unknown("a switch whose stop of the member in front failed");
+
+    bench.launch(A, 984);
+    bench.stop(A, 985);
+    bench.show_in_front(A, APP_B);
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let connection = ConnectionId::new(986).expect("connection");
+    let acquire = runtime_request(
+        &ids,
+        RuntimeOperation::acquire_lease(A, ids.mint_holder_id().expect("holder")),
+    );
+    let granted = bench
+        .host
+        .process_request_for_test(&acquire, connection)
+        .expect("A's lease");
+    let Some(RuntimeResult::LeaseGranted { token }) = granted.result() else {
+        panic!("A's lease: {granted:?}");
+    };
+    let token = token.clone();
+    let remaining = bench
+        .host
+        .key_remaining_ms_for_test(&token, connection)
+        .expect("the key")
+        .expect("A's token validates");
+    let refused = bench
+        .host
+        .switch_application(&acquire, &token, connection, remaining)
+        .expect("no Runtime failure")
+        .expect_err("the key's time is short");
+    assert_eq!(refused.code(), switch_failed, "{refused:?}");
+    assert!(bench.actions(B).is_empty(), "refused before any stop");
+    bench.assert_front_unknown("a switch refused for its key's time");
+    let released = send(&bench.host, RuntimeOperation::ReleaseLease { token }, 986);
+    assert_eq!(
+        released.state(),
+        RuntimeReceiptState::Completed,
+        "{released:?}"
+    );
+    bench.close();
+}
+
+// h14: the drill of h2, but the rung's stop of B succeeds and the restart command of B's startup
+// package fails, which alone would leave what is in front not known (h5). The rung had stopped B's
+// application, so the front is down: past the threshold nothing rests and nothing is recorded.
+#[test]
+fn quiet_h14_a_failed_application_restart_leaves_the_front_down_when_its_start_command_failed() {
+    let bench = Bench::start(Packs::None, true);
+    let start = head(&bench.host);
+    bench.launch(B, 991);
+    bench.fail_command_after_next(B);
+    bench.drill_b(992);
+    assert_eq!(
+        bench.actions(B),
+        [
+            ApplicationLifecycleAction::Launch,
+            ApplicationLifecycleAction::Stop,
+            ApplicationLifecycleAction::Restart,
+        ],
+        "the rung stopped B, and the restart that failed is its startup package's"
+    );
+    bench.assert_front_down("an application restart whose start command failed");
+    bench.check_past_the_threshold();
+    bench.assert_quiet(start);
+    bench.close();
+}
+
 // ---- The scheduler's latest plans.
 
 /// An evaluation at `at` decided `decisions`: the scheduler's latest plans now.
@@ -881,6 +1179,22 @@ fn near_b(at: u64) -> Vec<TaskDecision> {
             PolicyCode::TriggerFalse.code(),
             Some(at + NEAR_MS),
         ),
+    ]
+}
+
+/// Neither member's task before a day after `at`, and B's reading selected.
+fn reading_of_b_selected(at: u64) -> Vec<TaskDecision> {
+    vec![
+        plans::a_far(at),
+        plans::decision(
+            group::B,
+            plans::TASK_B,
+            SchedulingDecisionState::Blocked,
+            EligibilityState::False,
+            PolicyCode::TriggerFalse.code(),
+            Some(at + DAY_MS),
+        ),
+        plans::selected(group::B, FACT_REFRESH_TASK_ID),
     ]
 }
 
@@ -1019,6 +1333,59 @@ fn quiet_h9_a_task_selected_and_never_dispatched_is_recorded_after_the_threshold
                 Some(plans::TASK_B),
                 None
             ),
+        ]
+    );
+    device.assert_nothing_taken(before);
+    device.close();
+}
+
+// h10: as h7, with B's reading alone selected and no task of either member due: the cycle's check
+// and the sweep's while the dispatch is admitted add no `reading_due`, and the run then holds the
+// device.
+#[test]
+fn quiet_h10_a_reading_that_comes_due_as_the_device_is_taken_adds_no_record() {
+    let (device, before, due) = told_near();
+    evaluated(&device, due, reading_of_b_selected(due));
+    for after in [0, 1_000, 3_000] {
+        plans::check(&device, due + after);
+    }
+    let admission = device
+        .host
+        .instance_admission_for_test(group::A)
+        .expect("the device's admission guard");
+    {
+        let _run = admission.lock().expect("hold the device");
+        plans::check(&device, due + 4_000);
+    }
+    assert_eq!(
+        plans::told(&device.host, before),
+        [near_told(&device)],
+        "no more than the near task"
+    );
+    device.assert_nothing_taken(before);
+    device.close();
+}
+
+// h11: as h9, with B's reading: every evaluation selects it and none dispatches it: nothing is said
+// until the device has stayed free so for the threshold, then one record names B, with no code,
+// since a selected reading waits with none.
+#[test]
+fn quiet_h11_a_reading_selected_and_never_dispatched_is_recorded_after_the_threshold() {
+    let (device, before, due) = told_near();
+    let check_selected = |at: u64| {
+        evaluated(&device, at, reading_of_b_selected(at));
+        plans::check(&device, at);
+    };
+    for after in [0, MINUTE_MS, HOME_MS - 1] {
+        check_selected(due + after);
+    }
+    assert_eq!(plans::told(&device.host, before), [near_told(&device)]);
+    check_selected(due + HOME_MS);
+    assert_eq!(
+        plans::told(&device.host, before),
+        [
+            near_told(&device),
+            plans::Told::under_a(&device, IdleHold::ReadingDue, group::B, None, None),
         ]
     );
     device.assert_nothing_taken(before);
