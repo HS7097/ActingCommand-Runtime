@@ -28,7 +28,8 @@ use crate::resource_booking::{BookBase, awaits_reading, row_state};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, ResourceBookEndReason,
-    ResourceBookRow, ResourceBookState, RuntimeConfigManifest,
+    ResourceBookRow, ResourceBookState, RuntimeConfigManifest, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope,
 };
 use actingcommand_policy::{
     EligibilityState, FACT_REFRESH_TASK_ID, GivenBookState, PolicyEvaluation, TaskDecision,
@@ -249,17 +250,30 @@ struct Bench {
     approved: Cell<bool>,
     writes: Cell<u32>,
     on: Vec<&'static str>,
+    /// Whether the instances are device fakes rather than the fixture simulation, which refuses a
+    /// client's pause, lease and input (`fixture_execution_scope_forbidden`).
+    physical: bool,
     host: RuntimeHost,
 }
 
 impl Bench {
     // A bench of `catalog` whose switch is on for the instances `on`, written in the configuration.
     fn new(catalog: &CatalogSources, on: &[&'static str]) -> Self {
-        Self::of(catalog, on, None)
+        Self::of(catalog, on, None, false)
     }
 
-    // [`Self::new`] with `reader` A's recognition maintenance package.
-    fn of(catalog: &CatalogSources, on: &[&'static str], reader: Option<&[u8]>) -> Self {
+    // [`Self::new`] on device fakes, for what a client does to an instance outside a run.
+    fn physical(catalog: &CatalogSources, on: &[&'static str]) -> Self {
+        Self::of(catalog, on, None, true)
+    }
+
+    // [`Self::new`] with `reader` A's recognition maintenance package, on device fakes if `physical`.
+    fn of(
+        catalog: &CatalogSources,
+        on: &[&'static str],
+        reader: Option<&[u8]>,
+        physical: bool,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         if let Some(reader) = reader {
             fs::write(root.path().join(READER), reader).expect("write the recognition package");
@@ -277,7 +291,7 @@ impl Bench {
             },
         ));
         let ids = [instance_id(), instance_id()];
-        let host = Self::start(&root, &clock, ids, &state, on);
+        let host = Self::start(&root, &clock, ids, &state, on, physical);
         host.activate_policy_catalog(catalog)
             .expect("the fixture catalog");
         Self {
@@ -289,6 +303,7 @@ impl Bench {
             approved: Cell::new(false),
             writes: Cell::new(0),
             on: on.to_vec(),
+            physical,
             host,
         }
     }
@@ -299,6 +314,7 @@ impl Bench {
         ids: [InstanceId; 2],
         state: &Arc<FakeState>,
         on: &[&'static str],
+        physical: bool,
     ) -> RuntimeHost {
         let mut parameters = [A, B]
             .into_iter()
@@ -327,18 +343,17 @@ impl Bench {
             configured =
                 configured.with_recognition_packages(BTreeMap::from([(A.to_owned(), reader)]));
         }
-        RuntimeHost::start(
-            configured,
-            Arc::new(
-                FakeProvider::from_entries([
-                    (A.to_owned(), ids[0], Arc::clone(state)),
-                    (B.to_owned(), ids[1], Arc::new(FakeState::default())),
-                ])
-                .fixture_simulation()
-                .with_vision_provider(Arc::new(TerminalReadings)),
-            ),
-        )
-        .expect("the two-instance host")
+        let provider = FakeProvider::from_entries([
+            (A.to_owned(), ids[0], Arc::clone(state)),
+            (B.to_owned(), ids[1], Arc::new(FakeState::default())),
+        ])
+        .with_vision_provider(Arc::new(TerminalReadings));
+        let provider = if physical {
+            provider
+        } else {
+            provider.fixture_simulation()
+        };
+        RuntimeHost::start(configured, Arc::new(provider)).expect("the two-instance host")
     }
 
     // The same root, instances and clock under another start of the Runtime.
@@ -352,11 +367,12 @@ impl Bench {
             approved,
             writes,
             on,
+            physical,
             host,
         } = self;
         host.close().expect("close the first host");
         clock.advance(1_000);
-        let host = Self::start(&root, &clock, ids, &state, &on);
+        let host = Self::start(&root, &clock, ids, &state, &on, physical);
         Self {
             root,
             clock,
@@ -366,6 +382,7 @@ impl Bench {
             approved,
             writes,
             on,
+            physical,
             host,
         }
     }
@@ -565,6 +582,46 @@ impl Bench {
                 value: Some(json!(on)),
             }],
         });
+    }
+
+    // A client's pause of A, and its resume.
+    fn pause_and_resume(&self) {
+        let scope = || SchedulingPauseScope::Instance {
+            instance_alias: A.to_owned(),
+        };
+        self.send(RuntimeOperation::PauseScheduling {
+            scope: scope(),
+            pause_reason: SchedulingPauseReason::new("book_b4a3_takeover").expect("pause reason"),
+            drain_timeout_ms: 1_000,
+            pause_mode: SchedulingPauseMode::Stand,
+            expires_at_unix_ms: None,
+        });
+        self.send(RuntimeOperation::ResumeScheduling {
+            scope: scope(),
+            expected: None,
+            person_dealt_with: false,
+        });
+    }
+
+    // An input on A that no run sent, under a client's lease, released after it.
+    fn input(&self) {
+        let mut client = TestClient::connect(&self.host);
+        client.set_receipt_read_timeout();
+        let (_, token) = client.acquire(A);
+        for operation in [
+            RuntimeOperation::Input {
+                frame: None,
+                token: token.clone(),
+                action: InputAction::Tap { x: 10, y: 20 },
+            },
+            RuntimeOperation::ReleaseLease { token },
+        ] {
+            let request = client.request(operation);
+            assert_eq!(
+                client.send(&request).state(),
+                RuntimeReceiptState::Completed
+            );
+        }
     }
 
     // A's pool view and its targetable pools, as JSON.
@@ -798,6 +855,7 @@ fn book_b4a3_e4_a_stopped_row_is_read_once_and_then_known() {
         &sources(READ_KEY, "less_than"),
         &[A],
         Some(&recognition_package(false)),
+        false,
     );
     let at = bench.advance(1_000);
     let event = bench.read(A, READ_KEY, 40);
@@ -970,6 +1028,57 @@ fn book_b4a3_e6_a_stop_that_could_not_be_written_counts_as_a_stop() {
     bench.read(A, KEY_A, 90);
     evaluated(EligibilityState::True, "read since");
     bench.close();
+}
+
+// The stop of A's book outside a run, at a client's pause and at an input no run sent, whose write is
+// refused: the stored row still says 70 in force, one `resource_book_unwritten`. No evaluation takes it:
+// A's key is unknown until it is read again, and B's is as before. What could not be written is noted
+// against the row in the hold of the gate the write was refused in (an evaluation projects its facts
+// in the same gate), so none reads the row between the two: noted only as the warning is recorded, the
+// gate would be free by then.
+#[test]
+fn book_b4a3_e10_a_stop_outside_a_run_that_could_not_be_written_counts_as_a_stop() {
+    for case in ["a pause", "an input"] {
+        let bench = Bench::physical(&sources(KEY_A, "greater_than_or_equal"), &[A, B]);
+        let at = bench.advance(1_000);
+        let event = bench.read(A, KEY_A, 100);
+        bench.read(B, KEY_A, 100);
+        bench.book(A, KEY_A, &booked(&event, at, 30));
+        bench.advance(1_000);
+        bench
+            .host
+            .refuse_book_write_for_test()
+            .expect("refuse the next write");
+        if case == "a pause" {
+            bench.pause_and_resume();
+        } else {
+            bench.input();
+        }
+        let left = bench.row(A, KEY_A);
+        assert_eq!(
+            (left.state, left.value),
+            (ResourceBookState::InForce, 70),
+            "{case}: the stop was not written"
+        );
+        assert_eq!(warnings_of(&bench.host, UNWRITTEN).len(), 1, "{case}");
+        assert_eq!(
+            bench
+                .host
+                .late_book_doubts_for_test()
+                .expect("the late notes"),
+            0,
+            "{case}: noted before the gate was released"
+        );
+
+        bench.advance(1_000);
+        let evaluation = bench.evaluate();
+        assert_due(&evaluation, TASK_A, EligibilityState::Unknown, case);
+        assert_due(&evaluation, TASK_B, EligibilityState::True, case);
+        bench.read(A, KEY_A, 90);
+        bench.advance(1_000);
+        assert_due(&bench.evaluate(), TASK_A, EligibilityState::True, case);
+        bench.close();
+    }
 }
 
 // 60 of the 100 read is booked when the switch is turned off: the record alone would let the task spend

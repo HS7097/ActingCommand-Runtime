@@ -126,6 +126,10 @@ pub(super) struct BookUse {
     /// does not take it refuses it.
     #[cfg(test)]
     write_refused: AtomicBool,
+    /// Workflow #522 BOOK-B4a-3, test only: how many failed writes were noted against their rows with
+    /// the fact write gate free: an evaluation could have read those rows as they stood first.
+    #[cfg(test)]
+    late_doubts: AtomicUsize,
     /// Workflow #522 BOOK-B3, test only: how many times the comparison of readings read an
     /// instance's book (the coordinator's rulings of 12-20 on B3, ruling 30: never while books are
     /// not in use).
@@ -1226,6 +1230,10 @@ impl HostShared {
             return;
         }
         notes.doubted = true;
+        #[cfg(test)]
+        if self.fact_write_gate.try_lock().is_ok() {
+            self.book_use.late_doubts.fetch_add(1, Ordering::AcqRel);
+        }
         let at_unix_ms = match self.clock.sample() {
             Ok(sample) => sample.unix_ms,
             Err(error) => {
@@ -1966,6 +1974,16 @@ impl RuntimeHost {
             .write_refused
             .store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Workflow #522 BOOK-B4a-3, test only: how many failed writes of a book on this host were noted
+    /// against their rows only once the fact write gate was free.
+    pub(crate) fn late_book_doubts_for_test(&self) -> RuntimeHostResult<usize> {
+        Ok(self
+            .shared_ref(ResourceBookLocation::Write)?
+            .book_use
+            .late_doubts
+            .load(Ordering::Acquire))
     }
 
     /// Workflow #522 BOOK-B4a-3, test only: how many times the inputs of an evaluation or an
