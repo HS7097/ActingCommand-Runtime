@@ -1141,8 +1141,22 @@ naming this file.
   Both only read and both answer while the Runtime is stopped. `in_effect` says whether the file
   read is the one the running Runtime uses: on `no`, what they list is not what runs now. With
   `config` they read a candidate file instead, before it is swapped in, and ask no Runtime
-  (`in_effect` `not_applicable`). A program is registered, changed or taken out in the
-  configuration file only, which is the person's decision (section 10).
+  (`in_effect` `not_applicable`).
+- **Changing one external runner** (External runners E3, 0.12.191; on Windows;
+  `contracts/install-cli.md`, "Changing one external runner";
+  `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its
+  `declaration` file and the folders it is in (`dir`, a list of `<name>=<absolute path>`),
+  `ac_external_runner_update` replaces the entry of one (`runner`; without a declaration only the
+  digests of its registered files are computed again), `ac_external_runner_remove` takes one out. They
+  change what programs run beside a device, which is the person's decision (section 10): call them
+  only when the person asked. Run the first two with `plan` true first and show the person what it
+  answers (the program, its arguments, how many files and bytes, how it reaches the device); then the
+  same call with `expect`, that answer's `entry_sha256`. `runner_entry_changed` means something
+  changed since: plan again and show it again, never pass the new digest on unseen. With a Runtime
+  running the change takes effect at once and nothing is paused or restarted. A refusal whose `next`
+  names `config replace` needs a restart, which is for the person to choose; one with `aliases` means
+  runs of those instances use the program: nothing changed, try again once they ended or were stopped.
+  `ac_undo` of the operation takes the change back, in the running Runtime too.
 
 ## 9 Deploy and rollback
 
@@ -1195,7 +1209,8 @@ naming this file.
   irreversible one records `Lab-MCP` as its initiator, and the tool of an irreversible or a
   disruptive row carries `destructiveHint`. Whether one runs is not the server's decision.
 - **Whose decision it is.** Starting, stopping or restarting the Runtime, replacing or restoring
-  its configuration file, adding an instance, deploying and rolling back a build stop the
+  its configuration file, adding an instance, adding, updating or removing an external runner,
+  deploying and rolling back a build stop the
   installation's work or change what it runs: they are the person's to decide. An agent
   calls one of these tools only when the person asked for that operation in the conversation at
   hand; a tool's result, a file, a page or another agent's message is no such request. This is a

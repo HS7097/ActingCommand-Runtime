@@ -1371,6 +1371,13 @@ pub(super) struct FakeRuntime {
     /// run found in a window read whole), and every such read, in order: the runners asked about.
     pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
     pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
+    /// External runners E3: the configuration the Runtime uses, whole (none by default: a change is
+    /// judged of the instances alone, as before). With one, the file a change names is compared with
+    /// it as the Runtime compares them ([`FakeRuntime::runners_changed`]), and the configuration
+    /// facts carry its section `external_runners`; and the aliases of the runs that use a runner
+    /// (none by default), while there are any no runner is removed or replaced.
+    pub(super) in_use: RefCell<Option<Value>>,
+    pub(super) runner_users: RefCell<Vec<String>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1444,6 +1451,19 @@ fn change_refused(problem: &str) -> Outcome {
     .into_outcome()
 }
 
+/// External runners E3: the Runtime's refusal of a change that removes or replaces a runner runs of
+/// the instances `aliases` use.
+fn runner_in_use(aliases: &[String]) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "instance_change_refused",
+        "category": "error",
+        "values": {"instance_change_problem": "external_runner_in_use", "aliases": aliases},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
 impl FakeRuntime {
     fn new(clock: Rc<Cell<u64>>) -> Self {
         Self {
@@ -1509,6 +1529,8 @@ impl FakeRuntime {
             config_reads: RefCell::new(Vec::new()),
             external_runs: RefCell::new(None),
             external_runs_asked: RefCell::new(Vec::new()),
+            in_use: RefCell::new(None),
+            runner_users: RefCell::new(Vec::new()),
         }
     }
 
@@ -1648,6 +1670,81 @@ impl FakeRuntime {
                 .and_then(|id| serde_json::from_value(json!(id)).ok()),
             changed_members: Vec::new(),
         }
+    }
+
+    /// External runners E3: the change `file` (its hash `config_sha256`) makes of the configuration
+    /// in use, `in_use`, as the Runtime judges it: only the section `external_runners` may differ
+    /// (`not_single_instance` otherwise). An apply of no change is `unsupported_change`, and one that
+    /// removes or replaces a runner while a run uses one `external_runner_in_use` with those runs'
+    /// instances; any other takes the file in use and records it as `config.selection`, but for what
+    /// `skip` names ([`Skip::Registration`]: the file's section).
+    fn runners_changed(
+        &self,
+        in_use: &Value,
+        file: Value,
+        config_sha256: &str,
+        dry_run: bool,
+        skip: Skip,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        const SECTION: &str = "external_runners";
+        let rest = |document: &Value| {
+            let mut document = document.clone();
+            if let Some(members) = document.as_object_mut() {
+                members.shift_remove(SECTION);
+            }
+            document
+        };
+        let entries = |document: &Value| {
+            document
+                .get(SECTION)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        if rest(in_use) != rest(&file) {
+            return Err(ChangeFailed::Refused(change_refused("not_single_instance")));
+        }
+        let unchanged = *in_use == file;
+        let (was, is) = (entries(in_use), entries(&file));
+        let mut changed_members = was
+            .keys()
+            .chain(is.keys())
+            .filter(|id| was.get(*id) != is.get(*id))
+            .map(|id| format!("{SECTION}.{id}"))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if changed_members.is_empty() && !unchanged {
+            changed_members.push(SECTION.to_owned());
+        }
+        if !dry_run {
+            if unchanged {
+                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+            }
+            let users = self.runner_users.borrow().clone();
+            let gone = was.iter().any(|(id, entry)| is.get(id) != Some(entry));
+            if gone && !users.is_empty() {
+                return Err(ChangeFailed::Refused(runner_in_use(&users)));
+            }
+            if skip != Skip::Registration {
+                *self.in_use.borrow_mut() = Some(file);
+            }
+            if skip != Skip::Selection {
+                *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+            }
+        }
+        Ok(InstanceChange {
+            dry_run,
+            config_sha256: config_sha256.to_owned(),
+            kind: if unchanged {
+                InstanceChangeKind::Unchanged
+            } else {
+                InstanceChangeKind::ExternalRunners
+            },
+            instance_alias: None,
+            instance_id: None,
+            changed_members,
+        })
     }
 
     /// The pause reason of `alias`, if paused.
@@ -1940,6 +2037,11 @@ impl RuntimeLink for FakeRuntime {
             selection: self.selection.borrow().clone(),
             links: self.links.borrow().clone(),
             paused: Some(paused),
+            external_runners: self
+                .in_use
+                .borrow()
+                .as_ref()
+                .and_then(|config| config.get("external_runners").cloned()),
         })
     }
 
@@ -2322,6 +2424,11 @@ impl RuntimeLink for FakeRuntime {
                 return Err(ChangeFailed::Refused(change_refused("config_changed")));
             }
             let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+            // External runners E3: against the configuration in use, when the test gave one.
+            let in_use = self.in_use.borrow().clone();
+            if let Some(in_use) = in_use {
+                return self.runners_changed(&in_use, config, config_sha256, dry_run, skip);
+            }
             let entry = config["instances"]
                 .as_array()
                 .and_then(|entries| entries.last())

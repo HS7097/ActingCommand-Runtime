@@ -137,7 +137,8 @@ actingcommand_contract::outcome_vocabulary! {
         /// Workflow #501 S2: an `external_runners` identifier that is not 1 to 32 bytes of `a-z`,
         /// `0-9` and `_`.
         RunnerIdInvalid => "runner_id_invalid",
-        /// An external runner's `program`, or a `path` of its `files`, that is not absolute.
+        /// An external runner's `program`, a `path` of its `files` or (External runners E3) its
+        /// `describe.file`, that is not absolute.
         PathNotAbsolute => "path_not_absolute",
         /// An external runner's or one of its files' `sha256`, written, that is not 64 lowercase
         /// hexadecimal digits (one left out is no mistake).
@@ -145,11 +146,21 @@ actingcommand_contract::outcome_vocabulary! {
         /// An external runner's `device_access` that is not a word the section takes (`lent`;
         /// Workflow #501 P2: and `proxy`).
         DeviceAccessUnknown => "device_access_unknown",
-        /// A member an external runner, an entry of its `files` or its `probe` does not take
+        /// A member an external runner, an entry of its `files`, its `probe` or (External runners
+        /// E3) its `describe` does not take
         /// (`work_dir` among them: the Runtime fixes the working directory).
         MemberUnknown => "member_unknown",
         /// An external runner's `probe.level` that is not `off`, `events` or `frames`.
         ProbeLevelUnknown => "probe_level_unknown",
+        /// External runners E3: an external runner's `label` that is not one line of 1 to 128
+        /// bytes.
+        LabelInvalid => "label_invalid",
+        /// External runners E3: an external runner's `describe.name` or `describe.version` that is
+        /// not a JSON pointer to a member.
+        PointerInvalid => "pointer_invalid",
+        /// External runners E3: an external runner's `describe.file` that is neither its `program`
+        /// nor one of its `files`.
+        DescribeFileUnregistered => "describe_file_unregistered",
         /// A note, never a refusal: an entry of `live_view.display_stream.instances` whose
         /// application is on a handset or is a simulation, which has no emulator.
         EmulatorRequired => "emulator_required",

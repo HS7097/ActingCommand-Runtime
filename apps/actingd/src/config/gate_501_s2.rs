@@ -1007,3 +1007,78 @@ fn p2_a_proxy_runner_and_its_capture_interval_take_their_default_their_bounds_an
     }
     refused_as(&root, &with_interval(Some(json!("1000"))), "wrong_type");
 }
+
+// External runners E3 (`contracts/runtime-config.md`, "External runners"; `actingd-config` 67): a
+// runner's optional `label` and `describe`, which no run reads: taken as written and kept in the
+// section in effect and in the start's record of its parameters, absent when left out; a label that
+// is not one line of 1 to 128 bytes is `label_invalid`; a `describe` without one of its three
+// members `required_missing`, with another one `member_unknown`, with a relative file
+// `path_not_absolute`, with a text that is no JSON pointer `pointer_invalid`, and with a file the
+// runner does not register `describe_file_unregistered`; each names the runner.
+#[test]
+fn e3_a_runners_label_and_description_are_kept_as_written_and_checked() {
+    let root = TempDir::new().expect("tempdir");
+    let script = root.path().join(SCRIPT_NAME);
+    let with = |member: &str, value: Value| {
+        let mut runner = entry(&root);
+        runner[member] = value;
+        section(runner)
+    };
+    let described = |member: &str, value: Value| {
+        let mut describe = json!({"file": script, "name": "/name", "version": "/a~1b/~0c"});
+        describe[member] = value;
+        with("describe", describe)
+    };
+    let in_effect = |section: Value| {
+        let assembly = assemble(&root, instance_id(), Some(section))
+            .unwrap_or_else(|(code, _)| panic!("the section assembles: {code:?}"));
+        EffectiveConfig::from_manifest(&assembly.manifest)
+            .and_then(|effective| effective.external_runners())
+            .expect("the section in effect")
+            .get(RUNNER)
+            .expect("the runner")
+            .clone()
+    };
+    let bare = in_effect(section(entry(&root)));
+    assert_eq!((bare.label, bare.describe), (None, None));
+    let longest = "n".repeat(128);
+    for label in ["A neutral engine", longest.as_str()] {
+        let runner = in_effect(with("label", json!(label)));
+        assert_eq!(runner.label.as_deref(), Some(label));
+    }
+    let runner = in_effect(described("name", json!("/name")));
+    let describe = runner.describe.expect("the description");
+    assert_eq!(describe.file, script);
+    assert_eq!(
+        (describe.name.as_str(), describe.version.as_str()),
+        ("/name", "/a~1b/~0c")
+    );
+
+    let too_long = "n".repeat(129);
+    let refused = [
+        (with("label", json!("")), "label_invalid"),
+        (with("label", json!("two\nlines")), "label_invalid"),
+        (with("label", json!(too_long)), "label_invalid"),
+        (with("label", json!(7)), "wrong_type"),
+        (
+            with("describe", json!({"file": script})),
+            "required_missing",
+        ),
+        (described("size", json!(1)), "member_unknown"),
+        (described("file", json!(SCRIPT_NAME)), "path_not_absolute"),
+        (described("name", json!("name")), "pointer_invalid"),
+        (described("version", json!("/a~2")), "pointer_invalid"),
+        (
+            described("file", json!(root.path().join("other.txt"))),
+            "describe_file_unregistered",
+        ),
+    ];
+    for (section, problem) in refused {
+        let outcome = refused_as(&root, &section, problem);
+        assert_eq!(
+            outcome.value("external_runner"),
+            Some(&json!(RUNNER)),
+            "{section}"
+        );
+    }
+}

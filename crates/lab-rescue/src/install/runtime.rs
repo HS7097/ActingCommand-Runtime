@@ -24,6 +24,7 @@ use actingcommand_contract::{
 };
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{ClientCode, RuntimeClient, SchedulingPauseAnswer};
+use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,7 +143,9 @@ impl RuntimeSeen {
 /// (`host.scheduling_pause`, [`SCHEDULING_PAUSE_FACT_KEY`]) has an instance row of (`paused`), the
 /// pause table a removal's checks find no row of its alias in; fix round 1 (ruling 102): `None`
 /// when the snapshot holds no such fact or one whose shape does not read ([`pause_rows`]), which
-/// fails that check as unread.
+/// fails that check as unread. External runners E3: and the section `external_runners` in effect, as
+/// the file wrote it (the value of its row of the top-level parameters' fact); `None` when no row
+/// names it, a configuration without the section, or its value does not read as JSON.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ConfigSeen {
     pub(crate) instructions: Vec<(String, String)>,
@@ -152,6 +155,7 @@ pub(crate) struct ConfigSeen {
     pub(crate) selection: Option<String>,
     pub(crate) links: BTreeMap<String, String>,
     pub(crate) paused: Option<BTreeSet<String>>,
+    pub(crate) external_runners: Option<Value>,
 }
 
 /// Workflow #513 B1-3b: the runtime fact of the held scheduling pauses (`contracts/scheduling-pause.md`,
@@ -240,6 +244,11 @@ pub(crate) fn config_seen(records: &[RuntimeFactRecord]) -> Result<ConfigSeen, O
                 if let (Some(key), Some(source)) =
                     (scalar_text(row.get("key")), scalar_text(row.get("source")))
                 {
+                    // External runners E3: the section's own row, its value the file's JSON text.
+                    if key == EXTERNAL_RUNNERS {
+                        seen.external_runners = scalar_text(row.get("value"))
+                            .and_then(|value| serde_json::from_str(&value).ok());
+                    }
                     seen.sources.insert(key, source);
                 }
             }

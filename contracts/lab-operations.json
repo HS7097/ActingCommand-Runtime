@@ -4409,6 +4409,72 @@
       "notes": "External runners E2 (contracts/install-cli.md, The external runners of a configuration): the Lab reads the files itself by the code the host's recheck runs before each start of a program (crates/runtime-config), and lists every file, not only the first that does not pass; a file whose SHA-256 the configuration does not write is only found there (sha256_written false). install_command_done when every file passes, else external_runner_unavailable (a warning) for the first runner with one that does not, every other such runner its note; a runner the configuration does not register is install_command_refused with install_refusal runner_not_registered"
     },
     {
+      "name": "external-runner add",
+      "module": "rescue",
+      "params": [
+        {"name": "declaration", "form": "option", "type": "file", "required": true, "note": "the runner's declaration file (contracts/external-runner-declaration.md)"},
+        {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>, once for each folder the declaration names; each is used by the declaration"},
+        {"name": "id", "form": "option", "type": "string", "required": false, "note": "the identifier to register it by; absent: the declaration's own"},
+        {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
+        {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (every add), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+      ],
+      "help": "Registers an external runner from its declaration and the folders it is in, without a restart; --plan answers the digest --expect takes.",
+      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, declared_id, exclude_unmatched and passed_over when there are any; with plan: plan, unchanged and config {path, sha256, in_effect}; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
+      "writes": true,
+      "irreversible": true,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange"],
+      "new": "External runners E3 (a program an external step may run registered by a person, the console or an installer, without a restart)",
+      "slice": "EXTERNAL-E3",
+      "status": "planned",
+      "notes": "External runners E3 (contracts/install-cli.md, Changing one external runner; contracts/external-runner-declaration.md): the live file with one entry of external_runners more, every other value and the members' order as they were. runner_exists when the identifier is registered; the declaration's refusals runner_declaration_invalid, runner_file_unmatched, runner_files_too_many (more than 512). Nothing is downloaded. check-config judges the candidate; while a Runtime runs, a dry run of ApplyInstanceChange (runtime-client 38), then one config_replace journal (input external_runner) with no hold and no pause: stage_file, swap_file, apply_change, and one read of the fact snapshot checking config.selection (config) and the entry in effect (external_runner), else post_check_failed. What only a restart takes stops with nothing swapped, interface_edge or config_refused_by_target, next naming config replace of the candidate; the command never restarts a Runtime. A refused apply puts the file back (external_runner_in_use with the instances as aliases); one with no answer is op resume's. With no Runtime running the stopped rule, then the file alone. undo puts the file back and applies it to a Runtime that uses the change"
+    },
+    {
+      "name": "external-runner remove",
+      "module": "rescue",
+      "params": [
+        {"name": "runner", "form": "positional", "type": "string", "required": true, "note": "the runner's identifier"},
+        {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+      ],
+      "help": "Takes an external runner out of this root's configuration without a restart; its working folder stays and is named.",
+      "output": "action, runner, entry_sha256 null, replaced_entry_sha256, work_dir {path, exists}, named_by {packages, unread}; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
+      "writes": true,
+      "irreversible": true,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange"],
+      "new": "External runners E3 (a program an external step may run taken out of the list, without a restart)",
+      "slice": "EXTERNAL-E3",
+      "status": "planned",
+      "notes": "External runners E3 (contracts/install-cli.md, Changing one external runner): as external-runner add, the entry taken out and nothing else; the last one leaves an empty section. No expect. work_dir is the folder the Runtime keeps for the runner's process, never emptied or removed; named_by the installed packages with an external step of the runner, a hint that refuses nothing: such a run ends external_runner_unknown before any device is reached. A runner a registered run uses is refused with the file put back: external_runner_in_use, aliases its instances; nothing is waited for or stopped"
+    },
+    {
+      "name": "external-runner update",
+      "module": "rescue",
+      "params": [
+        {"name": "runner", "form": "positional", "type": "string", "required": true, "note": "the runner's identifier"},
+        {"name": "declaration", "form": "option", "type": "file", "required": false, "note": "the declaration file to register it from again; absent: the entry's own files hashed again, its list kept"},
+        {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>, once for each folder the declaration names; only with declaration, which it is required beside"},
+        {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
+        {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (an update that changes nothing needs none), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+      ],
+      "help": "Replaces an external runner's entry without a restart: from its declaration again, or with the digests of its registered files as they are now.",
+      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, replaced_entry_sha256, changes {changed, added, removed}, declared_id, exclude_unmatched and passed_over when there are any; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap); unchanged true and config when the entry stays as it is",
+      "writes": true,
+      "irreversible": true,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot", "ApplyInstanceChange"],
+      "new": "External runners E3 (a new version of a program an external step may run, without a restart)",
+      "slice": "EXTERNAL-E3",
+      "status": "planned",
+      "notes": "External runners E3 (contracts/install-cli.md, Changing one external runner): as external-runner add, the entry replaced. Without declaration file_list kept: each digest the entry writes computed again, a file without one still without one, a file gone runner_file_unmatched; with it file_list listed. The entry goes by runner whatever identifier the declaration has (declared_id). dir without declaration is --declaration required: the configuration keeps no folder's name"
+    },
+    {
       "name": "watchdog install",
       "module": "rescue",
       "params": [],

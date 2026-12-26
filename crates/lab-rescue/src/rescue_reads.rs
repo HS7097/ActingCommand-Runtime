@@ -34,7 +34,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters the module reads in its process.
-pub static READ_HERE: [Reads; 26] = [
+pub static READ_HERE: [Reads; 29] = [
     reads("restart", &[]),
     reads("alive", &["wait"]),
     reads("deploy", &["target", "plan", "detach", "dir"]),
@@ -126,6 +126,17 @@ pub static READ_HERE: [Reads; 26] = [
     // to check.
     reads("external-runner", &["config"]),
     reads("external-runner check", &["runner", "config"]),
+    // External runners E3: a declaration with its folders, or the runner itself; the plan and the
+    // digest it answers.
+    reads(
+        "external-runner add",
+        &["declaration", "dir", "id", "plan", "expect", "config"],
+    ),
+    reads("external-runner remove", &["runner", "plan", "config"]),
+    reads(
+        "external-runner update",
+        &["runner", "declaration", "dir", "plan", "expect", "config"],
+    ),
     reads("watchdog install", &[]),
     reads("watchdog uninstall", &[]),
     reads("mcp plan", &["entry_protocol", "current_build"]),

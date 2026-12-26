@@ -1,0 +1,1405 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// External runners E3 (contracts/install-cli.md, "Changing one external runner"; contracts/
+// external-runner-declaration.md): the rescue rows `external-runner add`, `external-runner remove`
+// and `external-runner update`, on made-up files in a temporary folder and a root whose fake Runtime
+// compares the file a change names with the configuration it uses (`FakeRuntime::runners_changed`).
+// Nothing is started, fetched or waited for.
+// The declaration (`runner_declaration::expand`):
+// - d1: names match whatever their case, `exclude` takes files out, and what is left is in the order
+//   of its relative path in lowercase, each file once, the program not among them; an `exclude` that
+//   takes nothing out is named.
+// - d2: with `digests` `files` (and without the member) the program and every file have their
+//   digest, with `none` neither.
+// - d3: the three placeholders become canonical absolute paths; any other brace, and `{file:...}` of
+//   a file that is not registered, are refused.
+// - d4: four named folders, one of them used by an argument alone; one that is missing and one that
+//   is not used are refused by name, and so is each word that names no folder.
+// - d5: `label` and `describe` go into the entry, and an answer shows them with the name and the
+//   version read; what cannot be read is said and refuses nothing.
+// - d6: 512 files are taken, 513 refused with both numbers.
+// - d7: every other mistake is refused with its place, a list or a program that matches nothing by
+//   its own word.
+// The rows:
+// - p1: `--plan` writes nothing and asks the Runtime for nothing; its digest is what `--expect`
+//   takes: none, another one, and the same once a file changed are each refused, nothing written.
+// - h1: add, update (the digests alone, then a new declaration) and remove, each with a dry run, the
+//   swap, the apply and the two checks, no pause, no close, no start; every other value of the file
+//   and the members' order as they were; a removal names the working folder and the package.
+// - h2: a runner in use: the file put back byte for byte, the instances named, nothing unfinished.
+// - h3: an apply with no answer: `op resume` checks a change that took effect, sends one that did
+//   not again, and with no Runtime ends unchecked naming the start and the undo.
+// - h4: each check after the apply fails alone.
+// - h5: a removal of a runner that is only in the file, never in effect: the file alone changes.
+// - u1: `undo` of an applied change puts the file back and applies it; with the Runtime stopped the
+//   file alone; with the runner in use it is refused, the change standing as it did, and passes once
+//   the run ended.
+// - u2: `undo` of a change made while none ran, once a Runtime started on it, applies too; a file
+//   another hand changed refuses it.
+// - s1: a Runtime that declares 37, and one whose configuration differs elsewhere too, stop the
+//   command: nothing swapped, nothing restarted, `next` naming `config replace` of the candidate.
+// - c1: with no Runtime running the file alone is swapped, under the stopped rule.
+// - k1: `--config` changes a candidate without a root, the version before kept; never the root's own.
+// - v1: the section in effect is read from its row of the Runtime's configuration facts.
+
+use super::files;
+use super::fixture::{
+    BuildSpec, C1, FakeChange, FakeHost, Skip, code, live_root, run, sha256_hex, tree, word,
+    write_json,
+};
+use super::host::RunningImage;
+use super::runner_declaration::{self, Expanded, Folders, MAX_FILES};
+use super::runner_edit;
+use super::runtime::config_seen;
+use crate::agent_channel::Answer as Answered;
+use crate::codes::InstallLocation;
+use crate::rescue::{self, Context};
+use crate::rescue_reads;
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{
+    CONFIG_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, OriginModule, RuntimeFactRecord,
+    RuntimeFactScope,
+};
+use actingcommand_lab_ops::initiator::Initiator;
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+const ADD: &str = "external-runner add";
+const REMOVE: &str = "external-runner remove";
+const UPDATE: &str = "external-runner update";
+const LIST: &str = "external-runner";
+/// The runner the declaration names, and one registered before it.
+const ENGINE: &str = "engine_a";
+const OTHER: &str = "engine_b";
+/// The `runtime-client` range of a Runtime that applies a change of the runners, and of one before.
+const APPLIES: [u64; 2] = [18, 38];
+const BEFORE: [u64; 2] = [18, 37];
+const GAME: &str = "neutral-game";
+
+/// The folders the declaration's files are in, below `base`.
+fn programs(base: &Path) -> PathBuf {
+    let base = base.join("programs");
+    for (name, bytes) in [
+        ("host/runner.exe", "a program"),
+        ("adapter/start.txt", "a start"),
+        ("engine/lib/One.bin", "one"),
+        ("engine/lib/deep/two.BIN", "two"),
+        ("engine/lib/skip.bin", "skipped"),
+        (
+            "engine/about.json",
+            r#"{"name": "Neutral engine", "build": {"version": "1.2.3"}}"#,
+        ),
+    ] {
+        written(&files::join_relative(&base, name), bytes);
+    }
+    fs::create_dir_all(base.join("data")).expect("the data folder");
+    base
+}
+
+fn written(path: &Path, bytes: &str) {
+    fs::create_dir_all(path.parent().expect("a parent")).expect("create a folder");
+    fs::write(path, bytes).expect("write a file");
+}
+
+/// The canonical spelling of the path `relative` below `base`.
+fn at(base: &Path, relative: &str) -> String {
+    let path = files::join_relative(base, relative);
+    files::plain(&fs::canonicalize(path).expect("a path that is there"))
+}
+
+/// The declaration of [`ENGINE`]; `data` is a folder only an argument uses.
+fn declaration() -> Value {
+    json!({
+        "schema_version": runner_declaration::SCHEMA,
+        "id": ENGINE,
+        "program": "host:Runner.exe",
+        "files": [
+            "adapter:start.txt",
+            "engine:LIB/**/*.bin",
+            "engine:lib/one.*",
+            "engine:about.json",
+        ],
+        "exclude": ["engine:lib/Skip.*", "engine:lib/none.bin"],
+        "args": ["--quiet", "{file:adapter:start.txt}", "--lib={dir:engine:lib}", "{dir:data}"],
+        "max_ms": 900_000,
+        "device_access": "lent",
+        "label": "Neutral engine",
+        "describe": {
+            "file": "engine:about.json", "name": "/name", "version": "/build/version",
+        },
+    })
+}
+
+/// The entry [`declaration`] registers from `base`, the digests written when `digests`.
+fn entry(base: &Path, digests: bool) -> Value {
+    let listed = [
+        "engine/about.json",
+        "engine/lib/deep/two.BIN",
+        "engine/lib/One.bin",
+        "adapter/start.txt",
+    ];
+    let sha256 = |relative: &str| {
+        let bytes = fs::read(files::join_relative(base, relative)).expect("a file");
+        json!(sha256_hex(&bytes))
+    };
+    let rows = listed
+        .iter()
+        .map(|relative| {
+            let mut row = json!({"path": at(base, relative)});
+            if digests {
+                row["sha256"] = sha256(relative);
+            }
+            row
+        })
+        .collect::<Vec<_>>();
+    let mut entry = json!({
+        "program": at(base, "host/runner.exe"),
+        "files": rows,
+        "args": [
+            "--quiet",
+            at(base, "adapter/start.txt"),
+            format!("--lib={}", at(base, "engine/lib")),
+            at(base, "data"),
+        ],
+        "max_ms": 900_000,
+        "device_access": "lent",
+        "label": "Neutral engine",
+        "describe": {
+            "file": at(base, "engine/about.json"),
+            "name": "/name",
+            "version": "/build/version",
+        },
+    });
+    if digests {
+        entry["sha256"] = sha256("host/runner.exe");
+    }
+    entry
+}
+
+/// The words of `--dir` for the folders `names` of `base`.
+fn dirs(base: &Path, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| format!("{name}={}", base.join(name).display()))
+        .collect()
+}
+
+/// The folders the declaration uses.
+const FOLDERS: [&str; 4] = ["host", "adapter", "engine", "data"];
+
+/// The folders `words` name, read as the row reads them.
+fn folders(words: &[String]) -> Result<Folders, Outcome> {
+    let mut params = Map::new();
+    params.insert("dir".to_owned(), json!(words));
+    Folders::of(rescue_reads::read_here(ADD, &params).expect("the row's constant"))
+}
+
+/// `document` written beside `base` and read against its folders `names`.
+fn expand_with(base: &Path, document: &Value, names: &[&str]) -> Result<Expanded, Outcome> {
+    let path = base.join("declaration.json");
+    write_json(&path, document);
+    runner_declaration::expand(
+        InstallLocation::ExternalRunnerAdd,
+        &path,
+        &folders(&dirs(base, names))?,
+    )
+}
+
+fn expand(base: &Path, document: &Value) -> Result<Expanded, Outcome> {
+    expand_with(base, document, &FOLDERS)
+}
+
+/// The value `key` of a refusal, as text.
+fn value_of(outcome: &Outcome, key: &str) -> String {
+    outcome
+        .value(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn external_e3_d1_names_match_in_any_case_and_the_files_are_sorted_and_listed_once() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    let expanded = expand(&base, &declaration()).expect("the declaration reads");
+    assert_eq!(expanded.declared_id, ENGINE);
+    assert_eq!(expanded.entry, entry(&base, true));
+    let paths = expanded.entry["files"]
+        .as_array()
+        .expect("the files")
+        .iter()
+        .map(|file| file["path"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [
+            json!(at(&base, "engine/about.json")),
+            json!(at(&base, "engine/lib/deep/two.BIN")),
+            json!(at(&base, "engine/lib/One.bin")),
+            json!(at(&base, "adapter/start.txt")),
+        ]
+    );
+    assert_eq!(expanded.exclude_unmatched, ["engine:lib/none.bin"]);
+    assert!(expanded.passed_over.is_empty(), "{expanded:?}");
+
+    // A list that matches the program too: it is the program alone.
+    let mut document = declaration();
+    document["files"] = json!(["host:*.exe", "adapter:start.txt"]);
+    document["exclude"] = json!([]);
+    document["args"] = json!(["{dir:engine}", "{dir:data}"]);
+    document
+        .as_object_mut()
+        .expect("an object")
+        .shift_remove("describe");
+    let expanded = expand(&base, &document).expect("the declaration reads");
+    assert_eq!(
+        expanded.entry["files"].as_array().map(Vec::len),
+        Some(1),
+        "{expanded:?}"
+    );
+}
+
+#[test]
+fn external_e3_d2_the_digests_are_of_every_file_and_the_program_or_of_none() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    let mut document = declaration();
+    document["digests"] = json!("files");
+    let expanded = expand(&base, &document).expect("the declaration reads");
+    assert_eq!(expanded.entry, entry(&base, true));
+    let bytes = expanded.bytes;
+
+    document["digests"] = json!("none");
+    let expanded = expand(&base, &document).expect("the declaration reads");
+    assert_eq!(expanded.entry, entry(&base, false));
+    assert_eq!(expanded.bytes, bytes, "the bytes are counted all the same");
+}
+
+#[test]
+fn external_e3_d3_the_placeholders_become_canonical_paths_and_no_other_brace_passes() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    let with_first = |argument: &str| {
+        let mut document = declaration();
+        document["args"] = json!([argument, "{dir:data}"]);
+        expand(&base, &document)
+    };
+    for (argument, filled) in [
+        ("{dir:engine}", at(&base, "engine")),
+        ("{dir:engine:LIB/deep}", at(&base, "engine/lib/deep")),
+        ("{file:host:runner.exe}", at(&base, "host/runner.exe")),
+        (
+            "a={file:engine:lib/one.bin};b={dir:adapter}",
+            format!(
+                "a={};b={}",
+                at(&base, "engine/lib/One.bin"),
+                at(&base, "adapter")
+            ),
+        ),
+    ] {
+        // On a file system that tells names apart by case, only a folder of the case written is
+        // there (the files are found by the declaration's own rule).
+        if argument.contains("LIB") && !base.join("engine").join("LIB").exists() {
+            continue;
+        }
+        let expanded = with_first(argument)
+            .unwrap_or_else(|refused| panic!("{argument} is filled in: {refused}"));
+        assert_eq!(expanded.entry["args"][0], json!(filled), "{argument}");
+    }
+    for argument in [
+        "{engine}",
+        "{dir:engine",
+        "dir:engine}",
+        "{work_dir}",
+        "{dir:Engine}",
+        "{dir:engine:lib/*}",
+        "{}",
+        // There, but excluded: not registered.
+        "{file:engine:lib/skip.bin}",
+    ] {
+        let refused = with_first(argument).expect_err(argument);
+        assert_eq!(
+            value_of(&refused, "install_refusal"),
+            "runner_declaration_invalid",
+            "{argument}"
+        );
+        assert_eq!(value_of(&refused, "json_pointer"), "/args/0", "{argument}");
+    }
+    for argument in ["{dir:engine:gone}", "{file:engine:gone.bin}"] {
+        let refused = with_first(argument).expect_err(argument);
+        assert_eq!(
+            value_of(&refused, "install_refusal"),
+            "runner_file_unmatched",
+            "{argument}"
+        );
+    }
+}
+
+#[test]
+fn external_e3_d4_four_folders_are_taken_and_a_missing_or_unused_one_is_named() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    // `data` is used by an argument alone and names no file.
+    assert!(expand(&base, &declaration()).is_ok());
+    let refused = expand_with(&base, &declaration(), &["host", "adapter", "engine"])
+        .expect_err("a folder nobody gave");
+    assert_eq!(value_of(&refused, "argument"), "--dir data", "{refused}");
+    assert_eq!(value_of(&refused, "argument_problem"), "required");
+    let mut document = declaration();
+    document["args"] = json!([]);
+    let refused = expand(&base, &document).expect_err("a folder nothing uses");
+    assert_eq!(value_of(&refused, "argument"), "--dir data", "{refused}");
+    assert_eq!(value_of(&refused, "argument_problem"), "unusable");
+
+    // One folder alone needs no name in the declaration.
+    let document = json!({
+        "schema_version": runner_declaration::SCHEMA, "id": ENGINE, "program": "runner.exe",
+        "max_ms": 1_000, "device_access": "lent",
+    });
+    let expanded = expand_with(&base, &document, &["host"]).expect("the declaration reads");
+    assert_eq!(
+        expanded.entry["program"],
+        json!(at(&base, "host/runner.exe"))
+    );
+
+    let host = base.join("host").display().to_string();
+    for (words, problem) in [
+        (vec!["host".to_owned()], "not_recognised"),
+        (vec![format!("Host={host}")], "not_recognised"),
+        (vec!["host=programs/host".to_owned()], "not_absolute"),
+        (vec![format!("host={host}-gone")], "unusable"),
+        (
+            vec![format!("host={host}"), format!("host={host}")],
+            "repeated",
+        ),
+    ] {
+        let refused = folders(&words).expect_err(problem);
+        assert_eq!(value_of(&refused, "argument"), "--dir", "{words:?}");
+        assert_eq!(value_of(&refused, "argument_problem"), problem, "{words:?}");
+    }
+}
+
+#[test]
+fn external_e3_d6_five_hundred_and_twelve_files_are_the_most() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    for n in 0..MAX_FILES {
+        written(&base.join("data").join(format!("part-{n:04}.bin")), "");
+    }
+    let mut document = declaration();
+    document["files"] = json!(["data:part-*.bin"]);
+    document["exclude"] = json!([]);
+    document["args"] = json!(["{dir:adapter}", "{dir:engine}"]);
+    document
+        .as_object_mut()
+        .expect("an object")
+        .shift_remove("describe");
+    let expanded = expand(&base, &document).expect("512 files are taken");
+    assert_eq!(
+        expanded.entry["files"].as_array().map(Vec::len),
+        Some(MAX_FILES)
+    );
+    written(&base.join("data").join("part-last.bin"), "");
+    let refused = expand(&base, &document).expect_err("one more is refused");
+    assert_eq!(
+        value_of(&refused, "install_refusal"),
+        "runner_files_too_many"
+    );
+    assert_eq!(refused.value("count"), Some(&json!(513)), "{refused}");
+    assert_eq!(refused.value("limit_count"), Some(&json!(512)), "{refused}");
+}
+
+/// One change of a declaration's member at a JSON pointer's parent, by name.
+type Mistake = (&'static str, Value, &'static str, &'static str);
+
+#[test]
+fn external_e3_d7_every_mistake_of_a_declaration_is_refused_with_its_place() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = programs(temp.path());
+    let invalid = "runner_declaration_invalid";
+    let unmatched = "runner_file_unmatched";
+    let mistakes: Vec<Mistake> = vec![
+        (
+            "schema_version",
+            json!("other.v1"),
+            invalid,
+            "/schema_version",
+        ),
+        ("work_dir", json!("anywhere"), invalid, "/work_dir"),
+        ("id", json!("Engine A"), invalid, "/id"),
+        ("id", Value::Null, invalid, "/id"),
+        ("program", json!(7), invalid, "/program"),
+        ("program", json!("host:*.exe"), invalid, "/program"),
+        ("program", json!("runner.exe"), invalid, "/program"),
+        ("program", json!("host:gone.exe"), unmatched, "/program"),
+        ("files", json!("adapter:start.txt"), invalid, "/files"),
+        ("files", json!([1]), invalid, "/files/0"),
+        (
+            "files",
+            json!(["engine:../host/runner.exe"]),
+            invalid,
+            "/files/0",
+        ),
+        ("files", json!(["engine:lib\\One.bin"]), invalid, "/files/0"),
+        ("files", json!(["engine:*/One.bin"]), invalid, "/files/0"),
+        (
+            "files",
+            json!(["engine:**/a/**/b.bin"]),
+            invalid,
+            "/files/0",
+        ),
+        ("files", json!(["engine:lib/**"]), invalid, "/files/0"),
+        (
+            "files",
+            json!(["adapter:start.txt", "engine:lib/*.none"]),
+            unmatched,
+            "/files/1",
+        ),
+        ("files", json!(["engine:gone/*"]), unmatched, "/files/0"),
+        ("exclude", json!(["engine:/lib"]), invalid, "/exclude/0"),
+        ("args", json!({"a": 1}), invalid, "/args"),
+        ("digests", json!("some"), invalid, "/digests"),
+        (
+            "describe",
+            json!({"name": "/name"}),
+            invalid,
+            "/describe/file",
+        ),
+        // Judged by the reader a start uses: its refusal is the cause.
+        ("max_ms", json!(0), invalid, ""),
+        ("device_access", json!("own"), invalid, ""),
+        ("label", json!("two\nlines"), invalid, ""),
+        (
+            "describe",
+            json!({"file": "engine:lib/skip.bin", "name": "/name", "version": "/v"}),
+            invalid,
+            "",
+        ),
+        (
+            "describe",
+            json!({"file": "engine:about.json", "name": "name", "version": "/v"}),
+            invalid,
+            "",
+        ),
+    ];
+    for (member, value, refusal, pointer) in mistakes {
+        let mut document = declaration();
+        document[member] = value.clone();
+        let Err(refused) = expand(&base, &document) else {
+            panic!("{member} {value} is taken");
+        };
+        assert_eq!(
+            value_of(&refused, "install_refusal"),
+            refusal,
+            "{member} {value}: {refused}"
+        );
+        assert_eq!(
+            value_of(&refused, "json_pointer"),
+            pointer,
+            "{member} {value}: {refused}"
+        );
+        if pointer.is_empty() {
+            assert!(
+                refused
+                    .causes()
+                    .iter()
+                    .any(|cause| cause.outcome().code().as_str() == "config_value_invalid"),
+                "{member} {value}: {refused}"
+            );
+        }
+    }
+
+    // A member twice is ambiguous, whatever the two values are.
+    let path = base.join("twice.json");
+    written(&path, r#"{"id": "engine_a", "id": "engine_a"}"#);
+    let given = folders(&dirs(&base, &FOLDERS)).expect("the folders");
+    let refused = runner_declaration::expand(InstallLocation::ExternalRunnerAdd, &path, &given)
+        .expect_err("a member twice");
+    assert_eq!(value_of(&refused, "install_refusal"), invalid, "{refused}");
+    assert!(refused.value("json_pointer").is_none(), "{refused}");
+}
+
+/// A root whose configuration registers `section`, its live build declaring `runtime-client`
+/// `client`, with the declaration and its folders beside it.
+struct Bench {
+    temp: TempDir,
+    host: FakeHost,
+    root: PathBuf,
+    programs: PathBuf,
+}
+
+impl Bench {
+    /// The root with no Runtime running.
+    fn stopped(client: [u64; 2], section: Option<Value>) -> Self {
+        let temp = TempDir::new().expect("tempdir");
+        let host = FakeHost::new(&temp.path().join("work"));
+        let mut build = BuildSpec::new(C1);
+        for half in [&mut build.runtime, &mut build.tools] {
+            half.speaks["runtime-client"] = json!(client);
+        }
+        let root = live_root(temp.path(), "runners", &build);
+        let programs = programs(temp.path());
+        write_json(&programs.join("declaration.json"), &declaration());
+        let bench = Self {
+            temp,
+            host,
+            root,
+            programs,
+        };
+        let mut config = bench.document();
+        if let Some(section) = section {
+            config["external_runners"] = section;
+        }
+        config["standard_packs"] = json!({"root": bench.temp.path().join("packs")});
+        config["neutral_last"] = json!({"kept": [3, 1, 2]});
+        write_json(&bench.config(), &config);
+        let adopted = run(&bench.host, &["adopt", "--root", word(&bench.root)]);
+        assert_eq!(code(&adopted), "install_command_done", "{adopted:?}");
+        bench.host.log.borrow_mut().clear();
+        // One installed package, with an external step of the runner.
+        let packs = bench.temp.path().join("packs").join(GAME);
+        let operations = files::join_relative(&packs, "packs/neutral.pack/operations");
+        fs::create_dir_all(&operations).expect("the package");
+        write_json(
+            &packs.join("bundle.json"),
+            &json!({
+                "schema_version": "actingcommand.bundle.v4",
+                "game": GAME,
+                "packs": [{
+                    "package_id": "neutral.pack",
+                    "server": "neutral-server",
+                    "entry_task_id": "neutral.entry",
+                    "path": "packs/neutral.pack",
+                    "file_count": 1,
+                    "byte_count": 2,
+                }],
+            }),
+        );
+        let steps = json!({"steps": [{"effect": {"external": {"runner": ENGINE, "args": []}}}]});
+        write_json(&operations.join("neutral.json"), &steps);
+        bench
+    }
+
+    /// The same with a Runtime running on that file.
+    fn running(client: [u64; 2], section: Option<Value>) -> Self {
+        let bench = Self::stopped(client, section);
+        bench.start();
+        bench
+    }
+
+    /// The Runtime starts on the root's file as it is now.
+    fn start(&self) {
+        let runtime = &self.host.runtime;
+        runtime.boot(&["neutral.a"]);
+        *runtime.change_root.borrow_mut() = Some(self.root.clone());
+        *runtime.in_use.borrow_mut() = Some(self.document());
+        *runtime.selection.borrow_mut() = Some(self.config_hash());
+    }
+
+    fn config(&self) -> PathBuf {
+        self.root.join("actingd.config.json")
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        fs::read(self.config()).expect("the configuration")
+    }
+
+    fn document(&self) -> Value {
+        serde_json::from_slice(&self.bytes()).expect("the configuration's JSON")
+    }
+
+    fn config_hash(&self) -> String {
+        format!("sha256:{}", sha256_hex(&self.bytes()))
+    }
+
+    /// The rescue row `name` with `params`: its line and exit code.
+    fn row(&self, name: &str, params: Value) -> (Value, u8) {
+        let Value::Object(params) = params else {
+            panic!("the parameters are an object: {params}");
+        };
+        let config = self.config();
+        let state_root = self.temp.path().join("runners-state");
+        let location = rescue::location_of(&self.root, &config, &state_root);
+        let context = Context {
+            host: &self.host,
+            location: &location,
+            initiator: Initiator::LabRescue,
+        };
+        line_of(rescue::answer_with(&context, name, &params))
+    }
+
+    /// The parameters of an `add` or `update` from the declaration, with `more`.
+    fn declared(&self, more: Value) -> Value {
+        let mut params = json!({
+            "declaration": self.programs.join("declaration.json"),
+            "dir": dirs(&self.programs, &FOLDERS),
+        });
+        for (name, value) in more.as_object().expect("an object") {
+            params[name.as_str()] = value.clone();
+        }
+        params
+    }
+
+    /// `row` planned first, then run with the digest the plan answered.
+    fn confirmed(&self, name: &str, params: &Value) -> (Value, u8) {
+        let mut plan = params.clone();
+        plan["plan"] = json!(true);
+        let (line, exit) = self.row(name, plan);
+        assert_eq!(exit, 0, "{line}");
+        let mut params = params.clone();
+        params["expect"] = line["entry_sha256"].clone();
+        self.row(name, params)
+    }
+
+    /// The runner added, done.
+    fn added(&self) -> Value {
+        let (line, exit) = self.confirmed(ADD, &self.declared(json!({})));
+        assert_eq!(exit, 0, "{line}");
+        line
+    }
+
+    /// The entries of the file, by runner.
+    fn section(&self) -> Value {
+        self.document()["external_runners"].clone()
+    }
+
+    /// What the Runtime was asked, each request's first words without its hash, since the last call.
+    fn asked(&self) -> Vec<String> {
+        self.host
+            .runtime
+            .calls
+            .borrow_mut()
+            .drain(..)
+            .map(|call| {
+                call.rsplit_once(' ')
+                    .map_or(call.clone(), |(words, _)| words.to_owned())
+            })
+            .collect()
+    }
+
+    /// The newest journal.
+    fn journal(&self) -> Value {
+        let directory = self.root.join("install").join("operations");
+        let mut names = fs::read_dir(directory)
+            .expect("the journals")
+            .map(|entry| entry.expect("a journal").path())
+            .collect::<Vec<_>>();
+        names.sort();
+        let newest = names.last().expect("a journal");
+        serde_json::from_slice(&fs::read(newest).expect("the journal")).expect("the journal's JSON")
+    }
+
+    fn operation(&self) -> String {
+        self.journal()["operation_id"]
+            .as_str()
+            .expect("an operation id")
+            .to_owned()
+    }
+
+    fn unfinished(&self) -> bool {
+        self.root.join("install").join("current.json").exists()
+    }
+}
+
+fn line_of(answered: Answered) -> (Value, u8) {
+    match answered {
+        Answered::Line(exit) => (exit.line.expect("an encoded line"), exit.code),
+        other => panic!("a line, not {other:?}"),
+    }
+}
+
+fn top<'a>(line: &'a Value, key: &str) -> &'a Value {
+    &line["outcome"]["values"][key]
+}
+
+/// The names of the steps of an answer, in order.
+fn step_names(line: &Value) -> Vec<&str> {
+    line["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .filter_map(|step| step["step"].as_str())
+        .collect()
+}
+
+/// The steps of a journal: each its kind and its state.
+fn journalled(journal: &Value) -> Vec<(&str, &str)> {
+    journal["steps"]
+        .as_array()
+        .expect("the steps")
+        .iter()
+        .map(|step| {
+            (
+                step["kind"].as_str().unwrap_or_default(),
+                step["state"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// `document` without its external runners, and the names of its members in order.
+fn elsewhere(document: &Value) -> (Value, Vec<String>) {
+    let mut rest = document.clone();
+    let members = rest.as_object_mut().expect("an object");
+    members.shift_remove("external_runners");
+    let names = members.keys().cloned().collect();
+    (rest, names)
+}
+
+/// A registered runner of one program, for a section a test begins with.
+fn other(base: &Path) -> Value {
+    json!({"program": at(base, "host/runner.exe"), "max_ms": 1_000, "device_access": "lent"})
+}
+
+#[test]
+fn external_e3_d5_the_label_and_the_programs_own_name_and_version_are_shown() {
+    let bench = Bench::stopped(APPLIES, None);
+    let shown = |line: &Value| line["describe"].clone();
+    let (line, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["label"], "Neutral engine", "{line}");
+    let about = at(&bench.programs, "engine/about.json");
+    assert_eq!(
+        shown(&line),
+        json!({"file": about, "name": "Neutral engine", "version": "1.2.3", "read": true}),
+        "{line}"
+    );
+    bench.added();
+    assert_eq!(
+        bench.section()[ENGINE],
+        entry(&bench.programs, true),
+        "written with the entry"
+    );
+    // The list says them without the declaration at hand.
+    let (line, _) = bench.row(LIST, json!({}));
+    assert_eq!(line["runners"][0]["label"], "Neutral engine", "{line}");
+    assert_eq!(line["runners"][0]["describe"]["version"], "1.2.3", "{line}");
+
+    // A pointer that leads to no text, then a file that is no JSON: said, and no mistake.
+    written(
+        &files::join_relative(&bench.programs, "engine/about.json"),
+        r#"{"name": "Neutral engine"}"#,
+    );
+    let (line, exit) = bench.row(LIST, json!({}));
+    assert_eq!(exit, 0, "{line}");
+    let row = &line["runners"][0]["describe"];
+    assert_eq!(row["name"], "Neutral engine", "{line}");
+    assert_eq!(row["version"], Value::Null, "{line}");
+    assert_eq!(row["read"], false, "{line}");
+    assert!(row.get("cause").is_none(), "{line}");
+    written(
+        &files::join_relative(&bench.programs, "engine/about.json"),
+        "no json",
+    );
+    let (line, exit) = bench.row(LIST, json!({}));
+    assert_eq!(exit, 0, "{line}");
+    let row = &line["runners"][0]["describe"];
+    assert_eq!(row["read"], false, "{line}");
+    assert_eq!(row["cause"]["code"], "foreign_data_error", "{line}");
+}
+
+#[test]
+fn external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes() {
+    let bench = Bench::running(APPLIES, None);
+    let before = tree(bench.temp.path());
+    let (line, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
+    assert_eq!(top(&line, "installation_changed"), false, "{line}");
+    assert_eq!(top(&line, "external_runner"), ENGINE, "{line}");
+    let expected = entry(&bench.programs, true);
+    let digest = runner_edit::entry_sha256(&expected).expect("a digest");
+    assert_eq!(line["entry_sha256"], json!(digest), "{line}");
+    assert_eq!(line["program"], expected["program"], "{line}");
+    assert_eq!(line["args"], expected["args"], "{line}");
+    assert_eq!(line["files"], 4, "{line}");
+    let bytes = [
+        "host/runner.exe",
+        "adapter/start.txt",
+        "engine/lib/One.bin",
+        "engine/lib/deep/two.BIN",
+        "engine/about.json",
+    ]
+    .iter()
+    .map(|file| {
+        fs::metadata(files::join_relative(&bench.programs, file))
+            .expect("a file")
+            .len()
+    })
+    .sum::<u64>();
+    assert_eq!(line["bytes"], json!(bytes), "{line}");
+    assert_eq!(line["plan"], true, "{line}");
+    assert_eq!(line["unchanged"], false, "{line}");
+    assert_eq!(line["config"]["in_effect"], "yes", "{line}");
+    assert_eq!(line["exclude_unmatched"], json!(["engine:lib/none.bin"]));
+
+    // No digest, another one, and both words at once.
+    for (more, code, key, value) in [
+        (
+            json!({}),
+            "actingctl_usage_invalid",
+            "argument_problem",
+            "required",
+        ),
+        (
+            json!({"expect": "0".repeat(64)}),
+            "install_command_refused",
+            "install_refusal",
+            "runner_entry_changed",
+        ),
+        (
+            json!({"expect": "a digest"}),
+            "actingctl_usage_invalid",
+            "argument_problem",
+            "not_recognised",
+        ),
+        (
+            json!({"plan": true, "expect": digest}),
+            "actingctl_usage_invalid",
+            "argument_problem",
+            "conflicting",
+        ),
+    ] {
+        let (line, exit) = bench.row(ADD, bench.declared(more.clone()));
+        assert_eq!(exit, 1, "{more}: {line}");
+        assert_eq!(line["outcome"]["code"], code, "{more}: {line}");
+        assert_eq!(top(&line, key), value, "{more}: {line}");
+    }
+    assert_eq!(tree(bench.temp.path()), before, "nothing is written");
+    assert!(bench.host.log.borrow().is_empty(), "no program is run");
+    assert!(bench.asked().is_empty(), "no change is asked");
+
+    // A file changed since the plan: what would be registered is not what was looked at.
+    written(
+        &files::join_relative(&bench.programs, "adapter/start.txt"),
+        "another start",
+    );
+    let before = tree(bench.temp.path());
+    let (line, exit) = bench.row(ADD, bench.declared(json!({"expect": digest})));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "runner_entry_changed");
+    assert_eq!(top(&line, "expected_sha256"), &json!(digest), "{line}");
+    let now = runner_edit::entry_sha256(&entry(&bench.programs, true)).expect("a digest");
+    assert_eq!(top(&line, "actual_sha256"), &json!(now), "{line}");
+    assert_eq!(tree(bench.temp.path()), before, "nothing is written");
+}
+
+#[test]
+fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
+    let bench = Bench::running(APPLIES, None);
+    let other = other(&bench.programs);
+    let mut config = bench.document();
+    config["external_runners"] = json!({OTHER: other});
+    write_json(&bench.config(), &config);
+    bench.start();
+    let untouched = elsewhere(&bench.document());
+    let takes_effect = |what: &str, line: &Value, exit: u8, before: &[u8]| {
+        assert_eq!(exit, 0, "{what}: {line}");
+        assert_eq!(line["outcome"]["code"], "install_command_done", "{what}");
+        assert_eq!(top(line, "external_runner"), ENGINE, "{what}: {line}");
+        assert_eq!(step_names(line), ["check_config", "dry_run", "apply"]);
+        assert_eq!(line["runtime_running"], true, "{what}: {line}");
+        assert_eq!(line["applied"], true, "{what}: {line}");
+        assert_eq!(bench.asked(), ["dry run", "apply"], "{what}: nothing else");
+        assert_eq!(bench.host.runtime.pause_of("neutral.a"), None, "{what}");
+        assert_eq!(elsewhere(&bench.document()), untouched, "{what}");
+        assert_eq!(bench.section()[OTHER], other, "{what}");
+        assert_eq!(
+            bench.host.runtime.in_use.borrow().as_ref(),
+            Some(&bench.document()),
+            "{what}: in effect"
+        );
+        let backup = line["backup"].as_str().expect("the kept file");
+        assert_eq!(fs::read(backup).expect("the kept file"), before, "{what}");
+        let journal = bench.journal();
+        assert_eq!(journal["kind"], "config_replace", "{what}");
+        assert_eq!(
+            journalled(&journal),
+            [
+                ("stage_file", "done"),
+                ("swap_file", "done"),
+                ("apply_change", "done")
+            ],
+            "{what}"
+        );
+        assert_eq!(journal["inputs"]["external_runner"]["runner"], ENGINE);
+        assert_eq!(
+            journal["steps"][2]["evidence"]["verified"]["failed"],
+            json!([]),
+            "{what}: {journal}"
+        );
+        assert!(!bench.unfinished(), "{what}");
+    };
+
+    let before = bench.bytes();
+    let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+    takes_effect("add", &line, exit, &before);
+    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
+    let (line, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "runner_exists", "{line}");
+
+    // Its files hashed again: the list is kept, the one digest changed.
+    let (line, exit) = bench.row(UPDATE, json!({"runner": ENGINE}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["unchanged"], true, "{line}");
+    assert!(bench.asked().is_empty(), "nothing to change");
+    let start = files::join_relative(&bench.programs, "adapter/start.txt");
+    written(&start, "a newer start");
+    let before = bench.bytes();
+    let (line, exit) = bench.confirmed(UPDATE, &json!({"runner": ENGINE}));
+    takes_effect("update", &line, exit, &before);
+    assert_eq!(line["file_list"], "kept", "{line}");
+    assert_eq!(
+        line["changes"],
+        json!({"changed": [at(&bench.programs, "adapter/start.txt")], "added": [], "removed": []}),
+        "{line}"
+    );
+    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
+
+    // From the declaration again: a file more.
+    written(
+        &files::join_relative(&bench.programs, "engine/lib/three.bin"),
+        "three",
+    );
+    let before = bench.bytes();
+    let (line, exit) = bench.confirmed(UPDATE, &bench.declared(json!({"runner": ENGINE})));
+    takes_effect("update from the declaration", &line, exit, &before);
+    assert_eq!(line["file_list"], "listed", "{line}");
+    assert_eq!(
+        line["changes"]["added"],
+        json!([at(&bench.programs, "engine/lib/three.bin")]),
+        "{line}"
+    );
+
+    // A removal names what it leaves.
+    let before = bench.bytes();
+    let (line, exit) = bench.row(REMOVE, json!({"runner": ENGINE}));
+    takes_effect("remove", &line, exit, &before);
+    assert_eq!(line["entry_sha256"], Value::Null, "{line}");
+    assert!(bench.section().get(ENGINE).is_none());
+    let folder = bench
+        .temp
+        .path()
+        .join("runners-state")
+        .join("private")
+        .join("external-runners")
+        .join(ENGINE);
+    assert_eq!(
+        line["work_dir"],
+        json!({"path": files::plain(&folder), "exists": false}),
+        "{line}"
+    );
+    assert_eq!(
+        line["named_by"],
+        json!({"packages": [{"game": GAME, "package_id": "neutral.pack"}], "unread": []}),
+        "{line}"
+    );
+    for (name, params) in [
+        (REMOVE, json!({"runner": ENGINE})),
+        (UPDATE, json!({"runner": ENGINE})),
+    ] {
+        let (line, exit) = bench.row(name, params);
+        assert_eq!(exit, 1, "{line}");
+        assert_eq!(top(&line, "install_refusal"), "runner_not_registered");
+    }
+}
+
+#[test]
+fn external_e3_h2_a_runner_in_use_has_the_file_put_back_and_its_instances_named() {
+    let bench = Bench::running(APPLIES, None);
+    bench.added();
+    bench.asked();
+    let before = bench.bytes();
+    bench
+        .host
+        .runtime
+        .runner_users
+        .borrow_mut()
+        .push("neutral.a".to_owned());
+    let (line, exit) = bench.row(REMOVE, json!({"runner": ENGINE}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(
+        top(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    assert_eq!(top(&line, "aliases"), &json!(["neutral.a"]), "{line}");
+    assert_eq!(top(&line, "external_runner"), ENGINE, "{line}");
+    let cause = &line["outcome"]["causes"][0];
+    assert_eq!(cause["code"], "instance_change_refused", "{line}");
+    assert_eq!(
+        cause["values"]["instance_change_problem"],
+        "external_runner_in_use"
+    );
+    assert_eq!(bench.bytes(), before, "the file is put back");
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+    assert_eq!(bench.asked(), ["dry run", "apply"], "asked once");
+    assert_eq!(
+        journalled(&bench.journal()),
+        [
+            ("stage_file", "done"),
+            ("swap_file", "undone"),
+            ("apply_change", "done")
+        ]
+    );
+    assert!(!bench.unfinished());
+    assert_eq!(bench.host.runtime.pause_of("neutral.a"), None);
+}
+
+#[test]
+fn external_e3_h3_an_apply_with_no_answer_is_finished_by_op_resume() {
+    for applied in [true, false] {
+        let bench = Bench::running(APPLIES, None);
+        bench.host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied },
+        ]);
+        let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(
+            line["outcome"]["code"], "install_operation_interrupted",
+            "{line}"
+        );
+        let operation = bench.operation();
+        assert_eq!(
+            line["next"]["resume"],
+            json!(["op", "resume", operation]),
+            "{line}"
+        );
+        assert!(bench.unfinished());
+        assert!(bench.section().get(ENGINE).is_some(), "the file stays");
+        assert_eq!(bench.asked(), ["dry run", "apply"]);
+
+        let (line, exit) = bench.row("op resume", json!({"op": operation}));
+        assert_eq!(exit, 0, "{line}");
+        let sent: &[&str] = if applied { &[] } else { &["apply"] };
+        assert_eq!(bench.asked(), sent, "applied {applied}: {line}");
+        assert_eq!(
+            bench.host.runtime.in_use.borrow().as_ref(),
+            Some(&bench.document())
+        );
+        assert!(!bench.unfinished());
+    }
+
+    // The Runtime gone meanwhile: done unchecked, the next start reads the file.
+    let bench = Bench::running(APPLIES, None);
+    bench.host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+    ]);
+    bench.confirmed(ADD, &bench.declared(json!({})));
+    bench.host.runtime.running.set(false);
+    let (line, exit) = bench.row("op resume", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["next"]["up"], json!(["up"]), "{line}");
+    assert_eq!(
+        line["next"]["undo"],
+        json!(["undo", bench.operation()]),
+        "{line}"
+    );
+    assert!(!bench.unfinished());
+}
+
+#[test]
+fn external_e3_h4_each_check_after_the_apply_fails_alone() {
+    for (skip, check) in [
+        (Skip::Registration, "external_runner"),
+        (Skip::Selection, "config"),
+    ] {
+        let bench = Bench::running(APPLIES, None);
+        bench
+            .host
+            .runtime
+            .changes
+            .borrow_mut()
+            .extend([FakeChange::Judged(Skip::Nothing), FakeChange::Judged(skip)]);
+        let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+        assert_eq!(exit, 1, "{check}: {line}");
+        assert_eq!(top(&line, "install_refusal"), "post_check_failed", "{line}");
+        assert_eq!(line["failed_checks"], json!([check]), "{line}");
+        assert!(bench.section().get(ENGINE).is_some(), "the file stays");
+        assert!(!bench.unfinished());
+    }
+}
+
+#[test]
+fn external_e3_h5_a_runner_that_was_never_in_effect_leaves_the_file_alone_changed() {
+    let bench = Bench::running(APPLIES, None);
+    let in_use = bench.document();
+    let mut config = in_use.clone();
+    config["external_runners"] = json!({OTHER: other(&bench.programs)});
+    write_json(&bench.config(), &config);
+    // The Runtime uses a file with an empty section; the one on the disk names a runner more.
+    let mut empty = in_use;
+    empty["external_runners"] = json!({});
+    *bench.host.runtime.in_use.borrow_mut() = Some(empty);
+    let (line, exit) = bench.row(REMOVE, json!({"runner": OTHER}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["applied"], false, "{line}");
+    assert_eq!(line["runtime_running"], true, "{line}");
+    assert_eq!(bench.section(), json!({}), "{line}");
+    assert_eq!(bench.asked(), ["dry run"], "no apply of no change");
+    assert_eq!(
+        bench.journal()["steps"][2]["evidence"]["sent"],
+        false,
+        "{line}"
+    );
+}
+
+#[test]
+fn external_e3_u1_an_undo_puts_the_file_back_and_applies_it() {
+    // While the Runtime runs.
+    let bench = Bench::running(APPLIES, None);
+    let before = bench.bytes();
+    bench.added();
+    bench.asked();
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(
+        line["external_runner"],
+        json!({"runner": ENGINE, "undone": "add", "applied": true}),
+        "{line}"
+    );
+    assert_eq!(bench.bytes(), before);
+    assert_eq!(bench.asked(), ["apply"]);
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+    assert!(!bench.unfinished());
+
+    // With none running: the file alone.
+    let bench = Bench::running(APPLIES, None);
+    let before = bench.bytes();
+    bench.added();
+    bench.asked();
+    bench.host.runtime.running.set(false);
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["external_runner"]["applied"], false, "{line}");
+    assert_eq!(bench.bytes(), before);
+    assert!(bench.asked().is_empty());
+
+    // While a run uses the runner: refused, the change as it was; and undone once the run ended.
+    let bench = Bench::running(APPLIES, None);
+    let before = bench.bytes();
+    bench.added();
+    bench.asked();
+    let changed = bench.bytes();
+    let operation = bench.operation();
+    let users = &bench.host.runtime.runner_users;
+    users.borrow_mut().push("neutral.a".to_owned());
+    let (line, exit) = bench.row("undo", json!({"op": operation}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "operation"), "install_undo", "{line}");
+    assert_eq!(top(&line, "install_refusal"), "config_refused_by_target");
+    assert_eq!(top(&line, "aliases"), &json!(["neutral.a"]), "{line}");
+    assert_eq!(bench.bytes(), changed, "the change stands");
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+    let journal = bench.journal();
+    assert_eq!(journal["undo"], Value::Null, "{journal}");
+    assert!(!bench.unfinished());
+    users.borrow_mut().clear();
+    let (line, exit) = bench.row("undo", json!({"op": operation}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(bench.bytes(), before);
+}
+
+#[test]
+fn external_e3_u2_an_undo_judges_the_file_and_the_runtime_as_they_are_now() {
+    // Made while none ran; a Runtime then started on it.
+    let bench = Bench::stopped(APPLIES, None);
+    let before = bench.bytes();
+    bench.added();
+    bench.start();
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["external_runner"]["applied"], true, "{line}");
+    assert_eq!(bench.bytes(), before);
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+
+    // Another hand's file is never put back over.
+    let bench = Bench::running(APPLIES, None);
+    bench.added();
+    bench.asked();
+    let mut bytes = bench.bytes();
+    bytes.push(b'\n');
+    fs::write(bench.config(), &bytes).expect("another hand");
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "config_base_changed");
+    assert_eq!(bench.bytes(), bytes);
+    assert!(bench.asked().is_empty());
+    assert!(!bench.unfinished());
+}
+
+#[test]
+fn external_e3_s1_what_only_a_restart_takes_stops_and_names_config_replace() {
+    // A Runtime of before the change is not asked.
+    let bench = Bench::running(BEFORE, None);
+    let stops = |bench: &Bench, before: &[u8]| {
+        let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+        assert_eq!(exit, 1, "{line}");
+        assert_eq!(bench.bytes(), before, "nothing is swapped: {line}");
+        assert!(!bench.unfinished(), "{line}");
+        assert_eq!(bench.host.runtime.pause_of("neutral.a"), None);
+        let next = line["next"]["config_replace"]
+            .as_array()
+            .expect("the way out");
+        assert_eq!(next[..2], [json!("config"), json!("replace")], "{line}");
+        let candidate = next[2].as_str().expect("the candidate");
+        let candidate = serde_json::from_slice::<Value>(&fs::read(candidate).expect("a candidate"))
+            .expect("the candidate's JSON");
+        assert_eq!(
+            candidate["external_runners"][ENGINE],
+            entry(&bench.programs, true)
+        );
+        line
+    };
+    let line = stops(&bench, &bench.bytes());
+    assert_eq!(top(&line, "install_refusal"), "interface_edge", "{line}");
+    assert_eq!(line["edges"][0]["parties"][0]["range"], json!(BEFORE));
+    assert_eq!(line["edges"][0]["parties"][1]["range"], json!([38, 38]));
+    assert!(bench.asked().is_empty(), "nothing is asked, held or closed");
+
+    // The file on the disk holds another change that is not in effect.
+    let bench = Bench::running(APPLIES, None);
+    let mut config = bench.document();
+    config["neutral_last"] = json!({"kept": []});
+    write_json(&bench.config(), &config);
+    let line = stops(&bench, &bench.bytes());
+    assert_eq!(
+        top(&line, "install_refusal"),
+        "config_refused_by_target",
+        "{line}"
+    );
+    assert_eq!(
+        line["outcome"]["causes"][0]["values"]["instance_change_problem"], "not_single_instance",
+        "{line}"
+    );
+    assert_eq!(bench.asked(), ["dry run"], "no restart follows");
+}
+
+#[test]
+fn external_e3_c1_with_no_runtime_the_file_alone_is_swapped() {
+    let bench = Bench::stopped(APPLIES, None);
+    let line = bench.added();
+    assert_eq!(step_names(&line), ["check_config", "swap"], "{line}");
+    assert_eq!(line["runtime_running"], false, "{line}");
+    assert_eq!(line["applied"], false, "{line}");
+    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
+    assert_eq!(
+        journalled(&bench.journal()),
+        [("stage_file", "done"), ("swap_file", "done")]
+    );
+    assert!(bench.asked().is_empty());
+
+    // An actingd under the root that does not answer yet: refused, the file as it was.
+    let before = bench.bytes();
+    bench.host.processes.borrow_mut().push(RunningImage {
+        pid: 7_777,
+        path: format!(
+            "{}\\runtime\\actingcommand-actingd.exe",
+            bench.root.display()
+        ),
+        mcp_serve: false,
+        parent_pid: None,
+    });
+    let (line, exit) = bench.row(REMOVE, json!({"runner": ENGINE}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "runtime_running", "{line}");
+    assert_eq!(bench.bytes(), before);
+}
+
+#[test]
+fn external_e3_k1_a_candidate_is_changed_without_a_root_and_the_roots_own_file_is_none() {
+    let bench = Bench::running(APPLIES, None);
+    let candidate = bench.temp.path().join("candidate.json");
+    fs::copy(bench.config(), &candidate).expect("the candidate");
+    let own = bench.bytes();
+    let params = bench.declared(json!({"config": candidate}));
+
+    let (plan, exit) = bench.row(ADD, {
+        let mut plan = params.clone();
+        plan["plan"] = json!(true);
+        plan
+    });
+    assert_eq!(exit, 0, "{plan}");
+    assert_eq!(plan["config"]["in_effect"], "not_applicable", "{plan}");
+    let Value::Object(mut given) = params.clone() else {
+        panic!("an object");
+    };
+    // The same without a located root, as an installer runs it before any root is there.
+    let (line, exit) = line_of(rescue::answer_here(ADD, &given, Initiator::LabCli));
+    assert_eq!(exit, 1, "no digest: {line}");
+    assert_eq!(fs::read(&candidate).expect("the candidate"), own);
+    given.insert("expect".to_owned(), plan["entry_sha256"].clone());
+    let (line, exit) = line_of(rescue::answer_here(ADD, &given, Initiator::LabCli));
+    assert_eq!(exit, 0, "{line}");
+    let backup = line["backup"].as_str().expect("the version before");
+    assert_eq!(fs::read(backup).expect("the version before"), own);
+    let read = |path: &Path| {
+        serde_json::from_slice::<Value>(&fs::read(path).expect("a configuration"))
+            .expect("its JSON")
+    };
+    assert_eq!(
+        read(&candidate)["external_runners"][ENGINE],
+        entry(&bench.programs, true)
+    );
+    let (line, exit) = bench.row(REMOVE, json!({"runner": ENGINE, "config": candidate}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(read(&candidate)["external_runners"], json!({}));
+    assert_eq!(bench.bytes(), own, "the root's own file is not touched");
+    assert!(bench.asked().is_empty(), "no Runtime is asked");
+
+    // The root's own configuration takes the row without the option.
+    let (line, exit) = bench.row(
+        ADD,
+        bench.declared(json!({"config": bench.config(), "expect": plan["entry_sha256"]})),
+    );
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "argument"), "--config", "{line}");
+    assert_eq!(top(&line, "argument_problem"), "unusable", "{line}");
+    assert_eq!(bench.bytes(), own);
+}
+
+#[test]
+fn external_e3_v1_the_section_in_effect_is_read_from_its_row_of_the_facts() {
+    let row = |key: &str, value: &str| {
+        BTreeMap::from(
+            [("key", key), ("value", value), ("source", "explicit")]
+                .map(|(name, text)| (name.to_owned(), FactScalar::String(text.to_owned()))),
+        )
+    };
+    let record = |rows| RuntimeFactRecord {
+        scope: RuntimeFactScope::Runtime,
+        key: format!("{CONFIG_PARAMETERS_FACT_PREFIX}top_level"),
+        value: FactValue::RecordList(rows),
+        observed_at_unix_ms: 1_800_000_000_000,
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    };
+    let section = json!({ENGINE: {"program": "a", "max_ms": 1}});
+    let seen = config_seen(&[record(vec![
+        row("neutral_key", "1"),
+        row("external_runners", &section.to_string()),
+    ])])
+    .expect("the configuration facts");
+    assert_eq!(seen.external_runners, Some(section));
+    let seen = config_seen(&[record(vec![row("neutral_key", "1")])]).expect("the facts");
+    assert_eq!(seen.external_runners, None);
+}

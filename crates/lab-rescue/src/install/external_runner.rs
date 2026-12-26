@@ -20,6 +20,11 @@
 //!   file with its state, not only the first that does not pass.
 //!
 //! What the Runtime could not be asked is a warning of the answer (`warnings`), never its refusal.
+//!
+//! External runners E3: a runner whose entry writes `label` or `describe` shows them ([`shown`]):
+//! the name a person gave it, and the program's own name and version, read now from the file
+//! `describe` names; what cannot be read is said there and is no mistake. The rows that change an
+//! entry are `super::runner_edit`'s, which reads the section through this module.
 
 use super::files;
 use super::runtime::ExternalRunsSeen;
@@ -42,6 +47,8 @@ pub(crate) const CHECK_ROW: &str = "external-runner check";
 pub(crate) const CONFIG: &str = "config";
 /// The check's parameter that names one runner.
 const RUNNER: &str = "runner";
+/// External runners E3: the longest name or version shown of a program, in bytes.
+const MAX_SHOWN_BYTES: usize = 256;
 /// How far back the newest run of each runner is looked for: a week.
 const RUNS_WINDOW_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 
@@ -62,13 +69,7 @@ impl Registered {
                 .caused_by(cause)
         };
         let bytes = files::read_all(path).map_err(refused)?;
-        let document = serde_json::from_slice::<Value>(files::without_bom(&bytes))
-            .map_err(|error| refused(files::json_failure(&error)))?;
-        let runners = match document.get(EXTERNAL_RUNNERS) {
-            None | Some(Value::Null) => ExternalRunners::default(),
-            Some(section) => ExternalRunners::parse(section)
-                .map_err(|failure| refused(failure.outcome()).config_key(EXTERNAL_RUNNERS))?,
-        };
+        let (_, runners) = decode(path, &bytes, operation)?;
         Ok(Self {
             path: path.to_path_buf(),
             sha256: format!("sha256:{}", files::sha256_bytes(&bytes)),
@@ -81,14 +82,90 @@ impl Registered {
         let mut members = Map::new();
         members.insert(
             CONFIG.to_owned(),
-            json!({
-                "path": files::plain(&self.path),
-                "sha256": self.sha256,
-                "in_effect": in_effect.as_str(),
-            }),
+            file_member(&self.path, &self.sha256, in_effect),
         );
         members
     }
+}
+
+/// An answer's member `config`: the file at `path`, its hash and whether it is in effect.
+pub(crate) fn file_member(path: &Path, sha256: &str, in_effect: ConfigInEffect) -> Value {
+    json!({
+        "path": files::plain(path),
+        "sha256": sha256,
+        "in_effect": in_effect.as_str(),
+    })
+}
+
+/// The configuration `bytes` of the file at `path`, decoded, and the external runners it registers,
+/// for the row `operation`: `config_unreadable` naming the file for one a start would refuse there.
+pub(crate) fn decode(
+    path: &Path,
+    bytes: &[u8],
+    operation: InstallLocation,
+) -> Result<(Value, ExternalRunners), Outcome> {
+    let document = serde_json::from_slice::<Value>(files::without_bom(bytes)).map_err(|error| {
+        super::refusal(operation, InstallRefusal::ConfigUnreadable)
+            .path(path)
+            .caused_by(files::json_failure(&error))
+    })?;
+    let runners = sections(&document, path, operation)?;
+    Ok((document, runners))
+}
+
+/// The external runners `document`, the configuration at `path`, registers, as a start reads them.
+pub(crate) fn sections(
+    document: &Value,
+    path: &Path,
+    operation: InstallLocation,
+) -> Result<ExternalRunners, Outcome> {
+    match document.get(EXTERNAL_RUNNERS) {
+        None | Some(Value::Null) => Ok(ExternalRunners::default()),
+        Some(section) => ExternalRunners::parse(section).map_err(|failure| {
+            super::refusal(operation, InstallRefusal::ConfigUnreadable)
+                .path(path)
+                .caused_by(failure.outcome())
+                .config_key(EXTERNAL_RUNNERS)
+        }),
+    }
+}
+
+/// External runners E3: what an answer shows a person of `runner`, each only when its entry writes
+/// it: `label`, and `describe` `{file, name, version, read}` with the two texts its pointers lead to
+/// in the file as it is now (`null` for one that leads to no text or number to show), `read` whether
+/// both were found, and the reader's failure as `cause` for a file that does not read as JSON.
+pub(crate) fn shown(runner: &ExternalRunner) -> Map<String, Value> {
+    let mut shown = Map::new();
+    if let Some(label) = &runner.label {
+        shown.insert("label".to_owned(), json!(label));
+    }
+    if let Some(describe) = &runner.describe {
+        let read = files::read_json::<Value>(&describe.file);
+        let at = |pointer: &str| {
+            let text = match read.as_ref().ok()?.pointer(pointer)? {
+                Value::String(text) => text.clone(),
+                Value::Number(number) => number.to_string(),
+                _ => return None,
+            };
+            let shows = !text.is_empty()
+                && text.len() <= MAX_SHOWN_BYTES
+                && !text.chars().any(char::is_control);
+            shows.then_some(text)
+        };
+        let (name, version) = (at(&describe.name), at(&describe.version));
+        let mut row = json!({
+            "file": describe.file.to_string_lossy(),
+            "name": name,
+            "version": version,
+            "read": name.is_some() && version.is_some(),
+        });
+        if let Err(cause) = &read {
+            let detail = cli_line::detail().unwrap_or(Detail::Full);
+            row["cause"] = cli_line::outcome_value(cause, detail);
+        }
+        shown.insert("describe".to_owned(), row);
+    }
+    shown
 }
 
 /// The row `name` against the candidate configuration `file`: no root and no Runtime is read.
@@ -116,7 +193,7 @@ fn answered(answer: Result<Exit, Outcome>) -> Exit {
 /// Whether the file whose hash is `sha256` is the one the Runtime of `context`'s root uses, and
 /// whether that Runtime answered; what could not be read goes to `warnings`. Without a context
 /// nothing is asked.
-fn read_in_effect(
+pub(crate) fn read_in_effect(
     context: Option<&Context<'_>>,
     sha256: &str,
     warnings: &mut Vec<Outcome>,
@@ -148,7 +225,7 @@ fn read_in_effect(
 }
 
 /// `answer` with `warnings` as its member of that name, when there is one.
-fn with_warnings(answer: &mut Map<String, Value>, warnings: &[Outcome]) {
+pub(crate) fn with_warnings(answer: &mut Map<String, Value>, warnings: &[Outcome]) {
     if !warnings.is_empty() {
         answer.insert(
             "warnings".to_owned(),
@@ -208,7 +285,7 @@ fn listed(
     in_effect: ConfigInEffect,
     runs: Option<&ExternalRunsSeen>,
 ) -> Value {
-    json!({
+    let mut row = json!({
         "runner": runner.id,
         "in_effect": in_effect.as_str(),
         "program": runner.program.path.to_string_lossy(),
@@ -222,7 +299,12 @@ fn listed(
             .filter(|file| file.sha256.is_some())
             .count(),
         "last_run": runs.and_then(|runs| runs.latest.get(&runner.id)),
-    })
+    });
+    // External runners E3: what the entry writes for a person.
+    for (name, value) in shown(runner) {
+        row[name.as_str()] = value;
+    }
+    row
 }
 
 /// `external-runner check [<runner>]`: every file of every runner, or of the one named, with its
@@ -236,7 +318,7 @@ fn check(file: &Path, context: Option<&Context<'_>>, params: Params<'_>) -> Resu
             registered
                 .runners
                 .get(id)
-                .ok_or_else(|| not_registered(&registered, id))?,
+                .ok_or_else(|| not_registered(CHECK, &registered.path, id))?,
         ],
     };
     let mut warnings = Vec::new();
@@ -313,14 +395,10 @@ fn checked(
     })
 }
 
-/// `runner_not_registered`: the file registers no runner named `id` (named only when it is of an
-/// identifier's form, the one a value of its key takes).
-fn not_registered(registered: &Registered, id: &str) -> Outcome {
-    let refused = super::refusal(
-        InstallLocation::ExternalRunnerCheck,
-        InstallRefusal::RunnerNotRegistered,
-    )
-    .path(&registered.path);
+/// `runner_not_registered` of the row `operation`: the file at `path` registers no runner named `id`
+/// (named only when it is of an identifier's form, the one a value of its key takes).
+pub(crate) fn not_registered(operation: InstallLocation, path: &Path, id: &str) -> Outcome {
+    let refused = super::refusal(operation, InstallRefusal::RunnerNotRegistered).path(path);
     if actingcommand_contract::external_runner_id_valid(id) {
         refused.external_runner(id)
     } else {

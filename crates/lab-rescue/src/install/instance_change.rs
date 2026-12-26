@@ -114,12 +114,12 @@ const CHANGE_PROBLEM: &str = "instance_change_problem";
 /// judge the same: the alias registered, its pause, the configuration the Runtime uses.
 const BINDINGS: &str = "bindings";
 const PAUSES: &str = "pauses";
-const CONFIG: &str = "config";
+pub(crate) const CONFIG: &str = "config";
 /// The members of the step's evidence: the Runtime's refusal (fix round 1, ruling 36: recorded
 /// before anything else), the swap put back, the checks, and each run after the first (ruling 38).
 const REFUSED: &str = "refused";
-const PUT_BACK: &str = "put_back";
-const VERIFIED: &str = "verified";
+pub(crate) const PUT_BACK: &str = "put_back";
+pub(crate) const VERIFIED: &str = "verified";
 const RESUMED: &str = "resumed";
 /// Workflow #513 B1-H2: the intent member naming the binding file's swap, and the member of the
 /// checks' record that holds the handset's link as the fact snapshot showed it.
@@ -141,7 +141,7 @@ const REPAUSED: &str = "repaused";
 /// the held pauses' fact could not be read (`pause_row` then `null`, the check `pauses` failed).
 const PAUSE_ROWS_UNREAD: &str = "pause_rows_unread";
 /// Workflow #513 B1-3b (ruling 88): the `next` form of `config replace` of the candidate.
-const CONFIG_REPLACE: &str = "config_replace";
+pub(crate) const CONFIG_REPLACE: &str = "config_replace";
 /// Workflow #513 B1-3b (ruling 88): the edge's check that a Runtime is asked a removal only once its
 /// manifest declares [`APPLY_REVISION`].
 const APPLY_EDGE_CHECK: &str = "runtime_serves_apply";
@@ -150,7 +150,13 @@ const APPLY_EDGE_CHECK: &str = "runtime_serves_apply";
 /// `runtime-client` [`APPLY_REVISION`] or later. A manifest or a declaration that cannot be read
 /// says no.
 pub(crate) fn applies(paths: &Paths) -> bool {
-    declared(paths).is_some_and(|[_, max]| max >= APPLY_REVISION)
+    declares(paths, APPLY_REVISION)
+}
+
+/// Whether the root's Runtime manifest declares `runtime-client` `revision` or later; one that
+/// cannot be read says no.
+pub(crate) fn declares(paths: &Paths, revision: u64) -> bool {
+    declared(paths).is_some_and(|[_, max]| max >= revision)
 }
 
 /// The `runtime-client` range the root's Runtime manifest declares; `None` when the manifest or
@@ -166,6 +172,12 @@ fn declared(paths: &Paths) -> Option<[u64; 2]> {
 /// Runtime is not asked ([`applies`] says no): the range its manifest declares (none when it cannot
 /// be read) against the revision of `ApplyInstanceChange`, failed.
 pub(crate) fn apply_edge(paths: &Paths) -> plan::Edge {
+    apply_edge_at(paths, APPLY_REVISION)
+}
+
+/// [`apply_edge`] against the revision `revision` (External runners E3: the one that applies a change
+/// of the external runners, `super::runner_change`).
+pub(crate) fn apply_edge_at(paths: &Paths, revision: u64) -> plan::Edge {
     let party = |party: &'static str, source: &'static str, range: Option<[u64; 2]>| plan::Party {
         party,
         source,
@@ -178,7 +190,7 @@ pub(crate) fn apply_edge(paths: &Paths) -> plan::Edge {
         result: plan::EdgeResult::Fail,
         parties: vec![
             party("R", "manifest", declared(paths)),
-            party("I", "request", Some([APPLY_REVISION, APPLY_REVISION])),
+            party("I", "request", Some([revision, revision])),
         ],
         keys: Vec::new(),
     }
@@ -186,7 +198,7 @@ pub(crate) fn apply_edge(paths: &Paths) -> plan::Edge {
 
 /// The `instance_change_problem` of the Runtime's refusal of a change in `outcome`: its own, or
 /// that of a cause below it. Fix round 1: found by the value the refusal alone carries.
-fn problem(outcome: &Outcome) -> Option<&str> {
+pub(crate) fn problem(outcome: &Outcome) -> Option<&str> {
     outcome
         .value(CHANGE_PROBLEM)
         .and_then(Value::as_str)
@@ -354,14 +366,14 @@ fn selected(config: &ConfigSeen, intent: &ApplyIntent) -> bool {
 }
 
 /// An outcome as a step's evidence keeps it: its full envelope.
-fn envelope(outcome: &Outcome) -> Result<Value, Outcome> {
+pub(crate) fn envelope(outcome: &Outcome) -> Result<Value, Outcome> {
     serde_json::to_value(outcome.envelope(Detail::Full))
         .map_err(|error| files::json_failure(&error))
 }
 
 /// Fix round 1 (ruling 38): `evidence` with `record` added to the runs after the first
 /// (`resumed`), what the first run recorded kept as it was.
-fn resumed(mut evidence: Value, record: Value) -> Value {
+pub(crate) fn resumed(mut evidence: Value, record: Value) -> Value {
     if !evidence.is_object() {
         evidence = json!({});
     }
@@ -375,7 +387,7 @@ fn resumed(mut evidence: Value, record: Value) -> Value {
 
 /// Fix round 1 (ruling 36): the Runtime's refusal `evidence` records, the first run's or a later
 /// one's (a refused apply is never sent again, so there is at most one).
-fn refusal_record(evidence: &Value) -> Option<&Value> {
+pub(crate) fn refusal_record(evidence: &Value) -> Option<&Value> {
     evidence.get(REFUSED).or_else(|| {
         evidence
             .get(RESUMED)?
@@ -388,7 +400,7 @@ fn refusal_record(evidence: &Value) -> Option<&Value> {
 
 /// Fix round 1 (ruling 36): whether `evidence` says the apply took no effect: refused and never
 /// taken as applied (no checks ran on it), or its swap put back.
-fn not_applied(evidence: &Value) -> bool {
+pub(crate) fn not_applied(evidence: &Value) -> bool {
     evidence.get(PUT_BACK).and_then(Value::as_bool) == Some(true)
         || (refusal_record(evidence).is_some() && evidence.get(VERIFIED).is_none())
 }
@@ -779,7 +791,7 @@ fn refused_apply(
 }
 
 /// One more `next` form of an answer's members (`next` an object of forms by name).
-fn next_form(members: &mut Map<String, Value>, name: &str, form: Value) {
+pub(crate) fn next_form(members: &mut Map<String, Value>, name: &str, form: Value) {
     let next = members
         .entry("next".to_owned())
         .or_insert_with(|| Value::Object(Map::new()));

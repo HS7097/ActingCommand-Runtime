@@ -135,7 +135,7 @@ Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-l
 `external_runners` (object, default `none`, not settable: read at the assembly of a file, a
 start's or, Workflow #501 E1, an applied one's; "External runners" below), reported in `config.parameters.top_level` only for a file that names it; the
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
-`handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
+`handshake_ms` among them, and (External runners E3, revision 67) `label` and `describe`, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
 The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-level
 `frame_retention_diagnostic_max_age_days` (integer `1..=3650`, default `none`, settable, read at
@@ -3058,8 +3058,16 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
   "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
   "device_access": "lent", "capture_interval_ms": 1000,
-  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
+  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824},
+  "label": "<one line, optional>",
+  "describe": {"file": "<absolute path of one of the files above>",
+               "name": "<JSON pointer>", "version": "<JSON pointer>"}}}}
 ```
+
+The Lab writes an entry from a declaration and changes one without a restart (`external-runner add`,
+`remove` and `update`, External runners E3; [install-cli.md](install-cli.md), "Changing one external
+runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
+hand all the same.
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
   defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
@@ -3125,6 +3133,12 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `max_events`, the most events one step keeps, 1 to 1000000, by default 10000; `max_bytes`, the
   most bytes one step keeps, events and images together, 1048576 to 8589934592, by default
   1073741824. Like the rest of the section it is not settable.
+- **For a person** (External runners E3, since 0.12.191, `actingd-config` 67). `label`, one line
+  of 1 to 128 bytes, is the name the runner is shown by; `describe` says where the program's own name
+  and version are read: `file`, the absolute path of the runner's program or of one of its `files`,
+  and `name` and `version`, JSON pointers into it, all three required in it. Both are optional. The
+  Runtime checks their shape, records them with the section and reads neither for a run; it never
+  opens `describe.file` for them. The Lab reads the file when it answers.
 - **Refusals**, at a start and in check-config, each `config_value_invalid` naming
   `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
@@ -3134,7 +3148,10 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `probe.max_bytes` out of its range `out_of_range` (with `range_min`, `range_max`); a
   `device_access` other than `lent` and `proxy` `device_access_unknown`; a `probe.level` other than
   `off`, `events` and `frames`
-  `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
+  `probe_level_unknown`; (External runners E3) a `label` that is not one line of its length
+  `label_invalid`, a `describe.name` or `describe.version` that is no JSON pointer to a member
+  `pointer_invalid`, and a `describe.file` the runner does not register
+  `describe_file_unregistered`. Each also names the runner (`external_runner`) and, for a mistake of its
   `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
   program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
   itself the mistake, and a section of another JSON type name no runner.
@@ -3179,7 +3196,8 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
   it before going back below 0.12.165. A Runtime before 0.12.169 (Workflow #501 P2,
   `actingd-config` 51) refuses a runner whose `device_access` is `proxy` or that names
-  `capture_interval_ms`: take both out before going back below it.
+  `capture_interval_ms`: take both out before going back below it. A Runtime before 0.12.191
+  (External runners E3, `actingd-config` 67) refuses a runner that names `label` or `describe`.
 
 ## Facts
 
