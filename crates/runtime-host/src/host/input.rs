@@ -1653,9 +1653,10 @@ impl HostShared {
         );
         // Workflow #437 ORD-1c fix round 1 (`contracts/device-group.md`, "The member in front"): a
         // stop of the member in front, or a launch or restart whose own command failed after the
-        // switch put the member in front, leaves its device with none in front.
-        if controlled.is_err() || matches!(action, ApplicationLifecycleAction::Stop) {
-            self.forget_front(resolved.instance_id(), super::switch::FrontLoss::Member)?;
+        // switch put the member in front, leaves its device with none in front. Workflow #526 rest
+        // quiet: down after a stop done, not known after any command that failed.
+        if let Some(loss) = super::switch::FrontLoss::after_effect(action, controlled.is_ok()) {
+            self.forget_front(resolved.instance_id(), loss)?;
         }
         let executed = match controlled {
             Ok(success) => success,

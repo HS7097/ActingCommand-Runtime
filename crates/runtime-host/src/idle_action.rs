@@ -231,6 +231,19 @@
 //! (a rest given up on its key opens it again), and so does work, which ends the planner's idle
 //! stretch. A device group of several is watched once, by the member the host names
 //! ([`IdleView::rest_told_by_other`]). Only the record is new.
+//!
+//! Workflow #526 rest quiet (0.12.189, the coordinator's ruling of 12-26): two ways of not resting
+//! say nothing. A member of a device whose front the Runtime left down ([`MemberRest::Down`]) has
+//! nothing to rest. And a task or (fix round 1) a reading due while work of the device is selected
+//! ([`IdleView::work_selected`]) is about to end the stretch: `task_due` or `reading_due` is said of
+//! it only once the instance has stayed free so for the rest's threshold
+//! (`RestWatch::selected_since_unix_ms`), which a selection never dispatched does. Fix round 1 (the
+//! review's M1): one its admission refuses each time too, although a refused dispatch leaves the
+//! plan not counting it (`run_uncounted`) until the next evaluation, which selects it again: only a
+//! plan that counts every run with nothing selected, or the stretch's end, starts the time anew. Fix
+//! round 2: while that time runs and once the due word was said, `run_uncounted` and `plan_outdated`
+//! are not said (`RestWatch::due_said`): such a selection would otherwise add two records at every
+//! evaluation, the two words in turn. The steps are those of before.
 
 use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -289,6 +302,10 @@ pub(crate) struct IdleView {
     /// withheld rest another member records (one record per device): its own check makes none
     /// due. It decides nothing.
     pub(crate) rest_told_by_other: bool,
+    /// Workflow #526 rest quiet (0.12.189): the evaluation the plan comes from selected a task or a
+    /// reading of the instance, or of a member of its device whose plan its rest reads: its
+    /// dispatch takes the device next. It decides nothing.
+    pub(crate) work_selected: bool,
 }
 
 /// Workflow #526 A3a (`contracts/device-group.md`, "Device-level actions", row 3): whether the
@@ -301,6 +318,10 @@ pub(crate) enum MemberRest {
     /// Any other member, or every member while none is known in front or a member of the device is
     /// fenced or held by a player: no step, and its stretch is kept as it is.
     Withheld,
+    /// Workflow #526 rest quiet (0.12.189): every member while the Runtime left the device's front
+    /// down (it stopped the application in front, or a switch failed after its stops): no step as
+    /// for `Withheld`, and nothing to say, since there is nothing to rest.
+    Down,
 }
 
 /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): whether a handset may
@@ -870,6 +891,17 @@ struct RestWatch {
     forgone: bool,
     /// The stretch's last rest was given up on its claim's key ([`IdlePlanner::abandoned`]).
     abandoned: bool,
+    /// Workflow #526 rest quiet: since when work of the device has been selected
+    /// ([`IdleView::work_selected`]) in the stretch and not dispatched: the first check that found a
+    /// task or a reading due so. A check whose plan counts every run ([`counts_all_work`]) with
+    /// nothing selected clears it; one whose plan does not count them says nothing of it, and
+    /// leaves it as it is (fix round 1).
+    selected_since_unix_ms: Option<u64>,
+    /// Workflow #526 rest quiet, fix round 2: a task or a reading due was said in the stretch.
+    /// While the time above runs, a plan that does not count every run ([`counts_all_work`]) says
+    /// nothing after it. A check that clears that time clears this too, unless the work is still due
+    /// there.
+    due_said: bool,
     /// The word recorded last in the stretch.
     said: Option<IdleHold>,
     /// The record due for the host ([`IdlePlanner::take_rest_withheld`]).
@@ -884,6 +916,8 @@ impl RestWatch {
             decided: false,
             forgone: false,
             abandoned: false,
+            selected_since_unix_ms: None,
+            due_said: false,
             said: None,
             due: None,
         }
@@ -925,7 +959,14 @@ pub(crate) fn rest_threshold_ms(config: &IdleConfig, view: IdleView) -> Option<u
 /// ([`rest_threshold_ms`]) and none was decided, makes one record due when it is not the word said
 /// last in the stretch, unless another member of the instance's device records the device's
 /// ([`IdleView::rest_told_by_other`]). Under an action that does not rest the instance the watch is
-/// let go. It changes no step.
+/// let go. It changes no step. Workflow #526 rest quiet (0.12.189): a task or a reading due with
+/// work of the device selected ([`IdleView::work_selected`]) makes none due before work has been
+/// selected so for the threshold (`RestWatch::selected_since_unix_ms`): the dispatch that takes the
+/// device ends the stretch first, unless it never comes. Fix round 2: once a task or a reading due
+/// was said, and while that time runs, `run_uncounted` and `plan_outdated` make none due
+/// (`RestWatch::due_said`): a selection refused each time reads `run_uncounted` until the next
+/// evaluation selects it again, and the two words would be recorded in turn for as long as that
+/// lasts.
 fn watch_rest(
     entry: &mut InstanceIdle,
     config: &IdleConfig,
@@ -938,6 +979,7 @@ fn watch_rest(
         entry.rest_watch = RestWatch::new();
         return;
     };
+    let counted = counts_all_work(entry, view, plan);
     let watch = &mut entry.rest_watch;
     let since_unix_ms = *watch.free_since_unix_ms.get_or_insert(now_unix_ms);
     let already_decided = watch.decided;
@@ -952,22 +994,55 @@ fn watch_rest(
         Ok(_) => None,
         Err(hold) => hold,
     };
+    // Workflow #526 rest quiet: whether the work due is about to be dispatched, and for how long it
+    // has been so.
+    let work_due = matches!(hold, Some(IdleHold::TaskDue | IdleHold::ReadingDue));
+    let mut about_to_run = false;
+    if counted && !view.work_selected {
+        watch.selected_since_unix_ms = None;
+        watch.due_said &= work_due;
+    } else if view.work_selected && work_due {
+        let selected_since_unix_ms = *watch.selected_since_unix_ms.get_or_insert(now_unix_ms);
+        about_to_run = now_unix_ms.saturating_sub(selected_since_unix_ms) < threshold_ms;
+    }
     let Some(hold) = hold else {
         return;
     };
+    // Fix round 2: a plan that does not count every run says no more than the work due, said while
+    // it is selected and not dispatched.
+    let told_by_due = watch.due_said
+        && watch.selected_since_unix_ms.is_some()
+        && matches!(hold, IdleHold::RunUncounted | IdleHold::PlanOutdated);
     if already_decided
         || view.rest_told_by_other
         || now_unix_ms.saturating_sub(since_unix_ms) < threshold_ms
+        || about_to_run
+        || told_by_due
         || watch.said == Some(hold)
     {
         return;
     }
+    watch.due_said |= work_due;
     watch.said = Some(hold);
     watch.due = Some(RestWithheld {
         hold,
         since_unix_ms,
         next_occurrence_unix_ms: plan.and_then(|plan| plan.next_work_unix_ms()),
     });
+}
+
+/// Workflow #526 rest quiet, fix round 1: whether the plan `plan` a check read counts every work of
+/// the instance `entry` that shows `view`, by what [`settled`] asks of it: its evaluation counted
+/// the end of every run the policy dispatched (not `run_uncounted`) and came no earlier than the
+/// last check that found the instance in use (not `plan_outdated`). Only such a plan says that
+/// nothing is selected. It decides nothing.
+fn counts_all_work(entry: &InstanceIdle, view: IdleView, plan: Option<IdlePlan>) -> bool {
+    plan.is_some_and(|plan| {
+        !view.run_uncounted
+            && entry
+                .in_use_at_unix_ms
+                .is_none_or(|at| at <= plan.evaluated_at_unix_ms)
+    })
 }
 
 /// EMU-HANG H2 (the coordinator's rulings of 12-06): the idle stops of an instance that failed in a
@@ -2150,8 +2225,9 @@ fn take_rest(
 /// Workflow #526 rest withheld (0.12.181, the coordinator's ruling of 12-20): a condition that fails
 /// answers its word ([`IdleHold`]), in the order of before: a pause (the host's reading of what it
 /// is, [`IdleView::held_by`]), a stopped emulator, a member not the device's to rest (the host's
-/// reading likewise), no plan, a run not counted, a plan made before the last work. Work and the
-/// phases the check deals with first answer no word: the check never reaches them here.
+/// reading likewise; Workflow #526 rest quiet: no word on a front the Runtime left down), no plan, a
+/// run not counted, a plan made before the last work. Work and the phases the check deals with
+/// first answer no word: the check never reaches them here.
 fn settled(
     entry: &InstanceIdle,
     view: IdleView,
@@ -2167,8 +2243,13 @@ fn settled(
     if !view.runs() {
         return Err(Some(IdleHold::EmulatorOff));
     }
-    if view.member == Some(MemberRest::Withheld) {
-        return Err(Some(view.held_by.unwrap_or(IdleHold::OtherInFront)));
+    match view.member {
+        Some(MemberRest::Withheld) => {
+            return Err(Some(view.held_by.unwrap_or(IdleHold::OtherInFront)));
+        }
+        // Workflow #526 rest quiet: nothing to rest on a front the Runtime left down.
+        Some(MemberRest::Down) => return Err(None),
+        Some(MemberRest::InFront) | None => {}
     }
     let Some(plan) = plan else {
         return Err(Some(IdleHold::NoPlan));
