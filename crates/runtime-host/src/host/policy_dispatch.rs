@@ -32,7 +32,7 @@ const DISPATCH_CONTENDED_RETRY_AFTER_MS: u64 = 1_000;
 /// #503 CYC-1 (register §1.526, ruling 1): `lock` for one of the gates a policy cycle reads its
 /// inputs under, adding the microseconds the cycle waited for it to `waited` (on the cycle's lap
 /// clock). Tests: the delay planned for the gates' wait is taken while the first one is waited for.
-fn lock_waited<'a, T>(
+pub(super) fn lock_waited<'a, T>(
     mutex: &'a std::sync::Mutex<T>,
     operation: HostLocation,
     waited: &mut u64,

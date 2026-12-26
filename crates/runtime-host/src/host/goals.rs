@@ -47,6 +47,7 @@
 
 use super::facts::{FactPublication, FactPublicationPurpose};
 use super::planning::planning_request_failure;
+use super::request_timing::lock_for_read;
 use super::resource_targets::policy_record;
 use super::*;
 use crate::codes::{GoalValueCode, HostCode, HostLocation};
@@ -503,10 +504,10 @@ impl HostShared {
             instance_id: instance_alias.to_owned(),
         };
         let (facts, catalog, table, target_view, resolved_parameters, (record, records)) = {
-            let _outcome_gate = lock(&self.policy_outcome_gate, operation)?;
-            let mut policy = lock(self.policy()?, operation)?;
+            let _outcome_gate = lock_for_read(&self.policy_outcome_gate, operation)?;
+            let mut policy = lock_for_read(self.policy()?, operation)?;
             let outcome_keys = policy.outcome_key_snapshot()?;
-            let _fact_gate = lock(&self.fact_write_gate, operation)?;
+            let _fact_gate = lock_for_read(&self.fact_write_gate, operation)?;
             let (facts, _, readings) = self.project_authoritative_policy_inputs_under_gate(
                 &mut policy,
                 operation,
