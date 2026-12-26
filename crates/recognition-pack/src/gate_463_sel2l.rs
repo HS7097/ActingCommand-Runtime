@@ -838,8 +838,9 @@ fn sel2l_a_layout_without_the_member_projects_as_before_and_package_20_is_in_ran
     // Realtime S1 to 53, a game root's `realtime.json`, Workflow #522 BOOK-B2 to 54, a task's
     // bookings, Workflow #522 S4e to 55, a candidate layout's display anchor, Workflow #522 C2a
     // to 56, a game root's `display-calibration.json`, `unknown_screen` of `interrupts.json` to 57,
-    // and a color probe's `share` to 58; 20 stays within it.
-    assert_eq!(own, [3, SHARED_READ_REVISION + 38]);
+    // a color probe's `share` to 58, and Workflow #526 standby to 59, the maintenance use `standby`
+    // of a `bundle.json`; 20 stays within it.
+    assert_eq!(own, [3, SHARED_READ_REVISION + 39]);
     assert!(package_edge_holds(own, needs));
     assert!(!package_edge_holds([3, SHARED_READ_REVISION - 1], needs));
     assert!(package_edge_holds(own, [3, SHARED_READ_REVISION - 1]));
