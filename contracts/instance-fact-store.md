@@ -1528,19 +1528,22 @@ one.
 
 | Key | Value | Scope |
 | --- | --- | --- |
-| `session.book` | `record_list`: first `{ "row": "header", "schema_version": "actingcommand.resource-book.v1", "instance": <alias> }`, then one row per booked key, in key order: `{ "row": "key", "fact_key", "state", "base_event", "base_value", "base_observed_at", "gains", "losses", "value", "runs", "first_run", "last_run", "as_of", "end_reason", "end_by" }` | `instance` only |
+| `session.book` | `record_list`: first `{ "row": "header", "schema_version": "actingcommand.resource-book.v2", "instance": <alias> }`, then one row per booked key, in key order: `{ "row": "key", "fact_key", "state", "base_event", "base_value", "base_observed_at", "regenerated", "gains", "losses", "value", "runs", "first_run", "last_run", "as_of", "end_reason", "end_by" }` | `instance` only |
 
 - **Rows.** `fact_key` a reading key (`resource.` or `inventory.`, never under `inventory.list.`),
   whose own record the book never writes; `state` `in_force`, `ended` or `held`; `base_event` the
   `fact.published` event of the real reading the row rests on, `base_value` and `base_observed_at`
-  (a timestamp) what it read and when; `gains` and `losses` the sums booked since, apart; `value`
-  `base_value + gains - losses`; `runs` the runs that booked, `first_run` and `last_run` there
-  exactly when it is 1 or more; `as_of` (a timestamp) when the value was last set; `end_reason`
-  (`run_unbooked`, `underflow`, `max_runs`, `drift`, `takeover`, `outside_input`, `restart`) and
-  the optional `end_by` exactly on an `ended` or `held` row. Integers are 0 or more; at most 256
-  key rows, the format's bound. No declared amount or bound on runs is stored.
-- **Version.** A reader takes exactly the members of the header's version; a later version that
-  adds members reads a version 1 row as one without them. A record a reader cannot read whole is
+  (a timestamp) what it read and when; `regenerated` what the key regenerated since, as far as it
+  was booked (Workflow #522 BOOK-B4b-1: 0 on every row, as no writer books any yet); `gains` and
+  `losses` the sums booked since, apart; `value` `base_value + regenerated + gains - losses`; `runs`
+  the runs that booked, `first_run` and `last_run` there exactly when it is 1 or more; `as_of` (a
+  timestamp) when the value was last set; `end_reason` (`run_unbooked`, `underflow`, `max_runs`,
+  `drift`, `takeover`, `outside_input`, `restart`, `turns_uncounted`) and the optional `end_by`
+  exactly on an `ended` or `held` row. Integers are 0 or more; at most 256 key rows, the format's
+  bound. No declared amount or bound on runs is stored.
+- **Version.** A reader takes exactly the members of the header's version. Version 2 (Workflow #522
+  BOOK-B4b-1) adds `regenerated` and the word `turns_uncounted`, and is the one written; a version 1
+  record is still read, its rows as ones with `regenerated` 0. A record a reader cannot read whole is
   no book, no row of it taken: the next write replaces it whole and records the Warning
   `resource_book_record_unreadable` (`alias`, `resource_book_problem`, and `member`, `fact_key`,
   `schema_version` where they apply; never an amount), and the host goes on.
@@ -1605,6 +1608,10 @@ one.
   opens on that reading; the Warning `resource_book_drift` names how far outside it lay
   (`drift_by`), never the reading ([resource-readings.md](resource-readings.md),
   "Reconciliation"). No writer writes the state `held`.
+- **Proved** (Workflow #522 BOOK-B4b-1; the coordinator's rulings of 12-26 on B4b). Which package
+  contents' bookings of a key a real reading has matched, per instance and key, is kept in memory
+  beside the book and never in it ([resource-readings.md](resource-readings.md), "Reconciliation",
+  *Proved*). A start knows none. No evaluation, admission or view reads it.
 
 ## Application update facts (UPD-1, since 0.12.30)
 

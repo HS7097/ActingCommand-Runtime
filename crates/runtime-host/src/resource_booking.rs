@@ -34,6 +34,10 @@
 //!   the key held before the run (`run_unbooked`); a run of no catalog task ends every row in force
 //!   of a key it does not book (ruling 3). A run that failed at its entry (it checked its entry and
 //!   its main package never started) changes nothing.
+//! - **Turns not counted** (Workflow #522 BOOK-B4b-1; the coordinator's rulings of 12-26 on B4b,
+//!   question 5). The run succeeded on a listed outcome, but how many turns it made cannot be told
+//!   from what a booking of the key counts ([`CountedTurns`]): it books nothing on the key, never one
+//!   turn, and a row it ends, or an ended one it writes on its own reading, says `turns_uncounted`.
 //! - **Blocked** (the coordinator's rulings of 12-20, the second fix round's ruling 11). A key the
 //!   run did not book whose trail starts on the run's own reading, when the run may have changed
 //!   the key after that reading (it books the key, its catalog task changes it, it adjusts it, or
@@ -83,12 +87,78 @@ use actingcommand_contract::{
     ResourceBookEndReason, ResourceBookRow, ResourceBookRowEnd, ResourceBookState,
     ResourceBookWrite, ResourceBookingDeclaration,
 };
+use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
     CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact, PoolProjection,
     PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
+
+/// Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 5;
+/// `contracts/resource-readings.md`, "Bookings", *Counting*): what of the turns a run made its
+/// bookings count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum CountedTurns {
+    /// The run made one turn: every booking counts it.
+    #[default]
+    Every,
+    /// Fix round 1: it made one turn, in which it may have done an operation several times, up to a
+    /// constant cap ([`PackageTurns::repeats`]): a booking counted on any operation counts what was
+    /// done, each time confirmed; one of the run does not.
+    Confirmed,
+    /// It may have made several, one after another: a booking counted on one of these operations,
+    /// which each turn finishes once, counts them; no other does.
+    By(BTreeSet<String>),
+    /// How many it made cannot be told.
+    Unknown,
+}
+
+impl CountedTurns {
+    /// What the bookings of a run count whose package makes its turns as `package` says, `one_turn`
+    /// whether the run was told to make one ([`told_one_turn`]).
+    pub(crate) fn of(package: &PackageTurns, one_turn: bool) -> Self {
+        let one_run = if package.repeats {
+            Self::Confirmed
+        } else {
+            Self::Every
+        };
+        match &package.turns {
+            TurnUse::OneRun => one_run,
+            _ if one_turn && !package.told_elsewhere => one_run,
+            TurnUse::OneByOne { operations } => Self::By(operations.clone()),
+            TurnUse::OnOnePage => Self::Unknown,
+        }
+    }
+
+    /// Whether `booking` counts every turn the run made.
+    fn counts(&self, booking: &ResourceBookingDeclaration) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Confirmed => booking.operation_id().is_some(),
+            Self::By(operations) => booking
+                .operation_id()
+                .is_some_and(|counted| operations.contains(counted)),
+            Self::Unknown => false,
+        }
+    }
+}
+
+/// Workflow #522 BOOK-B4b-1: whether a policy dispatch whose schedule values are `schedule` told its
+/// run to make one turn: its `run_cap` is 1, or it carries none and does not say that nothing bounds
+/// the run's spending (`spend_bounded` false), the one run its evaluation judged.
+pub(crate) fn told_one_turn(schedule: &[(String, FactValue)]) -> bool {
+    let told = |name: &str| {
+        schedule
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    };
+    match told("run_cap") {
+        Some(run_cap) => *run_cap == FactValue::Integer(1),
+        None => told("spend_bounded") != Some(&FactValue::Boolean(false)),
+    }
+}
 
 /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 12): the keys a run of the
 /// task `task_id` of `catalog` may change on the instance `alias` by what the catalog says of it:
@@ -446,12 +516,15 @@ pub(crate) struct RunBooking {
     /// A confirmation of the run could not be counted (the review's 4(c)): nothing of its own
     /// bookings is booked and their rows stop.
     pub(crate) uncounted: bool,
+    /// Workflow #522 BOOK-B4b-1: what of the turns the run made its bookings count.
+    pub(crate) turns: CountedTurns,
     /// The keys whose records the run published at its end (its readings and adjustment writes).
     pub(crate) trails: BTreeMap<String, KeyTrail>,
     /// The keys its package's adjustments change, written back or not.
     pub(crate) adjusts: BTreeSet<String>,
     /// Ruling 12: the keys of the instance's pools its dispatch's catalog task consumes or
-    /// produces (a scheduled run on an instance that holds a book).
+    /// produces (a scheduled run on an instance that holds a book), by the catalog its dispatch was
+    /// judged by and by the one in force at its end (Workflow #522 BOOK-B4b-1).
     pub(crate) catalog: BTreeSet<String>,
     /// Ruling 3: the run is no dispatch of a catalog task (a client's or the Lab's run submitted
     /// from outside; the second fix round's ruling 12: never the host's own, which books nothing),
@@ -540,19 +613,81 @@ pub(crate) struct BookDrift {
     pub(crate) by: i64,
 }
 
+/// Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 4;
+/// `contracts/resource-readings.md`, "Reconciliation", *Proved*): what a run's end found and booked,
+/// key by key, for the host's memory of which packages' bookings a real reading matched
+/// ([`crate::book_proof::BookProofs`]). Nothing of it is written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunProof {
+    /// Each key whose reading of the run was compared with the row in force. One that was not
+    /// compared is not here: it is no match.
+    pub(crate) compared: Vec<(String, ComparedRow)>,
+    /// Each key the run booked on.
+    pub(crate) booked: Vec<(String, BookedRun)>,
+}
+
+/// A row a real reading was compared with. The first run that booked on a row names it here and in
+/// [`BookedRun`]: a run opens at most one row of a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ComparedRow {
+    pub(crate) first_run: Option<String>,
+    pub(crate) found: Compared,
+}
+
+/// What a comparison found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Compared {
+    /// The reading matched; `own`: what was expected of it held a change of the reading's own run.
+    Matched { own: bool },
+    /// It did not (`drift`).
+    Drifted,
+}
+
+/// A run booked on a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BookedRun {
+    pub(crate) first_run: Option<String>,
+    /// The run opened the row.
+    pub(crate) opened: bool,
+    /// It booked a change; `false` for a run that counted and changed nothing.
+    pub(crate) changed: bool,
+}
+
+/// What one run's end does ([`book_run`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunPlan {
+    /// What it writes and tells; `None` when it does neither.
+    pub(crate) write: Option<BookWrite>,
+    /// What it found and booked, whether it writes or not.
+    pub(crate) proof: RunProof,
+}
+
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 21): the changes the
 /// book expects a reading of a key observed at `read_at_unix_ms` to hold besides its row's value:
 /// when the run books the key (`declared`), each change of its bookings confirmed on or before the
 /// reading's frame, at that confirmation's frame, in the order they were confirmed. A booking of
 /// the run is booked at its end, after every reading; a change confirmed after the frame is not in
 /// the reading and goes on the row the reading opens. `None` when a confirmation of the run could
-/// not be counted: what the reading holds is not known then, and nothing is compared.
+/// not be counted: what the reading holds is not known then, and nothing is compared. Workflow #522
+/// BOOK-B4b-1: nor is it known when the run may have made turns before the frame that a booking of the
+/// key does not count: one counted per run, or on an operation confirmed on or before the frame.
 pub(crate) fn expected_changes(
     run: &RunBooking,
     declared: &[&ResourceBookingDeclaration],
     read_at_unix_ms: u64,
 ) -> Option<Vec<BookChange>> {
     if run.uncounted && !declared.is_empty() {
+        return None;
+    }
+    let turns_unread = |booking: &ResourceBookingDeclaration| {
+        !run.turns.counts(booking)
+            && booking.operation_id().is_none_or(|counted| {
+                run.confirmations.iter().any(|(at_unix_ms, operation_id)| {
+                    *at_unix_ms <= read_at_unix_ms && operation_id == counted
+                })
+            })
+    };
+    if declared.iter().copied().any(turns_unread) {
         return None;
     }
     let mut changes = Vec::new();
@@ -668,20 +803,40 @@ pub(crate) fn drift_of(reading: i64, (lower, upper): (i128, i128)) -> Option<i64
     Some(i64::try_from(by).unwrap_or(if by > 0 { i64::MAX } else { i64::MIN }))
 }
 
+/// Workflow #522 BOOK-B4b-1: what comparing a run's reading with its key's row found
+/// ([`reconciled`]).
+enum Reconciled {
+    /// It matched; `own`: what was expected of it held a change of the run itself.
+    Matched {
+        own: bool,
+    },
+    Drifted(Box<DriftedRow>),
+}
+
+/// A row a run's reading did not match.
+struct DriftedRow {
+    /// The row ended `drift`, resting on the reading.
+    row: ResourceBookRow,
+    drift: BookDrift,
+    /// A later reading of the run superseded the one that drifted.
+    superseded: bool,
+}
+
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24): the run's
 /// reading of `fact_key` compared with the stored row `row`, when it is in force and rests on the
 /// record the reading replaced: on a mismatch, the row ended `drift` (by the run) resting on the
 /// reading, so no row opens on it, what the warning names, and whether a later reading of the run
-/// superseded it. `None` when it matches or is not compared: no such reading or row, a timeline
-/// reset of the key between the row's base and the reading (Workflow #522 BOOK-B4a-1; as an
-/// evaluation judges it, a base observed at the reset's very millisecond is before it), no rule of
-/// the key, a reading that is no integer, a confirmation of the run that could not be counted.
+/// superseded it. `None` when it is not compared, which is told apart from a match (Workflow #522
+/// BOOK-B4b-1): no such reading or row, a timeline reset of the key between the row's base and the
+/// reading (Workflow #522 BOOK-B4a-1; as an evaluation judges it, a base observed at the reset's very
+/// millisecond is before it), no rule of the key, a reading that is no integer, or what the run
+/// changed before it not known ([`expected_changes`]).
 fn reconciled(
     run: &RunBooking,
     fact_key: &str,
     declared: &[&ResourceBookingDeclaration],
     row: Option<&ResourceBookRow>,
-) -> Option<(ResourceBookRow, BookDrift, bool)> {
+) -> Option<Reconciled> {
     let reading = run.readings.get(fact_key)?;
     let row = row.filter(|row| {
         row.state == ResourceBookState::InForce && row.base_event == reading.replaced
@@ -696,10 +851,14 @@ fn reconciled(
     let rule = *run.rules.get(fact_key)?;
     let value = reading.value?;
     let changes = expected_changes(run, declared, reading.observed_at_unix_ms)?;
-    let by = drift_of(
+    let Some(by) = drift_of(
         value,
         expected_range(row, &changes, rule, reading.observed_at_unix_ms),
-    )?;
+    ) else {
+        return Some(Reconciled::Matched {
+            own: change_anything(&changes),
+        });
+    };
     let drifted = ended(
         &ResourceBookRow {
             base_event: reading.event.clone(),
@@ -717,7 +876,16 @@ fn reconciled(
         last_run: row.last_run.clone(),
         by,
     };
-    Some((drifted, drift, reading.superseded))
+    Some(Reconciled::Drifted(Box::new(DriftedRow {
+        row: drifted,
+        drift,
+        superseded: reading.superseded,
+    })))
+}
+
+/// Workflow #522 BOOK-B4b-1: whether `changes` change anything: a run may count and book none.
+fn change_anything(changes: &[BookChange]) -> bool {
+    changes.iter().any(|change| change.amount > 0)
 }
 
 /// A row ended by `reason` (by `by`): as it was, its state `ended`.
@@ -778,6 +946,7 @@ fn opened(base_event: &str, value: i64, observed_at_unix_ms: u64, now: u64) -> R
         base_event: base_event.to_owned(),
         base_value: value,
         base_observed_at_unix_ms: observed_at_unix_ms,
+        regenerated: 0,
         gains: 0,
         losses: 0,
         value,
@@ -873,7 +1042,12 @@ fn booked(value: i64, gains: i64, losses: i64, changes: &[BookChange]) -> Option
 
 /// One key's new row after the run.
 enum KeyOutcome {
-    Booked(ResourceBookRow),
+    /// Workflow #522 BOOK-B4b-1: with whether the run opened the row and booked a change on it.
+    Booked {
+        row: ResourceBookRow,
+        opened: bool,
+        changed: bool,
+    },
     Stopped(ResourceBookRow, ResourceBookEndReason),
     Underflow(ResourceBookRow, u32),
     /// Workflow #522 BOOK-B4a-1: a row stopped before the run, for the reason it names, moved to the
@@ -881,39 +1055,68 @@ enum KeyOutcome {
     Followed(ResourceBookRow, ResourceBookEndReason),
 }
 
+/// Workflow #522 BOOK-B4b-1: what a run's end plans of one key ([`plan_key`]).
+struct KeyPlan {
+    /// What it does to the key's row; `None` leaves it as it is.
+    outcome: Option<KeyOutcome>,
+    drift: Option<BookDrift>,
+    compared: Option<ComparedRow>,
+}
+
 /// Plans a run's end on `book` (see the module documentation), with `bases` the active record of
 /// each of the run's keys and of each key of the book, `now_unix_ms` the Runtime clock, and
 /// `unreadable` when the stored book could not be read (no row opens then: what was held is not
-/// known). `None` when nothing is to be written or told.
+/// known). Its write is `None` when nothing is to be written or told; what it found and booked is
+/// answered beside it either way (Workflow #522 BOOK-B4b-1).
 pub(crate) fn book_run(
     book: &mut ResourceBook,
     run: &RunBooking,
     bases: &BTreeMap<String, BookBase>,
     now_unix_ms: u64,
     unreadable: bool,
-) -> Option<BookWrite> {
+) -> RunPlan {
     if run.at_entry {
-        return None;
+        return RunPlan::default();
     }
     let mut write = None;
     let mut followed = None;
     let mut underflows = Vec::new();
     let mut unwritten = Vec::new();
     let mut drifts = Vec::new();
+    let mut proof = RunProof::default();
     for fact_key in run.keys(book) {
-        let (outcome, drift) = plan_key(book, run, &fact_key, bases, now_unix_ms, unreadable);
+        let KeyPlan {
+            outcome,
+            drift,
+            compared,
+        } = plan_key(book, run, &fact_key, bases, now_unix_ms, unreadable);
         drifts.extend(drift);
+        proof
+            .compared
+            .extend(compared.map(|row| (fact_key.clone(), row)));
         let Some(outcome) = outcome else {
             continue;
         };
-        let (row, word) = match outcome {
-            KeyOutcome::Booked(row) => (row, ResourceBookWrite::Booked),
-            KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason)),
+        let (row, word, booked) = match outcome {
+            KeyOutcome::Booked {
+                row,
+                opened,
+                changed,
+            } => {
+                let booked = BookedRun {
+                    first_run: row.first_run.clone(),
+                    opened,
+                    changed,
+                };
+                (row, ResourceBookWrite::Booked, Some(booked))
+            }
+            KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason), None),
             KeyOutcome::Underflow(row, runs) => {
                 underflows.push((fact_key.clone(), runs));
                 (
                     row,
                     ResourceBookWrite::Stopped(ResourceBookEndReason::Underflow),
+                    None,
                 )
             }
             KeyOutcome::Followed(row, reason) => {
@@ -929,6 +1132,7 @@ pub(crate) fn book_run(
             unwritten.push(fact_key);
             continue;
         }
+        proof.booked.extend(booked.map(|run| (fact_key, run)));
         write = match (write, word) {
             (Some(ResourceBookWrite::Booked), _) | (_, ResourceBookWrite::Booked) => {
                 Some(ResourceBookWrite::Booked)
@@ -939,15 +1143,17 @@ pub(crate) fn book_run(
     }
     // A write that only moved stopped rows is named by the reason of the first of them.
     let write = write.or(followed);
-    (write.is_some() || !unwritten.is_empty() || !drifts.is_empty()).then_some(BookWrite {
-        write,
-        underflows,
-        unwritten,
-        drifts,
-    })
+    let write =
+        (write.is_some() || !unwritten.is_empty() || !drifts.is_empty()).then_some(BookWrite {
+            write,
+            underflows,
+            unwritten,
+            drifts,
+        });
+    RunPlan { write, proof }
 }
 
-/// What the run's end does to one key, and the drift its reading showed. Workflow #522 BOOK-B3 (the
+/// What the run's end does to one key, and what its reading showed. Workflow #522 BOOK-B3 (the
 /// coordinator's rulings of 12-20 on B3, rulings 20 to 25): the run's reading of the key is compared
 /// first ([`reconciled`]). A reading that drifted, and that no later reading of the run superseded,
 /// ends the row on it and the run books nothing more of the key (ruling 24). One a later reading
@@ -961,34 +1167,51 @@ fn plan_key(
     bases: &BTreeMap<String, BookBase>,
     now_unix_ms: u64,
     unreadable: bool,
-) -> (Option<KeyOutcome>, Option<BookDrift>) {
+) -> KeyPlan {
     let declared = run
         .bookings
         .iter()
         .filter(|booking| booking.fact_key == fact_key)
         .collect::<Vec<_>>();
     let stored = if unreadable { None } else { book.row(fact_key) };
+    let book_on = |row: Option<&ResourceBookRow>| {
+        book_key(row, run, fact_key, bases, now_unix_ms, unreadable)
+    };
+    let compared = |row: Option<&ResourceBookRow>, found| {
+        Some(ComparedRow {
+            first_run: row.and_then(|row| row.first_run.clone()),
+            found,
+        })
+    };
     match reconciled(run, fact_key, &declared, stored) {
-        None => (
-            book_key(stored, run, fact_key, bases, now_unix_ms, unreadable),
-            None,
-        ),
-        Some((drifted, drift, false)) => (
-            Some(KeyOutcome::Stopped(drifted, ResourceBookEndReason::Drift)),
-            Some(drift),
-        ),
-        Some((drifted, drift, true)) => {
-            let later = book_key(
-                Some(&drifted),
-                run,
-                fact_key,
-                bases,
-                now_unix_ms,
-                unreadable,
-            );
-            let outcome =
-                later.unwrap_or(KeyOutcome::Stopped(drifted, ResourceBookEndReason::Drift));
-            (Some(outcome), Some(drift))
+        None => KeyPlan {
+            outcome: book_on(stored),
+            drift: None,
+            compared: None,
+        },
+        Some(Reconciled::Matched { own }) => KeyPlan {
+            outcome: book_on(stored),
+            drift: None,
+            compared: compared(stored, Compared::Matched { own }),
+        },
+        Some(Reconciled::Drifted(drifted)) => {
+            let DriftedRow {
+                row,
+                drift,
+                superseded,
+            } = *drifted;
+            let later = if superseded {
+                book_on(Some(&row))
+            } else {
+                None
+            };
+            let compared = compared(Some(&row), Compared::Drifted);
+            let outcome = later.unwrap_or(KeyOutcome::Stopped(row, ResourceBookEndReason::Drift));
+            KeyPlan {
+                outcome: Some(outcome),
+                drift: Some(drift),
+                compared,
+            }
         }
     }
 }
@@ -1029,7 +1252,7 @@ fn book_key(
             .is_some_and(|reset| observed_at_unix_ms <= *reset)
     };
     let adjusted = trail.is_some_and(|trail| !trail.changes.is_empty());
-    let books = current
+    let succeeded = current
         && run.outcome_key.as_deref().is_some_and(|outcome_key| {
             if declared.is_empty() {
                 // Rulings 1 and 5: an adjustment's change goes into the row in force too; ruling
@@ -1040,6 +1263,15 @@ fn book_key(
                 !run.uncounted && declared.iter().all(|booking| booking.books_on(outcome_key))
             }
         });
+    // Workflow #522 BOOK-B4b-1: turns a booking of the key does not count are booked as none, never as
+    // one, and what the run ends for it says so.
+    let uncounted_turns = succeeded && declared.iter().any(|booking| !run.turns.counts(booking));
+    let books = succeeded && !uncounted_turns;
+    let unbooked = if uncounted_turns {
+        ResourceBookEndReason::TurnsUncounted
+    } else {
+        ResourceBookEndReason::RunUnbooked
+    };
     if books && !unreadable {
         // The row the run books on, and whether it is new; the confirmations it books after.
         let on = match (trail.map(|trail| &trail.root), row) {
@@ -1116,7 +1348,8 @@ fn book_key(
                     runs,
                 ));
             };
-            return Some(KeyOutcome::Booked(ResourceBookRow {
+            let changed = change_anything(&changes);
+            let row = ResourceBookRow {
                 state: ResourceBookState::InForce,
                 // The row rests on the key's record now: its write of the run, or its base.
                 base_event: trail
@@ -1130,7 +1363,12 @@ fn book_key(
                 as_of_unix_ms: now_unix_ms,
                 end: None,
                 ..row
-            }));
+            };
+            return Some(KeyOutcome::Booked {
+                row,
+                opened: new,
+                changed,
+            });
         }
     }
     // The second fix round's ruling 11: not booked, the key's trail starts on the run's own
@@ -1155,10 +1393,10 @@ fn book_key(
         return Some(KeyOutcome::Stopped(
             ended(
                 &opened(last_event, *value, *observed_at_unix_ms, now_unix_ms),
-                ResourceBookEndReason::RunUnbooked,
+                unbooked,
                 by,
             ),
-            ResourceBookEndReason::RunUnbooked,
+            unbooked,
         ));
     }
     // Not booked: the row in force on the record the key held before the run ends; a run of no
@@ -1167,8 +1405,8 @@ fn book_key(
     if rests(row) || (run.any_key && declared.is_empty() && row.state == ResourceBookState::InForce)
     {
         return Some(KeyOutcome::Stopped(
-            ended_by_run(row, trail, ResourceBookEndReason::RunUnbooked, by),
-            ResourceBookEndReason::RunUnbooked,
+            ended_by_run(row, trail, unbooked, by),
+            unbooked,
         ));
     }
     // Workflow #522 BOOK-B4a-1: a row stopped before the run goes where the run's writes took the

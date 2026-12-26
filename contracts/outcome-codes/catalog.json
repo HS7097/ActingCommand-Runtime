@@ -4407,7 +4407,7 @@
       }
     },
     "resource_book_problem": {
-      "description": "Why a stored resource book record (session.book) cannot be read whole by the version 1 format, or a row cannot be written into a book (Workflow #522 BOOK-B1, contracts/instance-fact-store.md \"Resource book facts\"). A record of any of them is read as no book: no row of it is taken.",
+      "description": "Why a stored resource book record (session.book) cannot be read whole by the book's format, or a row cannot be written into a book (Workflow #522 BOOK-B1, contracts/instance-fact-store.md \"Resource book facts\"). A record of any of them is read as no book: no row of it is taken.",
       "tokens": {
         "not_record_list": {
           "description": "The record holds no inline record_list: another value, or an artifact."
@@ -4416,7 +4416,7 @@
           "description": "The record holds no row, or its first row is no header row (row header)."
         },
         "version_unknown": {
-          "description": "The header names a schema_version other than actingcommand.resource-book.v1 (schema_version names it): a later or an unknown version, whatever members it holds."
+          "description": "The header names a schema_version other than actingcommand.resource-book.v1 and actingcommand.resource-book.v2 (schema_version names it): a later or an unknown version, whatever members it holds."
         },
         "instance_mismatch": {
           "description": "The header's instance is not the instance whose record it is (member instance)."
@@ -4428,7 +4428,7 @@
           "description": "A row lacks a member its kind holds (member names it; fact_key names the row's key when it could be read)."
         },
         "member_unknown": {
-          "description": "A row holds a member that no version 1 row of its kind has (member names it)."
+          "description": "A row holds a member that no row of its kind has in the header's version (member names it)."
         },
         "member_type_wrong": {
           "description": "A member holds another type of value than its own: a text, an integer or a timestamp in place of another (member names it)."
@@ -4437,7 +4437,7 @@
           "description": "A member holds a value of its type outside its range (member names it): an unknown state or end_reason word, a negative integer, an empty or overlong text, or a fact_key that is no reading key (resource. or inventory., never under inventory.list.)."
         },
         "row_inconsistent": {
-          "description": "A row's members contradict each other (member names the first that does): value is not base_value + gains - losses; first_run or last_run on a row of no run, or missing on a row of runs; end_reason on a row in force, or missing on an ended or held row; end_by without end_reason."
+          "description": "A row's members contradict each other (member names the first that does): value is not base_value + regenerated + gains - losses; first_run or last_run on a row of no run, or missing on a row of runs; end_reason on a row in force, or missing on an ended or held row; end_by without end_reason."
         },
         "key_duplicate": {
           "description": "Two rows name one fact_key (fact_key names it)."

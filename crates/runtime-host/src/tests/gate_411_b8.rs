@@ -359,7 +359,7 @@ fn policy_run(
 }
 
 // The select records among the records `query` selects, in ledger order.
-fn selections(host: &RuntimeHost, query: EventQuery) -> Vec<TaskSelectionRecord> {
+pub(super) fn selections(host: &RuntimeHost, query: EventQuery) -> Vec<TaskSelectionRecord> {
     let mut events = host
         .query_persisted_events_for_test(query)
         .expect("the run's records");

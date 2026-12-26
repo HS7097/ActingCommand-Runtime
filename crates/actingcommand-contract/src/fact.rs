@@ -1045,6 +1045,11 @@ mod gate_428_s168_lb1a;
 #[path = "fact/gate_522_book_b1.rs"]
 mod gate_522_book_b1;
 
+// Workflow #522 BOOK-B4b-1: version 2 of the resource book's format, and version 1 still read.
+#[cfg(test)]
+#[path = "fact/gate_522_book_b4b1.rs"]
+mod gate_522_book_b4b1;
+
 // Workflow #503 FACT-P (register §1.563): the instance fact read in pages, its members' shapes.
 #[cfg(test)]
 #[path = "fact/gate_503_factp.rs"]

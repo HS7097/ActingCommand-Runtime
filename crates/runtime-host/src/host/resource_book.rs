@@ -2,7 +2,7 @@
 
 //! Workflow #522 BOOK-B1 (the owner's plan for v1.0.0; the coordinator's rulings of 12-20;
 //! `contracts/instance-fact-store.md`, "Resource book facts"): the host side of an instance's
-//! resource book `session.book`, whose version 1 format is the contract crate's
+//! resource book `session.book`, whose format is the contract crate's
 //! (`actingcommand_contract::ResourceBook`).
 //!
 //! - **Write.** [`HostShared::edit_resource_book_under_gate`] reads the instance's record and the
@@ -92,15 +92,28 @@
 //! book met, one read again, a switch turned off long enough) the evaluation's path alone notes
 //! ([`HostShared::given_rows_under_gate`]), so that looking at a view never moves what the next
 //! evaluation reads.
+//!
+//! Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b): two things a run's end does
+//! for the gates that let a run spend to count on the book later, none of which reads them yet.
+//!
+//! - **Its dispatch is noted as it is made** ([`HostShared::note_book_dispatch`],
+//!   [`HostShared::note_book_package`]): whether it told its run to make one turn, which with how its
+//!   package makes its turns says what of them its bookings count
+//!   (`crate::resource_booking::CountedTurns`), and the keys its catalog task changes by the catalog
+//!   it was judged by, so a catalog put in force while it runs hides none of them
+//!   ([`HostShared::run_catalog_keys`]).
+//! - **What it found and booked** is noted with its package's content once the book's write is made
+//!   ([`BookUse::note_proof`], `crate::book_proof`), in memory only: a start knows none.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
 use super::*;
+use crate::book_proof::BookProofs;
 use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
-    BookBase, BookDrift, BookReading, BookRule, KeyRegeneration, KeyTrail, RunBooking, RunTrails,
-    TrailRoot, awaits_reading, book_run, catalog_book_keys, fact_capacity, key_regeneration,
-    row_state, stop_book,
+    BookBase, BookDrift, BookReading, BookRule, CountedTurns, KeyRegeneration, KeyTrail,
+    RunBooking, RunProof, RunTrails, TrailRoot, awaits_reading, book_run, catalog_book_keys,
+    fact_capacity, key_regeneration, row_state, stop_book,
 };
 use actingcommand_contract::{
     PoolBookState, PoolBookStop, PoolViewBook, RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY,
@@ -125,6 +138,8 @@ pub(super) struct BookUse {
     /// Workflow #522 BOOK-B4a-3: by instance alias, what of its book an evaluation does not take as
     /// it stands. In memory only: a start stops every row in force, which no longer needs it.
     doubts: Mutex<BTreeMap<String, BookDoubt>>,
+    /// Workflow #522 BOOK-B4b-1: which packages' bookings a real reading has matched. In memory only.
+    proofs: Mutex<BookProofs>,
     /// Workflow #522 BOOK-B4a-3, test only: how many times an evaluation's or an admission's inputs
     /// read an instance's book (never while its switch is off, but for the keys it was turned off
     /// on).
@@ -367,6 +382,23 @@ impl BookUse {
             .unwrap_or_default()
     }
 
+    /// Workflow #522 BOOK-B4b-1: notes what the end of a run on the instance `alias`, of the package
+    /// content `content`, found and booked ([`BookProofs::note`]), `refused` when the store refused
+    /// its write. A thread that ended while it held the notes may have left a drift half taken back:
+    /// nothing is proved then until it is proved again.
+    fn note_proof(&self, alias: &str, content: Option<&str>, proof: &RunProof, refused: bool) {
+        if *proof == RunProof::default() {
+            return;
+        }
+        let mut proofs = self.proofs.lock().unwrap_or_else(|poisoned| {
+            self.proofs.clear_poison();
+            let mut proofs = poisoned.into_inner();
+            *proofs = BookProofs::default();
+            proofs
+        });
+        proofs.note(alias, content, proof, refused);
+    }
+
     /// A write of the instance `alias`'s book failed at `at_unix_ms`.
     fn note_unwritten(&self, alias: &str, at_unix_ms: u64) {
         self.doubt(alias, |noted| {
@@ -426,9 +458,22 @@ pub(super) type GivenBookIdentities = BTreeMap<String, String>;
 struct BookPackage {
     /// The run's registered instance alias, the book's scope.
     alias: String,
+    /// Workflow #522 BOOK-B4b-1: its content, as its preparation measured it; `None` when it did not.
+    content: Option<String>,
     bookings: Vec<ResourceBookingDeclaration>,
+    /// Workflow #522 BOOK-B4b-1: what of the run's turns its bookings count.
+    turns: CountedTurns,
     /// The keys its adjustments change.
     adjusts: BTreeSet<String>,
+}
+
+/// Workflow #522 BOOK-B4b-1: the catalog task a run is a dispatch of, noted at the dispatch.
+#[derive(Debug, Clone)]
+struct DispatchedTask {
+    task_id: String,
+    /// The keys the task may change ([`catalog_book_keys`]) by the catalog the dispatch was judged
+    /// by; `None` when that catalog could not be read, which was told then.
+    keys: Option<BTreeSet<String>>,
 }
 
 /// Workflow #522 BOOK-B2: what a run's control notes for its end's book as the run goes
@@ -437,8 +482,9 @@ struct BookPackage {
 #[derive(Debug, Default)]
 pub(super) struct RunBookCell {
     package: OnceLock<BookPackage>,
-    /// Ruling 12: the catalog task the run is a dispatch of, noted while books are in use.
-    catalog_task: OnceLock<String>,
+    /// Ruling 12: the catalog task the run is a dispatch of, noted while books are in use, and for a
+    /// run whose package books.
+    dispatched: OnceLock<DispatchedTask>,
     confirmations: Mutex<Vec<(u64, String)>>,
     /// The review's 4(c): why the first confirmation that could not be counted was not.
     uncounted: OnceLock<Outcome>,
@@ -450,15 +496,10 @@ impl RunBookCell {
     pub(super) const fn new() -> Self {
         Self {
             package: OnceLock::new(),
-            catalog_task: OnceLock::new(),
+            dispatched: OnceLock::new(),
             confirmations: Mutex::new(Vec::new()),
             uncounted: OnceLock::new(),
         }
-    }
-
-    /// Ruling 12: notes the catalog task the run is a dispatch of.
-    pub(super) fn note_catalog_task(&self, task_id: &str) {
-        let _ = self.catalog_task.set(task_id.to_owned());
     }
 
     /// Notes one confirmation of the operation `operation_id`, which a booking counts, at its
@@ -488,13 +529,15 @@ impl RunBookCell {
         );
         Some(RunBookNotes {
             alias: package.alias,
-            catalog_task: self.catalog_task.get().cloned(),
+            content: package.content,
+            dispatched: self.dispatched.get().cloned(),
             uncounted: self.uncounted.get().cloned(),
             booking: RunBooking {
                 at_entry,
                 bookings: package.bookings,
                 confirmations,
                 uncounted: self.uncounted.get().is_some(),
+                turns: package.turns,
                 adjusts: package.adjusts,
                 any_key,
                 ..RunBooking::default()
@@ -507,7 +550,8 @@ impl RunBookCell {
 #[derive(Debug, Clone)]
 pub(super) struct RunBookNotes {
     alias: String,
-    catalog_task: Option<String>,
+    content: Option<String>,
+    dispatched: Option<DispatchedTask>,
     uncounted: Option<Outcome>,
     booking: RunBooking,
 }
@@ -781,15 +825,48 @@ impl HostShared {
         Ok(notes)
     }
 
+    /// Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b): notes on `cell`, as a
+    /// scheduled run is dispatched, the catalog task it is a dispatch of (`context`) and the keys that
+    /// task may change on its instance by the catalog the dispatch was judged by, read under the
+    /// policy lock, which its caller does not hold. A catalog that cannot be read is told, and the
+    /// run's end then stops every row of a key it does not book. Nothing fails here.
+    pub(super) fn note_book_dispatch(&self, cell: &RunBookCell, context: &PolicyRunContext) {
+        let task_id = context.catalog_task_id();
+        let alias = context.instance_alias();
+        let read = self.policy().and_then(|policy| {
+            let catalog = lock(policy, ResourceBookLocation::BookRun)?
+                .dispatched_catalog(context, ResourceBookLocation::BookRun)?;
+            Ok(catalog_book_keys(catalog.compiled(), task_id, alias))
+        });
+        let keys = match read {
+            Ok(keys) => Some(keys),
+            Err(error) => {
+                self.record_book_notes(BookNotes::failed(
+                    alias,
+                    ResourceBookLocation::BookRun,
+                    error,
+                ));
+                None
+            }
+        };
+        let _ = cell.dispatched.set(DispatchedTask {
+            task_id: task_id.to_owned(),
+            keys,
+        });
+    }
+
     /// Workflow #522 BOOK-B2: notes, before the run executes, what its package says of its book
     /// (its instance alias, its bookings, the keys its adjustments change) on its control's
-    /// `cell`. A package that books brings books into use; a package that books nothing notes
-    /// nothing while they are not in use. Nothing fails here.
+    /// cell. A package that books brings books into use; a package that books nothing notes
+    /// nothing while they are not in use. Workflow #522 BOOK-B4b-1: with its content as its
+    /// preparation measured it, and what of the turns the run makes its bookings count, `one_turn`
+    /// whether a policy dispatch told it to make one. Nothing fails here.
     pub(super) fn note_book_package(
         &self,
-        cell: &RunBookCell,
+        control: &ContainedRunControl,
         alias: &str,
         prepared: &actingcommand_execution_kernel::PreparedContainedTask,
+        one_turn: bool,
     ) {
         let bookings = prepared.resource_bookings();
         if bookings.is_empty() && self.book_use.since().is_none() {
@@ -809,9 +886,13 @@ impl HostShared {
                 )),
             }
         }
-        let _ = cell.package.set(BookPackage {
+        let _ = control.run_book().package.set(BookPackage {
             alias: alias.to_owned(),
+            content: control
+                .package_load()
+                .and_then(|load| load.content_hash.clone()),
             bookings: bookings.to_vec(),
+            turns: CountedTurns::of(&prepared.turns(), one_turn),
             adjusts: prepared.adjustment_keys().into_iter().collect(),
         });
     }
@@ -898,10 +979,11 @@ impl HostShared {
         }
         notes.booking.trails = trails.keys;
         notes.booking.readings = trails.readings;
-        if let Some(task_id) = &notes.catalog_task {
-            match self.run_catalog_keys(task_id, &alias) {
-                Ok(keys) => notes.booking.catalog = keys,
+        if let Some(dispatched) = &notes.dispatched {
+            match self.run_catalog_keys(dispatched, &alias) {
+                Ok(Some(keys)) => notes.booking.catalog = keys,
                 // The catalog's keys unread: the run stops every row of a key it does not book.
+                Ok(None) => notes.booking.any_key = true,
                 Err(error) => {
                     notes.booking.any_key = true;
                     failed(error);
@@ -937,18 +1019,27 @@ impl HostShared {
         Some(notes)
     }
 
-    /// Ruling 12 of the rulings table: the keys of the instance `alias`'s pools the active
-    /// catalog's task `task_id` consumes or produces, read under the policy lock; none without an
-    /// active catalog.
-    fn run_catalog_keys(&self, task_id: &str, alias: &str) -> RuntimeHostResult<BTreeSet<String>> {
-        self.policy().and_then(|policy| {
-            lock(policy, ResourceBookLocation::BookRun).map(|policy| {
-                policy
-                    .active_loaded()
-                    .map(|catalog| catalog_book_keys(catalog.compiled(), task_id, alias))
-                    .unwrap_or_default()
-            })
-        })
+    /// Ruling 12 of the rulings table: the keys of the instance `alias`'s pools the catalog task
+    /// `dispatched` consumes or produces: by the catalog its dispatch was judged by (Workflow #522
+    /// BOOK-B4b-1), and by the active one, read under the policy lock, which adds none when it does not
+    /// hold the task. `None` when the first could not be read at the dispatch, which was told then.
+    fn run_catalog_keys(
+        &self,
+        dispatched: &DispatchedTask,
+        alias: &str,
+    ) -> RuntimeHostResult<Option<BTreeSet<String>>> {
+        let Some(mut keys) = dispatched.keys.clone() else {
+            return Ok(None);
+        };
+        let active = lock(self.policy()?, ResourceBookLocation::BookRun)?.active_loaded();
+        if let Some(catalog) = active {
+            keys.extend(catalog_book_keys(
+                catalog.compiled(),
+                &dispatched.task_id,
+                alias,
+            ));
+        }
+        Ok(Some(keys))
     }
 
     /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): of `keys`,
@@ -1208,25 +1299,23 @@ impl HostShared {
             .filter(|(fact_key, _)| !changed(fact_key))
             .collect::<Vec<_>>();
         if !rest.is_empty()
-            && let Some(task_id) = &notes.catalog_task
+            && let Some(dispatched) = &notes.dispatched
         {
-            let of_catalog = match self.run_catalog_keys(task_id, &notes.alias) {
-                Ok(keys) => rest
-                    .iter()
-                    .filter(|(fact_key, _)| keys.contains(*fact_key))
-                    .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
-                    .max(),
-                Err(error) => {
+            let keys = self
+                .run_catalog_keys(dispatched, &notes.alias)
+                .unwrap_or_else(|error| {
                     self.record_book_notes(BookNotes::failed(
                         &notes.alias,
                         ResourceBookLocation::BookRun,
                         error,
                     ));
-                    rest.iter()
-                        .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
-                        .max()
-                }
-            };
+                    None
+                });
+            let of_catalog = rest
+                .iter()
+                .filter(|(fact_key, _)| keys.as_ref().is_none_or(|keys| keys.contains(*fact_key)))
+                .map(|(_, observed_at_unix_ms)| *observed_at_unix_ms)
+                .max();
             read_at_unix_ms = read_at_unix_ms.max(of_catalog);
         }
         if let Some(read_at_unix_ms) = read_at_unix_ms {
@@ -1266,6 +1355,7 @@ impl HostShared {
         booking.outcome_key = succeeded_on.map(str::to_owned);
         let books_anything = !booking.bookings.is_empty();
         let keys = booking.read_keys();
+        let mut proof = RunProof::default();
         let edited = self.edit_resource_book_under_gate(
             &notes.alias,
             ResourceBookLocation::BookRun,
@@ -1276,14 +1366,14 @@ impl HostShared {
             ),
             |book| books_anything || !book.is_empty(),
             |book, read, now_unix_ms| {
-                book_run(book, &booking, &read.bases, now_unix_ms, read.unreadable).map(|write| {
-                    BookEdit {
-                        write: write.write,
-                        subject: booking.run.clone(),
-                        underflows: write.underflows,
-                        unwritten: write.unwritten,
-                        drifts: write.drifts,
-                    }
+                let plan = book_run(book, &booking, &read.bases, now_unix_ms, read.unreadable);
+                proof = plan.proof;
+                plan.write.map(|write| BookEdit {
+                    write: write.write,
+                    subject: booking.run.clone(),
+                    underflows: write.underflows,
+                    unwritten: write.unwritten,
+                    drifts: write.drifts,
                 })
             },
         );
@@ -1291,6 +1381,13 @@ impl HostShared {
             BookNotes::failed(&notes.alias, ResourceBookLocation::BookRun, error)
         });
         edited.uncounted = notes.uncounted;
+        // Workflow #522 BOOK-B4b-1: what the run found and booked, in the same hold of the gate.
+        self.book_use.note_proof(
+            &notes.alias,
+            notes.content.as_deref(),
+            &proof,
+            edited.refused.is_some(),
+        );
         // Workflow #522 BOOK-B4a-3: before the gate is released, so that no evaluation reads the
         // rows this write left as they were.
         self.doubt_book(&mut edited);
@@ -2218,6 +2315,22 @@ impl RuntimeHost {
             .book_use
             .viewed_book_reads
             .load(Ordering::Acquire))
+    }
+
+    /// Workflow #522 BOOK-B4b-1, test only: the package contents proved for `fact_key` on the instance
+    /// `alias`.
+    pub(crate) fn proved_book_contents_for_test(
+        &self,
+        alias: &str,
+        fact_key: &str,
+    ) -> RuntimeHostResult<Vec<String>> {
+        Ok(self
+            .shared_ref(ResourceBookLocation::BookRun)?
+            .book_use
+            .proofs
+            .lock()
+            .expect("the proofs of the books")
+            .proved(alias, fact_key))
     }
 
     /// Workflow #522 BOOK-B5-1, test only: what is noted of the instance `alias`'s book beside it, as

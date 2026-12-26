@@ -2,31 +2,35 @@
 
 //! Workflow #522 BOOK-B1 (the owner's plan for v1.0.0: book what a run that succeeded gained and
 //! spent, so that fewer readings are needed; the coordinator's rulings of 12-20;
-//! `contracts/instance-fact-store.md`, "Resource book facts"): the version 1 format of an
-//! instance's resource book, the instance store record `session.book` that only the Runtime writes.
+//! `contracts/instance-fact-store.md`, "Resource book facts"): the format of an instance's resource
+//! book, the instance store record `session.book` that only the Runtime writes.
 //!
 //! The book never writes a reading's own record. Per booked key it holds the real reading it rests
-//! on (its base), the sums of the gains and of the losses the runs booked since, apart, how many
-//! runs booked, the first and the latest of them, the booked value, when it was set, and the row's
-//! state. One `record_list`: a header row first, then one row per key, in key order:
+//! on (its base), what the key regenerated since as far as it was booked, the sums of the gains and
+//! of the losses the runs booked since, apart, how many runs booked, the first and the latest of
+//! them, the booked value, when it was set, and the row's state. One `record_list`: a header row
+//! first, then one row per key, in key order:
 //!
-//! - `{row: "header", schema_version: "actingcommand.resource-book.v1", instance}`;
-//! - `{row: "key", fact_key, state, base_event, base_value, base_observed_at, gains, losses, value,
-//!   runs, as_of}`, with `first_run` and `last_run` on a row that booked at least one run, and
-//!   `end_reason`, with `end_by` when it names what did it, on an `ended` or `held` row.
+//! - `{row: "header", schema_version: "actingcommand.resource-book.v2", instance}`;
+//! - `{row: "key", fact_key, state, base_event, base_value, base_observed_at, regenerated, gains,
+//!   losses, value, runs, as_of}`, with `first_run` and `last_run` on a row that booked at least one
+//!   run, and `end_reason`, with `end_by` when it names what did it, on an `ended` or `held` row.
 //!
-//! The version is the header's. A version 1 reader takes exactly these members; a later version
-//! that adds members reads a version 1 row as one without them. A record a version 1 reader cannot
-//! read whole (another version, a member missing, unknown or of another type, members that
-//! contradict each other, two rows of one key) is unreadable as a whole ([`ResourceBookDefect`]):
-//! no row of it is taken. No declared number (an amount, a bound on runs) is stored: a row holds
-//! only what was booked.
+//! The version is the header's, and a row holds exactly its version's members. Version 2 (Workflow
+//! #522 BOOK-B4b-1) is the one written; a version 1 record is still read, its rows as ones that
+//! booked nothing regenerated (version 1 has no `regenerated`). A record that cannot be read whole
+//! (another version, a member missing, unknown or of another type, members that contradict each
+//! other, two rows of one key) is unreadable as a whole ([`ResourceBookDefect`]): no row of it is
+//! taken. No declared number (an amount, a bound on runs) is stored: a row holds only what was
+//! booked.
 
 use super::{FactContent, FactScalar, FactValue, is_list_reading_key, validate_fact_key};
 use std::collections::BTreeMap;
 
-/// The `schema_version` of a version 1 book, in its header row.
-pub const RESOURCE_BOOK_SCHEMA_VERSION: &str = "actingcommand.resource-book.v1";
+/// The `schema_version` of a book as it is written, version 2, in its header row.
+pub const RESOURCE_BOOK_SCHEMA_VERSION: &str = "actingcommand.resource-book.v2";
+/// Workflow #522 BOOK-B4b-1: the `schema_version` of a version 1 book, which is still read.
+const SCHEMA_VERSION_1: &str = "actingcommand.resource-book.v1";
 /// The `source_detector` of a book's record.
 pub const RESOURCE_BOOK_DETECTOR: &str = "runtime.resource-book";
 /// The prefix of a book record's `source_snapshot_id`, `resource_book:<write>:<subject>`
@@ -46,6 +50,7 @@ const STATE: &str = "state";
 const BASE_EVENT: &str = "base_event";
 const BASE_VALUE: &str = "base_value";
 const BASE_OBSERVED_AT: &str = "base_observed_at";
+const REGENERATED: &str = "regenerated";
 const GAINS: &str = "gains";
 const LOSSES: &str = "losses";
 const VALUE: &str = "value";
@@ -56,9 +61,9 @@ const AS_OF: &str = "as_of";
 const END_REASON: &str = "end_reason";
 const END_BY: &str = "end_by";
 
-/// The members of a version 1 header row.
+/// The members of a header row, of either version.
 const HEADER_MEMBERS: [&str; 3] = [ROW, SCHEMA_VERSION, INSTANCE];
-/// The members a version 1 key row may hold.
+/// The members a key row may hold in both versions; a version 2 row holds `regenerated` besides.
 const KEY_MEMBERS: [&str; 15] = [
     ROW,
     FACT_KEY,
@@ -86,7 +91,7 @@ crate::outcome_vocabulary! {
         NotRecordList => "not_record_list",
         /// The record's first row is no header row, or it holds no row.
         HeaderMissing => "header_missing",
-        /// The header names a `schema_version` other than version 1's.
+        /// The header names a `schema_version` that is not one this build reads.
         VersionUnknown => "version_unknown",
         /// The header names another instance than the one whose record it is.
         InstanceMismatch => "instance_mismatch",
@@ -159,11 +164,14 @@ pub enum ResourceBookEndReason {
     OutsideInput,
     /// The Runtime started.
     Restart,
+    /// Workflow #522 BOOK-B4b-1: a run that books the key succeeded, and how many turns it made
+    /// cannot be counted.
+    TurnsUncounted,
 }
 
 impl ResourceBookEndReason {
     /// Every reason, in declaration order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::RunUnbooked,
         Self::Underflow,
         Self::MaxRuns,
@@ -171,6 +179,7 @@ impl ResourceBookEndReason {
         Self::Takeover,
         Self::OutsideInput,
         Self::Restart,
+        Self::TurnsUncounted,
     ];
 
     /// The reason's word in a row.
@@ -183,6 +192,7 @@ impl ResourceBookEndReason {
             Self::Takeover => "takeover",
             Self::OutsideInput => "outside_input",
             Self::Restart => "restart",
+            Self::TurnsUncounted => "turns_uncounted",
         }
     }
 
@@ -213,11 +223,14 @@ pub struct ResourceBookRow {
     pub base_value: i64,
     /// When that reading was observed.
     pub base_observed_at_unix_ms: u64,
+    /// Workflow #522 BOOK-B4b-1: what the key regenerated since that reading, as far as it was
+    /// booked, 0 or more. No writer books any yet.
+    pub regenerated: i64,
     /// The sum of the gains booked on the base, 0 or more.
     pub gains: i64,
     /// The sum of the losses booked on the base, 0 or more, apart from the gains.
     pub losses: i64,
-    /// The booked value, `base_value + gains - losses`, 0 or more.
+    /// The booked value, `base_value + regenerated + gains - losses`, 0 or more.
     pub value: i64,
     /// How many runs booked on the base.
     pub runs: u32,
@@ -300,10 +313,10 @@ impl ResourceBook {
         let Some((header, rows)) = rows.split_first() else {
             return Err(ResourceBookDefect::of(ResourceBookProblem::HeaderMissing));
         };
-        read_header(header, instance)?;
+        let version = read_header(header, instance)?;
         let mut book = Self::default();
         for row in rows {
-            let (fact_key, read) = read_key_row(row)?;
+            let (fact_key, read) = read_key_row(row, version)?;
             if book.rows.contains_key(&fact_key) {
                 return Err(ResourceBookDefect::of(ResourceBookProblem::KeyDuplicate)
                     .with_fact_key(&fact_key));
@@ -429,26 +442,41 @@ fn bookable_fact_key(fact_key: &str) -> bool {
         && validate_fact_key(fact_key).is_ok()
 }
 
-/// The header row: version 1, exactly its members, the record's own instance. The version is
-/// read first, so a later version's header is that version's, whatever members it holds.
-fn read_header(row: &Row, instance: &str) -> Result<(), ResourceBookDefect> {
+/// Workflow #522 BOOK-B4b-1: the version a stored book's header names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BookVersion {
+    One,
+    Two,
+}
+
+/// The header row: a version this build reads, exactly its members, the record's own instance.
+/// The version is read first, so a later version's header is that version's, whatever members it
+/// holds.
+fn read_header(row: &Row, instance: &str) -> Result<BookVersion, ResourceBookDefect> {
     if !matches!(row.get(ROW), Some(FactScalar::String(kind)) if kind == ROW_HEADER) {
         return Err(ResourceBookDefect::of(ResourceBookProblem::HeaderMissing));
     }
-    let schema_version = member_text(row, SCHEMA_VERSION)?;
-    if schema_version != RESOURCE_BOOK_SCHEMA_VERSION {
-        return Err(ResourceBookDefect::of(ResourceBookProblem::VersionUnknown)
-            .with_schema_version(schema_version));
-    }
+    let version = match member_text(row, SCHEMA_VERSION)? {
+        RESOURCE_BOOK_SCHEMA_VERSION => BookVersion::Two,
+        SCHEMA_VERSION_1 => BookVersion::One,
+        other => {
+            return Err(ResourceBookDefect::of(ResourceBookProblem::VersionUnknown)
+                .with_schema_version(other));
+        }
+    };
     unknown_member(row, &HEADER_MEMBERS)?;
     if member_text(row, INSTANCE)? != instance {
         return Err(flaw(ResourceBookProblem::InstanceMismatch, INSTANCE));
     }
-    Ok(())
+    Ok(version)
 }
 
-/// One key row and its key; a defect of its members names the key when it could be read.
-fn read_key_row(row: &Row) -> Result<(String, ResourceBookRow), ResourceBookDefect> {
+/// One key row of a book of `version` and its key; a defect of its members names the key when it
+/// could be read.
+fn read_key_row(
+    row: &Row,
+    version: BookVersion,
+) -> Result<(String, ResourceBookRow), ResourceBookDefect> {
     match row.get(ROW) {
         Some(FactScalar::String(kind)) if kind == ROW_KEY => {}
         Some(FactScalar::String(_)) => {
@@ -463,13 +491,28 @@ fn read_key_row(row: &Row) -> Result<(String, ResourceBookRow), ResourceBookDefe
             flaw(ResourceBookProblem::MemberValueInvalid, FACT_KEY).with_fact_key(&fact_key)
         );
     }
-    let read = read_row_members(row).map_err(|defect| defect.with_fact_key(&fact_key))?;
+    let read = read_row_members(row, version).map_err(|defect| defect.with_fact_key(&fact_key))?;
     Ok((fact_key, read))
 }
 
-/// A key row's members but `row` and `fact_key`, checked whole as a written row is.
-fn read_row_members(row: &Row) -> Result<ResourceBookRow, ResourceBookDefect> {
-    unknown_member(row, &KEY_MEMBERS)?;
+/// A key row's members but `row` and `fact_key`, checked whole as a written row is. A version 1 row
+/// has no `regenerated` and is read as one that booked none.
+fn read_row_members(
+    row: &Row,
+    version: BookVersion,
+) -> Result<ResourceBookRow, ResourceBookDefect> {
+    let regenerated = match version {
+        BookVersion::One => {
+            unknown_member(row, &KEY_MEMBERS)?;
+            0
+        }
+        BookVersion::Two => {
+            let mut members = KEY_MEMBERS.to_vec();
+            members.push(REGENERATED);
+            unknown_member(row, &members)?;
+            member_count(row, REGENERATED)?
+        }
+    };
     let state = member_text(row, STATE)?;
     let state = ResourceBookState::from_word(state)
         .ok_or_else(|| flaw(ResourceBookProblem::MemberValueInvalid, STATE))?;
@@ -491,6 +534,7 @@ fn read_row_members(row: &Row) -> Result<ResourceBookRow, ResourceBookDefect> {
         base_event: member_text(row, BASE_EVENT)?.to_owned(),
         base_value: member_count(row, BASE_VALUE)?,
         base_observed_at_unix_ms: member_time(row, BASE_OBSERVED_AT)?,
+        regenerated,
         gains: member_count(row, GAINS)?,
         losses: member_count(row, LOSSES)?,
         value: member_count(row, VALUE)?,
@@ -506,7 +550,7 @@ fn read_row_members(row: &Row) -> Result<ResourceBookRow, ResourceBookDefect> {
 
 /// The rules of a row the format holds, for a row read and a row written alike: its texts are
 /// not empty and fit a fact's text, its integers are 0 or more, `value` is
-/// `base_value + gains - losses`, `first_run` and `last_run` are there exactly when `runs` is 1
+/// `base_value + regenerated + gains - losses`, `first_run` and `last_run` are there exactly when `runs` is 1
 /// or more, and an end exactly on an `ended` or `held` row.
 fn check_row(row: &ResourceBookRow) -> Result<(), ResourceBookDefect> {
     let texts = [
@@ -524,6 +568,7 @@ fn check_row(row: &ResourceBookRow) -> Result<(), ResourceBookDefect> {
     }
     let integers = [
         (BASE_VALUE, row.base_value),
+        (REGENERATED, row.regenerated),
         (GAINS, row.gains),
         (LOSSES, row.losses),
         (VALUE, row.value),
@@ -533,7 +578,8 @@ fn check_row(row: &ResourceBookRow) -> Result<(), ResourceBookDefect> {
             return Err(flaw(ResourceBookProblem::MemberValueInvalid, member));
         }
     }
-    let booked = i128::from(row.base_value) + i128::from(row.gains) - i128::from(row.losses);
+    let booked = i128::from(row.base_value) + i128::from(row.regenerated) + i128::from(row.gains)
+        - i128::from(row.losses);
     if booked != i128::from(row.value) {
         return Err(flaw(ResourceBookProblem::RowInconsistent, VALUE));
     }
@@ -621,6 +667,7 @@ fn key_row(fact_key: &str, row: &ResourceBookRow) -> Row {
             BASE_OBSERVED_AT.to_owned(),
             FactScalar::TimestampMs(row.base_observed_at_unix_ms),
         ),
+        (REGENERATED.to_owned(), FactScalar::Integer(row.regenerated)),
         (GAINS.to_owned(), FactScalar::Integer(row.gains)),
         (LOSSES.to_owned(), FactScalar::Integer(row.losses)),
         (VALUE.to_owned(), FactScalar::Integer(row.value)),
