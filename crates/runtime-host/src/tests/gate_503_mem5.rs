@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! #503 MEM-5 (0.12.190; `contracts/emulator-control.md`, "Physical memory"): an automatic emulator
+//! #503 MEM-5 (0.12.191; `contracts/emulator-control.md`, "Physical memory"): an automatic emulator
 //! start the commit and the spacing let go on waits, with the start turn and its key in hand, while
 //! the host's available physical memory is below `emulator_control.start_memory_reserve_bytes`, for
 //! at most `emulator_control.start_memory_wait_ms` from when the memory first held it; then it goes
@@ -40,7 +40,7 @@ const GIB: u64 = 1 << 30;
 /// The scripted physical memory in total.
 const TOTAL: u64 = 64 * GIB;
 /// `emulator_control.start_memory_reserve_bytes`'s default.
-const LINE: u64 = 10_737_418_240;
+const LINE: u64 = 6_442_450_944;
 /// An available commit no gate here holds a start for.
 const AMPLE: u64 = 32 * GIB;
 /// The spacing the hosts of `gate_503_mem` and `gate_503_mem3` name.
@@ -162,9 +162,9 @@ fn section(section: Value) -> actingcommand_contract::RuntimeConfigManifest {
 }
 
 // The line, a byte below it and a byte above it. A's automatic start reads one byte less than
-// 10 GiB available: it is held with the turn and its key, told once
+// 6 GiB available: it is held with the turn and its key, told once
 // (`emulator_autostart_memory_short`: the read, the total, the line), and still held, told nothing
-// more, at 5 s. At exactly 10 GiB, at 10 s, it goes on with one `emulator_autostart_memory_ready` of
+// more, at 5 s. At exactly 6 GiB, at 10 s, it goes on with one `emulator_autostart_memory_ready` of
 // the 10 s the episode lasted. B, next in line, reads a byte more than the line and starts 30 s after
 // A, the memory telling nothing. Both lines are also `runtime.failed` records under A, warning and
 // info.
@@ -237,7 +237,7 @@ fn mem5_1_a_byte_below_the_line_holds_the_start_told_once_and_at_the_line_it_goe
     host.close().expect("close host");
 }
 
-// The wait has an end, each start's own. The memory stays at 8 GiB and the longest wait is 60 s. A
+// The wait has an end, each start's own. The memory stays at 4 GiB and the longest wait is 60 s. A
 // is held at 59 999 ms and goes on at 60 000 ms all the same, told once as short and once as
 // `emulator_autostart_memory_waited_out` (60 000 ms, the read, the line). B, next in line, waits out
 // the 30 s spacing after A's Start, which is no wait for memory; held for memory from 90 s, its
@@ -249,7 +249,7 @@ fn mem5_2_a_start_that_waited_its_longest_goes_on_all_the_same_and_says_so() {
     let (a_state, b_state) = (x_state(), x_state());
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let commit = scripted_commit(Vec::new(), AMPLE);
-    let memory = memory_at(8 * GIB);
+    let memory = memory_at(4 * GIB);
     let host = mem_host(
         &root,
         &[(A, a, &a_state), (B, b, &b_state)],
@@ -279,10 +279,10 @@ fn mem5_2_a_start_that_waited_its_longest_goes_on_all_the_same_and_says_so() {
     assert_read(
         &the_one(&lines, HostCode::EmulatorAutostartMemoryShort),
         A,
-        8 * GIB,
+        4 * GIB,
     );
     let waited = the_one(&lines, HostCode::EmulatorAutostartMemoryWaitedOut);
-    assert_read(&waited, A, 8 * GIB);
+    assert_read(&waited, A, 4 * GIB);
     assert_eq!(waited.value("elapsed_ms"), Some(&json!(WAIT_MS)));
 
     // B reads at 60 s, held by the spacing, and is held for memory from 90 s.
@@ -293,7 +293,7 @@ fn mem5_2_a_start_that_waited_its_longest_goes_on_all_the_same_and_says_so() {
         count(lines, HostCode::EmulatorAutostartMemoryShort) == 2
     });
     let shorts = lines_of(&lines, HostCode::EmulatorAutostartMemoryShort);
-    assert_read(&shorts[1], B, 8 * GIB);
+    assert_read(&shorts[1], B, 4 * GIB);
     // At 100 s and 110 s, B's key renewed, then at 140 s and 149 999 ms.
     for step in [10_000, 10_000, 30_000, 9_999] {
         clock.advance(step);
@@ -309,7 +309,7 @@ fn mem5_2_a_start_that_waited_its_longest_goes_on_all_the_same_and_says_so() {
     );
     let waited = lines_of(&lines, HostCode::EmulatorAutostartMemoryWaitedOut);
     assert_eq!(waited.len(), 2);
-    assert_read(&waited[1], B, 8 * GIB);
+    assert_read(&waited[1], B, 4 * GIB);
     assert_eq!(waited[1].value("elapsed_ms"), Some(&json!(WAIT_MS)));
     assert_eq!(told(&lines), 4, "nothing ready, nothing told twice");
     let severities = records(&host)
@@ -375,7 +375,7 @@ fn mem5_4_a_pause_and_a_shutdown_end_the_wait_for_physical_memory() {
     let (a_state, b_state) = (x_state(), x_state());
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let commit = scripted_commit(Vec::new(), AMPLE);
-    let memory = memory_at(8 * GIB);
+    let memory = memory_at(4 * GIB);
     let host = mem_host(
         &root,
         &[(A, a, &a_state), (B, b, &b_state)],
@@ -421,7 +421,7 @@ fn mem5_4_a_pause_and_a_shutdown_end_the_wait_for_physical_memory() {
         .expect("B's wait interrupted");
     assert_eq!(told(&lines), 1, "A's short line alone");
     let short = the_one(&lines, HostCode::EmulatorAutostartMemoryShort);
-    assert_read(&short, A, 8 * GIB);
+    assert_read(&short, A, 4 * GIB);
     assert_eq!(
         (emulator_starts(&a_state), emulator_starts(&b_state)),
         (0, 0)
@@ -438,7 +438,7 @@ fn mem5_5_a_persons_start_is_never_held_for_physical_memory() {
     let (a_state, b_state) = (x_state(), x_state());
     let clock = Arc::new(ManualRuntimeClock::new(1_000, 0));
     let commit = scripted_commit(Vec::new(), AMPLE);
-    let memory = memory_at(8 * GIB);
+    let memory = memory_at(4 * GIB);
     let host = mem_host(
         &root,
         &[(A, a, &a_state), (B, b, &b_state)],
@@ -485,7 +485,7 @@ fn mem5_5_a_persons_start_is_never_held_for_physical_memory() {
 // The ladder's emulator-restart rung is held neither for physical memory nor behind a start that
 // waits for it, whether it asks the gate before its Stop (B has no idle action, so no wake can bring
 // it back) or after it (B's idle action stops its emulator). C's automatic start holds the turn and
-// waits for memory at 8 GiB. B's drill: its rung reads no physical memory and stops and starts B's
+// waits for memory at 4 GiB. B's drill: its rung reads no physical memory and stops and starts B's
 // emulator at once. C still waits, now for the spacing after B's Start; the memory back at the line,
 // it starts 30 s after B, its episode 30 s long.
 #[test]
@@ -499,7 +499,7 @@ fn mem5_6_the_ladders_rung_goes_ahead_of_a_start_that_waits_for_physical_memory(
         let (b_state, c_state) = (x_state(), x_state());
         let clock = Arc::new(ManualRuntimeClock::new(1_000_000, 0));
         let commit = commit_at(AMPLE);
-        let memory = memory_at(8 * GIB);
+        let memory = memory_at(4 * GIB);
         let host = mem3_host(
             &root,
             &clock,

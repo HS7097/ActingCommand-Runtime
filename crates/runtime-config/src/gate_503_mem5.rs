@@ -3,7 +3,7 @@
 // #503 MEM-5 (`contracts/runtime-config.md`, "The `emulator_control` section"; `actingd-config`
 // revision 66): the physical memory an automatic emulator start waits for, and how long at most, are
 // two keys of the `emulator_control` section. A file that names neither has the defaults file's
-// 10 GiB and 600 000 ms (source `default`, settable), and the section in effect reads them; their
+// 6 GiB and 600 000 ms (source `default`, settable), and the section in effect reads them; their
 // ranges are the key table's, 0 to one tebibyte and one second to one hour (no 0: the wait always
 // ends), and a value outside is `config_value_invalid` (`out_of_range`) in the file and in an
 // instruction; an instruction sets each over the default. The default of `start_spacing_ms` is two
@@ -21,8 +21,8 @@ const DEVICE: DeviceBounds = DeviceBounds {
     emulator_stop_ms: 200_000,
     emulator_start_ms: 190_000,
 };
-/// `emulator_control.start_memory_reserve_bytes`'s default: 10 GiB.
-const MEMORY_RESERVE_BYTES: u64 = 10_737_418_240;
+/// `emulator_control.start_memory_reserve_bytes`'s default: 6 GiB.
+const MEMORY_RESERVE_BYTES: u64 = 6_442_450_944;
 /// `emulator_control.start_memory_wait_ms`'s default: ten minutes.
 const MEMORY_WAIT_MS: u64 = 600_000;
 /// `emulator_control.start_spacing_ms`'s default: two minutes.
@@ -99,7 +99,7 @@ fn mem5_c_the_two_keys_and_the_spacing_default_from_the_defaults_file_bounded_an
     for (key, value) in [
         (
             START_MEMORY_RESERVE_BYTES,
-            FactScalar::Integer(i64::try_from(MEMORY_RESERVE_BYTES).expect("10 GiB is an i64")),
+            FactScalar::Integer(i64::try_from(MEMORY_RESERVE_BYTES).expect("6 GiB is an i64")),
         ),
         (START_MEMORY_WAIT_MS, FactScalar::DurationMs(MEMORY_WAIT_MS)),
         (START_SPACING_MS, FactScalar::DurationMs(SPACING_MS)),

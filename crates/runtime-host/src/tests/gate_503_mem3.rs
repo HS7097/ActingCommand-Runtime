@@ -141,7 +141,7 @@ fn id_text(instance: InstanceId) -> String {
 /// rung, the emulator restart, and respects no cool-down. #503 MEM-4 (0.12.120): the section's
 /// `start_ramp_reserve_bytes` is 0 unless `section` names it, so that the gate is this file's,
 /// the reserve alone; the share of the emulators just started is `gate_503_mem4`'s. #503 MEM-5
-/// (0.12.190): its `start_spacing_ms` is `SPACING_MS` unless `section` names it, since the shipped
+/// (0.12.191): its `start_spacing_ms` is `SPACING_MS` unless `section` names it, since the shipped
 /// two minutes last as long as a waiting claim's key.
 fn mem3_manifest(entries: &[(InstanceId, &str)], section: Value) -> RuntimeConfigManifest {
     let ids = entries

@@ -1110,7 +1110,7 @@ emulator restart's Start is an automatic start, so it asks the start gate of the
 passes only when no automatic start holds the start turn, no other rung's Start is under way (below)
 and the gate's decision passes (the available commit at or above the reserve, the spacing passed). It
 is not asked for physical memory ("Physical memory" below), and an automatic start that holds the
-turn waiting for that memory does not hold it (#503 MEM-5, since 0.12.190). A
+turn waiting for that memory does not hold it (#503 MEM-5, since 0.12.191). A
 pass stamps nothing: it marks the rung's Start as under way, in the start turn's memory, under the
 turn's lock. The mark is released when that Start returns (where the Start stamps the spacing, as
 every Start does, under the same lock) or when the rung ends in any other way (a failure, a holding
@@ -1795,7 +1795,7 @@ configuration does not carry it (a host started without actingd's manifest).
   `ullAvailPageFile`, beside the commit limit `ullTotalPageFile`; a page file that could still
   grow is not counted) must be at or above `emulator_control.start_commit_reserve_bytes` (default
   16 GiB; `0` turns the check off and reads nothing), and `emulator_control.start_spacing_ms`
-  (default 2 minutes since 0.12.190, 30 s before; `0` none) must have passed since the latest
+  (default 2 minutes since 0.12.191, 30 s before; `0` none) must have passed since the latest
   emulator Start of any kind returned from the provider. The claim reads the commit at once and then every 5 s, and reads both keys
   in effect at every tick, so an instruction applies at the next tick. While the gate holds, the
   claim keeps the turn and its key and ticks on, so the claims behind it wait for the turn as
@@ -1847,12 +1847,12 @@ configuration does not carry it (a host started without actingd's manifest).
   `commit_reserve_bytes` and, while the share is not 0, add it (`commit_ramp_reserve_bytes`) and
   the emulators counted (`commit_ramp_count`); either key `0`, or the reserve `0`, turns the share
   off and leaves the gate as it was.
-- **Physical memory (#503 MEM-5, since 0.12.190; the coordinator's rulings of 12-26).** A host can
+- **Physical memory (#503 MEM-5, since 0.12.191; the coordinator's rulings of 12-26).** A host can
   use up its physical memory while its commit is far from the limit, and an emulator started then
   slows every program on it. So an automatic start the commit and the spacing let go on also waits
   while the host's available physical memory (the sample the capture frame stores budget from, read
   beside the commit, at once and every 5 s) is below `emulator_control.start_memory_reserve_bytes`
-  (default 10 GiB; `0` turns the check off and reads nothing). It keeps the turn and its key and
+  (default 6 GiB; `0` turns the check off and reads nothing). It keeps the turn and its key and
   ticks on, and what ends the gate's wait above ends this one. Short physical memory only slows the
   host, so this wait has an end: `emulator_control.start_memory_wait_ms` (default 10 minutes) after
   the memory first held it the start goes on all the same. Each start waits its own time, counted on
@@ -1989,7 +1989,7 @@ configuration does not carry it (a host started without actingd's manifest).
   pause makes the claim yield). #503 MEM (since 0.12.102): the start gate's
   `emulator_autostart_commit_short`, `emulator_autostart_commit_ready` and
   `emulator_autostart_commit_unknown` ("Commit headroom and spacing" above) are report lines too,
-  beside their records; so are #503 MEM-5's (since 0.12.190) `emulator_autostart_memory_short`,
+  beside their records; so are #503 MEM-5's (since 0.12.191) `emulator_autostart_memory_short`,
   `emulator_autostart_memory_ready` and `emulator_autostart_memory_waited_out` ("Physical memory"
   above). EMU-BIND (since 0.12.28): `emulator_autostart_skipped` and
   `emulator_autostart_preparation_failed` with `watch_kind` `recognize` end the emulator watch's

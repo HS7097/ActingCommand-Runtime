@@ -29,7 +29,7 @@
 //! - `start_commit_reserve_bytes` (default 17 179 869 184, 16 GiB; `0` turns the headroom check
 //!   off): an automatic start whose turn has come waits while the host's available commit is below
 //!   it;
-//! - `start_spacing_ms` (default 120 000 since 0.12.190, 30 000 before; `0..=600000`, `0` no
+//! - `start_spacing_ms` (default 120 000 since 0.12.191, 30 000 before; `0..=600000`, `0` no
 //!   spacing): an automatic start waits until this long after the latest emulator Start of any kind
 //!   returned.
 //!
@@ -78,7 +78,7 @@
 //! #503 MEM-5 (`contracts/emulator-control.md`, "Physical memory"; `actingd-config` revision 66)
 //! adds the physical memory an automatic start waits for:
 //!
-//! - `start_memory_reserve_bytes` (default 10 737 418 240, 10 GiB; `0` checks nothing and reads
+//! - `start_memory_reserve_bytes` (default 6 442 450 944, 6 GiB; `0` checks nothing and reads
 //!   nothing): an automatic start whose turn has come, the commit and the spacing letting it go on,
 //!   waits while the host's available physical memory is below it;
 //! - `start_memory_wait_ms` (default 600 000; `1000..=3600000`): how long at most; then the start
@@ -335,7 +335,7 @@ const fn start_memory_row(name: &'static str, value_type: ValueType, range: KeyR
         default: DefaultSource::File,
         settable: Settable::Yes,
         reader: "MEM-5",
-        since: "0.12.190",
+        since: "0.12.191",
     }
 }
 

@@ -212,7 +212,7 @@
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
 //! gate holds until the commit is back at the reserve.
 //!
-//! #503 MEM-5 (0.12.190; `contracts/emulator-control.md`, "Physical memory"; the coordinator's
+//! #503 MEM-5 (0.12.191; `contracts/emulator-control.md`, "Physical memory"; the coordinator's
 //! rulings of 12-26, after two automatic starts on a host whose physical memory was nearly used up
 //! filled it, its commit far from its limit): once the commit and the spacing let a claim go on, the
 //! gate asks the host's available physical memory too (`actingcommand_host_metrics::

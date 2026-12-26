@@ -19,7 +19,7 @@
 //! instance unless a test names one) whose `start_ramp_reserve_bytes` is 0, so that the gate is
 //! this file's, the reserve alone; the share of the emulators just started is `gate_503_mem4`'s.
 //!
-//! #503 MEM-5 (0.12.190): the shipped `start_spacing_ms` is two minutes since then, as long as a
+//! #503 MEM-5 (0.12.191): the shipped `start_spacing_ms` is two minutes since then, as long as a
 //! waiting claim's key lasts. `manifest` names 30 s, so that the spacing passes in one step of the
 //! clock; test 7, which holds at the defaults, takes the shipped spacing in steps its key is
 //! renewed in. No host here has the physical memory's seam, so none asks for it (`gate_503_mem5`).
