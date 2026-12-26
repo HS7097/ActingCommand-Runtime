@@ -341,7 +341,10 @@ impl Bench {
             .with_config_manifest(RuntimeConfigManifest {
                 subsystems: Vec::new(),
                 parameters,
-            });
+            })
+            // No tick of the wall clock records anything here: `book_b5_e4` holds what two hosts
+            // recorded equal, however long a busy machine takes over either.
+            .with_performance_ticks_held_for_test();
         let reader = root.path().join(READER);
         if reader.exists() {
             configured =

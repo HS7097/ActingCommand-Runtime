@@ -1532,10 +1532,15 @@ is asked for the book.
     is `false`, and each key booked before is `stopped`, `switched_off` (or by its row's own end),
     until it is read.
   - The amounts are the evaluator's own (`pool_view_books`), never computed again here; the pool's
-    amount may still be unknown to an evaluation for another reason than its book (a run that was
-    handed a `run_cap` its reading does not show), which no member says. Of a pool that regenerates
-    the booked amount is an estimate on the low side: it regenerates from `as_of_unix_ms`, so what the
-    pool gained between the reading and then is not in it.
+    amount may still be unknown to an evaluation for another reason than its book. One is a run that
+    was handed a `run_cap` its reading does not show, which no member says. Another is a reading above
+    the capacity of a `ledger_fact` pool written as a number (the row's `current` above its
+    `capacity.value`) while the booked amount is within it: `book` is still `in_force` with that
+    amount, and a goal's gap and a `fact` trigger are judged by it, but a `resource_projection`
+    trigger, the reserves and every line take the pool as without a value, as they do of such a
+    reading without a book. Of a pool that regenerates the booked amount is an estimate on the low
+    side: it regenerates from `as_of_unix_ms`, so what the pool gained between the reading and then is
+    not in it.
   - Asking changes nothing: no evaluation reads, decides, records or counts anything else because a
     view was asked for the book before it.
 - **Bounded.** The rows are cut, in their order, once their JSON passes 256 KiB
