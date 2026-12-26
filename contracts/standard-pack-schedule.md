@@ -1492,7 +1492,7 @@ composition refused as a whole is held and its files and bound instances are unc
   0.12.53): `warnings` ends with one `standard_pack_line_trigger_redundant` per rule and pool ("A
   redundant trigger" below). SCHED-C1f (register §1.303; SCHED-C1f1, since 0.12.54): both answer
   `consumption_facts`, the rules whose consumption is read from a fact ("A run's consumption read
-  from a fact" above). Workflow #522 BOOK-B6 (since 0.12.189): both answer `resource_bookings`, the
+  from a fact" above). Workflow #522 BOOK-B6 (since 0.12.190): both answer `resource_bookings`, the
   bookings the packages declare, and list after the rules' other `warnings` one
   `standard_pack_booking_key_unread` per booked key nothing reads and one
   `standard_pack_booking_amount_differs` per rule whose whole amount of a pool is not the one its

@@ -571,7 +571,7 @@ package of the root declares variables, each variable that applies by who wrote 
 `[{name, standard_pack_problem}]`, absent when empty, each variable a package that counted as
 irreversible by the whole root declared, `variable_irreversible_by_root`, a member Workflow #455
 G-SLx, 0.12.78, removed with the rule); absent otherwise, so a root without variables answers as
-before. Workflow #522 BOOK-B6 (since 0.12.189; [resource-readings.md](resource-readings.md),
+before. Workflow #522 BOOK-B6 (since 0.12.190; [resource-readings.md](resource-readings.md),
 "Bookings", "The Lab's checks"): then `resource_bookings`, every booking the packages declare, absent
 when none books, and in `warnings`, before the variables' problems, `standard_pack_booking_key_unread`
 and `standard_pack_booking_amount_differs`. A root without any root file is

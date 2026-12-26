@@ -903,8 +903,8 @@ column means. 965 codes.
 | `stale_owner_epoch` | error | none | 0.12.0 | active | settled | written | The operation refers to an earlier Runtime owner epoch. |
 | `standard_pack_activity_profile_missing` | warning | declaration_error | 0.12.181 | active | settled | written | The schedule has rules for a server with no applicable activity profile. |
 | `standard_pack_benefit_undeclared` | warning | declaration_error | 0.12.32 | active | settled | written | A rule evaluated by net benefit lacks a required benefit declaration. |
-| `standard_pack_booking_amount_differs` | warning | declaration_error | 0.12.189 | active | pending | written | The result: the rule task_id of a standard-pack game root, held or not, writes that one run changes the pool pool_id by effect_amount (json_pointer the amount… |
-| `standard_pack_booking_key_unread` | warning | declaration_error | 0.12.189 | active | pending | written | The result: the package package_id of server in a standard-pack game root books the key fact_key (resource_bookings; json_pointer the first booking of the key… |
+| `standard_pack_booking_amount_differs` | warning | declaration_error | 0.12.190 | active | pending | written | The result: the rule task_id of a standard-pack game root, held or not, writes that one run changes the pool pool_id by effect_amount (json_pointer the amount… |
+| `standard_pack_booking_key_unread` | warning | declaration_error | 0.12.190 | active | pending | written | The result: the package package_id of server in a standard-pack game root books the key fact_key (resource_bookings; json_pointer the first booking of the key… |
 | `standard_pack_catalog_absent` | info | none | 0.12.68 | active | settled | written | The game root has no pack-catalog.json. |
 | `standard_pack_catalog_coverage` | info | none | 0.12.68 | active | settled | written | The package catalog check reports how many registered packages lack an entry. |
 | `standard_pack_catalog_display_invalid` | warning | declaration_error | 0.12.68 | active | settled | written | Catalog display metadata has a problem at the reported location. |
