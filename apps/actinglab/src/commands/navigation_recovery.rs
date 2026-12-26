@@ -903,7 +903,7 @@ pub(crate) fn page_detection_json(outcome: &PageDetectionOutcome) -> Value {
 }
 
 pub(crate) fn target_eval_json(evaluation: &TargetEvaluation) -> Value {
-    json!({
+    let mut answer = json!({
         "target": evaluation.id,
         "kind": format!("{:?}", evaluation.kind),
         "passed": evaluation.passed,
@@ -944,7 +944,12 @@ pub(crate) fn target_eval_json(evaluation: &TargetEvaluation) -> Value {
                 "expected": color.expected
             })
         })
-    })
+    });
+    // A colour share target's numbers, as the readers' evaluation carries them; none for any other.
+    if let Some(share) = &evaluation.color_share {
+        answer["color_share"] = json!(share);
+    }
+    answer
 }
 
 fn load_navigation_graph(

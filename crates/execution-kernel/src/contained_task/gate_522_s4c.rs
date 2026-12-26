@@ -93,6 +93,7 @@ fn found((x, y, width, height): (i32, i32, i32, i32)) -> TargetEvaluation {
         ocr: None,
         nn: None,
         color_digest: None,
+        color_share: None,
         composite: None,
         sample_evaluations: Vec::new(),
         sampling: None,

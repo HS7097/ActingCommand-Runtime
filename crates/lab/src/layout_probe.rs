@@ -1759,6 +1759,11 @@ fn declared(target: &RecognitionTarget) -> (&str, TargetKind, Option<ProbeRect>)
             TargetKind::ColorDigest,
             Some(rect(target.region)),
         ),
+        RecognitionTarget::ColorShare(target) => (
+            target.id.as_str(),
+            TargetKind::ColorShare,
+            Some(rect(target.region)),
+        ),
         RecognitionTarget::Composite(target) => (target.id.as_str(), TargetKind::Composite, None),
         RecognitionTarget::ValueTest(target) => (target.id.as_str(), TargetKind::ValueTest, None),
     }

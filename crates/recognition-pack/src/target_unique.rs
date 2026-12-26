@@ -314,6 +314,7 @@ impl RecognitionEvaluator {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,

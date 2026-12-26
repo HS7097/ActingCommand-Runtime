@@ -708,8 +708,9 @@ fn kp1_a_package_with_a_key_step_needs_revision_17_and_one_without_keeps_its_rev
     // an input's own display anchor, 52, a scan's drag whose pause is written as a range,
     // Realtime S1 53, a game root's `realtime.json`, Workflow #522 BOOK-B2 54, a task's bookings,
     // Workflow #522 S4e 55, a candidate layout's display anchor, Workflow #522 C2a 56, a game
-    // root's `display-calibration.json`, and 57, `unknown_screen` of `interrupts.json`.
-    assert_eq!(own, [3, KEY_REVISION + 40]);
+    // root's `display-calibration.json`, 57, `unknown_screen` of `interrupts.json`, and 58, a color
+    // probe's `share`.
+    assert_eq!(own, [3, KEY_REVISION + 41]);
     assert!(package_edge_holds(own, with_key));
     assert!(!package_edge_holds(earlier, with_key));
     assert!(package_edge_holds(own, without_key));

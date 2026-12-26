@@ -2366,8 +2366,8 @@ pub struct FieldListTask<'a> {
 /// - `end`: `page_ids` required, 1 or 2 distinct pages, each a field page and a terminal page of
 ///   the fields' (`fields_recorded`) mapping; `required` and `forbidden` as `start`'s.
 ///
-/// The targets of `required` and `forbidden` are template or colour targets of the task: the
-/// package parser checks them against the derived recognition pack and admission against the
+/// The targets of `required` and `forbidden` are template, colour or colour share targets of the
+/// task: the package parser checks them against the derived recognition pack and admission against the
 /// sealed one.
 pub fn validate_field_lists(
     lists: &[FieldListDeclaration],

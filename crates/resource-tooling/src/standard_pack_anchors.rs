@@ -156,6 +156,7 @@ fn target_id(target: &RecognitionTarget) -> &str {
         RecognitionTarget::Template(t) => &t.id,
         RecognitionTarget::Color(t) => &t.id,
         RecognitionTarget::ColorDigest(t) => &t.id,
+        RecognitionTarget::ColorShare(t) => &t.id,
         RecognitionTarget::Ocr(t) => &t.id,
         RecognitionTarget::Nn(t) => &t.id,
         RecognitionTarget::Composite(t) => &t.id,
@@ -187,6 +188,7 @@ fn target_anchors(
             }
         }
         RecognitionTarget::ColorDigest(t) => visit(DISPLAY_ANCHOR_MEMBER, t.display_anchor),
+        RecognitionTarget::ColorShare(t) => visit(DISPLAY_ANCHOR_MEMBER, t.display_anchor),
         RecognitionTarget::Ocr(t) => {
             if matches!(t.region, PackRegion::Rect(_)) {
                 visit(DISPLAY_ANCHOR_MEMBER, t.display_anchor);
