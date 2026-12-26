@@ -77,12 +77,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact directory failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not create the folder an artifact's object goes into, so that object was not published. In a running Runtime any artifact write that meets it (a captured frame, a run's diagnostics or attachments, an OCR or strategic report) halts the whole Runtime.",
+      "common_causes": "A file may stand where a folder is needed, or the volume may be full, missing or closed to writing.",
+      "handling": "Check the artifacts folder under the state root: every part of the path must be a folder, on a volume that is present and writable. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. A restart alone does not help while the cause stands: the next write into that folder halts the Runtime again. After the restart, check what the interrupted run or request had already done before repeating it. In an offline restore only that restore fails; clear the cause and restore into a new target. The frame cleaner reports a kept folder it cannot create as frame_retention_move_failed, not here."
     },
     "artifact_hash_mismatch": {
       "category": "error",
@@ -120,12 +120,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not issue the identity of a new artifact, or refused to open a stream without a positive creation time, so it published nothing and the ledger names no such artifact. No writer in this build is known to cause it; if one did, it would halt the whole Runtime.",
+      "common_causes": "An artifact of zero bytes, a creation time of zero or an exhausted 64-bit identifier counter. This build's writers pass nonempty bytes and a time read from the system clock, and a clock before 1970 is refused earlier as system_clock_invalid; only a clock standing at the very start of 1970 would give a zero time.",
+      "handling": "Treat it as an internal defect: keep the failure text, which names the refused field, with the operation and the build, and report it. Do not retry the write to get past it, and conclude nothing else from it. If host_halted is true, actingd stops: check the system clock, and after the restart check in the ledger what the interrupted run or request had already done before repeating it."
     },
     "artifact_issuer_failed": {
       "category": "error",
@@ -140,12 +140,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact issuer failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not set up its identifier issuer, either while opening or at the end of a verified read, after the bytes had already matched their reference; the read returned nothing. While the Runtime runs, reading back a captured frame for a page observation, a Lab operation, a recovery-ladder check or the end of a run halts the whole Runtime.",
+      "common_causes": "The system clock stood before 1970 at that moment. Exhausting the process's 64-bit issuer counter is the only other cause and is not expected. A start checks the clock earlier and refuses it as event_issuer_failed, so there the clock would have to move back meanwhile.",
+      "handling": "Set the system clock right; the object that was read is not at fault. When host_halted is true, actingd stops; a scheduled run has no receipt, so read actingd's final line. After the restart, check what the interrupted run or Lab operation had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) and an offline restore fail alone: repeat them once the clock is right, a restore into a new target. A start that fails with it succeeds once the clock is right."
     },
     "artifact_path_invalid": {
       "category": "error",
@@ -160,12 +160,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store's artifact-use-locks folder is a link or not a folder, or an object's .lock entry in it is a link or not a regular file, so the store did not touch the artifact. In a running Runtime any artifact write, or reading back a captured frame, that meets it halts the whole Runtime. A start that must finish an eviction left by an older Runtime fails on it.",
+      "common_causes": "Someone may have replaced the artifact-use-locks folder or a .lock file with a link, or put a folder under a lock's name. The code's other checks cannot fail in this build: an object key that would leave the store root is refused first by the reference check as artifact_reference_invalid, and the store makes every other name and stream it checks itself.",
+      "handling": "When the operation is artifact_material_use, stop the Runtime and every tool that uses the state root, then make artifact-use-locks a real folder holding only regular files; lock files are empty and are made again when needed. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. A restart alone does not help while the folder is wrong. After it, check what the interrupted run or request had already done before repeating it. Reading stored material (ReadMaterial, an offline tool) fails alone; under the operation recognize_artifact the folder to put right is the one of the request's source state root. With any other operation, keep the evidence and report an internal defect."
     },
     "artifact_publish_failed": {
       "category": "error",
@@ -240,12 +240,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact read budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read of stored material did not finish checking the object within its fixed four-second budget, so the reader returned no bytes. The answer is not_provided with the limit budget_exceeded. The stored object is untouched and the Runtime keeps running.",
+      "common_causes": "The volume was slow or busy, or the object is large: the whole object is read and checked even when only a range was asked for. In the Runtime the request's two ledger lookups use up the same four seconds.",
+      "handling": "Check the object's size and how busy or slow the volume is, then repeat the read when it is quieter. The budget is built in: no request member or setting raises it, and asking for a smaller range does not help. After one complete read the Runtime keeps an object of at most 8 MiB in memory for a time and cuts later ranges from it; a larger object is read whole for every range. The offline actingledger material command gives its reading step four seconds of its own."
     },
     "artifact_read_material_limit": {
       "category": "error",
@@ -340,12 +340,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact use lock failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not open or take the use lock that protects an artifact's file, so it did not write, read or delete that artifact. In a running Runtime any artifact write, or reading back a captured frame, that meets it halts the whole Runtime. A start that must finish an eviction left by an older Runtime fails on it.",
+      "common_causes": "The artifact-use-locks folder or a lock file in it could not be created or opened, for example because access was denied or a file stands in the folder's place. For a read, another program may still hold the object after three retries 20 ms apart.",
+      "handling": "Check access to the artifact-use-locks folder under the state root, and which program holds the object. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. Remove the cause first, because the next write fails the same way, and after the restart check what the interrupted run or request had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone: repeat it once the file is free. A failed offline restore needs a new target. Do not delete lock files while anything uses the state root."
     },
     "artifact_use_lock_missing": {
       "category": "error",
@@ -360,12 +360,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact use lock missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A check after opening an artifact's use lock found no lock file handle, so the write or deletion it guards would not have happened. This build cannot raise it: the lock is opened with permission to create it, and such an opening either returns a handle or fails as artifact_use_lock_failed.",
+      "common_causes": "None in this build. It would take an opening that neither failed nor returned a handle, which breaks an internal rule of the store.",
+      "handling": "Treat it as an internal defect: keep the failure text, the operation and the build, and report it. Do not retry, do not touch the lock files, and conclude nothing else from it. In a running Runtime any artifact write that met it would halt the whole Runtime, and a start would fail; if host_halted is true, check after the restart what the interrupted run or request had already done before repeating it."
     },
     "artifact_writer_poisoned": {
       "category": "error",
@@ -620,12 +620,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence artifact evicted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence exporter refuses a required frame whose artifact the ledger records as deleted, or as absent at recovery. This build has no path that reaches the check: the debug export is refused first, because no capture summary is ever committed under the debug run's own run id.",
+      "common_causes": "None in this build. The builder gives this code when the first eviction observation for a frame is valid and ended as deleted or as absent at recovery. An eviction that failed or is still open has its own code.",
+      "handling": "Seeing it means an export passed the capture-summary check that should have refused it. Keep the build id, the ledger and the artifact's eviction records, and report a defect. Do not retry the export, do not run the task again to get another frame, and conclude nothing else from it. If host_halted is true, the Runtime serves nothing until a restart. After the restart confirm that the ledger opened and the eviction records are still there; the debug run itself does not survive."
     },
     "evidence_artifact_eviction_failed": {
       "category": "error",
@@ -960,12 +960,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence manifest invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay of an evidence ZIP rejected its evidence/manifest.json: it does not decode, contradicts itself or lists its entries wrongly. The archive is not verified. The replay changed nothing and involved no Runtime.",
+      "common_causes": "With operation parse_evidence_manifest, the JSON is malformed or has a missing, unknown or mistyped member. With verify_evidence_manifest, one of these is wrong: the schema version; the ledger sequence bounds; the capture summary's sequence, which must lie inside them and before the terminal event; the terminal event's sequence, run id or correlation id, or its type, which must match task_outcome; an output path that is not absolute on this system; a repeated entry path; or an entry digest that is not sha256: and 64 lowercase hex digits.",
+      "handling": "Compare the ZIP's SHA-256 with the receipt of its export first, because replay checks that digest only after the manifest. If it differs, fetch the original file again. If it matches, check the members named by the cause, including whether the terminal event's type fits task_outcome, and report the build that made the archive. Do not edit the manifest to make it pass. The Lab's replay shows this code only inside the text of package_invalid. On a receipt of an export request, where it would halt the Runtime, it is an internal defect, because this build refuses every debug export earlier for want of a matching capture summary: keep the evidence and do not retry."
     },
     "evidence_manifest_missing": {
       "category": "error",
@@ -1060,12 +1060,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence package invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay of an evidence ZIP found that the package file name recorded in its manifest is not a plain file name. The archive is not verified; the package itself was not looked at.",
+      "common_causes": "The recorded name is empty, holds a slash or a backslash, or is not a file name by itself, such as a dot entry or, on Windows, a name with a drive prefix. The exporter applies the same rule before it records a name, so the manifest was edited or came from another producer.",
+      "handling": "Compare the ZIP's SHA-256 with the receipt of its export and get an intact copy from its producer; do not edit the manifest. The Lab's replay shows this code only inside the text of package_invalid. A debug_package receipt with this code is not about an archive: the Runtime passes only the last component of the package path it has just loaded. On Windows an ordinary path satisfies the rule, so the code there points to an internal defect: keep the evidence, report it and do not retry. On other systems a backslash in the package's file name causes it: rename the file and send the request again. That refusal does not halt the Runtime and starts no debug run."
     },
     "evidence_pinned_mismatch": {
       "category": "error",
@@ -1340,12 +1340,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store flush reserve invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a flush workspace reserve of zero bytes. This build has no path that gives this code: the reserve is fixed at 8 MiB, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. The Runtime always uses the built-in reserve, and no configuration key changes it. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_invalid": {
       "category": "error",
@@ -1380,12 +1380,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store memory limit invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a memory cap or a memory floor of zero bytes. This build has no path that gives this code: the Runtime sets no cap and a fixed floor of 256 MiB, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. No configuration key sets the cap or the floor. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid. Low host memory gives the warning frame_store_budget_floor_applied instead.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing about the host's memory from it. There is no setting to correct. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_ratio_invalid": {
       "category": "error",
@@ -1400,12 +1400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store ratio invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses a ratio that is not strictly between 0 and 1. This build has no path that gives this code: the similarity, pressure and hysteresis ratios are built-in constants, and a package that declares frame_store is refused when it is loaded, before Lab's copy of the check.",
+      "common_causes": "None in this build. The ratios in effect are 0.95 for similarity, 0.60, 0.75 and 0.90 for the pressure tiers and 0.10 for hysteresis, and no configuration key changes them. Package loading refuses any frame_store member of control.json as an unknown field, so Lab's check only ever sees an empty section. The callers of the check keep only its text and report frame_store_usage, invalid_frame_store_config or package_invalid.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct: the ledger_observer.buffer ratios belong to the ledger's own buffer. Do not add a frame_store member to a package, although Lab's schema output for control still lists it."
     },
     "frame_store_usage": {
       "category": "error",
@@ -1440,12 +1440,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store watermarks invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store's settings check refuses pressure ratios that do not rise strictly from tier 1 to tier 3. This build has no path that gives this code: the ratios are the built-in constants 0.60, 0.75 and 0.90, and nothing can change them.",
+      "common_causes": "None in this build. Two of the three ratios would have to be equal or out of order, but no configuration key exists for them, and package loading refuses any frame_store member of control.json as an unknown field. The callers of the check keep only its text and report frame_store_usage or invalid_frame_store_config.",
+      "handling": "Seeing it means an internal invariant is broken: keep the outcome and the build id, report a defect, do not retry and conclude nothing else from it. There is no setting to correct: the ledger_observer.buffer ratios belong to the ledger's own buffer, and Lab's retired tier flags are refused."
     },
     "invalid_frame_store_config": {
       "category": "error",
@@ -1540,12 +1540,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports screenshot name exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence exporter refuses a frame when the file name for its creation millisecond and all 9,999 numbered variants are already taken in the same archive. This build has no path that reaches the naming: the debug export is refused first, because no capture summary is ever committed under the debug run's own run id.",
+      "common_causes": "None in this build. More than 10,000 frames of one export would have to share one creation millisecond. The names are reserved in memory for that export only, so files already on disk play no part.",
+      "handling": "Seeing it means an export passed the capture-summary check that should have refused it. Keep the build id, the ledger and the frames' creation times, and report a defect. Do not retry the export, change capture times or delete files, and conclude nothing else from it. If host_halted is true, the Runtime serves nothing until a restart. After the restart confirm that the ledger opened; the debug run itself does not survive."
     },
     "sha256_invalid": {
       "category": "error",

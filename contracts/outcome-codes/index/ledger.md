@@ -289,7 +289,7 @@ means. 294 codes.
 | `subscription_sequence_invalid` | error | none | 0.12.0 | active | settled | written | A subscription event was not the next in sequence. |
 | `subscription_timeout` | error | none | 0.12.0 | active | settled | written | The live subscription wait expired without returning another event. |
 | `unsupported_event_schema` | error | none | 0.12.0 | active | settled | written | A ledger event did not declare the supported global schema. |
-| `unsupported_repair_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported repair schema. |
+| `unsupported_repair_schema` | error | none | 0.12.0 | active | settled | written | An offline read of a segment-format ledger met a repair-journal record whose schema_version is not the one this build reads. |
 | `unsupported_writer_schema` | error | none | 0.12.0 | active | settled | written | A decoded writer metadata record declares a schema version the ledger does not support. |
 | `writer_conflict` | error | none | 0.12.0 | active | settled | written | The operating system could not grant the ledger's exclusive writer lock immediately because it was already held. |
 | `writer_lock_unsafe` | error | none | 0.12.0 | active | settled | written | The ledger rejected an unsafe writer lock path before opening it. |

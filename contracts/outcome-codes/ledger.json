@@ -5752,12 +5752,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports unsupported repair schema.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline read of a segment-format ledger met a repair-journal record whose schema_version is not the one this build reads. The command stopped; no ledger record and no journal line was changed.",
+      "common_causes": "A line of ledger/repair-journal.jsonl was written by a build with another record format, or was altered afterwards. This build reads only actingcommand.ledger-repair.v1 and writes no repair records itself. A line that does not decode is corrupt_repair_journal; a v1 record with a wrong length or identity is invalid_repair_record.",
+      "handling": "The same root gives the same refusal every time, so running the command again does not help. Keep the whole root as it is, segments and journal included. Do not edit or delete the line: a ledger import uses this journal to confirm that every repair finished. Find out which build last wrote the root and read it with that build; if no build wrote that version, report the line as altered. A running Runtime is not affected: it never reads this journal, and a start on a segment ledger is refused with ledger_migration_required."
     },
     "unsupported_writer_schema": {
       "category": "error",
