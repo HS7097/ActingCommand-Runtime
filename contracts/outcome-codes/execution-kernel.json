@@ -4786,10 +4786,10 @@
     "observation_entry": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #386 SR-1: the observation of a task's entry page (the home entry, a linear task's first page, an entry before an application step) whose sampling timed out."
+      "description": "Observe the page a run must start from, before its first operation and again after a recovery, prerequisite or navigation package, or the screen shown before an initial application step. A linear block that goes again also waits here for the block's own first page."
     },
     "observation_before_input": {
       "owner": "execution-kernel",
@@ -4810,10 +4810,10 @@
     "observation_page_wait": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #386 SR-1: a wait for any page of the package outside a step (the run's first page, a wait between steps) whose sampling timed out."
+      "description": "Wait for any recognizable page of the package outside a step: the first page of a run without an entry check of its own, or a new one if the run holds no current page. A recognition-only task ends on that page; other runs choose their next operation from it."
     },
     "select_scan_start": {
       "owner": "execution-kernel",
@@ -4834,18 +4834,18 @@
     "select_scan_align": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session aligning a viewport and checking its coverage for gaps."
+      "description": "Place each screen of a select step's scan in the list: check that ordered pages start at the first, match later and corrective screens to earlier content by overlapping anchors or page order, confirm that a drag within a sought page stayed on it, and check coverage for gaps. An offline replay also names this stage for a corrective move its saved frames cannot show."
     },
     "select_scan_observe": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session reading a viewport's positions and checking its spacing."
+      "description": "Merge one viewport's readings into a select step's scan: match each position's identity to its earlier readings, then check the gaps between all rows so far and, at the start viewport, how far the first row lies from the readable band's edge."
     },
     "select_scan_end": {
       "owner": "execution-kernel",
@@ -4858,10 +4858,10 @@
     "select_scan_decide": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L3: a select step's scan session checking its coverage before the decision."
+      "description": "Check a select step's scan coverage before its decision: that every required position was read, that rows hold the declared number of columns (the last may hold fewer), and that the gaps across each row are within limits."
     },
     "select_decide": {
       "owner": "execution-kernel",
@@ -4890,10 +4890,10 @@
     "select_expect_identity": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #308 SEL-L4b: an expect_identity reading the destination page."
+      "description": "Read the identity on a step's matched destination page and compare it with the one a select step chose in this run, before the step counts as complete; wait steps, which send no input, use it too."
     },
     "read_list": {
       "owner": "execution-kernel",
@@ -4922,10 +4922,10 @@
     "encode_observation_fact": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Encoding a contained page observation fact."
+      "description": "Record recognition and candidate evidence as size-limited observation rows, and convert declared, matched or offset boxes to pixel geometry for projected elements, realtime clicks and, at package load, declared actions."
     },
     "project_observation": {
       "owner": "execution-kernel",

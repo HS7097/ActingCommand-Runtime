@@ -3389,12 +3389,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog generation source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded activation or rollback whose version or lineage does not follow from the generation active before it. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "A catalog.activated record kept the catalog id without a higher version, or a catalog.rolled_back record led neither to a lower version of the same id nor to another id's generation that had been active before. This build does not plan such a transition, so another build may have written the record.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the catalog.activated and catalog.rolled_back records in ledger order. If a newer build wrote them, run that build again; otherwise restore the whole state root from a backup made before the record and report the defect. Do not edit the ledger or repeat the switch."
     },
     "catalog_hash_invalid": {
       "category": "error",
@@ -3429,12 +3429,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog intent identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded catalog transition intent without an action id, so no outcome can be matched to it. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "This build refuses to write a transition intent without an action id, so the record may come from another build or from a Runtime defect. A ledger row edited by hand fails the ledger's own record check first, with another code.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same record, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Keep the ledger as evidence, find the catalog.transition_intent record without an action id and the build that wrote it, and report the defect. Restore the whole state root from a backup made before that record. Do not edit the ledger or repeat the switch."
     },
     "catalog_intent_source_conflict": {
       "category": "error",
@@ -3449,12 +3449,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog intent source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a transition intent that the Runtime's policy module did not record, or whose action id an earlier intent without an outcome already holds. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The record names another source, module or actor, or an action id was used twice. This build gives every catalog switch a new action id and a fixed origin, so the record may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the origin and action id of the catalog.transition_intent records in ledger order; an intent that an interrupted switch left without an outcome is not by itself the fault. Report the defect and restore the whole state root from a backup made before the conflicting record. Do not edit the ledger or add an outcome."
     },
     "catalog_legacy_pointer_pending": {
       "category": "error",
@@ -3589,12 +3589,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded activation, rollback or failed transition without an action id, so its intent cannot be found. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "This build checks that an outcome carries its intent's action id before it writes the outcome, so the record may come from another build or from a Runtime defect. A ledger row edited by hand fails the ledger's own record check first, with another code.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same record, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Keep the ledger as evidence, find the catalog.activated, catalog.rolled_back or catalog.transition_failed record without an action id and the build that wrote it, and report the defect. Restore the whole state root from a backup made before that record. Do not edit the ledger or repeat the switch."
     },
     "catalog_outcome_intent_missing": {
       "category": "error",
@@ -3609,12 +3609,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome intent missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded transition outcome whose action id belongs to no earlier intent that still lacks an outcome. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The intent is absent or comes later in the ledger, or an earlier outcome already answered it. This build records the intent durably before its single outcome, so the records may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the action ids of the catalog.transition_intent, catalog.activated, catalog.rolled_back and catalog.transition_failed records in ledger order. Report the defect and restore the whole state root from a backup made before the unmatched outcome. An intent added later cannot repair it; do not edit the ledger."
     },
     "catalog_outcome_source_conflict": {
       "category": "error",
@@ -3629,12 +3629,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog outcome source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog replay found a recorded transition outcome that shares its intent's action id but not its other details. No active catalog was established. The replay only reads the ledger; it runs at a Runtime start, in a project interface read and in actingd check-config.",
+      "common_causes": "The two records differ in origin, links, action, catalog id, version or hash, previous catalog hash or promotion. This build writes both from the same data, so the records may come from another build or from a Runtime defect.",
+      "handling": "At a start the Runtime does not start, and a restart replays the same records, so restarting does not help. host_halted true means a project interface read met it while the Runtime ran: the whole Runtime stopped, and its next start will refuse too. In check-config only that check fails. Compare the outcome with the catalog.transition_intent record of the same action id, member by member, and report the defect with both. Restore the whole state root from a backup made before the outcome. Do not edit either record or repeat the switch."
     },
     "catalog_plan_generation_mismatch": {
       "category": "error",
@@ -3729,12 +3729,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog pointer invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy catalog pointer was read but could not be decoded as a catalog pointer, so the active generation could not be loaded. operation names the pointer: load_active_catalog the active one in the state database, migrate_active_catalog the legacy file, project_policy_catalog the one a recorded migration stored.",
+      "common_causes": "The legacy active.json may be damaged, cut short or hand-edited. A pointer in the state database may hold members this build does not accept because another build wrote it; a damaged database row fails its integrity check first, with another code.",
+      "handling": "At a start the Runtime does not start, and restarting alone does not help. For migrate_active_catalog look at active.json in the state root's policy/catalogs directory: if the ledger already holds the pointer's state.migrated record, the file is a leftover, so move it out of the state root, keep it, and start again; otherwise restore the file from a backup. For the other two, run the build that wrote the state root, or restore the whole state root from a backup. With host_halted true the whole Runtime stopped while running, on a catalog switch that was rolled back or on a project interface read; the next start will refuse too. In check-config only that check fails."
     },
     "catalog_pointer_version_unsupported": {
       "category": "error",
@@ -3769,12 +3769,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog previous source mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Replaying the ledger's catalog history, the host met a successful transition whose previous catalog hash is not the generation active just before it (either one may be absent). The active catalog was not derived.",
+      "common_causes": "An earlier catalog activation, rollback or migration record is missing or altered, or the transition's own record is. The Runtime records a transition only over the generation that is active, so the other cause is a Runtime defect.",
+      "handling": "A start and actingd check-config refuse the state root, and every restart replays the same records and is refused again. A running Runtime meets it while answering a ProjectInterface request and halts (host_halted true). Keep the state root; restore it from a backup whose catalog history is whole, or report a defect. Do not edit the ledger or repeat the transition."
     },
     "catalog_projection_identity_mismatch": {
       "category": "error",
@@ -3889,12 +3889,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports catalog rollback source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Replaying the ledger's catalog history, the host met a successful rollback that names no previous generation before any activation or migration had made a catalog active. The active catalog was not derived.",
+      "common_causes": "The rollback record was altered or a Runtime defect wrote it: the Runtime records a rollback only while a catalog is active, and names that catalog. A rollback that names a missing previous generation is catalog_previous_source_mismatch instead.",
+      "handling": "A start and actingd check-config refuse the state root, and every restart replays the same records and is refused again. A running Runtime meets it while answering a ProjectInterface request and halts (host_halted true). Keep the state root; restore it from a backup whose catalog history is whole, or report a defect. Do not edit the ledger or repeat the rollback."
     },
     "catalog_source_hash_mismatch": {
       "category": "error",
@@ -11591,12 +11591,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner revision overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The last record of the owner journal already carries the largest 64-bit revision, so the next owner record could not be numbered. The host wrote no record for the change it was making.",
+      "common_causes": "Each owner record raises the revision by one, so ordinary use cannot reach the limit. The journal (owner.lock in the state root) was most likely altered or damaged in a way its own checks accept.",
+      "handling": "Restarting does not help: every start and every offline command that writes the owner journal (ledger-maintenance, claim-state-root, unlock-owner) reads the same record and is refused. If host_halted is true, a running Runtime halted while granting or ending a lease or while opening or closing a device: reconcile that work first. Keep a copy of the state root, then restore it from a backup or report the damage. Do not edit or reset the revision."
     },
     "owner_sync_failed": {
       "category": "error",
@@ -11734,12 +11734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's own check refused the performance monitor's settings. The start was refused before the state root was touched, or actingd check-config failed; nothing was written.",
+      "common_causes": "In this build only a performance.monitor.control_freshness_multiplier so large that its product with performance.monitor.sample_interval_ms does not fit in 64 bits gets this far. Every other bad monitor value is refused earlier by the configuration check, which names its key.",
+      "handling": "Lower performance.monitor.control_freshness_multiplier in the configuration file, or leave it out for the default, and run actingd check-config before starting. Starting again with the same file is refused again. If that value is ordinary, keep the file and report a defect: the host's check and the configuration check disagree."
     },
     "performance_contention_dispatch_deferred": {
       "category": "error",
@@ -11834,12 +11834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control config invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The performance controller's settings are invalid. With operation validate_performance_control_config a start or actingd check-config was refused and nothing was written; with apply_performance_control_resources a running Runtime found the heavy-dispatch limits in effect invalid and halted.",
+      "common_causes": "At a start or in check-config: performance.pacing.clock_jump_ms below the controller's fixed 4000 ms cooldown, which the configuration check accepts. While running there is no cause in this build: a zero limit, or a paused limit above the normal one, is refused when the file or an instruction is checked.",
+      "handling": "For a refused start or check-config, set performance.pacing.clock_jump_ms to 4000 or more, or leave it out for the default, and run actingd check-config again; the same file is refused at every start. For apply_performance_control_resources an internal invariant is broken: keep the ledger and the configuration in effect, report a defect and do not repeat the request."
     },
     "performance_control_duration_overflow": {
       "category": "error",
@@ -12589,12 +12589,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance threshold invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's own check found the performance monitor's pressure, severity or stutter thresholds inconsistent. No path in this build emits it: the configuration check refuses the same values first.",
+      "common_causes": "None in this build. The configuration check applies the same rules to performance.pressure.thresholds, performance.pressure.severity and performance.monitor.stutter_frame_gap_ms before the host receives them, and its refusal names the key.",
+      "handling": "If it appears, an internal invariant is broken: the start or actingd check-config was refused before anything was written. Keep the configuration file and the output and report a defect. Do not start again with the same file, and do not infer from this code which threshold is wrong."
     },
     "planning_document_invalid": {
       "category": "error",
@@ -15162,12 +15162,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Rebuilding scheduling outcomes from the ledger, the host found a scheduled run recorded as completed with success but no task terminal of that run before the completion record. The rebuild stopped; the run was not repeated.",
+      "common_causes": "The terminal record is absent, or its instance, correlation, task, run or lease identity differs from the completion's. The ledger may be damaged or altered, or a Runtime defect may have recorded a completion without its terminal.",
+      "handling": "If the Runtime did not start, restarting does not help: every start reads the same records. If a running Runtime halted while reconciling settlements, its next start meets them too. Compare the latest successful run of each task and instance, and earlier runs of tasks that declare a remedy, with its task terminal. Keep the state root; restore it from a backup or report a defect. Do not rerun the task or add a terminal to fill the gap."
     },
     "policy_run_terminal_not_unique": {
       "category": "error",
@@ -16904,12 +16904,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery environment not ready.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A recovery ladder's application or emulator restart rung could not prepare a working device connection, so the rung failed before running the startup package. The Runtime keeps running.",
+      "common_causes": "The connection check failed after the application restart rung stopped the application of an instance under a resource fence, before starting it again; or, after the emulator restart rung started the emulator and Android had booted, the check failed in a way that is not retried, or the readiness window ended after at least one failed check.",
+      "handling": "The ladder goes on to its next configured rung by itself; do not control the instance while the ladder holds it. Then read the rung's record and the instance's preparation records for the side that failed, capture or touch. After the application rung the application may still be stopped and the fence still in place; after the emulator rung the emulator was restarted. Verify that state and restore the connection before starting the application again."
     },
     "recovery_ladder_adb_not_ready": {
       "category": "error",
@@ -17224,12 +17224,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release failure fact undurable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A release switch was rolled back, but its failure record could not be built, written or read back, which halts the host. No path in this build emits it: no program switches a release set.",
+      "common_causes": "None in this build: only tests call the switch. In the code it follows a failed draft, check or append of the failure record, or a failed observation after the append, so the failure may already be recorded.",
+      "handling": "If it appears, an internal invariant is broken: keep the state root and report a defect. Do not switch again. If the failure was not recorded, the switch's intent has no outcome and every start is refused with release_transition_effect_unresolved, so a restart does not clear it. Do not infer the active release from this code."
     },
     "release_failure_identity_mismatch": {
       "category": "fatal",
@@ -17364,12 +17364,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release recovery cursor invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Reading release records at a start, the host received one whose ledger sequence was not after the last one read, or was past the head it reads through. The start is refused. No stored record can cause it in this build.",
+      "common_causes": "None in this build: the ledger reader selects only sequences inside the requested range, in order, and refuses a row whose stored sequence is not its record's (ledger_record_mismatch) before the host sees it. Only a defect in that reader could.",
+      "handling": "If it appears, an internal invariant is broken: keep the state root and the daemon's output and report a defect. A restart of the same build reads the same records, so do not rely on it. Do not edit the ledger or conclude from this code that a release record is damaged."
     },
     "release_recovery_member_invalid": {
       "category": "error",
@@ -21740,12 +21740,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A standard-pack game directory or root file, or the root directory itself (then without game), could not be read (an I/O failure other than a root file's absence; the OS error is the cause). Recorded at startup; a run that needs the root is refused in preparation (Workflow #373 NAV-6). A broken root never stops the Runtime.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not read the configured standard-pack root directory (then without game) or something in a game's root, or could not carry a scheduled package's path in a task request. path names the place.",
+      "common_causes": "The root directory is absent, or access to it, a root file or the tables folder failed; the linked cause is the OS error. A root file that is merely absent is not this code. Without a linked cause the package path is longer than 32 KiB or holds a NUL character.",
+      "handling": "Read path, game and the linked OS error, and restore access to that place. With an OS error the Runtime keeps running: a start or a schedule check records it and goes on, and only the run, Lab request or view that needed the root is refused. The root is read again each time, so no restart is needed. Without one the policy driver ends and the Runtime stops: shorten standard_packs.root or the package's directory before starting again."
     },
     "standard_pack_table_missing": {
       "category": "error",
@@ -22177,12 +22177,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "At start the recorded host.config_overrides fact is not of the shape this build writes; the start fails, and every later start until the ledger is repaired. Workflow #513 B1-1a: also an ApplyInstanceChange whose restore of the Runtime's own instruction values over the candidate refuses them as not of that shape, the Runtime's own failure (fatal), never the candidate's.",
-      "common_causes": "A ledger written by another build; for an ApplyInstanceChange, instruction values in effect that this build cannot restore, a defect of the Runtime.",
-      "handling": "Restore a ledger this build wrote, or move the state root aside."
+      "description": "At a start, the stored host.config_overrides fact is not a list of instruction rows this build can read, so the settings changed by instruction cannot be restored and the start fails. An instance change runs the same check on rows the Runtime has just generated; those always pass, so a failure there would be the Runtime's own defect and would halt it.",
+      "common_causes": "The fact is not the Runtime's own record list, or a row repeats a key, lacks a field it needs or holds a field, base source or channel this build does not know; a newer build may have written it. A key that is gone or a value that no longer fits only leaves a note and never gives this code.",
+      "handling": "Read operation. For restore_config_overrides, a restart reads the same fact and fails again: keep the state root and run the build that wrote the rows, or bring back a verified backup of the whole root. For apply_instance_change, nothing of the change was written and neither the candidate nor the stored fact is at fault: keep the request, the instruction values in effect and the first failure, and report a Runtime defect. If host_halted is true, check after the restart which settings and instances are in effect before trying another change."
     },
     "host_config_overrides_persist_failed": {
       "category": "error",
@@ -33735,10 +33735,10 @@
     "navigation_route": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Finding the fewest-hops route from the located page to a run's entry over navigation.json's edges (Workflow #373 NAV-5)."
+      "description": "Planning and checking a contained task's navigation to its entry page: entry pages the navigation data does not list, the route from the located page, the hop, locate and step limits, and the last check of the entry before the task's own package runs."
     },
     "navigation_hop": {
       "owner": "runtime-host",
@@ -34255,10 +34255,10 @@
     "recovery_ladder_drill": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: a person's drill of an instance's stuck-recovery ladder (DrillRecoveryLadder, Workflow #390 DRILL-1)."
+      "description": "Admitting a requested recovery ladder drill: checking that the device system supports it, that stuck recovery is enabled for the instance, and that no cooldown, other ladder, shutdown, pause, wait for a person, capacity limit or blackout holds it back."
     },
     "agent_wake_worker": {
       "owner": "runtime-host",
@@ -34359,10 +34359,10 @@
     "apply_instance_change": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.131",
-      "description": "A Runtime host operation (Workflow #513 B1-1a, ApplyInstanceChange): the reading of the named configuration file as the start reads it, and its comparisons with the configuration in use."
+      "description": "Checking a candidate configuration file's change of one instance in a dry run that changes nothing, or checking and applying the addition or removal of one instance while the Runtime runs. A UI-channel refusal of the request can also name this operation."
     },
     "apply_restored_backends": {
       "owner": "runtime-host",

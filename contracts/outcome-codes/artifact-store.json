@@ -1572,18 +1572,18 @@
     "admit_artifact_bytes": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: admit artifact bytes."
+      "description": "Obtain the capacity owner's decision for a target and byte count: before bytes are staged, when a pressure poll retries a refused frame, and for zero bytes when a stream opens or is sealed. Opening an evidence exporter also takes over the store's owner here, which no debug run of this build reaches."
     },
     "admit_frame_workspace": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: admit frame workspace."
+      "description": "Check the frame memory budget and reserve memory before a captured frame is admitted or copied, its PNG is encoded, its metadata and thumbnail are kept, or its material is read and written for publication."
     },
     "allocate_screenshot_name": {
       "owner": "artifact-store",
@@ -1604,10 +1604,10 @@
     "append_capture_pipeline_event": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: append capture pipeline event."
+      "description": "Mint an event ID and submit a capture policy, pressure, deduplication or missing-pin event with the links and timestamp its caller supplies. A deduplication event pairs the representative frame's links with the timestamp of the current recording or poll."
     },
     "append_evidence_export_event": {
       "owner": "artifact-store",
@@ -1620,10 +1620,10 @@
     "artifact_material_use": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: artifact material use."
+      "description": "Take an artifact's use lock and check the lock and the file before the artifact is published, restored, read or evicted. The frame cleaner also deletes a frame or diagnostic object, or moves a frame into its kept folder, here while it holds the lock."
     },
     "begin_artifact_stream": {
       "owner": "artifact-store",
@@ -1644,10 +1644,10 @@
     "build_capture_summary_record": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: build capture summary record."
+      "description": "Convert a capture summary's counts, completeness, frames and pins into a validated summary record, to check a newly built summary or to make the record a run commits with its terminal. The evidence export code also rebuilds it for comparison with the committed record, which no debug run of this build reaches."
     },
     "build_evidence_entries": {
       "owner": "artifact-store",
@@ -1764,10 +1764,10 @@
     "create_evidence_package": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create evidence package."
+      "description": "Check that a source package's file name is one plain file name and pair it with its verification status, when a debug run records the package it examined or an evidence manifest is verified. It is the package the evidence came from, not the evidence ZIP."
     },
     "create_evidence_temp": {
       "owner": "artifact-store",
@@ -1780,10 +1780,10 @@
     "create_screenshot_directory": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: create screenshot directory."
+      "description": "Create the screenshot directory for a name allocator that also checks the names of files already on disk. No program in this version uses that allocator or emits this location; the evidence exporter allocates screenshot names in memory."
     },
     "emit_capture_dedup_window": {
       "owner": "artifact-store",
@@ -1804,10 +1804,10 @@
     "flush_evidence_archive": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: flush evidence archive."
+      "description": "Pass a flush request from the evidence ZIP writer on to its staging file, apart from the durability sync after the ZIP is finished. No program in this version requests this flush or emits this location."
     },
     "format_screenshot_name": {
       "owner": "artifact-store",
@@ -1916,10 +1916,10 @@
     "persist_capture_frame": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: persist capture frame."
+      "description": "Check that a capture frame is still retained, hand it over for publication under its original context and count the stored reference, whether it was requested directly, pinned, flushed under memory pressure or still unpublished at the end of the capture."
     },
     "pin_frame": {
       "owner": "artifact-store",
@@ -1932,10 +1932,10 @@
     "publish_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: publish artifact."
+      "description": "Check that the destination is free and rename a verified staging file to its final path in the store: its object key, or the kept path when a kept frame is restored. A published object that fails its recheck is moved aside by the same step."
     },
     "publish_evidence_archive": {
       "owner": "artifact-store",
@@ -1988,10 +1988,10 @@
     "read_projected_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: read projected artifact."
+      "description": "Resolve an artifact reference and the store root, open the file at its object key or in the kept frame folders, and read its bytes. Listing the kept folders, which reads no file contents, also uses this location."
     },
     "read_projected_artifact_complete": {
       "owner": "artifact-store",
@@ -2028,10 +2028,10 @@
     "record_pressure_skip": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: record pressure skip."
+      "description": "Add the capture intervals skipped while capture is paused under memory pressure to the captured and dropped totals. No program in this version calls this operation or emits this location."
     },
     "recover_frame_capacity": {
       "owner": "artifact-store",
@@ -2100,10 +2100,10 @@
     "seal_artifact_stream": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: seal artifact stream."
+      "description": "Check that a stream belongs to this store and is still open, compare its reread staging bytes with the accumulated writes and issue the artifact reference, all before the file is published."
     },
     "seek_evidence_archive": {
       "owner": "artifact-store",
@@ -2140,10 +2140,10 @@
     "store_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: store artifact."
+      "description": "Take the store's writer lock and create the destination folder before a prepared write or a sealed stream is published; for a prepared write also issue its reference and check that its object key is free. A recorded failure cause whose own location is not registered is filed here too."
     },
     "store_evidence_archive": {
       "owner": "artifact-store",
@@ -2260,10 +2260,10 @@
     "verify_recovery_artifact": {
       "owner": "artifact-store",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store's operation or stage: verify recovery artifact."
+      "description": "Reread a stored artifact and compare it with its projected ledger reference after an offline restore found it in the target or copied it there. The evidence export code makes the same check on each captured frame, which no debug run of this build reaches."
     },
     "write_artifact_stream": {
       "owner": "artifact-store",

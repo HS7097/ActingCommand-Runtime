@@ -1878,10 +1878,10 @@
     "input_swipe": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Operation of an input backend: a swipe (an adb long tap is delegated as one)."
+      "description": "Run an ordinary swipe through the selected input backend. On the ADB shell backend it also names the bounds check of a long press, sent as a stationary swipe, and of each point of a segmented swipe; sending either of those has its own location."
     },
     "input_long_tap": {
       "owner": "device",

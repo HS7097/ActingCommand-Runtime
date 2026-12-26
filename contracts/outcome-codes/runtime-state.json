@@ -574,12 +574,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy detection quota projection invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored detection quota entry could not be decoded, or names another schema, instance or window than the one asked for, so the usage already spent in that window is unknown. A policy evaluation that reads it stops the whole Runtime. A start that reads it while replaying planning signals fails.",
+      "common_causes": "The row passed the store's own digest and tag checks, so it stands as it was written; for example a build with another row layout may have written it before an older build was put back. A row damaged after it was written is reported as projection_entry_invalid or projection_entry_integrity_mismatch instead.",
+      "handling": "Do not take the usage as zero and do not reserve detection runs from it. An evaluation leaves no request receipt, so read the daemon's final outcome; if some receipt has host_halted true, the whole Runtime stopped. Nothing rewrites the row: after a restart the first evaluation that needs the same instance and window reads it again and stops again. Keep the state root, find out which build wrote the row, and run that build or bring back a verified backup of the whole root; then compare the usage with the recorded detection signals."
     },
     "policy_planning_checkpoint_encode_failed": {
       "category": "error",
@@ -794,12 +794,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning signal projection invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored planning signal entry could not be decoded, or names another schema or signal id than the one asked for, so the Runtime cannot tell whether that signal was recorded. A policy evaluation, or any lookup or recording of a planning signal, that reads it stops the whole Runtime. A start that reads it, for example to restore a paused task, fails.",
+      "common_causes": "The row passed the store's own digest and tag checks, so it stands as it was written; for example a build with another row layout or a signal kind unknown to this one may have written it before an older build was put back. A row damaged after it was written is reported as projection_entry_invalid or projection_entry_integrity_mismatch instead.",
+      "handling": "Do not read this as proof that the signal was never recorded, and do not record it again. If a receipt has host_halted true, the whole Runtime stopped; a policy evaluation leaves no receipt, so read the daemon's final outcome. Nothing rewrites the row, so a restart that looks up the same signal fails or stops again. Keep the state root, find out which build wrote the row, and run that build or bring back a verified backup of the whole root; then compare the entry with the ledger's recorded signal."
     },
     "projection_entry_identity_invalid": {
       "category": "error",
@@ -834,12 +834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports projection entry integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored projection entry passed the format checks, but its payload digest or its integrity tag did not verify. A start refuses the store. While running, planning, fact or approval work that reads the row stops the whole Runtime, as would a release readiness check through the host API, which no command of this build starts.",
+      "common_causes": "The row was changed or damaged after it was written, or a row made with another state root's integrity key was put in its place. The tag covers the namespace, entry key, ledger position, payload and digest.",
+      "handling": "Keep the database, its key and the ledger as they are. The outcome does not name the row; operation tells where it was met, and validate_runtime_state is the check of all rows when the store is opened. A restart makes that check again and fails the same way. Bring back a verified backup of the whole state root and run full offline verification, then reconcile the entries with their ledger events. If a receipt has host_halted true, check what the interrupted work had committed before letting it run again; a policy evaluation leaves no receipt, so read the daemon's final outcome. Do not edit the database or replay the write."
     },
     "projection_entry_invalid": {
       "category": "error",
@@ -854,12 +854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports projection entry invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored projection entry broke the identity, position, size or JSON rules, or an entry being prepared had position zero or an empty or oversized payload. With a bad stored row a start refuses the store, and planning, fact or approval work that reads it while running stops the whole Runtime. A refused new entry is not written.",
+      "common_causes": "For a stored row: the table was changed or damaged outside the Runtime, or another build wrote the row under other limits; a payload must have 1 to 65536 bytes. For a new entry: this build's writers pass fixed or ledger positions and small records they have just encoded, so nothing is expected to reach that branch and it would point to a defect in the Runtime.",
+      "handling": "Read operation. validate_projection_entry is a refused new entry: nothing of it was stored; keep the evidence and report a defect, do not repeat the work. Any other operation is a stored row: keep the database, its key and the ledger. A restart checks every row again and fails the same way, so bring back a verified backup of the whole state root and run full offline verification, then reconcile the entries with their ledger events. If a receipt has host_halted true, check what the interrupted work had committed before resuming; a policy evaluation leaves no receipt, so read the daemon's final outcome."
     },
     "projection_entry_payload_invalid": {
       "category": "error",
@@ -2114,12 +2114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer target missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The active release pointer names a release whose generation record is not in the store, so the active release cannot be read. No command, request or start step of this build emits this: only the host API's release read and release switch reach the check, nothing calls them, and they rebuild the release history first, which refuses the same gap. Through them it would halt the host.",
+      "common_causes": "The generation record was lost or removed outside the Runtime; the table's own foreign key keeps the Runtime from leaving such a pointer. A start that meets the same gap refuses the store earlier, while it rebuilds the release history, normally as release_transition_history_conflict.",
+      "handling": "Seeing it means an internal rule was broken or something outside the shipped program read the release. Keep the database, its key, the ledger and the first failure, and report it. Do not repeat a release switch and do not conclude from it which release is active. A restart cannot bring the record back: the next start refuses the same store until a verified backup of the whole state root is put back."
     },
     "release_pointer_write_failed": {
       "category": "error",
@@ -3134,12 +3134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored migration record decoded correctly, but its own id differs from the row's id or its integrity tag did not verify. A start refuses the store. On a store whose active catalog was migrated from the old pointer file, a live project interface read checks that record again and halts the whole Runtime on a mismatch. So would a release readiness check through the host API, which no command of this build starts.",
+      "common_causes": "The record was changed or damaged after it was written, or a row made with another state root's integrity key was put in its place. The tag covers the row's id and the stored record bytes.",
+      "handling": "Keep the database, its key and the ledger as they are. A restart checks every migration record again and fails the same way, also after a live read halted the Runtime (host_halted true on its receipt; the read itself changed nothing). Bring back a verified backup of the whole state root, run full offline verification, and compare the migration with the state.migrated event in the ledger and the document history. Do not edit the row or repeat the migration."
     },
     "state_migration_invalid": {
       "category": "error",
@@ -3154,12 +3154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored migration record could not be decoded or broke the migration format, so the store cannot tell what was migrated. A start refuses the store. On a store whose active catalog was migrated from the old pointer file, a live project interface read decodes that record again and halts the whole Runtime when it fails.",
+      "common_causes": "The stored JSON, or its id, state key, schema versions or payload digest, is damaged, or another build wrote a layout this one does not read. Building a new migration record has the same code, but this build uses fixed names and versions and a digest it has just computed, which always pass, so that branch would be a defect in the Runtime.",
+      "handling": "Keep the database, its key and the ledger as they are. A restart decodes every migration record again and fails the same way, also after a live read halted the Runtime (host_halted true on its receipt; the read itself changed nothing). If another build wrote the record, run that build; otherwise bring back a verified backup of the whole state root and run full offline verification, then compare the migration with the state.migrated event in the ledger. Do not edit the row or repeat the migration."
     },
     "state_migration_query_failed": {
       "category": "error",
@@ -3294,12 +3294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration state missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store has the record of the active catalog's migration from the old pointer file, but not the catalog document that record describes. A start that meets the gap fails. A live project interface read that meets it halts the whole Runtime.",
+      "common_causes": "With operation read_catalog_migration, no revision in the document history has the migration's target schema and payload digest; an older revision may have been lost, or the database's tables may come from different copies. With operation migrate_state_document, only at a start that still finds the old pointer file active.json in the state root's catalog store, the migration record is there but the current catalog document is not.",
+      "handling": "Nothing rebuilds the missing document, so a restart fails the same way, also after a live read halted the Runtime (host_halted true on its receipt; the read itself changed nothing). Keep the database, its key and the ledger, and the catalog store's active.json if it is there. Bring back a verified backup of the whole state root in which the catalog document, its history and the migration record belong together, then compare them with the ledger's catalog events. Do not delete the migration record or import the pointer file again to fill the gap."
     },
     "state_migration_write_failed": {
       "category": "error",
@@ -3670,26 +3670,26 @@
     "persist_approval_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: persist approval projection."
+      "description": "Checking an approval decision, its ledger events and its stored projection row while it is prepared, applied, read back after a failed joint commit, or rebuilt from the recorded decisions, including a failed rollback of that rebuild."
     },
     "persist_fact_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: persist fact projection."
+      "description": "Checking the tombstone of an invalidated fact snapshot, its key and its ledger events while it is prepared, applied, read back after a failed joint commit, or looked up when fact events are replayed or a publication is checked."
     },
     "persist_planning_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: persist planning projection."
+      "description": "Checking planning signals, detection quota rows and the planning checkpoint while they are prepared, applied, read back after a failed joint commit, recovered from the ledger, or looked up by the policy host, including a failed rollback of that recovery."
     },
     "prepare_approval_projection": {
       "owner": "runtime-state",
@@ -3742,10 +3742,10 @@
     "prepare_release_stage": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: prepare release stage."
+      "description": "Staging a release set: acquiring state access, checking any generation already recorded under its release ID, and, once its artifact files are published, rechecking the stored files. No production caller reaches this in this version."
     },
     "prepare_release_transition": {
       "owner": "runtime-state",
@@ -3814,10 +3814,10 @@
     "query_state_document_revision": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: query state document revision."
+      "description": "Checking that a document revision fits SQLite and reading its history row, to compare with the active catalog document after a failed joint commit or with the release baseline document. The public document rollback also uses it but has no production caller in this version."
     },
     "query_state_migration": {
       "owner": "runtime-state",
@@ -3950,10 +3950,10 @@
     "recover_approval_projections": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: recover approval projections."
+      "description": "Acquiring the state connection to rebuild the stored approval rows from the recorded decisions, or validating a stored approval row on its own before it is compared with those decisions."
     },
     "recover_fact_projections": {
       "owner": "runtime-state",
@@ -3990,10 +3990,10 @@
     "release_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: release state."
+      "description": "Shared release state work: opening transactions, querying, encoding, decoding and checking release rows and their ledger sources, and committing a legacy source binding. Production reaches it only in startup reconciliation; staging, which also writes the generation row here, switching and active-release reads have no production caller in this version."
     },
     "resolve_release_artifact": {
       "owner": "runtime-state",
@@ -4006,10 +4006,10 @@
     "rollback_state_document": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: rollback state document."
+      "description": "Checking a document rollback request and its older target revision, then committing the new revision copied from it. No production caller uses this public store method in this version."
     },
     "snapshot_state_for_maintenance": {
       "owner": "runtime-state",
@@ -4022,10 +4022,10 @@
     "stage_release": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: stage release."
+      "description": "Validating a release manifest and copying, verifying and publishing its artifact files; the direct store method also writes and commits the generation here, while the host records it in its joint ledger transaction. Neither path has a production caller in this version."
     },
     "validate_projection_entry": {
       "owner": "runtime-state",
@@ -4038,18 +4038,18 @@
     "validate_runtime_state": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: validate runtime state."
+      "description": "Validating the stored documents, projection entries and release pointers in one read snapshot, with current documents and the active pointer checked against their histories, whenever the state store is opened and again before its maintenance digest is computed."
     },
     "validate_state_document": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: validate state document."
+      "description": "Checking the schema version, size and JSON of a document payload supplied for a state write or migration, after its key is checked: when the work is prepared and again inside its transaction."
     },
     "validate_state_key": {
       "owner": "runtime-state",
@@ -4062,10 +4062,10 @@
     "verify_fact_projection": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: verify fact projection."
+      "description": "Rereading a stored fact tombstone when fact events are replayed or a publication is checked: acquiring the state connection, and validating the reread row before it is compared with the tombstone already found."
     },
     "verify_release_atomic_ready": {
       "owner": "runtime-state",
@@ -4094,10 +4094,10 @@
     "write_projection_entry": {
       "owner": "runtime-state",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store's operation or stage: write projection entry."
+      "description": "Writing a projection row inside a transaction: checking its ledger sequence and payload against the stored row, then inserting or updating it. The public single-entry writer, which also refuses reserved namespaces and commits here, has no production caller in this version."
     }
   }
 }

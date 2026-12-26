@@ -122,32 +122,32 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `catalog_generation_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog generation identity mismatch. |
 | `catalog_generation_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog generation invalid. |
 | `catalog_generation_publish_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog generation publish failed. |
-| `catalog_generation_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog generation source conflict. |
+| `catalog_generation_source_conflict` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a recorded activation or rollback whose version or lineage does not follow from the generation active before it. |
 | `catalog_hash_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog hash invalid. |
-| `catalog_intent_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog intent identity missing. |
-| `catalog_intent_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog intent source conflict. |
+| `catalog_intent_identity_missing` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a recorded catalog transition intent without an action id, so no outcome can be matched to it. |
+| `catalog_intent_source_conflict` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a transition intent that the Runtime's policy module did not record, or whose action id an earlier intent without an outcome… |
 | `catalog_legacy_pointer_pending` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog legacy pointer pending. |
 | `catalog_manifest_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest encode failed. |
 | `catalog_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest invalid. |
 | `catalog_migration_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration missing. |
 | `catalog_migration_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source conflict. |
 | `catalog_migration_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
-| `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome identity missing. |
-| `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome intent missing. |
-| `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome source conflict. |
+| `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a recorded activation, rollback or failed transition without an action id, so its intent cannot be found. |
+| `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a recorded transition outcome whose action id belongs to no earlier intent that still lacks an outcome. |
+| `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | settled | written | The policy catalog replay found a recorded transition outcome that shares its intent's action id but not its other details. |
 | `catalog_plan_generation_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog plan generation mismatch. |
 | `catalog_pointer_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog pointer cleanup failed. |
 | `catalog_pointer_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog pointer encode failed. |
 | `catalog_pointer_generation_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog pointer generation mismatch. |
-| `catalog_pointer_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog pointer invalid. |
+| `catalog_pointer_invalid` | error | none | 0.12.0 | active | settled | written | The policy catalog pointer was read but could not be decoded as a catalog pointer, so the active generation could not be loaded. |
 | `catalog_pointer_version_unsupported` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog pointer version unsupported. |
-| `catalog_previous_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog previous source mismatch. |
+| `catalog_previous_source_mismatch` | error | none | 0.12.0 | active | settled | written | Replaying the ledger's catalog history, the host met a successful transition whose previous catalog hash is not the generation active just before it (either one… |
 | `catalog_projection_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog projection identity mismatch. |
 | `catalog_projection_position_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog projection position invalid. |
 | `catalog_projection_query_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog projection query failed. |
 | `catalog_replace_version_not_newer` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog replace version not newer. |
 | `catalog_rollback_not_older` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog rollback not older. |
-| `catalog_rollback_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog rollback source missing. |
+| `catalog_rollback_source_missing` | error | none | 0.12.0 | active | settled | written | Replaying the ledger's catalog history, the host met a successful rollback that names no previous generation before any activation or migration had made a… |
 | `catalog_source_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog source hash mismatch. |
 | `catalog_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog source missing. |
 | `catalog_state_create_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog state create failed. |
@@ -487,7 +487,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `governance_connection_state_conflict` | error | none | 0.12.0 | retired | pending | TBD | Retired (Workflow #434 LAB-6S4a): DeclareGovernanceIdentity and RecordApprovalDecision went, and with them every path that emitted this code; a record that… |
 | `held_timeout` | error | none | 0.11.6 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path… |
 | `host_config_overrides_fact_clock_overflow` | error | none | 0.12.0 | active | settled | written | The host could not assign a later observation time to a configuration fact. |
-| `host_config_overrides_fact_invalid` | error | none | 0.12.0 | active | pending | written | At start the recorded host.config_overrides fact is not of the shape this build writes; the start fails, and every later start until the ledger is repaired. |
+| `host_config_overrides_fact_invalid` | error | none | 0.12.0 | active | settled | written | At a start, the stored host.config_overrides fact is not a list of instruction rows this build can read, so the settings changed by instruction cannot be… |
 | `host_config_overrides_persist_failed` | error | none | 0.12.0 | active | pending | written | A ConfigureSettings change could not record host.config_overrides; nothing changed and the request is refused (caused_by: the ledger's refusal). |
 | `host_config_value_type_invalid` | error | none | 0.12.0 | active | pending | TBD | A value the configuration in effect holds, or an identity a configuration record needs, is not of the type the reader expects (an internal invariant). |
 | `host_key_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports host key request invalid. |
@@ -703,7 +703,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `owner_record_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner record encode failed. |
 | `owner_released` | info | none | 0.12.0 | active | settled | written | The start released the previous owner, whose process had exited although its last journal record declared resources in use or unconfirmed: owner_pid is that… |
 | `owner_resource_unconfirmed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner resource unconfirmed. |
-| `owner_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner revision overflow. |
+| `owner_revision_overflow` | error | none | 0.12.0 | active | settled | written | The last record of the owner journal already carries the largest 64-bit revision, so the next owner record could not be numbered. |
 | `owner_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner sync failed. |
 | `owner_unlock_confirmation_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner unlock confirmation missing. |
 | `owner_unlock_daemon_active` | error | none | 0.12.0 | active | pending | TBD | `actingd unlock-owner` refused because a running actingd holds the owner file lock. |
@@ -728,12 +728,12 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `perf_signal_slow_unresolved` | warning | none | 0.12.179 | active | pending | written | The input or frame channel of this emulator instance is still slow after an emulator restart: after perf_signal_slow of the same signal (signal_kind) of the… |
 | `perf_stage_changed` | info | none | 0.12.0 | active | pending | written | The shadow measurement's stage of the host (no instance_id) or of one instance changed: the curve read at the tracked responsiveness, with a pressure's… |
 | `performance_capacity_deadline_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance capacity deadline conflict. |
-| `performance_config_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance config invalid. |
+| `performance_config_invalid` | error | none | 0.12.0 | active | settled | written | The host's own check refused the performance monitor's settings. |
 | `performance_contention_dispatch_deferred` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance contention dispatch deferred. |
 | `performance_context_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance context invalid. |
 | `performance_context_query_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance context query invalid. |
 | `performance_control_candidates_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control candidates overflow. |
-| `performance_control_config_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control config invalid. |
+| `performance_control_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance controller's settings are invalid. |
 | `performance_control_duration_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control duration overflow. |
 | `performance_control_instance_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control instance invalid. |
 | `performance_control_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control instance missing. |
@@ -772,7 +772,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `performance_sample_count_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance sample count overflow. |
 | `performance_sample_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance sample invalid. |
 | `performance_sampler_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance sampler unavailable. |
-| `performance_threshold_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance threshold invalid. |
+| `performance_threshold_invalid` | error | none | 0.12.0 | active | settled | written | The host's own check found the performance monitor's pressure, severity or stutter thresholds inconsistent. |
 | `person_required_key_reserved` | error | none | 0.12.116 | active | pending | written | #479 PERSON (contracts/instance-fact-store.md, Person required facts): a publication named health.application.person_required (fact_key), which only the Runtime… |
 | `person_required_not_waiting` | error | none | 0.12.116 | active | pending | written | #479 PERSON fix round 1 (contracts/scheduling-pause.md, Resume): a resume that says a person dealt with the page (ResumeScheduling.person_dealt_with,… |
 | `person_required_pending` | info | none | 0.12.116 | active | pending | written | #479 PERSON (contracts/scheduling-blackout.md, Order of the deferrals, the person's wait before position 4a): the candidate's instance (instance_id, the… |
@@ -931,7 +931,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `policy_run_terminal_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal conflict. |
 | `policy_run_terminal_disposition_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal disposition missing. |
 | `policy_run_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal invalid. |
-| `policy_run_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal missing. |
+| `policy_run_terminal_missing` | error | none | 0.12.0 | active | settled | written | Rebuilding scheduling outcomes from the ledger, the host found a scheduled run recorded as completed with success but no task terminal of that run before the… |
 | `policy_run_terminal_not_unique` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal not unique. |
 | `policy_runtime_contract_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy runtime contract invalid. |
 | `policy_scheduling_outcome_capacity_exceeded` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy scheduling outcome capacity exceeded. |
@@ -1043,7 +1043,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_emulator_start_commit_short` | warning | none | 0.12.108 | active | pending | written | The result (#503 MEM-3): the start gate held the Start of the recovery ladder's emulator_restart rung because the host's available commit… |
 | `recovery_emulator_start_hand_off_refused` | warning | none | 0.12.108 | active | pending | written | The result (#503 MEM-3 fix round 1): the start gate held the Start of the recovery ladder's emulator_restart rung after its Stop (caused_by… |
 | `recovery_emulator_start_stop_credited` | info | none | 0.12.139 | active | pending | written | EMU-HANG H3 (the coordinator's rulings of 12-06): the recovery ladder's emulator_restart rung of an instance its idle wake cannot bring back (a resource fence's… |
-| `recovery_environment_not_ready` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery environment not ready. |
+| `recovery_environment_not_ready` | error | environment_fault | 0.12.0 | active | settled | written | A recovery ladder's application or emulator restart rung could not prepare a working device connection, so the rung failed before running the startup package. |
 | `recovery_input_unavailable` | error | environment_fault | 0.12.0 | active | pending | TBD | A recovery rung package's input channel failed its backend self-check, so the rung is skipped or fails. |
 | `recovery_ladder_adb_not_ready` | error | environment_fault | 0.12.0 | active | settled | written | An ADB entry check failed before recovery could proceed with an application stop or return-home package. |
 | `recovery_ladder_claim_request_invalid` | error | none | 0.12.0 | active | settled | written | A bad recovery claim would block lease transfer and could halt the host at construction or fence the instance at handoff. |
@@ -1085,14 +1085,14 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_stop_missing` | error | none | 0.12.0 | active | settled | written | Recovery would halt the host if Start reported running without a retained Stop terminal. |
 | `recovery_stop_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | The rung would stop before Start if a successful Stop still showed a running process. |
 | `release_fact_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
-| `release_failure_fact_undurable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure fact undurable. |
+| `release_failure_fact_undurable` | error | none | 0.12.0 | active | settled | written | A release switch was rolled back, but its failure record could not be built, written or read back, which halts the host. |
 | `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
 | `release_intent_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
 | `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
 | `release_intent_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
 | `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
 | `release_outcome_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
-| `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery cursor invalid. |
+| `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | settled | written | Reading release records at a start, the host received one whose ledger sequence was not after the last one read, or was past the head it reads through. |
 | `release_recovery_member_invalid` | error | none | 0.12.0 | active | settled | written | Startup recovery would stop if a release pointer reached the fact migration loop. |
 | `release_timeout` | error | none | 0.11.6 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path… |
 | `release_transition_effect_unresolved` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
@@ -1258,7 +1258,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `standard_pack_goal_tables_not_applied` | warning | none | 0.12.92 | active | pending | written | Workflow #455 RR1 fix round 1 (contracts/standard-pack-goal-tables.md, "Who reads it"; register section 1.535): the scheduler workbench does not apply the… |
 | `standard_pack_goals_not_applied` | warning | none | 0.12.61 | active | pending | written | Workflow #463 V2 fix round 2 (contracts/package-variables.md, "A variable that does not apply"): the scheduler workbench does not apply the goals.json (path) of… |
 | `standard_pack_registered` | info | none | 0.12.0 | active | pending | TBD | A standard-pack game root's registry (package id to package directory, from bundle.json) was read at startup, or a run's preparation read a registry that… |
-| `standard_pack_root_unreadable` | error | declaration_error | 0.12.0 | active | pending | TBD | A standard-pack game directory or root file, or the root directory itself (then without game), could not be read (an I/O failure other than a root file's… |
+| `standard_pack_root_unreadable` | error | declaration_error | 0.12.0 | active | settled | written | The host could not read the configured standard-pack root directory (then without game) or something in a game's root, or could not carry a scheduled package's… |
 | `standard_pack_table_column_expired` | warning | none | 0.12.12 | active | pending | written | A column of a standard-pack table declares valid_until_unix_s and that second has passed, so every cell of the column reads null (Workflow #357 DB-1, M-357a… |
 | `standard_pack_table_mismatch` | error | declaration_error | 0.12.37 | active | pending | TBD | A standard-pack table differs from what a run's selection document declares of it: its row key, a column, a column's type, or a declared allowed value (Workflow… |
 | `standard_pack_table_missing` | error | declaration_error | 0.12.37 | active | pending | TBD | A run's select step declares a standard-pack table its game root does not hold: standard_packs.root is not set, the game root is not there, or the file is not… |

@@ -34,7 +34,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `planning_projection_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports planning projection owner required. |
 | `policy_detection_quota_projection_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection conflict. |
 | `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the detection quota row for a budget-bearing signal. |
-| `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection invalid. |
+| `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | settled | written | A stored detection quota entry could not be decoded, or names another schema, instance or window than the one asked for, so the usage already spent in that… |
 | `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the checkpoint for the new ledger position. |
 | `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The stored planning checkpoint could not be decoded or did not match its schema or ledger position. |
 | `policy_planning_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection changed. |
@@ -45,10 +45,10 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `policy_planning_projection_transaction_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection transaction failed. |
 | `policy_planning_projection_unprepared` | error | none | 0.12.0 | active | settled | written | A planning operation requested a key outside its prepared row map. |
 | `policy_planning_signal_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the signal observation for storage after checking its budget requirements. |
-| `policy_planning_signal_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning signal projection invalid. |
+| `policy_planning_signal_projection_invalid` | error | none | 0.12.0 | active | settled | written | A stored planning signal entry could not be decoded, or names another schema or signal id than the one asked for, so the Runtime cannot tell whether that signal… |
 | `projection_entry_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry identity invalid. |
-| `projection_entry_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry integrity mismatch. |
-| `projection_entry_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry invalid. |
+| `projection_entry_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A stored projection entry passed the format checks, but its payload digest or its integrity tag did not verify. |
+| `projection_entry_invalid` | error | none | 0.12.0 | active | settled | written | A stored projection entry broke the identity, position, size or JSON rules, or an entry being prepared had position zero or an empty or oversized payload. |
 | `projection_entry_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry payload invalid. |
 | `projection_entry_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry query failed. |
 | `projection_entry_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan started but could not read a projection row. |
@@ -111,7 +111,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_pointer_missing_after_transition` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer missing after transition. |
 | `release_pointer_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer query failed. |
 | `release_pointer_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer revision overflow. |
-| `release_pointer_target_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer target missing. |
+| `release_pointer_target_missing` | error | none | 0.12.0 | active | settled | written | The active release pointer names a release whose generation record is not in the store, so the active release cannot be read. |
 | `release_pointer_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer write failed. |
 | `release_projection_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection query failed. |
 | `release_projection_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release projection read failed. |
@@ -162,15 +162,15 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `state_migration_content_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration content conflict. |
 | `state_migration_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode the validated migration record as JSON. |
 | `state_migration_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration identity conflict. |
-| `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration integrity mismatch. |
-| `state_migration_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration invalid. |
+| `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A stored migration record decoded correctly, but its own id differs from the row's id or its integrity tag did not verify. |
+| `state_migration_invalid` | error | none | 0.12.0 | active | settled | written | A stored migration record could not be decoded or broke the migration format, so the store cannot tell what was migrated. |
 | `state_migration_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration query failed. |
 | `state_migration_read_failed` | error | none | 0.12.0 | active | settled | written | The migration inventory scan started but could not read a result row. |
 | `state_migration_record_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration record missing. |
 | `state_migration_schema_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema conflict. |
 | `state_migration_schema_unchanged` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration schema unchanged. |
 | `state_migration_state_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state conflict. |
-| `state_migration_state_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration state missing. |
+| `state_migration_state_missing` | error | none | 0.12.0 | active | settled | written | The store has the record of the active catalog's migration from the old pointer file, but not the catalog document that record describes. |
 | `state_migration_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration write failed. |
 | `state_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state revision overflow. |
 | `state_rollback_revision_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state rollback revision invalid. |

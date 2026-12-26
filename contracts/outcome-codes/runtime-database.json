@@ -1154,10 +1154,10 @@
     "create_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create database backup."
+      "description": "Checking that nothing, not even an empty directory, exists at the resolved backup destination before the backup creates its directory there."
     },
     "create_locked_backup_directory": {
       "owner": "runtime-database",
@@ -1210,10 +1210,10 @@
     "inspect_maintenance_target": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect maintenance target."
+      "description": "Checking whether a path given to ledger maintenance exists, before resolving the path itself or only its parent: the backup root, which a backup writes and the import, dry-run and restore passes read, or the restore target."
     },
     "inspect_restore_target": {
       "owner": "runtime-database",
@@ -1226,10 +1226,10 @@
     "list_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: list maintenance material."
+      "description": "Walking the ledger or release blob directory of a state, backup or restored root to list its files, refusing links and non-Unicode names; the first Runtime start on a new state root also uses it to confirm that the ledger directory is empty."
     },
     "open_backup_destination": {
       "owner": "runtime-database",
@@ -1250,10 +1250,10 @@
     "open_existing_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: open existing database."
+      "description": "Opening an existing state database with its integrity key, creating neither: checking the key's length, reading it, opening the file, requiring WAL mode for a writable open, judging the whole-file check when one is run, and resolving the root path."
     },
     "open_maintenance_material": {
       "owner": "runtime-database",
@@ -1330,18 +1330,18 @@
     "resolve_maintenance_target": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance target."
+      "description": "Resolving a backup root or restore target given to ledger maintenance, against the working directory, into its canonical path, or into its canonical parent plus its last name when the path does not exist yet."
     },
     "resolve_maintenance_target_parent": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance target parent."
+      "description": "Resolving the parent directory of a ledger maintenance backup path or restore target that does not exist, whether it is about to be created or was supplied as input, before its final name is appended."
     },
     "restore_database_backup": {
       "owner": "runtime-database",
@@ -1426,10 +1426,10 @@
     "verify_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: verify database backup."
+      "description": "Checking a newly written or supplied database backup: its manifest's version, ID and file list, its archived files against that list, and its integrity tag and key against the open database."
     },
     "verify_existing_database": {
       "owner": "runtime-database",
