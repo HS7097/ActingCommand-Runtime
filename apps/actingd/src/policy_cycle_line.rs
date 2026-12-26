@@ -32,8 +32,8 @@
 //! time. For a line of several cycles, the calls' sums.
 //!
 //! LAT-A: before it, `projection_outcome_reads` and `projection_outcome_reads_ms`, a part of
-//! `projection_ms` and no stretch of their own: how many completed runs the projection confirmed
-//! from the ledger, and what that took.
+//! `projection_ms` and no stretch of their own: how many completed runs the projection read from
+//! the ledger to confirm them, and what those reads took.
 
 use actingcommand_contract::EventType;
 use actingcommand_runtime_host::{

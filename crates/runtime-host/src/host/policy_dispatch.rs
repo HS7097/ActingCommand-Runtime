@@ -2386,8 +2386,8 @@ impl HostShared {
             };
             // #486 ASLEEP-5 (ruling 4): the projection of the cycle's inputs, the finished runs'
             // outcomes among them, timed for the daemon's line of the cycle.
-            // LAT-A: with the completed runs the projection confirms from the ledger, counted by
-            // the policy host under the lock held here.
+            // LAT-A: with the completed runs the projection reads from the ledger, counted by the
+            // policy host where they are read, under the lock held here.
             let confirmed_before = policy.confirmed_run_reads();
             let projection_started = crate::policy_host::lap_instant();
             let (
@@ -3211,45 +3211,43 @@ impl HostShared {
             // The ledger is append-only, so a run it confirmed (the outcome it projects for the
             // run, and the run's admission request through its terminal) stays confirmed while
             // the outcome held in memory is the one confirmed: a repeated projection does not
-            // read it again (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too). A
-            // confirmation that fails is not recorded.
+            // read it again (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too). The run is
+            // recorded only once both reads agreed: a confirmation either of them fails is not
+            // kept.
             if !policy.completed_run_confirmed(expected_run, outcome) {
-                let reading = crate::policy_host::lap_instant();
-                let projected = self
-                    .ledger
-                    .project_scheduling_outcomes(identity.clone(), ledger_position)
-                    .map_err(|error| {
-                        if error.code() == SharedCode::OutcomeProjectionNotReady.as_str()
-                            || error.code()
-                                == actingcommand_ledger::LedgerCode::OutcomeProjectionPositionInvalid
-                                    .as_str()
-                        {
-                            RuntimeHostError::request(
-                                SharedCode::OutcomeProjectionNotReady,
-                                operation,
-                                RuntimeErrorCode::RuntimeUnavailable,
-                            )
-                        } else {
-                            ledger_error(HostLocation::ProjectPolicySchedulingOutcome)
-                        }
-                    })?;
-                if projected.scheduling_result() != outcome {
-                    return Err(RuntimeHostError::fatal(
-                        HostCode::PolicyOutcomeProjectionMismatch,
-                        operation,
-                        RuntimeErrorCode::RuntimeHalted,
-                    ));
-                }
-                validate_completed_run_admission_request(
-                    &self.ledger,
-                    expected_run,
-                    identity.terminal_sequence(),
-                )?;
-                policy.record_completed_run_confirmed(
-                    expected_run,
-                    outcome,
-                    crate::policy_host::micros_since(reading),
-                );
+                policy.count_completed_run_read(|| -> RuntimeHostResult<()> {
+                    let projected = self
+                        .ledger
+                        .project_scheduling_outcomes(identity.clone(), ledger_position)
+                        .map_err(|error| {
+                            if error.code() == SharedCode::OutcomeProjectionNotReady.as_str()
+                                || error.code()
+                                    == actingcommand_ledger::LedgerCode::OutcomeProjectionPositionInvalid
+                                        .as_str()
+                            {
+                                RuntimeHostError::request(
+                                    SharedCode::OutcomeProjectionNotReady,
+                                    operation,
+                                    RuntimeErrorCode::RuntimeUnavailable,
+                                )
+                            } else {
+                                ledger_error(HostLocation::ProjectPolicySchedulingOutcome)
+                            }
+                        })?;
+                    if projected.scheduling_result() != outcome {
+                        return Err(RuntimeHostError::fatal(
+                            HostCode::PolicyOutcomeProjectionMismatch,
+                            operation,
+                            RuntimeErrorCode::RuntimeHalted,
+                        ));
+                    }
+                    validate_completed_run_admission_request(
+                        &self.ledger,
+                        expected_run,
+                        identity.terminal_sequence(),
+                    )
+                })?;
+                policy.record_completed_run_confirmed(expected_run, outcome);
             }
             // A failed run was skipped above, so the settled duration is the success's
             // `runtime_ms`, the value slice 5b records as `last_duration_ms`.

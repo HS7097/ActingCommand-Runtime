@@ -7,12 +7,15 @@
 // Two instances, each with a producer whose outcome the catalog references (`fixture.observe` on
 // A, `fixture.observe-b` on B), so every projection projects two completed runs. Each producer runs
 // the mapped package once at the fixture's time and both runs settle before anything is projected
-// again; what a projection confirmed is read from the host's own count, or from the member of the
-// cycle's measurement the daemon's line prints. The times are given: nothing sleeps or reads a
-// clock but the fixture's manual one.
+// again. What is counted is what reached the ledger: the `ProjectSchedulingOutcomes` commands its
+// writer handled while a projection, an admission or a cycle ran (`Fixture::reading`), one for each
+// completed run read, whether or not the host kept it as confirmed. The host's own count, and the
+// member of the cycle's measurement the daemon's line prints, are checked against it. The times are
+// given: nothing sleeps or reads a clock but the fixture's manual one.
 
 use super::*;
 use crate::PolicyCycle;
+use actingcommand_ledger::{LedgerWriterCommandKind, WriterStatementRecorder};
 
 /// The outcome each producer's run produces: its designated effect completes.
 const PRODUCED: &str = "confirmed-once";
@@ -198,7 +201,8 @@ fn evaluated_cycle(
     cycle
 }
 
-/// What the cycle's measurement says its projection confirmed: the runs, and their microseconds.
+/// What the cycle's measurement says its projection read from the ledger to confirm completed runs:
+/// the runs, and the reads' microseconds.
 fn outcome_reads(cycle: &PolicyCycle) -> (u64, u64) {
     let measurement = cycle
         .measurement
@@ -269,11 +273,9 @@ impl Fixture {
             context_a,
             outcomes,
         };
-        assert_eq!(
-            fixture.confirmed(),
-            0,
-            "no projection since the runs settled"
-        );
+        // B was admitted once A's run had ended and before it settled: that admission's projection
+        // found no completed run to read, and nothing was projected since the runs settled.
+        assert_eq!(fixture.counted_by_the_host(), 0, "no completed run read");
         fixture
     }
 
@@ -303,26 +305,79 @@ impl Fixture {
         }
     }
 
-    /// How many completed runs the host's projections confirmed from the ledger so far.
-    fn confirmed(&self) -> u64 {
+    /// How many completed runs the host counted as read by its projections so far.
+    fn counted_by_the_host(&self) -> u64 {
         self.host
-            .confirmed_policy_runs_for_test()
-            .expect("the confirmed runs")
+            .completed_run_reads_for_test()
+            .expect("the host's count")
     }
 
-    /// The facts as the one projection of a cycle, an admission and a read gives them now.
-    fn projected(&self) -> EvaluationFacts {
+    /// What `work` gives, and how many times the ledger's writer was asked for a completed run's
+    /// outcome while it ran, by the writer's own record of the commands it handled. The host's
+    /// count must have grown by as many: it counts the reads, not what the cache keeps. A run's
+    /// settlement, a reconciliation that settles one and a start of the host ask the writer too,
+    /// uncounted, so `work` does none of them.
+    fn reading<T>(&self, work: impl FnOnce(&Self) -> T) -> (T, u64) {
+        let counted = self.counted_by_the_host();
+        let recorder =
+            WriterStatementRecorder::arm(self.root.path()).expect("the writer's recorder");
+        let value = work(self);
+        // A command is recorded once it has replied: one more read by the same writer makes every
+        // earlier one visible.
         self.host
-            .projected_policy_facts_for_test()
-            .unwrap_or_else(|error| panic!("the projection: {} ({error})", error.code()))
+            .query_persisted_events_for_test(EventQuery {
+                event_type: Some(EventType::PolicyDispatchAdmitted),
+                ..EventQuery::default()
+            })
+            .expect("one more read by the writer");
+        let commands = recorder
+            .take()
+            .iter()
+            .filter(|command| command.command == LedgerWriterCommandKind::ProjectSchedulingOutcomes)
+            .count();
+        let reads = u64::try_from(commands).expect("the commands' count");
+        assert_eq!(
+            self.counted_by_the_host() - counted,
+            reads,
+            "the host counts what the ledger was asked"
+        );
+        (value, reads)
     }
 
-    /// The failure of the same projection, which must fail now.
-    fn projection_failure(&self, case: &str) -> RuntimeHostError {
-        match self.host.projected_policy_facts_for_test() {
-            Ok(facts) => panic!("{case}: the projection must fail: {:?}", facts.outcomes),
-            Err(error) => error,
-        }
+    /// The facts as the one projection of a cycle, an admission and a read gives them now, and the
+    /// completed runs it read from the ledger.
+    fn projected(&self) -> (EvaluationFacts, u64) {
+        self.reading(|fixture| {
+            fixture
+                .host
+                .projected_policy_facts_for_test()
+                .unwrap_or_else(|error| panic!("the projection: {} ({error})", error.code()))
+        })
+    }
+
+    /// The failure of the same projection, which must fail now, and the completed runs it read
+    /// from the ledger.
+    fn projection_failure(&self, case: &str) -> (RuntimeHostError, u64) {
+        self.reading(
+            |fixture| match fixture.host.projected_policy_facts_for_test() {
+                Ok(facts) => panic!("{case}: the projection must fail: {:?}", facts.outcomes),
+                Err(error) => error,
+            },
+        )
+    }
+
+    /// The evaluated cycle at `at` and the completed runs it read from the ledger, which its
+    /// measurement names, with no time when it read none.
+    fn cycle(&self, at: u64, seed: u64, trigger: PolicyTrigger) -> (PolicyCycle, u64) {
+        let (cycle, reads) = self
+            .reading(|fixture| evaluated_cycle(&fixture.host, &fixture.clock, at, seed, trigger));
+        let (named, micros) = outcome_reads(&cycle);
+        assert_eq!(named, reads, "the cycle at {at} names what it read");
+        assert!(
+            reads > 0 || micros == 0,
+            "the cycle at {at} read none in {micros} microseconds"
+        );
+        (cycle, reads)
     }
 
     /// The outcome of A's run held in memory replaced by `outcome`.
@@ -334,6 +389,21 @@ impl Fixture {
                 .is_some(),
             "the pair held an outcome"
         );
+    }
+
+    /// A's completed run held in memory as admitted for `request_id`; gives the request it was
+    /// held with.
+    fn hold_request_in_memory(
+        &self,
+        request_id: actingcommand_contract::RequestId,
+    ) -> actingcommand_contract::RequestId {
+        self.host
+            .replace_completed_run_request_in_memory_for_test(
+                self.context_a.decision_id(),
+                request_id,
+            )
+            .expect("the completed run in memory")
+            .expect("A's dispatch holds its completed run")
     }
 
     /// The time of the next cycle.
@@ -367,14 +437,14 @@ fn changed_in_memory(
     [("its time", later), ("its key", other_key)]
 }
 
-// The first projection confirms both runs; the second reads the ledger for neither and gives the
-// same outcome records and the same snapshot; the next cycle's measurement names none.
+// The first projection reads both runs from the ledger; the second reads neither and gives the same
+// outcome records and the same snapshot; the next cycle reads neither, and its measurement says so.
 #[test]
 fn lat_a_a_confirmed_run_is_not_read_again_and_projects_the_same() {
     let fixture = Fixture::new();
 
-    let first = fixture.projected();
-    assert_eq!(fixture.confirmed(), 2, "each run confirmed once");
+    let (first, reads) = fixture.projected();
+    assert_eq!(reads, 2, "each run is read once");
     let [outcome_a, outcome_b] = &fixture.outcomes;
     assert_eq!(
         (
@@ -388,49 +458,36 @@ fn lat_a_a_confirmed_run_is_not_read_again_and_projects_the_same() {
         "both runs' outcomes are projected"
     );
 
-    let second = fixture.projected();
-    assert_eq!(fixture.confirmed(), 2, "neither is read again");
+    let (second, reads) = fixture.projected();
+    assert_eq!(reads, 0, "neither is read again");
     assert_eq!(second.outcomes, first.outcomes);
     assert_eq!(second.fact_snapshot_id, first.fact_snapshot_id);
 
-    let cycle = evaluated_cycle(
-        &fixture.host,
-        &fixture.clock,
-        fixture.next_cycle_at(),
-        61_002,
-        PolicyTrigger::FactsChanged,
-    );
-    assert_eq!(outcome_reads(&cycle), (0, 0), "the cycle reads neither");
-    assert_eq!(fixture.confirmed(), 2);
+    let (_, reads) = fixture.cycle(fixture.next_cycle_at(), 61_002, PolicyTrigger::FactsChanged);
+    assert_eq!(reads, 0, "the cycle reads neither");
     fixture.host.close().expect("close the host");
 }
 
-// A's producer runs again: the cycle that dispatches it confirms both first runs, its admission's
-// projection none, the cycle after it settled A's new run alone, once, and the one after that none;
+// A's producer runs again: the cycle that dispatches it reads both first runs, its admission and
+// its run neither, the cycle after it settled A's new run alone, once, and the one after that none;
 // A's outcome is then the new run's, B's the one it had.
 #[test]
 fn lat_a_a_pairs_new_run_is_confirmed_alone_and_once() {
     let fixture = Fixture::new();
     let timeline = prepare_second_mapped_policy_time(&fixture.context_a, &fixture.clock);
-    let dispatching = evaluated_cycle(
-        &fixture.host,
-        &fixture.clock,
+    let (dispatching, reads) = fixture.cycle(
         timeline.second_policy_unix_ms,
         61_011,
         PolicyTrigger::Reconciliation,
     );
-    assert_eq!(outcome_reads(&dispatching).0, 2, "both first runs");
-    assert_eq!(fixture.confirmed(), 2);
+    assert_eq!(reads, 2, "both first runs");
 
     let (_, _, state_a) = &fixture.instances[0];
     state_a.input_count.store(0, Ordering::Release);
-    let (context, receipt) =
-        admit_and_run(&fixture.host, &fixture.request, &dispatching, PRODUCER_A);
-    assert_eq!(
-        fixture.confirmed(),
-        2,
-        "the admission's projection reads neither again"
-    );
+    let ((context, receipt), reads) = fixture.reading(|fixture| {
+        admit_and_run(&fixture.host, &fixture.request, &dispatching, PRODUCER_A)
+    });
+    assert_eq!(reads, 0, "the admission's projection reads neither again");
     let second_a = settle(&fixture.host, &context, &receipt);
     let [first_a, only_b] = &fixture.outcomes;
     assert_ne!(
@@ -438,26 +495,13 @@ fn lat_a_a_pairs_new_run_is_confirmed_alone_and_once() {
         first_a.terminal_timestamp_unix_ms()
     );
 
-    let after_settlement = evaluated_cycle(
-        &fixture.host,
-        &fixture.clock,
-        fixture.next_cycle_at(),
-        61_012,
-        PolicyTrigger::FactsChanged,
-    );
-    assert_eq!(outcome_reads(&after_settlement).0, 1, "A's new run alone");
-    assert_eq!(fixture.confirmed(), 3);
+    let (_, reads) = fixture.cycle(fixture.next_cycle_at(), 61_012, PolicyTrigger::FactsChanged);
+    assert_eq!(reads, 1, "A's new run alone");
 
-    let unchanged = evaluated_cycle(
-        &fixture.host,
-        &fixture.clock,
-        fixture.next_cycle_at(),
-        61_013,
-        PolicyTrigger::FactsChanged,
-    );
-    assert_eq!(outcome_reads(&unchanged), (0, 0), "once");
-    let facts = fixture.projected();
-    assert_eq!(fixture.confirmed(), 3);
+    let (_, reads) = fixture.cycle(fixture.next_cycle_at(), 61_013, PolicyTrigger::FactsChanged);
+    assert_eq!(reads, 0, "once");
+    let (facts, reads) = fixture.projected();
+    assert_eq!(reads, 0);
     assert_eq!(
         (
             completed_at(&facts, PRODUCER_A),
@@ -473,39 +517,44 @@ fn lat_a_a_pairs_new_run_is_confirmed_alone_and_once() {
 }
 
 // Both runs confirmed, A's outcome in memory then changed in one member that is neither its
-// identity nor its terminal's sequence: every projection reads it again and reports the mismatch,
-// which stops the Runtime, while the outcome stays changed; put back, it is the confirmed one.
+// identity nor its terminal's sequence: every projection reads A's run again and reports the
+// mismatch, which stops the Runtime, while the outcome stays changed; put back, it is the confirmed
+// one and nothing is read.
 #[test]
 fn lat_a_an_outcome_changed_in_memory_is_read_again_and_reported() {
     let fixture = Fixture::new();
-    fixture.projected();
-    assert_eq!(fixture.confirmed(), 2);
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 2, "both runs");
     let confirmed = fixture.outcomes[0].clone();
     for (case, changed) in changed_in_memory(&confirmed) {
         fixture.hold_in_memory(&changed);
         for attempt in 1..=2 {
-            let error = fixture.projection_failure(case);
+            let (error, reads) = fixture.projection_failure(case);
             assert_eq!(
                 error.code(),
                 "policy_outcome_projection_mismatch",
                 "{case}, projection {attempt}"
             );
             assert!(error.halts_runtime(), "{case}: {error:?}");
+            assert_eq!(
+                reads, 1,
+                "{case}, projection {attempt}: A's run, read again"
+            );
         }
         fixture.hold_in_memory(&confirmed);
-        fixture.projected();
+        let (_, reads) = fixture.projected();
         assert_eq!(
-            fixture.confirmed(),
-            2,
+            reads, 0,
             "{case}: put back, it is the outcome confirmed before"
         );
     }
     fixture.host.close().expect("close the host");
 }
 
-// A's outcome in memory is wrong before its run was ever confirmed: the projection fails, and the
-// next one fails alike, so the failure left nothing confirmed; the outcome put right, the next
-// projection confirms both runs, the one after it none.
+// A's outcome in memory is wrong before its run was ever confirmed: the projection reads A's run and
+// fails there, before B's, and the next one reads it again and fails alike, so the failure left
+// nothing confirmed; the outcome put right, the next projection reads both runs, the one after it
+// neither.
 #[test]
 fn lat_a_a_failed_confirmation_is_not_kept() {
     let fixture = Fixture::new();
@@ -513,57 +562,94 @@ fn lat_a_a_failed_confirmation_is_not_kept() {
     for (case, changed) in changed_in_memory(&settled) {
         fixture.hold_in_memory(&changed);
         for attempt in 1..=2 {
+            let (error, reads) = fixture.projection_failure(case);
             assert_eq!(
-                fixture.projection_failure(case).code(),
+                error.code(),
                 "policy_outcome_projection_mismatch",
                 "{case}, projection {attempt}"
             );
-            assert_eq!(fixture.confirmed(), 0, "{case}, projection {attempt}");
+            assert_eq!(reads, 1, "{case}, projection {attempt}: A's run");
         }
     }
     fixture.hold_in_memory(&settled);
-    fixture.projected();
-    assert_eq!(fixture.confirmed(), 2, "both runs, for the first time");
-    fixture.projected();
-    assert_eq!(fixture.confirmed(), 2);
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 2, "both runs, neither confirmed before");
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 0);
     fixture.host.close().expect("close the host");
 }
 
-// A restarted host starts with nothing confirmed: its first projection confirms both runs again and
-// gives the outcome records the host before it gave; its second none.
+// A's outcome in memory is the one the ledger projects, but A's run is held as admitted for another
+// request than its admission record names: the first read of its confirmation agrees, the second,
+// the admission request's, fails, and its error comes out as it is. Nothing is kept of the read that
+// agreed: the next projection asks the ledger for A's outcome again and fails at the admission
+// request again. The request put right, the next projection reads both runs, the one after it
+// neither.
+#[test]
+fn lat_a_a_run_whose_admission_check_failed_is_not_kept() {
+    let fixture = Fixture::new();
+    let another = *IdentifierIssuer::new()
+        .expect("an identifier issuer")
+        .mint_request_id()
+        .expect("another request")
+        .transport();
+    let admitted = fixture.hold_request_in_memory(another);
+    assert_eq!(admitted, fixture.context_a.admission_request_id());
+    for attempt in 1..=2 {
+        let (error, reads) = fixture.projection_failure("another admission request");
+        assert_eq!(
+            error.code(),
+            "policy_run_admission_conflict",
+            "projection {attempt}: the admission request's own failure"
+        );
+        assert!(error.halts_runtime(), "projection {attempt}: {error:?}");
+        assert_eq!(reads, 1, "projection {attempt}: A's outcome, read again");
+    }
+    assert_eq!(fixture.hold_request_in_memory(admitted), another);
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 2, "both runs, neither confirmed before");
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 0);
+    fixture.host.close().expect("close the host");
+}
+
+// A restarted host starts with nothing confirmed: its first projection reads both runs again and
+// gives the outcome records the host before it gave; its second reads neither.
 #[test]
 fn lat_a_a_restarted_host_confirms_again() {
     let fixture = Fixture::new();
-    let before = fixture.projected();
-    assert_eq!(fixture.confirmed(), 2);
+    let (before, reads) = fixture.projected();
+    assert_eq!(reads, 2);
 
     let fixture = fixture.restart();
-    let after = fixture.projected();
-    assert_eq!(fixture.confirmed(), 2, "confirmed by the new host");
+    let (after, reads) = fixture.projected();
+    assert_eq!(reads, 2, "read by the new host");
     assert_eq!(after.outcomes, before.outcomes);
-    fixture.projected();
-    assert_eq!(fixture.confirmed(), 2);
+    let (_, reads) = fixture.projected();
+    assert_eq!(reads, 0);
     fixture.host.close().expect("close the restarted host");
 }
 
 // Both runs confirmed, a projection at a position before A's terminal still answers
-// `outcome_projection_not_ready` and reads nothing; the next, at the head, projects both.
+// `outcome_projection_not_ready` and reads nothing; the next, at the head, projects both and reads
+// neither.
 #[test]
 fn lat_a_a_position_before_the_terminal_is_not_ready_though_the_run_is_confirmed() {
     let fixture = Fixture::new();
-    let first = fixture.projected();
-    assert_eq!(fixture.confirmed(), 2);
+    let (first, reads) = fixture.projected();
+    assert_eq!(reads, 2);
     let terminal = fixture.outcomes[0].identity().terminal_sequence();
     fixture
         .host
         .override_next_policy_outcome_projection_position_for_test(terminal - 1)
         .expect("a position before A's terminal");
-    let error = fixture.projection_failure("before A's terminal");
+    let (error, reads) = fixture.projection_failure("before A's terminal");
     assert_eq!(error.code(), "outcome_projection_not_ready");
     assert!(!error.is_fatal(), "{error:?}");
-    assert_eq!(fixture.confirmed(), 2);
+    assert_eq!(reads, 0);
 
-    assert_eq!(fixture.projected().outcomes, first.outcomes);
-    assert_eq!(fixture.confirmed(), 2);
+    let (next, reads) = fixture.projected();
+    assert_eq!(next.outcomes, first.outcomes);
+    assert_eq!(reads, 0);
     fixture.host.close().expect("close the host");
 }

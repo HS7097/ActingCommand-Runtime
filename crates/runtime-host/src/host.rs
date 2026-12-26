@@ -7212,10 +7212,11 @@ impl RuntimeHost {
         Ok(())
     }
 
-    /// LAT-A, test only: how many completed runs this host's projections confirmed from the
-    /// ledger since it opened.
+    /// LAT-A, test only: how many completed runs this host's projections read from the ledger to
+    /// confirm them since it opened, by the host's own count (`projection_outcome_reads` of a
+    /// cycle's measurement is what it grew by in the cycle's projection).
     #[cfg(test)]
-    pub(crate) fn confirmed_policy_runs_for_test(&self) -> RuntimeHostResult<u64> {
+    pub(crate) fn completed_run_reads_for_test(&self) -> RuntimeHostResult<u64> {
         let shared = self.shared_ref(HostLocation::ProjectPolicySchedulingOutcomes)?;
         Ok(lock(
             shared.policy()?,
@@ -7242,6 +7243,20 @@ impl RuntimeHost {
             HostLocation::UpdatePolicySchedulingOutcome,
         )?
         .insert(pair, outcome))
+    }
+
+    /// LAT-A, test only: holds the completed run of the dispatch `decision_id` in memory as
+    /// admitted for `request_id`, whatever its admission record names, and gives the request it
+    /// was held with; `None` without that run.
+    #[cfg(test)]
+    pub(crate) fn replace_completed_run_request_in_memory_for_test(
+        &self,
+        decision_id: &str,
+        request_id: RequestId,
+    ) -> RuntimeHostResult<Option<RequestId>> {
+        let shared = self.shared_ref(HostLocation::ReadPolicyOutcomeKeys)?;
+        Ok(lock(shared.policy()?, HostLocation::ReadPolicyOutcomeKeys)?
+            .replace_completed_run_request_for_test(decision_id, request_id))
     }
 
     #[cfg(test)]

@@ -298,11 +298,12 @@ pub struct PolicyCycleStretches {
     /// blocks, the eligibility and queue-wait verdicts, the outcome keys, the clock sample and the
     /// dispatches the projection counted.
     pub gates_held_micros: u64,
-    /// LAT-A: how many completed runs the projection confirmed from the ledger, one per pair
-    /// whose latest completed run or its outcome in memory is not the one confirmed before.
+    /// LAT-A: how many completed runs the projection read from the ledger to confirm them, counted
+    /// where they are read: one per pair whose latest completed run or its outcome in memory is
+    /// not the one confirmed before.
     pub projection_outcome_reads: u64,
-    /// LAT-A: what those confirmations took, a part of the measurement's `projection_micros` and
-    /// no stretch of its own.
+    /// LAT-A: what those reads took (each run's outcome and its admission request), a part of the
+    /// measurement's `projection_micros` and no stretch of its own.
     pub projection_outcome_reads_micros: u64,
     /// From the gates' release to the wait for the evaluation's policy lock: the left-out lists,
     /// the run limits and the resource overlay, the pauses and fences, the asleep instances, the
@@ -2216,9 +2217,9 @@ struct WarnedVariableValue {
     value_sha256: String,
 }
 
-/// LAT-A: how many completed runs a policy host confirmed from the ledger since it opened
-/// ([`PolicyHost::record_completed_run_confirmed`]), and what those reads took, in microseconds on
-/// the lap clock.
+/// LAT-A: how many completed runs a policy host's projections read from the ledger to confirm
+/// them since it opened ([`PolicyHost::count_completed_run_read`]), confirmed or not, and what
+/// those reads took, in microseconds on the lap clock.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ConfirmedRunReads {
     pub(crate) runs: u64,
@@ -2278,8 +2279,9 @@ pub(crate) struct PolicyHost {
     /// that had an Eligible or Selected decision for the instance sets its entry.
     arbitration: BTreeMap<String, InstanceArbitrationRank>,
     /// Memory-only confirmation cache (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too):
-    /// per (task, instance) pair, the completed run the ledger confirmed and the whole outcome it
-    /// confirmed for it (its terminal sequence in it). A host starts with none.
+    /// per pair of the task id a run was dispatched under and its instance, the completed run the
+    /// ledger confirmed and the whole outcome it confirmed for it (its terminal sequence in it). A
+    /// host starts with none.
     confirmed_runs: BTreeMap<
         (String, String),
         (
@@ -2287,7 +2289,7 @@ pub(crate) struct PolicyHost {
             actingcommand_contract::AuthoritativeSchedulingOutcome,
         ),
     >,
-    /// LAT-A: what those confirmations read. Memory only.
+    /// LAT-A: what the projections read to confirm them. Memory only.
     confirmed_run_reads: ConfirmedRunReads,
     /// Workflow #369 E3 (#670 safety net): the dispatches this start could not settle. They
     /// stay open, out of the pending settlements and the active workloads; a later start that
@@ -7507,27 +7509,54 @@ impl PolicyHost {
             })
     }
 
-    /// Records that the ledger confirmed `run` with `outcome`, in `read_micros` of reads. It
-    /// replaces the pair's previous entry: a pair projects only its latest completed run, so the
-    /// cache holds one entry per pair.
+    /// Records that the ledger confirmed `run` with `outcome`. It replaces the previous entry of
+    /// the task id the run was dispatched under and its instance: only a pair's latest completed
+    /// run is projected, so the cache holds one entry per such pair.
     pub(crate) fn record_completed_run_confirmed(
         &mut self,
         run: &CompletedPolicyRunIdentity,
         outcome: &actingcommand_contract::AuthoritativeSchedulingOutcome,
-        read_micros: u64,
     ) {
         self.confirmed_runs.insert(
             (run.catalog_task_id.clone(), run.instance_alias.clone()),
             (run.clone(), outcome.clone()),
         );
-        let reads = &mut self.confirmed_run_reads;
-        reads.runs = reads.runs.saturating_add(1);
-        reads.micros = reads.micros.saturating_add(read_micros);
     }
 
-    /// LAT-A: what this host's confirmations of completed runs read since it opened.
+    /// LAT-A: gives what `read` gives, the reads of the ledger that confirm one completed run, and
+    /// counts that run as read and the time the reads took, whatever they found. The count is made
+    /// where the ledger is read, not where the cache is written, so a cycle that reads a run it
+    /// had confirmed before says so.
+    pub(crate) fn count_completed_run_read<T>(&mut self, read: impl FnOnce() -> T) -> T {
+        let started = lap_instant();
+        let found = read();
+        let reads = &mut self.confirmed_run_reads;
+        reads.runs = reads.runs.saturating_add(1);
+        reads.micros = reads.micros.saturating_add(micros_since(started));
+        found
+    }
+
+    /// LAT-A: what this host's projections read from the ledger to confirm completed runs since it
+    /// opened.
     pub(crate) const fn confirmed_run_reads(&self) -> ConfirmedRunReads {
         self.confirmed_run_reads
+    }
+
+    /// LAT-A, test only: holds the completed run of the dispatch `decision_id` as admitted for
+    /// `request_id`, whatever its admission record names, and gives the request it was held with;
+    /// `None` without that run.
+    #[cfg(test)]
+    pub(crate) fn replace_completed_run_request_for_test(
+        &mut self,
+        decision_id: &str,
+        request_id: RequestId,
+    ) -> Option<RequestId> {
+        let run = self
+            .seen_dispatches
+            .get_mut(decision_id)?
+            .completed_run
+            .as_mut()?;
+        Some(std::mem::replace(&mut run.admission_request_id, request_id))
     }
 
     /// Workflow #191 A2 / #330 H1: each (catalog task, instance) pair's latest completed run.
