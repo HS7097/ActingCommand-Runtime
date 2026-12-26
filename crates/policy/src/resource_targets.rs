@@ -49,9 +49,9 @@ use sha2::{Digest, Sha256};
 use crate::canonical::canonical_serialized;
 use crate::codes::PolicyCode;
 use crate::evaluator::{
-    Amounts, ConsumptionAmounts, activity_scope_specificity, pool_bound, project_given_validity,
-    project_pool_value, project_time_validity, scope_matches_instance, with_amount_source,
-    with_values,
+    Amounts, ConsumptionAmounts, LiftingReads, activity_scope_specificity, pool_bound,
+    project_given_validity, project_pool_value, project_time_validity, scope_matches_instance,
+    with_amount_source, with_gain_unread, with_values,
 };
 use crate::record_needs::{
     GoalNeedTaken, HELD_BY_BOOK, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed,
@@ -4920,9 +4920,33 @@ pub(crate) struct ReserveView {
     /// that leaves less once the other tasks' consumption is off, which the selection fields do not
     /// take off, so they read the lower amount itself.
     pub(crate) lower_after: Option<i64>,
+    /// Workflow #522 BOOK-B4b-3: the amounts of the pool's row, where it covers the runs before it. They
+    /// let nothing through: they say whether a reading would lift the hold of a candidate the gate holds
+    /// ([`lifting_reads`]).
+    pub(crate) row: Option<RowAmounts>,
+}
+
+/// Workflow #522 BOOK-B4b-3: what the row of a pool's key says the pool holds at the evaluation,
+/// without a gain no reading showed (the spendable value) and with it (the booked value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowAmounts {
+    pub(crate) without_gain: u64,
+    pub(crate) with_gain: u64,
 }
 
 impl ReserveView {
+    /// Workflow #522 BOOK-B4b-3: this reserve with `projected`, an amount of the pool's row, as the
+    /// pool's amount.
+    fn by_row(&self, projected: u64) -> PolicyEvaluationResult<Self> {
+        let after = i128::from(projected) - i128::from(self.consumes);
+        Ok(Self {
+            after: Some(amount_after(self, after)?),
+            projected: Some(projected),
+            booked: true,
+            ..self.clone()
+        })
+    }
+
     /// Workflow #522 BOOK-B4a-2: whether `inputs`, the inputs a selection document found unknown,
     /// name a field of this reserve that is missing because the pool's amount is unknown
     /// ([`Self::fields`]).
@@ -5070,6 +5094,7 @@ pub(crate) fn reserve_views_with(
             next_change_unix_ms: pool.and_then(|(_, next)| next),
             booked: false,
             lower_after: None,
+            row: None,
         });
     }
     Ok(Some(views))
@@ -5184,6 +5209,8 @@ pub(crate) struct ReserveHold {
     pub(crate) wake_unix_ms: Option<u64>,
     /// Workflow #522 BOOK-B4a-2: whether it holds because the pool's amount is unknown.
     pub(crate) amount_unknown: bool,
+    /// Workflow #522 BOOK-B4b-3: the readings that would lift it ([`lifting_reads`]).
+    pub(crate) reads: LiftingReads,
 }
 
 /// The reserve gate over one round's ranked candidates, given in allocation order; the answer is
@@ -5202,7 +5229,10 @@ pub(crate) struct ReserveHold {
 /// SCHED-C1f1: every consumption is the one in effect on the candidates' instance (`amounts`), and
 /// a hold of a pool the candidate's consumption of which is read from a fact carries
 /// `consumption` and `consumption_source`. Workflow #522 BOOK-B4a-2: `projected` and `unshown` are of
-/// the one reading the candidate's reserve takes of the pool ([`ReserveUnshown::of`]).
+/// the one reading the candidate's reserve takes of the pool ([`ReserveUnshown::of`]). BOOK-B4b-3: a
+/// hold that what the pools' covering rows hold would lift names the pools to read
+/// ([`ReserveHold::reads`]), and says so where a gain no reading showed is what lacks
+/// (`pool_amount_source` `book_gain_unread`); it holds all the same.
 pub(crate) fn hold_reserves(
     candidates: &[ReserveCandidate<'_>],
     unshown: &ReserveUnshown<'_>,
@@ -5225,11 +5255,65 @@ pub(crate) fn hold_reserves(
             Some(views) => reserve_hold(candidate, views, &kept, candidates, unshown, amounts)?,
         };
         match hold {
-            Some(hold) => holds[index] = Some(hold),
+            Some(mut hold) => {
+                let views = candidate.views.unwrap_or_default();
+                if views.iter().any(|view| view.row.is_some()) {
+                    hold.reads = lifting_reads(candidate, &kept, candidates, unshown, amounts)?
+                        .unwrap_or_default();
+                    hold.reason = with_gain_unread(hold.reason, &hold.reads.gains);
+                }
+                holds[index] = Some(hold);
+            }
             None => kept.push(index),
         }
     }
     Ok(holds)
+}
+
+/// Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b, question 3): the readings that
+/// would lift what the reserves of `candidate` hold it for, by what the covering rows of its pools hold.
+/// Of each pool that fails a step of [`hold_reserves`] by the amount its reserve reads, an unknown one
+/// aside: the pool's reading, where the row's amount without a gain no reading showed passes them (the
+/// record's reading alone is short), or only the one with it does. `None` where a pool fails by both, or
+/// has no covering row: no reading would lift that hold.
+fn lifting_reads(
+    candidate: &ReserveCandidate<'_>,
+    kept: &[usize],
+    candidates: &[ReserveCandidate<'_>],
+    unshown: &ReserveUnshown<'_>,
+    amounts: &ConsumptionAmounts,
+) -> PolicyEvaluationResult<Option<LiftingReads>> {
+    let short = |view: &ReserveView| -> PolicyEvaluationResult<bool> {
+        let views = std::slice::from_ref(view);
+        let hold = reserve_hold(candidate, views, kept, candidates, unshown, amounts)?;
+        Ok(hold.is_some_and(|hold| !hold.amount_unknown))
+    };
+    let mut reads = LiftingReads::default();
+    for view in candidate.views.unwrap_or_default() {
+        if !short(view)? {
+            continue;
+        }
+        let Some(row) = view.row else {
+            return Ok(None);
+        };
+        let gain = short(&view.by_row(row.without_gain)?)?;
+        if gain && short(&view.by_row(row.with_gain)?)? {
+            return Ok(None);
+        }
+        reads.note(&view.pool_id, gain);
+    }
+    Ok(Some(reads))
+}
+
+/// Workflow #522 BOOK-B4b-3: whether the reserves of `candidate`, one another gate holds and what its
+/// pools' covering rows hold would let through, let it run once those pools are read: none holds it by
+/// itself (no other candidate counted) but for what a reading would lift ([`lifting_reads`]).
+pub(crate) fn passes_once_read(
+    candidate: &ReserveCandidate<'_>,
+    unshown: &ReserveUnshown<'_>,
+    amounts: &ConsumptionAmounts,
+) -> PolicyEvaluationResult<bool> {
+    Ok(lifting_reads(candidate, &[], &[], unshown, amounts)?.is_some())
 }
 
 /// The hold of one candidate with reserves, by the first of its pools that fails a step of
@@ -5330,6 +5414,7 @@ fn reserve_insufficient(
         reason: with_amount_source(reason, view.booked),
         wake_unix_ms: after.and(view.next_change_unix_ms),
         amount_unknown: after.is_none(),
+        reads: LiftingReads::default(),
     }
 }
 // ---- Workflow #411 B16 part 2: end ----

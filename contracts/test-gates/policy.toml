@@ -2208,3 +2208,67 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b5::b5_v4_a_gain_no_page_showed_is_said",
 ]
 incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: without the mark the round and the needs' holding are the same bytes whether the host notes when a run was dispatched or not, and are BOOK-B4a's: the pool a run told its turns spent from is unread and asked for with its row in force, and a hold a gain only booked would lift says book and asks for nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t1_without_the_mark_every_evaluation_is_b4a_s",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: the slice's main gate, a property over a reserve and written lines (each also of a pool that regenerates), the default lines and a line a person set, 189 sequences of four rounds each, another task's run beside it told its turns or not, ended or still going on since the row was set: the one input judged with the row marked and with the key truly read when the row was last set; what passes with the row passes on the true reading, told no larger an allowance and no more turns; all the turns told, and what the run still going on takes, leave the pool in truth at the gate's floor or above; both passing, the row alone holding, and the mark sparing a reading are each met
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t2_no_gate_lets_through_on_the_book_what_a_true_reading_would_hold",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: where no run was told its turns since the reading, no spending gate lets through with a marked row what the reading alone holds, over BOOK-B4a's own spread of amounts
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t3_with_no_run_told_its_turns_nothing_passes_that_the_reading_holds",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: a row covers a run of its own instance that ended and was dispatched strictly before the row was set, its identifier and dispatch time noted, and that set the row itself or had ended when another run did; not one still going on when another run set the row, dispatched at that instant or after, still running, noted without the two or of another instance, and nothing by a row that is unmarked, stopped, on another record or on an expired one, nor of a pool read from rows of a list
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t4_only_an_ended_run_of_the_instance_dispatched_before_the_row_was_set_is_covered",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: what a covered run gave is counted once: the goal's gap, the gap the next dispatch is told and the needs' holding read the booked value; a run since the row was set is still summed, by itself
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t5_production_booked_since_the_reading_closes_its_gap_once",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: a candidate a reserve, a written or the default hard line, or a line a person set holds and what the row holds would let run stays held and has the key read in the same round, once, and runs when it is read: where a gain only booked is what it lacks, saying pool_amount_source book_gain_unread, and where the record's reading alone is short, as after a run told its turns that made none; not where the booked value is short too, without the mark, or where another reserve or line holds it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t6_a_hold_the_booked_value_would_lift_asks_for_the_reading",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: a run told its turns that took nothing leaves its pair held by the no-progress guard on the row it set, as on a true reading of the same amount; one that took some goes on
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t7_a_run_that_took_nothing_is_not_sent_again_by_its_booking",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b; contracts/scheduling/README.md, "Pool lines", A run its row covers), the mark that a key's row covers the runs before it: a chain's head that declares what a later step takes is covered neither before that step has succeeded since, whatever other run set the row and whenever, nor by the steps of an earlier round, and is once they have; a head whose own end set the row is at once; a step its instance override turns off is not waited for
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t8_a_chain_s_head_is_covered_once_the_run_that_takes_has_gone_by",
+]
+incident = ["#522 BOOK-B4b"]

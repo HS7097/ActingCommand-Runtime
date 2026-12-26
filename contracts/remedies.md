@@ -337,6 +337,11 @@ For a blocked pair whose key K declares `need` N and `capabilities` C:
   (the outcome list limit); a task with more than 64 such entries hands the first 64 and records
   `spend_allowances_total` or `gaps_remaining_total`, and its later keys are absent.
 
+  Workflow #522 BOOK-B4b-3: where a resource book's row is marked as covering the runs before it, a
+  run handed a `run_cap` or a `gap_remaining` that it covers leaves its pools read, and the values
+  are computed from the lower of the record's reading and the row's spendable value
+  ([scheduling/README.md](scheduling/README.md), "Pool lines", *A run its row covers*).
+
   A package reads them as it reads B8's values: `designated_effects[].max_repeats: {"fact_key":
   "session.dispatch.schedule.run_cap"}` ([resource-declarations.md](resource-declarations.md),
   "Fact caps": an unexpired integer from 0 to 1,000, which `run_cap` always is; a missing key

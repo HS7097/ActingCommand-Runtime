@@ -563,6 +563,10 @@ actingcommand_contract::outcome_vocabulary! {
     pub enum PoolAmountSource: "pool_amount_source" {
         /// The row in force of the pool's key in the instance's resource book.
         Book => "book",
+        /// Workflow #522 BOOK-B4b-3: the lower of the record's reading and the row's amount, both
+        /// without a gain the row booked and no reading showed: that gain is all the held candidate
+        /// lacks, and the key's reading is asked for.
+        BookGainUnread => "book_gain_unread",
     }
 }
 // ---- Workflow #522 BOOK-B4a-2: end ----

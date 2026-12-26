@@ -119,11 +119,12 @@ use super::capped::{self, CappedMemory, Disposition, TriggerAt};
 use super::fact_refresh::AffectedCandidate;
 use super::list_reading::ListWaits;
 use super::{
-    DecisionReason, DetectionSuggestion, EvaluationFacts, InstanceSnapshot, PlacementCandidate,
-    PlacementContext, PolicyEvaluationError, PolicyEvaluationResult, SchedulingDecisionState,
-    TaskWork, UnknownReasonToken, activity_window_at, asking_candidate, asking_for_pools,
-    asleep_below_trigger_reason, min_wake, next_pool_projection_change, project_pool_value,
-    reason_with, resource_suggestion, scope_matches_instance, unknown_token, with_amount_source,
+    DecisionReason, DetectionSuggestion, EvaluationFacts, InstanceSnapshot, LiftingReads,
+    PlacementCandidate, PlacementContext, PolicyEvaluationError, PolicyEvaluationResult,
+    SchedulingDecisionState, TaskWork, UnknownReasonToken, activity_window_at, asking_candidate,
+    asking_for_pools, asking_for_reads, asleep_below_trigger_reason, min_wake,
+    next_pool_projection_change, project_pool_value, reason_with, resource_suggestion,
+    scope_matches_instance, unknown_token, with_amount_source, with_gain_unread,
 };
 use crate::codes::{BenefitGap, PolicyCode, ZeroTier};
 use crate::resource_targets::PoolWeight;
@@ -224,12 +225,61 @@ enum Judgement {
         /// #455 SL3 (register §1.559): `spend_line_pressed` for each pool whose line in effect
         /// presses its consumption, in the consumption's declaration order; empty otherwise.
         pressed: Vec<DecisionReason>,
+        /// Workflow #522 BOOK-B4b-3: what the pressings would be by the covering rows of the pools' keys;
+        /// `None` where no pressed pool has one.
+        eased: Option<Box<EasedPressing>>,
     },
     Unknown {
         gap: Gap,
         /// The readings it waits for, as a predicate on them would ask.
         suggestions: Vec<DetectionSuggestion>,
     },
+}
+
+/// Workflow #522 BOOK-B4b-3: how much less the pressed pools' lines would charge by the amounts of the
+/// covering rows of their keys ([`super::PoolValues::covering_row`]): added to `S`, the sum the
+/// candidate would be judged by.
+struct EasedPressing {
+    /// By the rows' amounts without a gain no reading showed, 0 where that is the amount read already.
+    without_gain: ExactSum,
+    /// By the rows' amounts with such gains.
+    with_gain: ExactSum,
+    pools: Vec<EasedPool>,
+}
+
+/// One pool of an [`EasedPressing`].
+struct EasedPool {
+    pool_id: String,
+    /// Whether its row holds more, without a gain no reading showed, than the amount read: its record's
+    /// reading is the lower one.
+    above_read: bool,
+    /// Whether its row holds such a gain.
+    gain: bool,
+}
+
+impl EasedPressing {
+    /// The readings that would let the sum `sum` of the rounding bound `tolerance` pass by what the rows
+    /// hold: of the pools whose record's reading is the lower amount, where the rows' amounts without
+    /// the gains are enough; of these and of those with a gain, where only the gains make them enough;
+    /// empty where nothing does. `None` on overflow.
+    fn lifting_reads(&self, sum: &ExactSum, tolerance: &ExactSum) -> Option<LiftingReads> {
+        let passes = |eased: &ExactSum| {
+            let sum = sum.joined(eased)?;
+            Some(sum.floor() > 0 && sum.exceeds(tolerance)?)
+        };
+        let mut reads = LiftingReads::default();
+        let gains = !passes(&self.without_gain)?;
+        if gains && !passes(&self.with_gain)? {
+            return Some(reads);
+        }
+        for pool in &self.pools {
+            let gain = gains && pool.gain;
+            if gain || pool.above_read {
+                reads.note(&pool.pool_id, gain);
+            }
+        }
+        Some(reads)
+    }
 }
 
 /// #455 B1 ruling 9 (register §1.518): a fixed value's judgement without its goal terms; #455 RR3b
@@ -502,6 +552,9 @@ pub(super) enum LineRead<'a> {
         /// Workflow #522 BOOK-B4a-2: whether `reading` is the pool's row's in its instance's
         /// resource book ([`super::PoolValues::spend`]).
         booked: bool,
+        /// Workflow #522 BOOK-B4b-3: the pool's amounts by its key's covering row, where it has one
+        /// ([`capped::row_readings`]).
+        row: Option<capped::RowReadings>,
     },
 }
 
@@ -549,6 +602,7 @@ pub(super) fn line_read<'a>(
         spent,
         declared,
         booked: context.pool_values.spends_book(&pool.id),
+        row: capped::row_readings(context, facts, instance, pool)?,
     })
 }
 
@@ -766,6 +820,7 @@ fn judge(
     let mut wake_unix_ms = None;
     let mut consumed = Vec::new();
     let mut pressed = Vec::new();
+    let mut eased: Option<Box<EasedPressing>> = None;
     for effect in &task.consumes {
         if seen.contains(&effect.pool_id.as_str()) {
             continue;
@@ -789,9 +844,37 @@ fn judge(
                     spent,
                     declared,
                     booked,
+                    row,
                 } => match pressing(line, reading, spent, declared)? {
                     None => items.push(format!("{}:-0", effect.pool_id)),
                     Some(charged) => {
+                        if let Some(row) = row {
+                            let by_rows = eased.get_or_insert_with(|| {
+                                Box::new(EasedPressing {
+                                    without_gain: ExactSum::new(),
+                                    with_gain: ExactSum::new(),
+                                    pools: Vec::new(),
+                                })
+                            });
+                            for (less, amount) in [
+                                (&mut by_rows.without_gain, row.without_gain),
+                                (&mut by_rows.with_gain, row.with_gain),
+                            ] {
+                                let (numerator, denominator) = charged.cost;
+                                less.add(numerator, denominator, false)
+                                    .ok_or_else(overflow)?;
+                                if let Some(by_row) = pressing(line, amount, spent, declared)? {
+                                    let (numerator, denominator) = by_row.cost;
+                                    less.add(numerator, denominator, true)
+                                        .ok_or_else(overflow)?;
+                                }
+                            }
+                            by_rows.pools.push(EasedPool {
+                                pool_id: effect.pool_id.clone(),
+                                above_read: row.without_gain > reading,
+                                gain: row.with_gain > row.without_gain,
+                            });
+                        }
                         let (numerator, denominator) = charged.cost;
                         sum.add(numerator, denominator, true).ok_or_else(overflow)?;
                         // The fix round after the review: rounded up, as a valued consumption's
@@ -919,6 +1002,7 @@ fn judge(
             consumed,
             without_goals: None,
             pressed,
+            eased,
         });
     }
     let full_sum = sum.joined(&goal_sum).ok_or_else(overflow)?;
@@ -955,6 +1039,7 @@ fn judge(
         consumed,
         without_goals,
         pressed,
+        eased,
     })
 }
 
@@ -1013,6 +1098,14 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// round can last: another member of it may wait at another pool's line. So a candidate still waiting
 /// for such a pool says so after the round's reason and asks for the reading as it did when it was
 /// passed; what the round decides is unchanged.
+///
+/// BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b, question 3): a candidate the hard lines hold,
+/// or a line in effect presses below passing, though what its pools' covering rows hold would let it
+/// pass, and that its own reserves would let run once they are read (`reserves_would_pass`), is held
+/// all the same and, with `refreshing`, asks for those pools' readings ([`asking_for_reads`]); where a
+/// gain no reading showed is what it lacks it says so (`pool_amount_source` `book_gain_unread`). One
+/// pressed so is no more due than any other held as not positive. Without a covering row nothing
+/// changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
     context: &PlacementContext<'_>,
@@ -1026,6 +1119,7 @@ pub(super) fn gate(
     affected: &mut Vec<AffectedCandidate>,
     memory: &mut CappedMemory,
     waits: &mut ListWaits,
+    reserves_would_pass: &ReservesWouldPass<'_>,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // Phase 1: judge every judged candidate.
     let mut judged = Vec::with_capacity(ranked.len());
@@ -1135,6 +1229,7 @@ pub(super) fn gate(
                 consumed: _,
                 without_goals,
                 pressed,
+                eased,
             } => {
                 let defer = |task_work: &mut TaskWork, reason: DecisionReason| {
                     task_work.state = SchedulingDecisionState::Deferred;
@@ -1151,15 +1246,19 @@ pub(super) fn gate(
                     Disposition::Held(held) => {
                         note_pressed(task_work, &pressed);
                         note_fixed_value(task_work, task, saturating_milli(sum.floor()), expected);
-                        if refreshing {
-                            let unknown = held.unknown_pool.as_deref();
-                            held_unknown
-                                .extend(asking_for_pools(context, &candidate, task_work, unknown));
-                        }
+                        let asks = refreshing.then_some(&mut held_unknown);
+                        let said = line_hold_reason(
+                            context,
+                            &candidate,
+                            task_work,
+                            held,
+                            asks,
+                            reserves_would_pass,
+                        )?;
                         let goal_pools = stopped_goals
                             .get(&candidate.work_index)
-                            .filter(|_| capped::passed_for_goal_pool(&held.reason));
-                        defer(task_work, held.reason);
+                            .filter(|_| capped::passed_for_goal_pool(&said));
+                        defer(task_work, said);
                         if let Some(goal_pools) = goal_pools
                             && let Some(first) = goal_pools
                                 .first()
@@ -1262,13 +1361,16 @@ pub(super) fn gate(
                     if matches!(tier, ZeroTier::Released) {
                         // SS-2h: a released one is held by a pool's lines as a positive one is.
                         if let Some(held) = hold {
-                            if refreshing {
-                                let unknown = held.unknown_pool.as_deref();
-                                held_unknown.extend(asking_for_pools(
-                                    context, &candidate, task_work, unknown,
-                                ));
-                            }
-                            defer(task_work, held.reason);
+                            let asks = refreshing.then_some(&mut held_unknown);
+                            let said = line_hold_reason(
+                                context,
+                                &candidate,
+                                task_work,
+                                held,
+                                asks,
+                                reserves_would_pass,
+                            )?;
+                            defer(task_work, said);
                             continue;
                         }
                         // Every later gate applies; the allocation takes it last in its tier.
@@ -1281,18 +1383,39 @@ pub(super) fn gate(
                         task_work.next_wake_unix_ms =
                             min_wake(task_work.next_wake_unix_ms, Some(wake));
                     }
+                    let reads = pressed_reads(
+                        &candidate,
+                        eased.as_deref(),
+                        (gated_sum, gated_tolerance),
+                        hold.as_ref(),
+                        reserves_would_pass,
+                    )?;
+                    note_unread_gains(task_work, &reads.gains);
+                    if refreshing {
+                        held_unknown.extend(asking_for_reads(
+                            context,
+                            &candidate,
+                            task_work,
+                            &reads.pools,
+                            true,
+                        ));
+                    }
                     continue;
                 }
                 if passes {
                     // SS-2h: positive, but a pool's lines hold it (its hard line, or a capped
                     // pool's order).
                     if let Some(held) = hold {
-                        if refreshing {
-                            let unknown = held.unknown_pool.as_deref();
-                            held_unknown
-                                .extend(asking_for_pools(context, &candidate, task_work, unknown));
-                        }
-                        defer(task_work, held.reason);
+                        let asks = refreshing.then_some(&mut held_unknown);
+                        let said = line_hold_reason(
+                            context,
+                            &candidate,
+                            task_work,
+                            held,
+                            asks,
+                            reserves_would_pass,
+                        )?;
+                        defer(task_work, said);
                         continue;
                     }
                     // #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a
@@ -1346,6 +1469,25 @@ pub(super) fn gate(
                         .collect::<Vec<_>>();
                     ask(&candidate, task_work, instance, &suggestions, false);
                 }
+                // Workflow #522 BOOK-B4b-3: held so by pressings that what its pools' covering rows hold
+                // would ease enough, it asks for their readings.
+                let reads = pressed_reads(
+                    &candidate,
+                    eased.as_deref(),
+                    (gated_sum, gated_tolerance),
+                    hold.as_ref(),
+                    reserves_would_pass,
+                )?;
+                note_unread_gains(task_work, &reads.gains);
+                if refreshing {
+                    held_unknown.extend(asking_for_reads(
+                        context,
+                        &candidate,
+                        task_work,
+                        &reads.pools,
+                        true,
+                    ));
+                }
             }
             Judgement::Unknown { gap, suggestions } => {
                 task_work.state = SchedulingDecisionState::Deferred;
@@ -1358,6 +1500,82 @@ pub(super) fn gate(
     }
     affected.extend(held_unknown);
     Ok(kept)
+}
+
+/// Workflow #522 BOOK-B4b-3: whether a candidate's own reserves would let it run once what its pools'
+/// rows hold is read ([`crate::resource_targets::passes_once_read`]).
+pub(super) type ReservesWouldPass<'r> =
+    dyn Fn(&PlacementCandidate) -> PolicyEvaluationResult<bool> + 'r;
+
+/// The reason of a hold of the pools' lines, and what the held candidate asks the fact refresh for,
+/// through `asks` when it takes any. Workflow #522 BOOK-B4a-2 (ruling 2): the reading of the pool whose
+/// amount is unknown. BOOK-B4b-3: the readings that would lift the hold, when its own reserves would
+/// then let it run; the reason says where a gain no reading showed is what it lacks.
+fn line_hold_reason(
+    context: &PlacementContext<'_>,
+    candidate: &PlacementCandidate,
+    task_work: &TaskWork,
+    held: capped::LineHold,
+    asks: Option<&mut Vec<AffectedCandidate>>,
+    reserves_would_pass: &ReservesWouldPass<'_>,
+) -> PolicyEvaluationResult<DecisionReason> {
+    let reads = if held.reads.is_empty() || !reserves_would_pass(candidate)? {
+        LiftingReads::default()
+    } else {
+        held.reads
+    };
+    if let Some(asks) = asks {
+        let unknown = held.unknown_pool.as_deref();
+        asks.extend(asking_for_pools(context, candidate, task_work, unknown));
+        asks.extend(asking_for_reads(
+            context,
+            candidate,
+            task_work,
+            &reads.pools,
+            false,
+        ));
+    }
+    Ok(with_gain_unread(held.reason, &reads.gains))
+}
+
+/// Workflow #522 BOOK-B4b-3: the readings that would let a candidate pressed below its pools' lines
+/// pass, judged by `(sum, tolerance)`, by what the covering rows of those pools hold (`eased`), with
+/// those that would lift the pools' own `hold` of it when there is one; none where no reading would lift
+/// that hold, where its own reserves would then hold it, and without a covering row.
+fn pressed_reads(
+    candidate: &PlacementCandidate,
+    eased: Option<&EasedPressing>,
+    (sum, tolerance): (&ExactSum, &ExactSum),
+    hold: Option<&capped::LineHold>,
+    reserves_would_pass: &ReservesWouldPass<'_>,
+) -> PolicyEvaluationResult<LiftingReads> {
+    let Some(eased) = eased else {
+        return Ok(LiftingReads::default());
+    };
+    let mut reads = eased
+        .lifting_reads(sum, tolerance)
+        .ok_or_else(|| PolicyEvaluationError::overflow("a pressing by a row overflowed"))?;
+    let lifted = !reads.is_empty() && hold.is_none_or(|hold| !hold.reads.is_empty());
+    if !lifted || !reserves_would_pass(candidate)? {
+        return Ok(LiftingReads::default());
+    }
+    if let Some(hold) = hold {
+        reads.join(&hold.reads);
+    }
+    Ok(reads)
+}
+
+/// Workflow #522 BOOK-B4b-3: says on each `spend_line_pressed` of a held candidate that the gain of its
+/// pool, one of `gains`, is what it lacks.
+fn note_unread_gains(task_work: &mut TaskWork, gains: &[String]) {
+    if gains.is_empty() {
+        return;
+    }
+    for reason in &mut task_work.reasons {
+        if reason.outcome.is(PolicyCode::SpendLinePressed) {
+            *reason = with_gain_unread(reason.clone(), gains);
+        }
+    }
 }
 
 /// #503 WAKE (register §1.549, the coordinator's ruling 1 as fix round 1 states it;

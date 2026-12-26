@@ -103,10 +103,10 @@ use super::list_reading::{ListWaits, unread_list};
 use super::tie_break::TieKey;
 use super::{
     Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, EvaluationTime, InstanceSnapshot,
-    PlacementCandidate, PlacementContext, PolicyEvaluationError, PolicyEvaluationResult,
-    PoolReading, SchedulingDecisionState, TaskRuntimeSnapshot, TaskWork, UnknownReasonToken,
-    pool_bound, project_pool_value, reason_with, scope_matches_identity, scope_matches_instance,
-    unknown_token, with_amount_source, with_values,
+    LiftingReads, PlacementCandidate, PlacementContext, PolicyEvaluationError,
+    PolicyEvaluationResult, PoolReading, SchedulingDecisionState, TaskRuntimeSnapshot, TaskWork,
+    UnknownReasonToken, pool_bound, project_pool_value, reason_with, scope_matches_identity,
+    scope_matches_instance, unknown_token, with_amount_source, with_values,
 };
 use crate::codes::{LinesSource, PolicyCode, PoolLineHold};
 use crate::resource_targets::{LineView, PoolLines};
@@ -456,11 +456,14 @@ pub(super) enum Disposition {
 
 /// A pool's hold of a candidate: its reason, and, Workflow #522 BOOK-B4a-2 (the coordinator's
 /// rulings of 12-26, ruling 2), the pool (by id) when it holds because that pool's amount is unknown,
-/// whose reading then lets the lines decide.
+/// whose reading then lets the lines decide. BOOK-B4b-3: and the readings that would lift it, of the
+/// pools whose hard lines hold the candidate though their covering rows hold enough, while no other
+/// line holds it for anything else than an unknown amount ([`Decided::normal_hold`]).
 #[derive(Debug, Clone)]
 pub(super) struct LineHold {
     pub(super) reason: DecisionReason,
     pub(super) unknown_pool: Option<String>,
+    pub(super) reads: LiftingReads,
 }
 
 impl From<DecisionReason> for LineHold {
@@ -469,6 +472,7 @@ impl From<DecisionReason> for LineHold {
         Self {
             reason,
             unknown_pool: None,
+            reads: LiftingReads::default(),
         }
     }
 }
@@ -775,6 +779,7 @@ pub(super) fn plan(
                         decided[*index].held(LineHold {
                             reason: for_task(task_id, hold.clone()),
                             unknown_pool: unknown_pool.clone(),
+                            reads: LiftingReads::default(),
                         });
                         if let Some(list) = list {
                             waits.note(&instance.instance_id, list, task_id, false);
@@ -825,6 +830,7 @@ pub(super) fn plan(
                             decided[*index].normal_hold(LineHold {
                                 reason: for_task(task_id, hold.clone()),
                                 unknown_pool: unknown_pool.clone(),
+                                reads: LiftingReads::default(),
                             });
                         }
                         if let Some(list) = list {
@@ -878,15 +884,27 @@ pub(super) fn plan(
                         source: lines.source,
                         booked: lines.booked,
                     });
+                let row = row_readings(context, facts, instance, pool)?;
                 for (&task_id, (index, _, term)) in &candidates {
                     decided[*index].below_trigger |= below_trigger;
                     if let Some(at) = &trigger_at {
                         decided[*index].reaches(at);
                     }
-                    let after = lines.reading - i128::from(units(term.consumed_milli)?);
-                    if after < i128::from(lines.hard) {
+                    let consumed = i128::from(units(term.consumed_milli)?);
+                    let crosses = |reading: i128| reading - consumed < i128::from(lines.hard);
+                    let after = lines.reading - consumed;
+                    if crosses(lines.reading) {
                         let reason = hard_line_reason(&pool.id, lines, after);
-                        decided[*index].normal_hold(for_task(task_id, reason).into());
+                        let mut hold = LineHold::from(for_task(task_id, reason));
+                        // Workflow #522 BOOK-B4b-3: what the row holds would keep above the line, or
+                        // would with a gain no reading showed.
+                        if let Some(row) = row {
+                            let gain = crosses(row.without_gain);
+                            if !gain || !crosses(row.with_gain) {
+                                hold.reads.note(&pool.id, gain);
+                            }
+                        }
+                        decided[*index].normal_hold(hold);
                     }
                 }
                 continue;
@@ -972,6 +990,9 @@ pub(super) fn settle(
 struct Decided {
     held: Option<LineHold>,
     hold: Option<LineHold>,
+    /// Workflow #522 BOOK-B4b-3: whether a line holds it for something no reading would lift: neither an
+    /// unknown amount nor one whose pool's covering row holds enough.
+    firm: bool,
     member: Option<(KnownBenefit, CappedSlot)>,
     below_trigger: bool,
     /// #503 WAKE (register §1.549): on an asleep instance, the earliest time a regenerating pool it
@@ -986,9 +1007,13 @@ impl Decided {
         }
     }
 
+    /// The first hold is the one said. Workflow #522 BOOK-B4b-3: the readings that would lift each are
+    /// kept with it.
     fn normal_hold(&mut self, hold: LineHold) {
-        if self.hold.is_none() {
-            self.hold = Some(hold);
+        self.firm |= hold.unknown_pool.is_none() && hold.reads.is_empty();
+        match &mut self.hold {
+            Some(first) => first.reads.join(&hold.reads),
+            None => self.hold = Some(hold),
         }
     }
 
@@ -1006,7 +1031,14 @@ impl Decided {
     fn disposition(self) -> Disposition {
         let below_trigger = self.below_trigger;
         let trigger_at = self.trigger_at;
-        match (self.held, self.hold, self.member) {
+        let firm = self.firm;
+        let hold = self.hold.map(|mut hold| {
+            if firm {
+                hold.reads = LiftingReads::default();
+            }
+            hold
+        });
+        match (self.held, hold, self.member) {
             (Some(held), _, _) => Disposition::Held(held),
             (None, Some(hold), Some(_)) => Disposition::Held(hold),
             (None, None, Some((benefit, slot))) => Disposition::Member {
@@ -1152,6 +1184,34 @@ pub(super) fn amount_on<'t>(
         }
     }
     Ok(Some(PoolAmount { projected, unshown }))
+}
+
+/// Workflow #522 BOOK-B4b-3: the amounts of a pool by its key's row ([`row_readings`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RowReadings {
+    pub(super) without_gain: i128,
+    pub(super) with_gain: i128,
+}
+
+/// Workflow #522 BOOK-B4b-3: what `pool` holds on `instance` at the evaluation by the covering row of
+/// its key, without and with a gain no reading showed, as the pools' lines read an amount
+/// ([`pool_amount`]); `None` without such a row ([`super::PoolValues::covering_row`]). They let nothing
+/// through: they say whether a reading would lift the hold of a held candidate.
+pub(super) fn row_readings(
+    context: &PlacementContext<'_>,
+    facts: &EvaluationFacts,
+    instance: &InstanceSnapshot,
+    pool: &PoolSpec,
+) -> PolicyEvaluationResult<Option<RowReadings>> {
+    let Some(row) = context.pool_values.covering_row(&pool.id) else {
+        return Ok(None);
+    };
+    let without = pool_amount(context, facts, instance, pool, row.without_gain)?;
+    let with = pool_amount(context, facts, instance, pool, row.with_gain)?;
+    Ok(without.zip(with).map(|(without, with)| RowReadings {
+        without_gain: without.reading(),
+        with_gain: with.reading(),
+    }))
 }
 
 /// The lines of `pool` on `instance` at the evaluation (module doc), or why they cannot be kept.
