@@ -962,12 +962,12 @@
         "os_error": "optional",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.159",
-      "description": "FOREIGN-WRITE fix round 1 (X4; contracts/nemu-owned-resource-close.md \"Vendor output\"): the daemon's start could not open its vendor sink, vendor-output.log in the state root (os_error when the system gave one; the start's stdout line actingd vendor_output says sink=unavailable with the reason). A vendor library loaded later opens one in the system's temporary directory instead, deleted when the process ends. The process opens its sink once: when that one does not open either, every later vendor library load fails until the Runtime restarts. The host writes it as its daemon lines and a Warning runtime.failed record.",
-      "common_causes": "The state root is not writable, or another program holds vendor-output.log open without sharing it.",
-      "handling": "Make vendor-output.log in the state root writable and restart the Runtime."
+      "description": "The daemon could not install the state-root vendor output sink. This warning does not confirm that a temporary sink opened.",
+      "common_causes": "The daemon could not open vendor-output.log in the state root, for example because of permissions or a sharing conflict. A defensive check also rejects a process sink already set.",
+      "handling": "Check the startup diagnostic and any os_error. Preserve any needed temporary log before shutdown; it is deleted on close. Restore access to vendor-output.log in the state root, then restart the Runtime and verify the startup sink, even if temporary logging worked."
     },
     "vendor_output_sink_moved": {
       "category": "warning",
@@ -978,12 +978,12 @@
       "values": {
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.159",
-      "description": "FOREIGN-WRITE fix round 1 (X5; contracts/nemu-owned-resource-close.md \"The session's facts\"): a vendor stdio session's close found the handle a vendor library's load put into the standard slots no longer the vendor sink: its check failed, the handle no longer answers, or its number or file identity differs from the load's. The session's vendor_stdio_close record is a Warning too; the close does not fail. Given once per process. The host writes it as its daemon lines and a Warning runtime.failed record.",
-      "common_causes": "Something in the Runtime's process closed or replaced the vendor sink's write handle, so the vendor library's text may land in another file again.",
-      "handling": "Restart the Runtime and report the record; the vendor library's text may go to another file of the process until the restart."
+      "description": "At session close the vendor output writer handle could not be verified against its recorded state. This warning alone does not fail the close.",
+      "common_causes": "The handle check failed, its flags were unavailable, or its handle number or file identity differed from the recorded value.",
+      "handling": "Check the close facts against the writer recorded at load or open. Preserve available logs; output may go elsewhere. Restore access to the state-root log and restart the Runtime after reconciling active work. Verify the new sink at startup. Do not repeat a native operation for missing diagnostics."
     }
   },
   "locations": {
@@ -1046,10 +1046,10 @@
     "target_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Nemu capture operation: resolving the running MuMu device process of the target instance."
+      "description": "Resolve the MuMu instance and check its bound ADB port when needed before opening Nemu IPC. For a running target, derive the installation root and verify that the capture DLL matches its installation and version."
     },
     "segmented_swipe": {
       "owner": "device",
@@ -1862,10 +1862,10 @@
     "nemu_target_resolve": {
       "owner": "device",
       "layer": "device",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Device stage: resolving the Nemu target instance."
+      "description": "Resolve the emulator instance and its ADB binding before opening Nemu IPC. For a running target, locate the installation and check that the capture DLL belongs to the same root and version."
     },
     "input_tap": {
       "owner": "device",

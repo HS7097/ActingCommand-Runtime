@@ -91,12 +91,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.184",
-      "description": "Workflow #522 C3: the instance's stored calibration cannot be read whole. No row is used.",
-      "common_causes": "The header version, a row or a required value at json_pointer is not of this format.",
-      "handling": "Check the record at json_pointer. The next successful calibration replaces the record."
+      "description": "The host rejected the entire stored display calibration for this instance. It used no row from that record.",
+      "common_causes": "The source, format or measurement was invalid, or a display shape occurred more than once.",
+      "handling": "Check alias, fact_key and json_pointer. Read-only lookups cannot measure a replacement: Lab refuses the request, the ladder skips comparison and the rule view reports a missing factor. A run can remeasure and replace the record after successful calibration. A defect first detected while saving blocks that write. Verify the replacement before relying on it."
     }
   },
   "locations": {

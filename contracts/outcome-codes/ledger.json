@@ -2189,12 +2189,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger format marker mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The SQLite ledger format disagrees with its cutover marker. Offline verification rejects the store. The mismatch blocks startup, and an active ledger scrub can halt the Runtime.",
+      "common_causes": "A ready marker was paired with a format other than 2, or a candidate marker with a format other than 0.",
+      "handling": "Preserve the database and migration evidence. Restart alone cannot fix the mismatch. Use supported recovery to restore a consistent store and verify the format and marker. If host_halted is true, check the ledger head and any interrupted transition after restart before resuming."
     },
     "ledger_format_unsupported": {
       "category": "fatal",
@@ -2962,12 +2962,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger view schema mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The installed ledger views or indexes differ from this build's required definitions. Offline verification fails and the writer cannot start. A live integrity scrub can halt the Runtime.",
+      "common_causes": "An expected object is missing from a nonempty set, an extra object is present, or the stored SQL differs.",
+      "handling": "Preserve the database and check the installed definitions against the intended build. Restart alone cannot replace a conflicting set. Use supported recovery to restore compatibility, verify the full set before reopening and recheck view queries afterward."
     },
     "ledger_write_failed": {
       "category": "fatal",
@@ -3130,12 +3130,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored migration identifier conflicts with the cutover record or is present without one. Offline verification fails, startup is blocked, and a live integrity check can halt the Runtime.",
+      "common_causes": "The identifier is missing or different for a migrated ledger, or a ledger without a migration record still has an identifier.",
+      "handling": "Preserve the source, backup and destination evidence. Restart alone cannot reconcile the identifiers. Use supported recovery and verify the cutover identity before restarting. Recheck the ledger head and migration status afterward; do not repeat the import."
     },
     "migration_prefix_invalid": {
       "category": "error",
@@ -3510,12 +3510,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner checkpoint invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The checkpoint in the owner journal cannot establish a consistent history. This blocks startup and owner unlock. A live compaction check can halt the Runtime.",
+      "common_causes": "The checkpoint may be duplicated or misplaced, or its retained prefixes, owner epochs, closure proofs or final record may disagree.",
+      "handling": "Preserve the journal and any compaction side file. Restart alone cannot fix the checkpoint. Recover a consistent owner history and verify the checkpoint, retained revisions and closure proofs before starting again. Recheck active leases afterward; never infer release from a failed check."
     },
     "owner_compaction_incomplete_tail": {
       "category": "error",
@@ -3670,12 +3670,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports owner record invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The nonempty owner journal lacks a usable record or contains an invalid record or revision. This blocks startup and owner unlock. A live owner update can halt the Runtime even after a lease transfer.",
+      "common_causes": "A nonempty journal may lack a complete line, or a record may have invalid lifecycle data, an unsorted or duplicate instance list or a discontinuous revision.",
+      "handling": "Preserve the journal and any compaction side file. Restart alone cannot repair invalid journal history. Recover a consistent owner history and verify the last complete revision and actual ownership before starting again. Reconcile active leases afterward; do not replay a transfer or force an unlock."
     },
     "owner_tail_sync_failed": {
       "category": "error",
@@ -5110,12 +5110,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled recovery lease not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Completion recovery would reject a missing or ambiguous lease grant. Earlier checks already establish one matching grant after intent and before admission.",
+      "common_causes": "A repeated lookup would have to disagree with execution recovery. Admission must also precede execution, so the same grant satisfies the completion interval.",
+      "handling": "Preserve the ordered intent, grant, admission and execution with both selections. Report an internal inconsistency. If online settlement halted the host, verify these links after restart. Do not issue another lease or run."
     },
     "scheduled_recovery_links_invalid": {
       "category": "error",
@@ -5290,12 +5290,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports sequence exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not allocate the next sequence. On append this stops the writer, and the host halts when it detects the failure.",
+      "common_causes": "The next assignment or a scan or migration calculation would need a successor to the largest unsigned 64-bit value. The live writer checks before commit, so it cannot normally leave that maximum as a head for the scrub to discover.",
+      "handling": "Preserve the last confirmed position, metadata and first writer failure. Reconcile outstanding writes. If the host halted, verify a consistent recovery set before restart and check the recovered head before resuming. Never reset sequence values or replay writes blindly."
     },
     "signature_catalog_byte_limit": {
       "category": "error",
@@ -5350,12 +5350,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature catalog incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Registration or retirement stopped because the reconstructed signature catalog has gaps. Both live writers normally prevent these gaps before appending.",
+      "common_causes": "Existing records may violate origin, version, retirement or capacity rules. Live changes use the current ledger head, so an incomplete replay prefix is not the normal cause.",
+      "handling": "Preserve the catalog history and report the inconsistency. Check event origins, version order, active registrations and capacity before resuming changes. Do not repeat a registration or retirement blindly."
     },
     "signature_cursor_out_of_range": {
       "category": "error",
@@ -5390,12 +5390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature cursor snapshot mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The replay cursor no longer identifies the same input and catalog snapshots. Either identity can differ even when its digest is unchanged.",
+      "common_causes": "The requested or observed sequence bound, event count, scope, digest or completeness flag differs. Artifact verification can change completeness without changing the serialized events.",
+      "handling": "Compare both full snapshot identities, including completeness and artifact availability. Use the original verified snapshots or start a new replay without the cursor. Do not combine pages from different identities."
     },
     "signature_definition_invalid": {
       "category": "error",
@@ -5450,12 +5450,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature page invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected a signature replay page limit or cursor. Runtime and forensic request validation normally catch the same defect before matching.",
+      "common_causes": "The count is outside 1 to 64, a cursor identity is invalid or the offset exceeds the absolute replay bound.",
+      "handling": "Check the count and original cursor for both snapshots. If the request already passed validation, retain the page and report inconsistent validation. Resume only with a valid page for the same inputs."
     },
     "signature_prefix_byte_limit": {
       "category": "error",
@@ -5570,12 +5570,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports signature result invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The assembled signature replay page failed its final consistency check. Normal construction already bounds and orders the rows and derives the counts and cursor.",
+      "common_causes": "Computed counts or page bounds may be inconsistent, or the reported gaps may disagree with the prefix identities.",
+      "handling": "Preserve the request, both frozen identities and page evidence. Report the internal replay inconsistency before relying on results or continuing pagination; changing the page size is not a repair."
     },
     "signature_through_zero": {
       "category": "error",
@@ -5610,12 +5610,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports source writer not closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The last writer record still says active despite an available lock. A candidate lock can block Runtime startup, owner unlock or maintenance; a source lock can block freezing or import.",
+      "common_causes": "The candidate or source metadata records no clean close. This does not prove the previous process is still running.",
+      "handling": "Preserve the root and verify actual ownership. This build cannot manufacture a legacy close record. Use a compatible writer's normal close procedure only after exclusive ownership is confirmed, or recover a verified closed source. Do not edit or remove the lock."
     },
     "subscription_closed": {
       "category": "error",
@@ -5630,12 +5630,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports subscription closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A successful writer close would end outstanding subscriptions. In this Runtime the host drains its requests before closing the ledger, so a live request should not receive this notification.",
+      "common_causes": "The library notifies remaining subscribers on explicit shutdown or after the writer command channel ends. A live subscription retains a sender, which normally prevents that channel from closing.",
+      "handling": "If a live request reports this condition, preserve shutdown order, the last delivered cursor and the first failure. Report a lifecycle inconsistency. If the host halted, verify continuity after restart before resubscribing."
     },
     "subscription_lagged": {
       "category": "error",
@@ -5672,12 +5672,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports subscription replay invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A replay page failed size or sequence checks. The writer normally bounds pages and verifies rows first. A Runtime receive halts the host with ledger_failure.",
+      "common_causes": "An internal replay inconsistency could return an empty or oversized page, a gap or a position beyond the frozen head despite the writer's limits and row checks.",
+      "handling": "Preserve the last delivered cursor, replay boundary and returned positions. Report a replay delivery defect. If host_halted is true, verify continuity after restart before resubscribing. Never advance over a rejected page."
     },
     "subscription_sequence_invalid": {
       "category": "error",
@@ -5692,12 +5692,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports subscription sequence invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A subscription event was not the next in sequence. Replay checks and ordered live delivery normally prevent this. Runtime receipt of the error halts the host with ledger_failure.",
+      "common_causes": "The receiver could not form the next position or saw a skipped or repeated event. A full live queue normally ends that subscription as lagged instead.",
+      "handling": "Preserve the last delivered cursor and unexpected event position. Report an internal delivery inconsistency. If host_halted is true, verify continuity after restart before resubscribing; do not advance the cursor."
     },
     "subscription_timeout": {
       "category": "error",
@@ -5812,12 +5812,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer lock unsafe.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger rejected an unsafe writer lock path before opening it. This can block Runtime startup, owner unlock and offline maintenance.",
+      "common_causes": "The expected lock entry is not a regular file or is a symbolic link or Windows reparse point. The check covers the candidate and ledger locks.",
+      "handling": "Preserve the entry for inspection. Verify the selected root and original regular lock file. Resolve the unsafe path before retrying the blocked operation. Do not follow a redirect, remove the lock or bypass ownership checks."
     },
     "writer_metadata_changed": {
       "category": "error",
@@ -5832,12 +5832,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer metadata changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The locked writer file did not yield its measured byte count. The ledger rejected the read during startup, owner unlock or offline maintenance.",
+      "common_causes": "The bounded read ended early or found a byte beyond the measured end after the file had been locked and its size checked.",
+      "handling": "Preserve the file and investigate unexpected changes or short reads on the selected storage. Confirm exclusive ownership and a stable, complete read before repeating the blocked operation. Do not replace the lock to force access."
     },
     "writer_metadata_too_large": {
       "category": "error",
@@ -5852,12 +5852,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer metadata too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Writer metadata exceeded the 4 MiB read limit during lock acquisition or backup. The limit can block Runtime startup, owner unlock and maintenance alike.",
+      "common_causes": "The measured file is over the cap, or a backup reread reached the extra probe byte. Metadata appends can accumulate even after clean closes.",
+      "handling": "Preserve the entire file and report the size and root history. This build has no command to shorten an oversized writer file; maintenance must pass the same check. Do not truncate it, delete the lock or use a partial copy."
     },
     "writer_panicked": {
       "category": "error",
@@ -5872,12 +5872,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer panicked.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger worker ended abnormally or a reader lost its reply. A live scrub panic halts the Runtime; an interrupted reader pool job fails only that request.",
+      "common_causes": "The scrub, writer or a helper may have panicked. A reader can also exit unexpectedly or disconnect before replying, and a relation build may end unfinished.",
+      "handling": "Identify the worker. After a scrub halt, investigate the panic and verify ledger integrity on restart. Check reader or index fallback for a warning and repeat only the affected read. For a failed join, verify shutdown and committed records; never replay writes blindly."
     },
     "writer_response_timeout": {
       "category": "error",
@@ -5892,12 +5892,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports writer response timeout.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger did not answer within the reply policy. An optional read may fail alone; a critical policy read or append timeout can halt the host. A queued write can still commit.",
+      "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
+      "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },
     "writer_spawn_failed": {
       "category": "error",

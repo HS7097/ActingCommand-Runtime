@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A page of an evaluation batch was not evaluated because the batch stopped early after a page evaluation broke an invariant.",
-      "common_causes": "A page evaluation of the batch returned the evaluation of another page id than the page asked for, which breaks an invariant of the page detector, so the batch stopped and the pages after it were not evaluated.",
-      "handling": "It follows the batch's cause, a fatal page evaluation invariant failure, which is a defect in the Runtime's page detector: report it with the run's task diagnostic records."
+      "description": "This page would be skipped if an earlier evaluation returned the wrong page ID. In this build the evaluator copies the requested ID on every success.",
+      "common_causes": "The detector guards against a successful result naming a different page. No normal production path in this build can supply that result.",
+      "handling": "Preserve the requested IDs, completed rows, offending error and batch diagnostics. Report an internal consistency defect rather than retrying. Never count skipped pages as misses."
     }
   }
 }

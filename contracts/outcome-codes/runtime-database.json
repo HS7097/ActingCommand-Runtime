@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports backup manifest invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored backup manifest could not be decoded. The same code guards in-memory encoding of the manifest or its identity fields, which normally succeeds in this build.",
+      "common_causes": "The stored JSON may be malformed or incompatible with the expected fields. The encoding guards handle already typed fields, JSON values and structured warnings.",
+      "handling": "Check the operation. Preserve the original backup and reject it for use if its manifest cannot be read. Obtain a complete, verified backup instead of editing the manifest. If encoding fails, preserve partial output and report the internal error."
     },
     "backup_manifest_mismatch": {
       "category": "error",
@@ -614,12 +614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actingd ledger-maintenance backup: a step of SQLite's online backup of the runtime database answered SQLITE_LOCKED. The backup waits and steps again, at most three times within its deadline, and fails with backup_busy_exhausted after that; the first busy or locked step of a backup records this warning or sqlite_backup_busy in the backup's warnings.",
-      "common_causes": "SQLite's online backup step of the runtime database answered SQLITE_LOCKED: a lock on the source or the destination database could not be obtained.",
-      "handling": "Nothing to do when the backup finished: it waited and stepped again, and this warning stays in the backup's warnings. When it ended in backup_busy_exhausted instead, run the backup again once nothing else has the database open."
+      "description": "The backup loop would warn if the first contention result were Locked. The bundled SQLite returns Busy for a source write, so this branch is defensive.",
+      "common_causes": "Only an exact Locked result from the binding selects this warning. The backup holds the source connection, and the normal contention path uses Busy instead.",
+      "handling": "Preserve the build and step result if this warning appears. Check the final backup status and verify the complete copy before use. Do not assume the backup failed or start another copy on this warning alone."
     },
     "state_connection_busy": {
       "category": "error",
@@ -854,12 +854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity key clock failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The clock was before the Unix epoch when a fresh state root needed its integrity key. The release directory was already prepared, but the key and database were not created.",
+      "common_causes": "The wall clock may have moved behind the epoch after the startup clock check and before key creation.",
+      "handling": "Preserve the partially prepared root for diagnosis. The next start treats it as existing storage and will not resume initialization. Correct the clock and initialize a separate fresh root. Verify the new key and database before use."
     },
     "state_integrity_key_create_failed": {
       "category": "error",

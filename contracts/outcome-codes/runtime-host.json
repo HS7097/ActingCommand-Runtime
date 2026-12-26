@@ -15902,12 +15902,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure reason chain identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime would exit if the reason chain for a decision had a different ID from the one its intent named. The evaluator creates both from the same intent immediately before binding.",
+      "common_causes": "This guard detects an inconsistent evaluation. Normal evaluation copies both identifiers into the chain and appends the intent together with it.",
+      "handling": "Preserve the decision and chain identities and the first driver failure. Report an internal defect. After a watchdog or supervised restart verify the first policy cycle; do not restart just the driver or resubmit the intent."
     },
     "procedure_reason_chain_missing": {
       "category": "error",
@@ -15922,12 +15922,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure reason chain missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime would exit if a remapped intent lacked its matching decision and reason chain. The evaluator creates both from the same intent immediately before binding.",
+      "common_causes": "This guard detects an inconsistent evaluation. Normal evaluation copies both identifiers into the chain and appends the intent together with it.",
+      "handling": "Preserve the decision and chain identities and the first driver failure. Report an internal defect. After a watchdog or supervised restart verify the first policy cycle; do not restart just the driver or resubmit the intent."
     },
     "procedure_yield_points_mismatch": {
       "category": "error",
@@ -15962,12 +15962,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project decision count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a decision page count exceeded 16 bits. This build first truncates the page to its 16-bit request limit.",
+      "common_causes": "Only an internal violation of the page bound could leave too many decisions for the reply.",
+      "handling": "Preserve the page request, returned count and build identity and report a pagination defect. After restart verify the snapshot and page bound before another read."
     },
     "project_decision_page_missing": {
       "category": "error",
@@ -15982,12 +15982,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project decision page missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a V3 response lacked its decision page. This build constructs that page under the same version check or returns an earlier error.",
+      "common_causes": "The response builder would have to lose the page between version selection and assembly.",
+      "handling": "Preserve the negotiated version and request and report an internal response defect. After restart verify V3 paging before treating any history as complete."
     },
     "project_interface_count_overflow": {
       "category": "error",
@@ -16002,12 +16002,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project interface count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a catalog count exceeded 32 bits. Catalog size checks normally preclude such a count before projection.",
+      "common_causes": "A compiled collection or the total goals across profiles would have to violate the source bounds.",
+      "handling": "Preserve the catalog identity, counts and build and report a projection defect. After restart verify the loaded generation and its limits before requesting the view."
     },
     "project_interface_v1_requires_v3": {
       "category": "error",
@@ -16062,12 +16062,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports project snapshot position mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if decision history used a different snapshot from the project view. Both paths normally use the same cursor or captured ledger head.",
+      "common_causes": "The dispatch page would have to return a position inconsistent with its input snapshot.",
+      "handling": "Preserve the cursor and both ledger positions and report a snapshot defect. Verify the recovered ledger head after restart and begin a fresh consistent read."
     },
     "proposal_activation_mismatch": {
       "category": "error",
@@ -16082,12 +16082,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal activation mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if activation returned a hash or version different from the approved preview. Staging recompiles the same sources and checks the generation first.",
+      "common_causes": "A prepared generation would have to disagree with the staged one despite catalog validation. Promotion also requires a plan grant that this build cannot newly record.",
+      "handling": "Preserve the preview, activation result and approval evidence. Report a consistency defect. Reconcile the active generation and transition history after restart; do not repeat activation."
     },
     "proposal_active_catalog_changed": {
       "category": "error",
@@ -16142,12 +16142,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal approval missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Promotion would be denied without an active plan approval for this proposal, target hash and version. This build has no program that sends the promotion request.",
+      "common_causes": "Even an active target needs a matching grant. Startup records catalog approvals, not new plan approvals; only a retained plan grant can satisfy this check.",
+      "handling": "Compare the preview with retained decisions. Do not try to create a plan grant or retry promotion in this build. For configuration-managed changes, use the configured catalog and its startup activation checks."
     },
     "proposal_authorization_invalid": {
       "category": "error",
@@ -16162,12 +16162,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal authorization invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if it could not build catalog authorization from the validated proposal and promotion. Earlier identity and evidence checks normally prevent this.",
+      "common_causes": "The authorization builder would have to find mismatched identity, class or evidence after those inputs passed validation.",
+      "handling": "Preserve the proposal identity, approval set and report references and report an authorization defect. After restart verify the active generation before considering promotion."
     },
     "proposal_base_catalog_changed": {
       "category": "error",
@@ -16222,12 +16222,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal base document invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if proposal preparation could not parse a base document as JSON. Catalog compilation normally parses the same bytes first.",
+      "common_causes": "The proposal reader would have to reject a tasks, pools, activity or timeline document already accepted during compilation.",
+      "handling": "Preserve the base generation, source digests and parser versions and report the inconsistency. After restart verify the active sources before a new preview."
     },
     "proposal_base_sources_unavailable": {
       "category": "error",
@@ -16302,12 +16302,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal document encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a transformed proposal document could not be encoded. This build serializes parsed JSON values into memory, which normally cannot fail here.",
+      "common_causes": "The guard checks the output of a template expansion or declaration patch. Those values already have JSON-compatible keys and numbers.",
+      "handling": "Preserve the proposal and source generation, report an encoder invariant failure and check the active catalog after restart. Do not retry the same proposal as a repair."
     },
     "proposal_patch_index_invalid": {
       "category": "error",
@@ -16382,12 +16382,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's patch decoder found a missing leaf, empty component or invalid tilde escape. Proposal validation normally rejects all three first.",
+      "common_causes": "The decoder would have to disagree with the earlier path validator on the same patch.",
+      "handling": "Preserve the submitted pointer and validation result and report the decoder discrepancy. Confirm a valid preview before attempting promotion."
     },
     "proposal_patch_target_conflict": {
       "category": "error",
@@ -16422,12 +16422,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch value invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The patch reader could not parse a supplied value as JSON. This build normally rejects invalid JSON during proposal validation before this second parse.",
+      "common_causes": "The host parser would have to reject the same text already accepted by the proposal validator.",
+      "handling": "Preserve the patch operation, value representation and validation result and report a parser inconsistency. Verify a fresh preview before promotion."
     },
     "proposal_patch_value_missing": {
       "category": "error",
@@ -16442,12 +16442,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal patch value missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A patch addition or replacement reached the edit step without a value. Proposal validation normally requires one first, and explicit JSON null counts as present.",
+      "common_causes": "A required value would have to disappear after the operation and value pair passed validation.",
+      "handling": "Preserve the operation, validated patch and decoded value state and report an internal defect. Check a fresh preview before attempting promotion."
     },
     "proposal_preview_invalid": {
       "category": "error",
@@ -16462,12 +16462,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal preview invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A malformed generated preview would halt the Runtime. The host first validates the proposal and builds the preview with the disposition and hash required by its class.",
+      "common_causes": "The preview would have to lose a validated identity, version or report count, or pair a class with the wrong disposition or target hash.",
+      "handling": "Preserve the validated proposal, class and generated preview. Report a builder defect and verify the active catalog after restart. Do not promote or resubmit the suspect preview."
     },
     "proposal_promotion_invalid": {
       "category": "error",
@@ -16542,12 +16542,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal target hash missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Promotion would halt the host if a ready preview lacked its target hash. The ready constructor requires a hash and the host filters out nonready previews first.",
+      "common_causes": "A preview would have to lose its validated target identity before promotion.",
+      "handling": "Preserve the preview and proposal identity and report an internal consistency defect. After restart verify the active catalog and regenerate the preview before promotion."
     },
     "proposal_target_version_mismatch": {
       "category": "error",
@@ -16582,12 +16582,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal task identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Template expansion found the proposed new task ID on another task in the base catalog. It added no task.",
+      "common_causes": "The requested ID is distinct from the template ID but already belongs to a different base task.",
+      "handling": "Compare the proposed ID with every base task ID. Choose an unused ID and validate the revised proposal before relying on its preview."
     },
     "proposal_tasks_shape_invalid": {
       "category": "error",
@@ -16602,12 +16602,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal tasks shape invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Template expansion would halt the host if the base task list were not an array. The same document must already have compiled with a required task array.",
+      "common_causes": "The internal representation would have to lose the list between compilation and expansion. The intervening version update changes catalog metadata, not the task list.",
+      "handling": "Preserve the exact base generation and transformed document. Report a broken expansion invariant and verify the active generation after restart. Do not retry the expansion blindly."
     },
     "proposal_template_approval_missing": {
       "category": "error",
@@ -16642,12 +16642,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports proposal template shape invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a selected task template were not an object. Selection already requires a matching object member, so normal inputs cannot reach this guard.",
+      "common_causes": "An unchanged clone would have to disagree with the successful template lookup about its JSON type.",
+      "handling": "Preserve the base document, template identity and build and report the inconsistent lookup. Verify the generation after restart before preparing another proposal."
     },
     "proposal_template_unknown": {
       "category": "error",
@@ -16742,12 +16742,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports queued request context invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if a queued request or an internal claim failed revalidation. Admission or construction already checks the same request before it enters this path.",
+      "common_causes": "A saved request or a claim would have to fail an unchanged content check during queue cleanup, pumping, handoff or admission.",
+      "handling": "Preserve the request, queue identity and any terminal records. Report an invariant failure. After restart verify the queue and leases before any new request; do not replay prior work."
     },
     "queued_request_context_missing": {
       "category": "error",
@@ -16882,12 +16882,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery application stop request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery would halt the host before sending an invalid application stop request. This build uses a registered alias, an established claim and a fixed valid origin.",
+      "common_causes": "The internally generated request would have to violate its contract at creation or fail the same validation a second time.",
+      "handling": "Preserve the request identity, timestamp, binding and holder. Report a construction defect. Check the application and any earlier actions after restart rather than issuing another stop."
     },
     "recovery_environment_not_ready": {
       "category": "error",
@@ -16942,12 +16942,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder claim request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A bad recovery claim would block lease transfer and could halt the host at construction or fence the instance at handoff. The host validates each generated claim before saving it.",
+      "common_causes": "Construction uses an admitted instance and a fixed valid origin. A handoff rechecks the same claim, so ordinary invalid requests cannot reach this guard.",
+      "handling": "Preserve the claim, alias and transfer evidence and report an internal defect. Check the instance fence or host_halted if available. Verify the owner and earlier actions after any restart before further recovery."
     },
     "recovery_ladder_continuation_granted_early": {
       "category": "error",
@@ -16962,12 +16962,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder continuation granted early.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery expected a queued continuation but received an immediate lease grant. The host halted before running the prepared package.",
+      "common_causes": "The rung's earlier lease was no longer held when the new claim was processed, for example if it ended after renewal but before continuation admission.",
+      "handling": "Preserve both lease histories, the renewal and continuation request IDs. Reconcile the earlier lease end and the new grant after restart. Do not assume two concurrent grants or submit another continuation."
     },
     "recovery_ladder_instance_missing": {
       "category": "error",
@@ -17002,12 +17002,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder package missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery setup would fail if a task without a recovery binding also lacked its package identity. This build records that identity before it can store a triggering failure.",
+      "common_causes": "The recovery trigger would have to lose the identity retained by the failed run. A missing recovery configuration by itself does not produce this code.",
+      "handling": "Preserve the trigger, failed run and package records and report an internal defect. Check host_halted when available. After any restart reconcile ownership and earlier effects; do not repeat the task."
     },
     "recovery_ladder_recovery_package_missing": {
       "category": "error",
@@ -17022,12 +17022,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder recovery package missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if return-home recovery reached comparison or execution without its package binding. Planning normally skips or rejects that rung first.",
+      "common_causes": "The selected rung or its rerun would have to lose a binding that planning required.",
+      "handling": "Preserve the ladder plan, binding and prior outcomes and report an internal recovery defect. After restart verify the instance and earlier actions before further recovery."
     },
     "recovery_ladder_startup_package_missing": {
       "category": "error",
@@ -17042,12 +17042,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery ladder startup package missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would halt if an application restart rung lost its startup package. The planner skips instances without one, and the rung rechecks its lease before preparation.",
+      "common_causes": "A package belonging to an already selected rung would have to disappear despite the registration and lease checks. The application may already have stopped.",
+      "handling": "Preserve the plan, package registration, lease and stop result. Report the broken prerequisite. Verify ownership and application state after restart; do not issue another stop or start to test it."
     },
     "recovery_preparation_unconfirmed": {
       "category": "error",
@@ -17062,12 +17062,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery preparation unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery would lack a self-check or a preparation record after boot. This build selects a bound emulator and normally records every successful preparation.",
+      "common_causes": "The host would have to lose the endpoint or report successful capture and touch checks with no preparation event. Paths omitting that event normally report a failure.",
+      "handling": "Preserve the binding, readiness checks and preparation history. Report the inconsistent evidence. Verify the completed restart phases and current connection before further control; do not repeat Start."
     },
     "recovery_readiness_adb_unconfirmed": {
       "category": "error",
@@ -17082,12 +17082,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery readiness adb unconfirmed. Workflow #469 V0: it is on the policy's always-severe list (is_severe_policy_failure), so a scheduled run that ends with it pauses its task on the application at the first failure, whatever its class says.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An ADB readiness probe could not confirm child or pipe cleanup. Normally only that instance is fenced. On shutdown or without a viable fence owner the Runtime retains ownership and halts.",
+      "common_causes": "The Android boot check or follow-up baseline check reported unconfirmed resource quiescence.",
+      "handling": "Check the instance fence and confirm resource cleanup before further access. If the host halted, resolve retained ownership before restart and verify the instance is safe to use afterwards. Do not force another restart."
     },
     "recovery_rung_result_invalid": {
       "category": "error",
@@ -17102,12 +17102,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery rung result invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An unexpected successful result type would halt the host. Recovery packages use the scheduled path, which returns only a contained task completion on success.",
+      "common_causes": "The internal result would have to violate the scheduled package contract. Cancellation returns a failure on this path, not a successful cancellation result.",
+      "handling": "Preserve the result type, run terminal and lease. Report an internal defect. Verify the actual application state after restart; do not replay input on this result."
     },
     "recovery_rung_target_not_reached": {
       "category": "error",
@@ -17122,12 +17122,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery rung target not reached.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The rung would fail if a completed package reported a non-success outcome. This kernel constructs completions only for success and returns target failures as errors.",
+      "common_causes": "A completion would have to contain an outcome the current kernel does not produce. Layer accounting adjusts step counts, not that outcome.",
+      "handling": "Preserve the completion, target evidence and later rung results. Report the inconsistent completion and inspect current state without replaying package inputs."
     },
     "recovery_start_missing": {
       "category": "error",
@@ -17142,12 +17142,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery start missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The recovery restart loop would halt the host if it ended without a start result. Every start branch normally returns or propagates an error.",
+      "common_causes": "The fixed stop and start sequence would have to fall through its final iteration unexpectedly.",
+      "handling": "Preserve both control phases and report a restart sequencing defect. After restart check the live process and terminal records before any further command; do not assume Start was unsent."
     },
     "recovery_stop_missing": {
       "category": "error",
@@ -17162,12 +17162,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery stop missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery would halt the host if Start reported running without a retained Stop terminal. Both paths allowed past Stop normally save one.",
+      "common_causes": "The restart loop would have to lose the prior completion or timeout rejection before checking readiness.",
+      "handling": "Preserve the stop and start records and report the missing terminal as an internal defect. Verify the running emulator and readiness after restart; do not repeat Start."
     },
     "recovery_stop_unconfirmed": {
       "category": "error",
@@ -17182,12 +17182,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports recovery stop unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The rung would stop before Start if a successful Stop still showed a running process. This build checks the stopped state before returning success to the ladder.",
+      "common_causes": "The Stop result would have to contradict its own validation. The manager and endpoint checks normally reject an unconfirmed stop first.",
+      "handling": "Retain the Stop result, process evidence and any later control records. Report the inconsistency and verify the current process without sending another Start."
     },
     "release_fact_identity_conflict": {
       "category": "error",
@@ -17382,12 +17382,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release recovery member invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup recovery would stop if a release pointer reached the fact migration loop. The state store normally returns only generations and transitions here.",
+      "common_causes": "The baseline reader would have to return a pointer despite its explicit membership filter.",
+      "handling": "Preserve the baseline, migration sequence and build identity and report a store contract defect. Reconcile prior migrations and verify the returned members before restarting recovery."
     },
     "release_transition_effect_unresolved": {
       "category": "error",
@@ -22215,12 +22215,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A configuration fact cannot be recorded after the previous one: its observation time would overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not assign a later observation time to a configuration fact. A required write can block startup or halt a running Runtime.",
+      "common_causes": "The previous timestamp for this scope and key is already the largest unsigned 64-bit millisecond value. Advancing the wall clock cannot produce its successor.",
+      "handling": "Preserve the fact history and identify the blocked write. Restart alone cannot repair the stored timestamp; recover consistent state before retrying a required update. Check host_halted when available. After recovery verify effective settings and earlier recorded changes before issuing another update."
     },
     "host_config_value_type_invalid": {
       "category": "error",
@@ -29121,10 +29121,10 @@
     "inspect_execution_session": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: inspect execution session."
+      "description": "Check whether the instance owns execution resources before clearing frames, retiring a session or closing independent backends for an application command."
     },
     "inspect_lease_end_session": {
       "owner": "runtime-host",
@@ -29177,10 +29177,10 @@
     "instance_task_failure_pacing": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.100",
-      "description": "A Runtime host operation or stage: the pairs (instance, catalog task) whose scheduled runs keep failing, their waits from their second failure in a row on, their being set aside for their activity window and the warning that tells a person of it (#503 PACE)."
+      "description": "Update or consult failure pacing for each task and instance, including releasing or removing pairs after catalog changes and releasing affected pairs after pack changes."
     },
     "instantiate_template": {
       "owner": "runtime-host",
@@ -29401,10 +29401,10 @@
     "load_pack": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: load pack."
+      "description": "Identify a pack load request at the UI channel gate or at the unsupported-operation handler. Neither path loads a pack."
     },
     "load_policy_catalog_rollback": {
       "owner": "runtime-host",
@@ -30373,10 +30373,10 @@
     "query_contained_task_cancellation": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: query contained task cancellation."
+      "description": "Read the task's event history to decide the cancellation reply, after requesting a stop for any active run that permits client cancellation."
     },
     "query_contained_task_lease_terminal": {
       "owner": "runtime-host",
@@ -31550,10 +31550,10 @@
     "read_superseded_catalog_approvals": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read superseded catalog approvals."
+      "description": "Rebuild the approval view to find approvals superseded by a proposed generation. This build has no program calling that public read method."
     },
     "read_system_clock": {
       "owner": "runtime-host",
@@ -33107,10 +33107,10 @@
     "unload_pack": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: unload pack."
+      "description": "Identify a pack unload request at the UI channel gate or at the unsupported-operation handler. Neither path unloads a pack."
     },
     "unlock_owner_file": {
       "owner": "runtime-host",
@@ -33741,10 +33741,10 @@
     "navigation_hop": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Admitting and running an edge's package of navigation.json as a layer of a run, and checking its to page (Workflow #373 NAV-5)."
+      "description": "Check a navigation edge package before running it and check for its destination page after the hop."
     },
     "navigation_chain": {
       "owner": "runtime-host",
@@ -34277,10 +34277,10 @@
     "agent_wake_test": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "A Runtime host operation: a person's test of the delivery to a registered channel (AgentWakeTest, Workflow #432 AGT-1b)."
+      "description": "Identify a test wake at the UI channel gate or check whether the requested channel can accept it into the agent queue after admission."
     },
     "join_agent_wake_worker": {
       "owner": "runtime-host",

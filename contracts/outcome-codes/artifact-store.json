@@ -320,12 +320,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store failed to sync a staging file before publication. A failure on a live artifact write can halt the Runtime; offline restore stops its own copy.",
+      "common_causes": "The filesystem rejected a sync of a restored artifact, a sealed stream or a prepared write. Live writes include observations, task frames, diagnostics, external attachments and new strategic reports.",
+      "handling": "Check the first sync error, storage health and free space. Live task, observation and report writes halt the host on this failure. Check host_halted when available. Preserve staged files and reconcile the ledger and published references after restart. Do not promote a temporary file or replay input. Keep failed restore output inactive."
     },
     "artifact_use_lock_failed": {
       "category": "error",
@@ -680,12 +680,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence artifact pending eviction.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An eviction intent with no terminal disposition would block export of its frame. Current Lab exports stop before the builder can examine pending evictions.",
+      "common_causes": "A valid observation would cover the intent but no matching terminal event, for example because the cutoff precedes settlement.",
+      "handling": "Preserve the eviction intent, frame reference and projection cutoff. Report the unexpected export path. Only a subsequent Runtime start completes an unresolved eviction; offline verification cannot. After startup recovery verify the disposition before relying on the frame. Do not repeat the original action."
     },
     "evidence_cleanup_failed": {
       "category": "error",
@@ -780,12 +780,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence entry collision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline verifier rejects a second ZIP member presented under the same name. The builder also guards against a duplicate generated screenshot path.",
+      "common_causes": "Two file entries would have to reach the verifier under one name. The exporter's in-memory allocator reserves each generated name before reuse.",
+      "handling": "Keep the original archive. List its members to find duplicate names and compare them with the expected inventory; this error does not name the member. Reject the archive rather than selecting a copy by order. For a builder collision, preserve allocation evidence and report a defect."
     },
     "evidence_entry_hash_mismatch": {
       "category": "error",

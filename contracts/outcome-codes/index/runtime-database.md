@@ -9,7 +9,7 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `backup_busy_exhausted` | error | none | 0.12.0 | active | settled | written | SQLite returned Busy or Locked for the fourth time during this backup, ending the copy before completion. |
 | `backup_destination_exists` | error | none | 0.12.0 | active | settled | written | Backup creation stopped because the resolved destination already exists. |
 | `backup_key_mismatch` | error | none | 0.12.0 | active | settled | written | The archived key bytes differ from the open database key even though the manifest and listed files passed verification. |
-| `backup_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest invalid. |
+| `backup_manifest_invalid` | error | none | 0.12.0 | active | settled | written | The stored backup manifest could not be decoded. |
 | `backup_manifest_mismatch` | error | none | 0.12.0 | active | settled | written | The decoded backup manifest failed its schema, identity or integrity check. |
 | `backup_manifest_order_invalid` | error | none | 0.12.0 | active | settled | written | Backup verification found duplicate or out-of-order manifest paths. |
 | `backup_manifest_size_invalid` | error | none | 0.12.0 | active | settled | written | The stored backup manifest was empty or larger than 8 MiB, so verification stopped before decoding it. |
@@ -36,7 +36,7 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `restore_target_not_empty` | error | none | 0.12.0 | active | settled | written | Database restore found an entry other than the owner lock in the target directory. |
 | `restored_material_mismatch` | error | none | 0.12.0 | active | settled | written | A file in the restore target did not match the verified backup manifest after copying. |
 | `sqlite_backup_busy` | warning | none | 0.12.0 | active | settled | written | SQLite reported Busy on the first contested backup step. |
-| `sqlite_backup_locked` | warning | none | 0.12.0 | active | pending | written | actingd ledger-maintenance backup: a step of SQLite's online backup of the runtime database answered SQLITE_LOCKED. |
+| `sqlite_backup_locked` | warning | none | 0.12.0 | active | settled | written | The backup loop would warn if the first contention result were Locked. |
 | `state_connection_busy` | error | none | 0.12.0 | active | settled | written | The shared connection was busy during joint commit readback. |
 | `state_connection_poisoned` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state connection poisoned. |
 | `state_database_config_failed` | error | none | 0.12.0 | active | settled | written | During fresh database creation SQLite could not apply connection settings before the state schema was initialized. |
@@ -48,7 +48,7 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `state_database_sync_relaxed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database sync relaxed. |
 | `state_database_unsafe` | error | none | 0.12.0 | active | settled | written | A required database, key, manifest or material path failed the regular-file safety check. |
 | `state_integrity_check_failed` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not obtain SQLite's integrity check result after creating the state schema. |
-| `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key clock failed. |
+| `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | settled | written | The clock was before the Unix epoch when a fresh state root needed its integrity key. |
 | `state_integrity_key_create_failed` | error | none | 0.12.0 | active | settled | written | Fresh database initialization could not create the new integrity key file exclusively. |
 | `state_integrity_key_invalid` | error | none | 0.12.0 | active | settled | written | A stored integrity key was not 32 bytes, or a bootstrap seed was outside 16 to 1024 bytes. |
 | `state_integrity_key_missing` | error | none | 0.12.0 | active | settled | written | The initializer saw a database without its integrity key and refused to mint a replacement. |

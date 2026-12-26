@@ -21,7 +21,7 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `artifact_read_material_limit` | error | none | 0.12.0 | active | settled | written | The complete-buffer reader would reject a size or capacity beyond its allowed bound. |
 | `artifact_restore_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Offline restore reached its shared deadline while checking or copying an artifact. |
 | `artifact_root_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact root failed. |
-| `artifact_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact sync failed. |
+| `artifact_sync_failed` | error | none | 0.12.0 | active | settled | written | The store failed to sync a staging file before publication. |
 | `artifact_use_lock_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact use lock failed. |
 | `artifact_use_lock_missing` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact use lock missing. |
 | `artifact_writer_poisoned` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact writer poisoned. |
@@ -39,12 +39,12 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `evidence_artifact_evicted` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact evicted. |
 | `evidence_artifact_eviction_failed` | error | none | 0.12.0 | active | settled | written | The entry builder would reject a required frame whose eviction was recorded as failed. |
 | `evidence_artifact_invalid` | error | none | 0.12.0 | active | settled | written | A non-frame reference would fail the screenshot builder's kind check. |
-| `evidence_artifact_pending_eviction` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence artifact pending eviction. |
+| `evidence_artifact_pending_eviction` | error | none | 0.12.0 | active | settled | written | An eviction intent with no terminal disposition would block export of its frame. |
 | `evidence_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The exporter would add a cleanup error if it could not remove a staging ZIP or roll back the linked output. |
 | `evidence_content_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Offline verification found that the digest of the manifest's ordered entry list differed from its declared content hash. |
 | `evidence_count_mismatch` | error | none | 0.12.0 | active | settled | written | The manifest's artifact total differs from its screenshot count, or its pin total differs from its pin list or the sum of counts by reason. |
 | `evidence_count_overflow` | error | none | 0.12.0 | active | settled | written | The archive reader and exporter guard conversions to 64-bit counts and the final addition of one archive. |
-| `evidence_entry_collision` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports evidence entry collision. |
+| `evidence_entry_collision` | error | none | 0.12.0 | active | settled | written | The offline verifier rejects a second ZIP member presented under the same name. |
 | `evidence_entry_hash_mismatch` | error | none | 0.12.0 | active | settled | written | During offline verification a ZIP member was present but its byte length or SHA-256 differed from its manifest entry. |
 | `evidence_entry_missing` | error | none | 0.12.0 | active | settled | written | Offline replay found a manifest entry whose path is absent from the ZIP's non-manifest members. |
 | `evidence_entry_path_invalid` | error | none | 0.12.0 | active | settled | written | The offline verifier rejected a ZIP member or a declared entry whose path was not a permitted relative evidence or screenshot path. |

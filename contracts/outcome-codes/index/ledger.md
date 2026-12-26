@@ -112,7 +112,7 @@ means. 294 codes.
 | `ledger_dump_invalid` | error | none | 0.12.0 | active | pending | written | A line in the middle of a dump file does not match its hash: the verified prefix was imported, a gap record covers the rest and the file was renamed to… |
 | `ledger_dump_unsupported` | fatal | none | 0.12.0 | active | pending | written | The dump file at path declares a dump_version newer than this build reads; the Runtime refuses to start and leaves the file untouched (Workflow #383 AO-1). |
 | `ledger_flush_delayed` | warning | none | 0.12.0 | active | pending | written | The oldest unflushed record became older than flush_lag_warn_ms (started) or the lag fell back (ended) (Workflow #383 AO-8). |
-| `ledger_format_marker_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger format marker mismatch. |
+| `ledger_format_marker_mismatch` | error | none | 0.12.0 | active | settled | written | The SQLite ledger format disagrees with its cutover marker. |
 | `ledger_format_unsupported` | fatal | none | 0.12.0 | active | pending | written | The database holds a format-1 ledger (ledger revision 2, written by v0.11); this Runtime reads only ledger revision 3 (SQLite format 2) and refuses it after… |
 | `ledger_index_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger index mismatch. |
 | `ledger_initialization_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger initialization conflict. |
@@ -150,7 +150,7 @@ means. 294 codes.
 | `ledger_tagged_state_seeded` | info | none | 0.12.0 | active | pending | written | The first start of a build with tagged loading on a ledger with history replayed the history once and wrote count value records for the tagged keys (Workflow… |
 | `ledger_tail_unconfirmed` | warning | none | 0.12.0 | active | pending | written | The previous run ended without a close record and without a complete dump: a gap record covers the time from its last committed record to this start; the number… |
 | `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger transaction owner mismatch. |
-| `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger view schema mismatch. |
+| `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
 | `ledger_write_failed` | fatal | none | 0.12.0 | active | pending | written | Every configured attempt to write a batch failed, or one attempt stalled beyond flush_attempt_stall_ms (then timeout_ms is set). |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | pending | written | Writing a batch of captured records failed and was retried after reading the ledger back; the batch was committed in the end. |
 | `malformed_owner_metadata` | error | none | 0.12.0 | active | pending | TBD | The ledger reports malformed owner metadata. |
@@ -158,7 +158,7 @@ means. 294 codes.
 | `migration_canonical_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration canonical mismatch. |
 | `migration_completion_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration completion missing. |
 | `migration_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration identity invalid. |
-| `migration_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration identity mismatch. |
+| `migration_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The stored migration identifier conflicts with the cutover record or is present without one. |
 | `migration_prefix_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration prefix invalid. |
 | `migration_prefix_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration prefix mismatch. |
 | `migration_prefix_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration prefix missing. |
@@ -177,7 +177,7 @@ means. 294 codes.
 | `outcome_projection_position_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection position invalid. |
 | `outcome_projection_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection terminal invalid. |
 | `outcome_projection_terminal_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection terminal not unique. |
-| `owner_checkpoint_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner checkpoint invalid. |
+| `owner_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The checkpoint in the owner journal cannot establish a consistent history. |
 | `owner_compaction_incomplete_tail` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner compaction incomplete tail. |
 | `owner_compaction_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner compaction mismatch. |
 | `owner_compaction_repair_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner compaction repair failed. |
@@ -185,7 +185,7 @@ means. 294 codes.
 | `owner_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner metadata failed. |
 | `owner_metadata_serialization_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner metadata serialization failed. |
 | `owner_read_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner read failed. |
-| `owner_record_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner record invalid. |
+| `owner_record_invalid` | error | none | 0.12.0 | active | settled | written | The nonempty owner journal lacks a usable record or contains an invalid record or revision. |
 | `owner_tail_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner tail sync failed. |
 | `owner_tail_truncate_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner tail truncate failed. |
 | `payload_schema_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports payload schema mismatch. |
@@ -257,7 +257,7 @@ means. 294 codes.
 | `scheduled_recovery_execution_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery requires exactly one execution. |
 | `scheduled_recovery_fact_type_invalid` | error | none | 0.12.0 | active | settled | written | A selected execution or completion would fail to unpack as its selected type. |
 | `scheduled_recovery_intent_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery requires one dispatch intent. |
-| `scheduled_recovery_lease_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled recovery lease not unique. |
+| `scheduled_recovery_lease_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery would reject a missing or ambiguous lease grant. |
 | `scheduled_recovery_links_invalid` | error | none | 0.12.0 | active | settled | written | The completion continuation could not combine dispatch and grant links. |
 | `scheduled_recovery_payload_conflict` | error | none | 0.12.0 | active | settled | written | The proposed completion failed a payload, link or order check. |
 | `scheduled_recovery_release_not_unique` | error | none | 0.12.0 | active | settled | written | Completion recovery did not find one eligible lease end. |
@@ -266,37 +266,37 @@ means. 294 codes.
 | `scheduled_settlement_continuation_required` | error | none | 0.12.0 | active | settled | written | The writer stopped on an unlinked settlement draft in an ordinary append. |
 | `segment_discontinuity` | error | none | 0.12.0 | active | settled | written | The sorted segment file numbers do not form a consecutive series starting at one. |
 | `sequence_discontinuity` | error | none | 0.12.0 | active | settled | written | The ledger could not establish the required event sequence or its supporting rows. |
-| `sequence_exhausted` | error | none | 0.12.0 | active | pending | TBD | The ledger reports sequence exhausted. |
+| `sequence_exhausted` | error | none | 0.12.0 | active | settled | written | The ledger could not allocate the next sequence. |
 | `signature_catalog_byte_limit` | error | none | 0.12.0 | active | settled | written | The registration and retirement events for the signature catalog exceeded the byte budget for its identity. |
 | `signature_catalog_event_limit` | error | none | 0.12.0 | active | settled | written | More than 16,384 registration and retirement events fall within the observed signature catalog range. |
-| `signature_catalog_incomplete` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature catalog incomplete. |
+| `signature_catalog_incomplete` | error | none | 0.12.0 | active | settled | written | Registration or retirement stopped because the reconstructed signature catalog has gaps. |
 | `signature_cursor_out_of_range` | error | none | 0.12.0 | active | settled | written | The signature replay cursor starts beyond the total number of match and missing-field rows for these snapshots. |
-| `signature_cursor_snapshot_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature cursor snapshot mismatch. |
+| `signature_cursor_snapshot_mismatch` | error | none | 0.12.0 | active | settled | written | The replay cursor no longer identifies the same input and catalog snapshots. |
 | `signature_definition_invalid` | error | none | 0.12.0 | active | settled | written | The ledger rejected an invalid signature definition before registration. |
 | `signature_input_scope_invalid` | error | none | 0.12.0 | active | settled | written | Signature replay rejects a catalog-only prefix as event input. |
-| `signature_page_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature page invalid. |
+| `signature_page_invalid` | error | none | 0.12.0 | active | settled | written | The ledger rejected a signature replay page limit or cursor. |
 | `signature_prefix_byte_limit` | error | none | 0.12.0 | active | settled | written | The full event prefix for signature replay exceeded its byte budget before the next event could be included. |
 | `signature_prefix_encoding_failed` | error | none | 0.12.0 | active | settled | written | An event could not be encoded as JSON for a signature input or catalog identity. |
 | `signature_prefix_event_limit` | error | none | 0.12.0 | active | settled | written | Building the full signature replay input required more than 16,384 ledger events. |
 | `signature_registration_conflict` | error | none | 0.12.0 | active | settled | written | The proposed signature cannot be registered in the current catalog position or version sequence. |
 | `signature_registration_not_active` | error | none | 0.12.0 | active | settled | written | The retirement request does not identify the exact active signature registration. |
-| `signature_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports signature result invalid. |
+| `signature_result_invalid` | error | none | 0.12.0 | active | settled | written | The assembled signature replay page failed its final consistency check. |
 | `signature_through_zero` | error | none | 0.12.0 | active | settled | written | The signature prefix builder rejected a zero upper position. |
-| `source_writer_not_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports source writer not closed. |
-| `subscription_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription closed. |
+| `source_writer_not_closed` | error | none | 0.12.0 | active | settled | written | The last writer record still says active despite an available lock. |
+| `subscription_closed` | error | none | 0.12.0 | active | settled | written | A successful writer close would end outstanding subscriptions. |
 | `subscription_lagged` | error | none | 0.12.0 | active | settled | written | The live queue was full, so delivery failed for this subscription only. |
-| `subscription_replay_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription replay invalid. |
-| `subscription_sequence_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports subscription sequence invalid. |
+| `subscription_replay_invalid` | error | none | 0.12.0 | active | settled | written | A replay page failed size or sequence checks. |
+| `subscription_sequence_invalid` | error | none | 0.12.0 | active | settled | written | A subscription event was not the next in sequence. |
 | `subscription_timeout` | error | none | 0.12.0 | active | settled | written | The live subscription wait expired without returning another event. |
 | `unsupported_event_schema` | error | none | 0.12.0 | active | settled | written | A ledger event did not declare the supported global schema. |
 | `unsupported_repair_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported repair schema. |
 | `unsupported_writer_schema` | error | none | 0.12.0 | active | settled | written | A decoded writer metadata record declares a schema version the ledger does not support. |
 | `writer_conflict` | error | none | 0.12.0 | active | settled | written | The operating system could not grant the ledger's exclusive writer lock immediately because it was already held. |
-| `writer_lock_unsafe` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer lock unsafe. |
-| `writer_metadata_changed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer metadata changed. |
-| `writer_metadata_too_large` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer metadata too large. |
-| `writer_panicked` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer panicked. |
-| `writer_response_timeout` | error | none | 0.12.0 | active | pending | TBD | The ledger reports writer response timeout. |
+| `writer_lock_unsafe` | error | none | 0.12.0 | active | settled | written | The ledger rejected an unsafe writer lock path before opening it. |
+| `writer_metadata_changed` | error | none | 0.12.0 | active | settled | written | The locked writer file did not yield its measured byte count. |
+| `writer_metadata_too_large` | error | none | 0.12.0 | active | settled | written | Writer metadata exceeded the 4 MiB read limit during lock acquisition or backup. |
+| `writer_panicked` | error | none | 0.12.0 | active | settled | written | A ledger worker ended abnormally or a reader lost its reply. |
+| `writer_response_timeout` | error | none | 0.12.0 | active | settled | written | The ledger did not answer within the reply policy. |
 | `writer_spawn_failed` | error | none | 0.12.0 | active | settled | written | The operating system could not start a ledger thread. |
 | `writer_start_cancelled` | error | none | 0.12.0 | active | settled | written | The new ledger writer lost its store handoff before entering the command loop. |
 | `writer_unavailable` | error | none | 0.12.0 | active | settled | written | The ledger service or communication path was unavailable. |

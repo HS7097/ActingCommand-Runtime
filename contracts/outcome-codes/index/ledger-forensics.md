@@ -15,20 +15,20 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `effective_configuration_source_links_mismatch` | error | none | 0.12.0 | active | settled | written | The effective configuration does not agree with its verifying event, artifact reference or earlier capture or input source. |
 | `effective_configuration_source_missing` | error | none | 0.12.0 | active | settled | written | A capture or input configuration lacks a source position that resolves to an earlier ledger event. |
 | `frame_stat_failed` | error | none | 0.12.0 | active | settled | written | The frame listing could not enumerate the live store or inspect a selected frame object's file status. |
-| `frame_switches_unavailable` | error | none | 0.12.0 | active | pending | TBD | The frame listing found no config.parameters.top_level runtime fact naming the two frame retention dedup switches, so it cannot class frames as actingd does. |
+| `frame_switches_unavailable` | error | none | 0.12.0 | active | settled | written | The frame listing could not read both retention switches from the recorded settings. |
 | `instance_binding_malformed` | error | none | 0.12.0 | active | settled | written | An instance binding lacked the full typed payload or its instance link. |
 | `instance_bindings_incomplete` | error | none | 0.12.0 | active | settled | written | The binding reader could not establish complete coverage through the requested snapshot. |
 | `instance_port_conflict` | error | none | 0.12.0 | active | settled | written | The view's explicit instance selection differs from the complete set bound to the requested port through the snapshot. |
 | `instance_port_unknown` | error | none | 0.12.0 | active | settled | written | No eligible instance binding for the requested port was found through the view's snapshot position. |
 | `invalid_event_filter` | error | none | 0.12.0 | active | settled | written | The forensic reader could not decode the supplied event filters into a typed ledger query. |
 | `invalid_event_page` | error | none | 0.12.0 | active | settled | written | The forensic page request has an invalid count or sequence range, or supplies filters that the selected report does not accept. |
-| `invalid_evidence_archive_path` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid evidence archive path. |
+| `invalid_evidence_archive_path` | error | none | 0.12.0 | active | settled | written | The forensic replay library rejected an empty archive path. |
 | `invalid_request_id` | error | none | 0.12.0 | active | settled | written | The forensic reader rejected a chain identifier or could not decode the query for a chain or export. |
 | `invalid_signature_replay` | error | none | 0.12.0 | active | settled | written | Offline signature replay rejected a root, sequence bound or page. |
-| `invalid_state_root` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports invalid state root. |
+| `invalid_state_root` | error | none | 0.12.0 | active | settled | written | A forensic reader rejected an empty state root before opening evidence. |
 | `invalid_task_record_page` | error | none | 0.12.0 | active | settled | written | Task record pagination was requested outside task evidence or with a count outside 1 to 64. |
 | `invalid_view_options` | error | none | 0.12.0 | active | settled | written | The forensic view options could not be converted to a bounded typed query, profile and page. |
-| `kept_folder_cleared_record_invalid` | error | none | 0.12.0 | active | pending | TBD | A host.kept_folder_cleared runtime fact is not one row with a folder and a cleared_at_unix_ms. |
+| `kept_folder_cleared_record_invalid` | error | none | 0.12.0 | active | settled | written | The frames reader rejected a malformed host.kept_folder_cleared fact and returned no listing. |
 | `legacy_diagnostic_invalid` | error | none | 0.12.0 | active | settled | written | The legacy diagnostic passed the bounded read and integrity check but did not parse as JSON. |
 | `legacy_diagnostic_read_limit` | error | none | 0.12.0 | active | settled | written | A legacy diagnostic exceeded the 1 MiB whole-document read limit during task evidence expansion. |
 | `material_not_provided` | error | none | 0.12.0 | active | settled | written | The forensic reader wrote a retention status report but supplied no verified material chunk. |
@@ -36,10 +36,10 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `material_read_output_failed` | error | none | 0.12.0 | active | settled | written | The forensic reader could not finish writing or flushing the encoded material report. |
 | `report_serialization_failed` | error | none | 0.12.0 | active | settled | written | The human forensic export could not serialize its storage snapshot section as JSON. |
 | `runtime_facts_not_available` | error | none | 0.12.0 | active | settled | written | The forensic command returned an unavailable status because the requested fact position lies beyond the opened ledger head. |
-| `runtime_facts_position_missing` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts position missing. |
+| `runtime_facts_position_missing` | error | none | 0.12.0 | active | settled | written | An in-range fact lookup returned no event timestamp. |
 | `runtime_facts_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Offline fact reconstruction reached its deadline before requesting the next ledger page. |
 | `runtime_facts_source_incomplete` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports runtime facts source incomplete. |
-| `stability_artifact_too_large` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports stability artifact too large. |
+| `stability_artifact_too_large` | error | none | 0.12.0 | active | settled | written | A diagnostic exceeded the stability reader's 16 KiB limit before its schema could be checked. |
 | `stability_fields_invalid` | error | none | 0.12.0 | active | settled | written | A recognized stability comparison failed typed decoding or the supported comparison and result checks. |
 | `stability_schema_unsupported` | error | none | 0.12.0 | active | settled | written | The stability reader recognized the comparison schema family but not the declared version. |
 | `stability_source_links_mismatch` | error | none | 0.12.0 | active | settled | written | A decoded stability comparison could not be tied to the source event and artifact reference. |
@@ -54,7 +54,7 @@ it by hand. The [summary](README.md) says what each column means. 52 codes.
 | `task_diagnostic_page_limit` | error | none | 0.12.0 | active | settled | written | Task evidence expansion rejects a record limit outside 1 to 64. |
 | `task_diagnostic_read_failed` | error | none | 0.12.0 | active | settled | written | A read from an opened diagnostic stream failed during identification or line-by-line processing. |
 | `task_diagnostic_record_invalid` | error | none | 0.12.0 | active | settled | written | A task diagnostic row could not be decoded under its stream schema. |
-| `task_diagnostic_record_limit` | error | none | 0.12.0 | active | pending | TBD | Ledger forensics reports task diagnostic record limit. |
+| `task_diagnostic_record_limit` | error | none | 0.12.0 | active | settled | written | A task diagnostic line exceeded 1 MiB plus two framing bytes. |
 | `task_diagnostic_record_order_invalid` | error | none | 0.12.0 | active | settled | written | Task diagnostic record numbering was not consecutive from one, or a parent did not refer to an earlier positive index. |
 | `task_diagnostic_trailing_data` | error | none | 0.12.0 | active | settled | written | The task diagnostic stream contained additional data after its required closing line. |
 | `task_diagnostic_unsealed` | error | none | 0.12.0 | active | settled | written | The task diagnostic reader reached end of input before seeing the required stream closing line. |

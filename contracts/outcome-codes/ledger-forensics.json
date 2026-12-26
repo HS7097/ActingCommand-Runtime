@@ -134,12 +134,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The frame listing found no config.parameters.top_level runtime fact naming the two frame retention dedup switches, so it cannot class frames as actingd does.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame listing could not read both retention switches from the recorded settings. A separate guard checks numeric defaults compiled into the reader.",
+      "common_causes": "The latest top-level parameter fact is missing or does not supply both Boolean switches. The embedded defaults contain the required numbers in this build, so the fallback lookup should not fail.",
+      "handling": "Verify frame_retention_dedup_error and frame_retention_dedup_lab in the recorded config.parameters.top_level fact. Do not treat a missing switch as false. Report an embedded-default failure with the build identity; editing an installed defaults file will not change this reader."
     },
     "instance_binding_malformed": {
       "category": "error",
@@ -232,12 +232,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports invalid evidence archive path.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The forensic replay library rejected an empty archive path. The command line normally rejects a missing or empty --zip value first.",
+      "common_causes": "A caller passed an empty path to the library instead of a named evidence archive.",
+      "handling": "Supply a nonempty archive path and the expected digest. If the command line reached this guard, preserve the parsed arguments and report inconsistent validation. This is not an archive integrity verdict."
     },
     "invalid_request_id": {
       "category": "error",
@@ -274,12 +274,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports invalid state root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A forensic reader rejected an empty state root before opening evidence. Both command line callers normally reject an empty root first.",
+      "common_causes": "A direct view, report, frame, material or facts request may have supplied an empty path to the library.",
+      "handling": "Check that the reader received the intended nonempty state root. If a command line request reached this guard, preserve the argument handling trace and report the discrepancy. Check later storage errors separately."
     },
     "invalid_task_record_page": {
       "category": "error",
@@ -316,12 +316,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host.kept_folder_cleared runtime fact is not one row with a folder and a cleared_at_unix_ms.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frames reader rejected a malformed host.kept_folder_cleared fact and returned no listing. This build has no producer for that fact.",
+      "common_causes": "The value is not a single record row, or folder or cleared_at_unix_ms is missing or invalid. The folder must be text and the time a timestamp or a nonnegative integer.",
+      "handling": "Preserve the ledger and identify the source and version of the fact. Check its shape against the reader contract and report any unexpected writer. Do not infer that a folder was cleared or that an empty list was returned."
     },
     "legacy_diagnostic_invalid": {
       "category": "error",
@@ -428,12 +428,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports runtime facts position missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An in-range fact lookup returned no event timestamp. Snapshot continuity checks and complete page coverage normally rule out an empty result at that position.",
+      "common_causes": "The exact-position query or projection may have lost a row after the snapshot passed its sequence checks.",
+      "handling": "Preserve the requested position, snapshot head and page evidence. Report the inconsistent lookup and verify the reader before replay. Do not substitute a neighboring timestamp or infer that the event never occurred."
     },
     "runtime_facts_read_budget_exceeded": {
       "category": "error",
@@ -470,12 +470,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports stability artifact too large.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A diagnostic exceeded the stability reader's 16 KiB limit before its schema could be checked. It need not be a stability comparison.",
+      "common_causes": "The declared or measured file size exceeded the reader's cap. Opening can check non-stream diagnostics outside the selected page, including documents valid under a different producer's larger limit.",
+      "handling": "Identify the artifact in the failure list and check its kind and declared and stored sizes. Keep its contents unresolved for this export. Do not infer a lost comparison, truncate the object or treat this as proof of a producer fault."
     },
     "stability_fields_invalid": {
       "category": "error",
@@ -680,12 +680,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports task diagnostic record limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A task diagnostic line exceeded 1 MiB plus two framing bytes. A single-line JSON document can hit this limit before the reader identifies a stream.",
+      "common_causes": "A long document or an oversized stream line reached the shared reader. This build bounds each emitted stream record to 1 MiB. The separate 64-bit record count overflow check is defensive.",
+      "handling": "Identify the producer and format. Check the entire size for a one-line document, or record sizes and framing for a stream. Preserve the original and report an unexpected stream violation. Do not truncate a line or reduce the requested page size as a workaround."
     },
     "task_diagnostic_record_order_invalid": {
       "category": "error",

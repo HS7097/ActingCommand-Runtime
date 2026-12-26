@@ -614,12 +614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning checkpoint invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored planning checkpoint could not be decoded or did not match its schema or ledger position. This blocks startup replay and halts the host if encountered while recording a live signal.",
+      "common_causes": "The checkpoint may have an incompatible layout or schema, or its claimed position may differ from the position on the projection row.",
+      "handling": "Check the first failure and host_halted if a receipt is available. Restarting with the same checkpoint cannot fix it. Use supported storage recovery, then verify the store, checkpoint replay and quota reconciliation. Do not edit SQLite, reset the cursor or resubmit signals blindly."
     },
     "policy_planning_projection_changed": {
       "category": "error",
@@ -2834,12 +2834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A current or historical state document failed its revision, payload digest or integrity tag check. Startup rejects the store. A failure during a live catalog switch or an API release readiness check halts the host.",
+      "common_causes": "The payload digest or its tag may disagree with the stored fields, including the predecessor digest. A zero revision also fails this check, but the current schema normally excludes it.",
+      "handling": "Check host_halted if a receipt is available. Restarting the unchanged store cannot repair the mismatch. Use supported recovery for the database and matching key, then verify current and historical revisions against ledger evidence. Do not edit SQLite or repeat a switch without reconciling its intent."
     },
     "state_document_invalid": {
       "category": "error",
@@ -2854,12 +2854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored state document failed the key, schema version, size or JSON checks before integrity verification. Startup cannot accept the store. A catalog switch or API release readiness check that hits this error halts the host.",
+      "common_causes": "The stored key or version may violate the length or character rules, or the payload may be empty, exceed 1 MiB or fail JSON decoding.",
+      "handling": "Check the producer's format and any reported host_halted value. Restarting with the same invalid row will fail again. Use supported storage recovery, then run full offline verification and check revision history before resuming. Do not edit SQLite or replay a pending change blindly."
     },
     "state_document_json_invalid": {
       "category": "error",

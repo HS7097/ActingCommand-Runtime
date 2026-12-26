@@ -36,7 +36,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the detection quota row for a budget-bearing signal. |
 | `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection invalid. |
 | `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the checkpoint for the new ledger position. |
-| `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning checkpoint invalid. |
+| `policy_planning_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The stored planning checkpoint could not be decoded or did not match its schema or ledger position. |
 | `policy_planning_projection_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection changed. |
 | `policy_planning_projection_fact_mismatch` | error | none | 0.12.0 | active | settled | written | The planning observation differs from the prepared signal. |
 | `policy_planning_projection_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy planning projection origin invalid. |
@@ -147,8 +147,8 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_transition_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition read failed. |
 | `release_transition_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition write failed. |
 | `state_document_history_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
-| `state_document_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document integrity mismatch. |
-| `state_document_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document invalid. |
+| `state_document_integrity_mismatch` | error | none | 0.12.0 | active | settled | written | A current or historical state document failed its revision, payload digest or integrity tag check. |
+| `state_document_invalid` | error | none | 0.12.0 | active | settled | written | A stored state document failed the key, schema version, size or JSON checks before integrity verification. |
 | `state_document_json_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document json invalid. |
 | `state_document_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document missing. |
 | `state_document_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document query failed. |
