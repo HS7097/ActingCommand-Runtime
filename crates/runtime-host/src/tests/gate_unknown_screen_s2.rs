@@ -840,6 +840,9 @@ enum Device {
     Emulator,
     /// An emulator whose provider declares this one.
     Declaring(EmulatorCapabilityProfile),
+    /// The same, configured with the emulator's own input and capture (`nemu_ipc`), so that the host
+    /// holds its inputs to what that input asks.
+    Nemu(EmulatorCapabilityProfile),
     /// A bound iOS handset, with the table of its system.
     Handset,
 }
@@ -876,6 +879,14 @@ fn bench_on(game: &Game, size: (u32, u32), device: Device) -> Bench {
             let resolved = provider
                 .resolve(ALIAS)
                 .expect("the instance")
+                .with_capabilities(table);
+            provider = provider.with_resolved_for(ALIAS, resolved);
+        }
+        Device::Nemu(table) => {
+            let resolved = provider
+                .resolve(ALIAS)
+                .expect("the instance")
+                .with_configuration(fake_device_configuration("nemu_ipc", "nemu_ipc"))
                 .with_capabilities(table);
             provider = provider.with_resolved_for(ALIAS, resolved);
         }

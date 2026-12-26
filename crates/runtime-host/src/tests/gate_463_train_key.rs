@@ -22,8 +22,8 @@
 //! What it does not reach: the fake provider opens no Nemu session (a `NemuSessionBackends` holds
 //! the vendor library's own session, which only the library opens), so below the host the key
 //! reaches the fake device's input as a plain key. The session's hand-over of the key with its
-//! frame (`execute_action` to `key_in_frame`), the registry's wrapper and the worker's key down and
-//! key up on the scripted library are KB-1's tests (`session/gate_463_kb1.rs`,
+//! frame (`execute_action` to `key_in_frame`), the registry's wrapper and the command the instance's
+//! adb is given (since 0.12.190) are KB-1's tests (`session/gate_463_kb1.rs`,
 //! `provider/gate_463_kb1.rs`, `capture/nemu_input/gate_463_kb1.rs`). Nothing here sleeps or
 //! reads a clock.
 

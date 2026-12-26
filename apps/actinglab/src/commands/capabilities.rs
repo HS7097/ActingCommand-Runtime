@@ -498,13 +498,14 @@ fn capture_backend_capabilities() -> Value {
 /// path drag (`single_touch_path_drag_v1`, Workflow #406 T3), and `adb_shell_input` performs the
 /// segmented plans (both brake drags and the path drag) through `input motionevent` from the
 /// device's Android SDK level 23 (plan Q18 (a)). HS-4 (#402): `nemu_ipc` performs the long tap
-/// and the swipe too (still no `key` or `text`). Workflow #515 ACIPB-WIRE: `acipb` on a handset
+/// and the swipe too; since 0.12.190 also `key` and `text`, through the instance's adb, a key by
+/// its code and a text with no frame. Workflow #515 ACIPB-WIRE: `acipb` on a handset
 /// alone, unverified: every coordinate gesture on a frame the Runtime captured; its back key alone
 /// is the capability table's `input.key` row, as `adb_shell_input`'s (`key` here names an input
 /// that sends every key); no `text`.
 fn touch_backend_capabilities() -> Value {
     let mut backends = json!([
-        {"id": "nemu_ipc", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},
+        {"id": "nemu_ipc", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1", "key", "text"]},
         {"id": "maatouch", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1", "key", "text"]},
         {"id": "minitouch", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},
         {"id": "adb_shell_input", "gestures": ["tap", "long_tap", "swipe", "single_touch_drag_with_vertical_brake_v1", "single_touch_drag_with_pause_and_brake_v1", "single_touch_path_drag_v1"]},

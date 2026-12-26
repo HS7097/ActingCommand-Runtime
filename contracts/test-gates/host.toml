@@ -2014,7 +2014,7 @@ tests = [
 ]
 incident = ["#406"]
 
-# HS-4 (#402, 0.12.39; design rd-1031/backend-switch/model-backend-switch.md §4.4; register §1.268; no persisted ledger shape, configuration key or outcome code): on an instance whose input is nemu_ipc the reset a client owes after its cancelled direct run (SafeReset on the run's connection) passes the Nemu input gate without a frame and resets the device once (before: nemu_input_capability_unsupported); the capability table of a Nemu instance claims exactly what the Nemu input performs (NemuInputSupport, which the host's input gate and the kernel follow): tap, long tap, swipe, segmented swipe and reset, not key or text
+# HS-4 (#402, 0.12.39; design rd-1031/backend-switch/model-backend-switch.md §4.4; register §1.268; no persisted ledger shape, configuration key or outcome code): on an instance whose input is nemu_ipc the reset a client owes after its cancelled direct run (SafeReset on the run's connection) passes the Nemu input gate without a frame and resets the device once (before: nemu_input_capability_unsupported); the capability table of a Nemu instance claims exactly what the Nemu input performs (NemuInputSupport, which the host's input gate and the kernel follow): tap, long tap, swipe, segmented swipe and reset, and (adapted: the back key since KB-1, a key by its code and a text since 0.12.190) key and text
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4766,7 +4766,7 @@ tests = [
 ]
 incident = ["#463 0.12.68 train"]
 
-# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input and nemu_ipc input.key supported, their failure semantics naming the back key alone and the Nemu row a library without the key calls; maatouch every key; input.text maatouch's alone (1). On an instance configured nemu_ipc: home, 3, a word of no key and a text refused nemu_input_capability_unsupported, the back key without a frame nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
+# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input input.key supported, its failure semantics naming the back key alone; maatouch and (adapted for 0.12.190) nemu_ipc every key and input.text, the Nemu rows naming what they send and the refusal of the rest (1). On an instance configured nemu_ipc (adapted for 0.12.190): home, KEYCODE_HOME, a word of no key, a text that is not ASCII and one with %s refused nemu_input_capability_unsupported, the back key without a frame, as back, 4, 04 and 004, nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4775,7 +4775,7 @@ tests = [
 ]
 incident = ["#463 KB-1"]
 
-# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R2, R3 and R5 after review-1790): on an instance configured nemu_ipc, the back key on a captured frame whose input answers the library's refusal (input_unsupported) is denied nemu_input_capability_unsupported, no input performed, the one input record's effect not_performed, nothing committed, the lease kept (1); on an instance configured adb_shell_input, home, 3 and a word of no key are denied with no input record of any kind and nothing on the device, then the back key is completed, the device's one input (2; adapted by the key train, register §1.447 "Train": the denial is input_key_unsupported, the Nemu input keeping nemu_input_capability_unsupported); the registry's diagnostic wrapper, held as the kernel holds an input, hands a key on its frame to the wrapped input's key_in_frame with the step's context (its check's answer comes back) and the plain key to its key (3)
+# Workflow #463 KB-1 fix round 1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-fix1.md, the coordinator's rulings R2, R3 and R5 after review-1790): on an instance configured nemu_ipc, the back key on a captured frame whose input answers its own refusal (input_unsupported) is denied nemu_input_capability_unsupported, no input performed, the one input record's effect not_performed, nothing committed, the lease kept (1); on an instance configured adb_shell_input, home, 3 and a word of no key are denied with no input record of any kind and nothing on the device, then the back key is completed, the device's one input (2; adapted by the key train, register §1.447 "Train": the denial is input_key_unsupported, the Nemu input keeping nemu_input_capability_unsupported); the registry's diagnostic wrapper, held as the kernel holds an input, hands a key on its frame to the wrapped input's key_in_frame with the step's context (its check's answer comes back) and the plain key to its key (3)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4784,6 +4784,17 @@ tests = [
     "actingcommand-runtime-host::lib::provider::gate_463_kb1::kb1_fix1_the_registry_input_hands_a_key_on_its_frame_to_the_input_as_one",
 ]
 incident = ["#463 KB-1"]
+
+# The keys and the texts of the Nemu input (0.12.190; contracts/runtime-interface.md, The keys an input sends): on an instance configured nemu_ipc a text and the key 66, each without a frame, are completed and reach the device once as they are, each with one intent and one commit, no record as the ledger keeps it holding the text, the two intents holding their action redacted (1); a text and the key 66 are denied on it with the codes they are denied with on an instance configured maatouch, nothing sent: from another connection than the lease's while the device is lent and once it is back, and under the lease after its release; under a scheduling pause of the instance both are completed on both, a person's lease not being held (2); the registry's diagnostic wrapper hands a text with a step's context to the wrapped input's text_with_check with that context and the plain text to its text (3); on the unknown screen's bench, on an instance configured nemu_ipc, the back key a handling presses last reaches the device once and its intent, as each tap's, names the frame taken right before it; where the input fails it, as one whose frame is no longer the display's, it is neither passed over nor recorded as pressed, nothing is pressed after it and the run ends failed (4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame",
+    "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_a_text_and_a_key_are_denied_where_maatouchs_are_with_the_same_codes",
+    "actingcommand-runtime-host::lib::provider::gate_463_kb1::nemu_typing_the_registry_input_hands_a_text_with_its_check_to_the_input_as_one",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_the_back_key_of_an_emulators_own_input_goes_on_the_frame_taken_last",
+]
+incident = []
 
 # Workflow #463 KP-1 fix round 1 (0.12.69; register §1.448; brief rd-1116/brief-463-kp1-fix1.md, the independent review's host test; contracts/linear-steps.md, "Key steps", "A key the instance's input does not send"): a linear_steps source package whose second step back presses the back key, run directly through the host on a device instance whose capability table says input.key unsupported (the registry's form for an input other than MaaTouch), ends Failed with contained_task_linear_key_unsupported, its receipt and its one failed terminal naming pack_operation_id back; the device took no input, and the ledger holds no input record (InputIntent, InputCommitted, InputFailed) and no EffectIntent
 [[gate]]
