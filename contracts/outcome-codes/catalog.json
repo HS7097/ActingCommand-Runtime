@@ -296,7 +296,7 @@
     },
     "memory_reserve_bytes": {
       "type": "integer",
-      "description": "The memory, in bytes, a budget leaves to the operating system (the frame store OS reserve)."
+      "description": "The physical memory, in bytes, kept free: what a budget leaves to the operating system (the frame store OS reserve), or what an automatic emulator start asks to find available (emulator_control.start_memory_reserve_bytes, #503 MEM-5, since 0.12.190)."
     },
     "memory_floor_bytes": {
       "type": "integer",
@@ -332,7 +332,7 @@
     },
     "commit_stop_credit_overtaken_alias": {
       "type": "name",
-      "description": "The alias of the instance whose automatic emulator start held the start turn, held short by the start gate at its latest ask, when the recovery ladder's emulator_restart rung, counting its own Stop, went ahead of it and passed only by that credit (EMU-HANG H8, since 0.12.140); absent when no automatic start held the turn."
+      "description": "The alias of the instance whose automatic emulator start held the start turn, held short by the start gate at its latest ask or (#503 MEM-5, since 0.12.190) waiting for physical memory, when the recovery ladder's emulator_restart rung, counting its own Stop, went ahead of it and passed only by that credit (EMU-HANG H8, since 0.12.140); absent when no automatic start held the turn."
     },
     "desktop": {
       "type": "name",

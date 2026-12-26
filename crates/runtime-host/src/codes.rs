@@ -192,6 +192,27 @@ actingcommand_contract::outcome_codes! {
         /// links and its report line.
         EmulatorAutostartCommitUnknown => "emulator_autostart_commit_unknown": warning / none,
         // #503 MEM end
+        // #503 MEM-5 begin: the physical memory an automatic emulator start waits for
+        // (`contracts/emulator-control.md`, "Physical memory").
+        /// Warning (#503 MEM-5). Automatic emulator starts are put off: the host's available
+        /// physical memory is below `emulator_control.start_memory_reserve_bytes`, for at most
+        /// `emulator_control.start_memory_wait_ms` for each start. Once per short episode,
+        /// host-wide, for the instance first in line (keys `alias`, `memory_available_bytes`,
+        /// `memory_total_bytes`, `memory_reserve_bytes`, `idle_action` for an idle wake). A
+        /// `runtime.failed` record under the instance's links and its report line.
+        EmulatorAutostartMemoryShort => "emulator_autostart_memory_short": warning / none,
+        /// Info (#503 MEM-5). The host's available physical memory is back at or above the reserve
+        /// and the automatic start put off goes on (keys `alias`, `elapsed_ms` since the episode
+        /// began, `memory_available_bytes`, `memory_total_bytes`, `memory_reserve_bytes`). A
+        /// `runtime.failed` record under the instance's links and its report line.
+        EmulatorAutostartMemoryReady => "emulator_autostart_memory_ready": info / none,
+        /// Warning (#503 MEM-5). The host's available physical memory stayed below the reserve for
+        /// `emulator_control.start_memory_wait_ms` and the automatic start put off goes on all the
+        /// same (keys `alias`, `elapsed_ms` since the memory first held this start,
+        /// `memory_available_bytes`, `memory_total_bytes`, `memory_reserve_bytes`). A
+        /// `runtime.failed` record under the instance's links and its report line.
+        EmulatorAutostartMemoryWaitedOut => "emulator_autostart_memory_waited_out": warning / none,
+        // #503 MEM-5 end
         // #503 MEM-R begin: relief below the start gate (register §1.561).
         /// Warning (#503 MEM-R). The host's available commit stayed below the relief line in
         /// effect for the confirm time, and the Runtime stopped the emulator of an instance that

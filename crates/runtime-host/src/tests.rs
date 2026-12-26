@@ -333,6 +333,9 @@ mod gate_503_mem3;
 // instance than the asker's whose Start returned within the ramp and that no Stop has returned
 // stopped since.
 mod gate_503_mem4;
+// #503 MEM-5 (0.12.190): an automatic emulator start also waits, at most so long, for physical
+// memory; the ladder's rung and a person's control are never held for it.
+mod gate_503_mem5;
 // #503 EMU-UNSTOP (0.12.128): a restart whose old emulator still runs at its bound ends the
 // instance's one own emulator process and launches once the status reads stopped; every Stop
 // reads the instance's processes first.

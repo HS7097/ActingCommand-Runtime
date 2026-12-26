@@ -29,8 +29,9 @@
 //! - `start_commit_reserve_bytes` (default 17 179 869 184, 16 GiB; `0` turns the headroom check
 //!   off): an automatic start whose turn has come waits while the host's available commit is below
 //!   it;
-//! - `start_spacing_ms` (default 30 000; `0..=600000`, `0` no spacing): an automatic start waits
-//!   until this long after the latest emulator Start of any kind returned.
+//! - `start_spacing_ms` (default 120 000 since 0.12.190, 30 000 before; `0..=600000`, `0` no
+//!   spacing): an automatic start waits until this long after the latest emulator Start of any kind
+//!   returned.
 //!
 //! The claim that holds the start turn reads both at every tick of its wait, so an instruction
 //! changes each while the Runtime runs. No per-instance form.
@@ -73,6 +74,19 @@
 //!
 //! Read at every Stop and at every such restart or automatic Stop, so an instruction changes it
 //! while the Runtime runs. No per-instance form.
+//!
+//! #503 MEM-5 (`contracts/emulator-control.md`, "Physical memory"; `actingd-config` revision 66)
+//! adds the physical memory an automatic start waits for:
+//!
+//! - `start_memory_reserve_bytes` (default 10 737 418 240, 10 GiB; `0` checks nothing and reads
+//!   nothing): an automatic start whose turn has come, the commit and the spacing letting it go on,
+//!   waits while the host's available physical memory is below it;
+//! - `start_memory_wait_ms` (default 600 000; `1000..=3600000`): how long at most; then the start
+//!   goes on all the same. No `0`: the wait always has an end, and `start_memory_reserve_bytes` `0`
+//!   is what turns the check off.
+//!
+//! The claim that holds the start turn reads both at every tick of its wait, as the gate's others.
+//! The ladder's emulator-restart rung is not held by them. No per-instance form.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -117,6 +131,12 @@ pub const START_RAMP_RESERVE_BYTES: &str = "emulator_control.start_ramp_reserve_
 /// EMU-HANG H1: also an automatic single Stop (the idle action's `stop_emulator`) whose readiness
 /// wait expired.
 pub const END_UNSTOPPABLE_INSTANCE: &str = "emulator_control.end_unstoppable_instance";
+/// #503 MEM-5: the physical memory, in bytes, the host must have available before an automatic
+/// emulator start goes on, or the start waits at most `start_memory_wait_ms`; `0` checks nothing.
+pub const START_MEMORY_RESERVE_BYTES: &str = "emulator_control.start_memory_reserve_bytes";
+/// #503 MEM-5: how long at most an automatic emulator start waits for that memory before it goes on
+/// all the same, in milliseconds.
+pub const START_MEMORY_WAIT_MS: &str = "emulator_control.start_memory_wait_ms";
 
 /// The smallest `restart_exit_wait_ms`: one second.
 pub const RESTART_EXIT_WAIT_MIN_MS: i64 = 1_000;
@@ -175,6 +195,18 @@ const START_RAMP_RESERVE_RANGE: KeyRange = KeyRange::Integer {
     min: 0,
     max: 1 << 40,
 };
+/// #503 MEM-5: the bounds of `start_memory_reserve_bytes`, none (`0`) to one tebibyte, as the
+/// commit reserve's. Schema, not a threshold.
+const START_MEMORY_RESERVE_RANGE: KeyRange = KeyRange::Integer {
+    min: 0,
+    max: 1 << 40,
+};
+/// #503 MEM-5: the bounds of `start_memory_wait_ms`, one second to one hour: never none, so that
+/// the wait always ends. Schema, not a threshold.
+const START_MEMORY_WAIT_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
+    max: 3_600_000,
+};
 
 /// The section as the configuration file and the defaults file write it: every member may be
 /// left out and none is unknown (M387 §5.3).
@@ -223,6 +255,13 @@ pub struct EmulatorControlFile {
     // the section denies unknown members; a file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_unstoppable_instance: Option<Value>,
+    // Interface anchor `actingd-config` revision 66 (contracts/component-interfaces.md; #503
+    // MEM-5): a Runtime before #503 MEM-5 refuses a file that names either member, because the
+    // section denies unknown members; a file that names neither keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_memory_reserve_bytes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_memory_wait_ms: Option<Value>,
 }
 
 /// emu-watch: a key of the watch, read at every tick of the watch, so an instruction takes
@@ -285,6 +324,21 @@ const fn ramp_row(name: &'static str, value_type: ValueType, range: KeyRange) ->
     }
 }
 
+/// #503 MEM-5: a key of the physical memory an automatic start waits for, read at every tick of the
+/// claim that holds the start turn, so an instruction takes effect at the next one.
+const fn start_memory_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::File,
+        settable: Settable::Yes,
+        reader: "MEM-5",
+        since: "0.12.190",
+    }
+}
+
 /// One row per key of the section.
 pub(crate) static ROWS: &[KeyRow] = &[
     KeyRow {
@@ -340,6 +394,16 @@ pub(crate) static ROWS: &[KeyRow] = &[
         reader: "EMU-UNSTOP",
         since: "0.12.128",
     },
+    start_memory_row(
+        START_MEMORY_RESERVE_BYTES,
+        ValueType::Integer,
+        START_MEMORY_RESERVE_RANGE,
+    ),
+    start_memory_row(
+        START_MEMORY_WAIT_MS,
+        ValueType::DurationMs,
+        START_MEMORY_WAIT_RANGE,
+    ),
 ];
 
 /// `restart_exit_wait_ms` in effect, within its range; `config_value_invalid` otherwise.
@@ -437,6 +501,12 @@ pub struct EmulatorStartGateConfig {
     /// #503 MEM-4: the share, in bytes, the gate adds to the reserve for each emulator it counts
     /// (`0..=1099511627776`; `0` adds none).
     pub ramp_reserve_bytes: u64,
+    /// #503 MEM-5: the physical memory, in bytes, the host must have available before an automatic
+    /// emulator start goes on (`0..=1099511627776`; `0` checks nothing).
+    pub memory_reserve_bytes: u64,
+    /// #503 MEM-5: how long at most an automatic start waits for that memory before it goes on all
+    /// the same, in milliseconds (`1000..=3600000`).
+    pub memory_wait_ms: u64,
 }
 
 impl EmulatorStartGateConfig {
@@ -454,6 +524,12 @@ impl EmulatorStartGateConfig {
             relief_confirm_ms: bounded(value, RELIEF_CONFIRM_MS, RELIEF_CONFIRM_RANGE)?,
             ramp_ms: bounded(value, START_RAMP_MS, START_RAMP_RANGE)?,
             ramp_reserve_bytes: bounded(value, START_RAMP_RESERVE_BYTES, START_RAMP_RESERVE_RANGE)?,
+            memory_reserve_bytes: bounded(
+                value,
+                START_MEMORY_RESERVE_BYTES,
+                START_MEMORY_RESERVE_RANGE,
+            )?,
+            memory_wait_ms: bounded(value, START_MEMORY_WAIT_MS, START_MEMORY_WAIT_RANGE)?,
         })
     }
 
