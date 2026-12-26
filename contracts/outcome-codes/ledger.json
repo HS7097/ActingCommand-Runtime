@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.11.5",
-      "description": "A query on a selected ledger read named no event type, an event type the read did not select, or a ledger view; the read refuses instead of returning an incomplete result.",
-      "common_causes": "A caller bug: code that opened the ledger for some event types queries another type or a view. The check-config preview never does.",
-      "handling": "Report it as a Runtime bug together with the command that produced it. The ledger itself is not damaged."
+      "description": "A ledger read refused a query it cannot answer in full, rather than return a partial result. A selected read was asked for no event type, an unselected type or a view, a range read for a view, or a store for an index table it does not keep.",
+      "common_causes": "A caller bug. The callers in this build (catalog preview, suspended report, offline events and performance pages) send only queries that fit their read, and the SQLite ledger always keeps the index table, so none is expected to emit it.",
+      "handling": "Report it as a Runtime bug with the command that produced it and the operation value. The ledger is not damaged, nothing was written and no setting changes the query. Do not retry it or read the refusal as an empty result."
     },
     "artifact_availability_proof_invalid": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact availability proof invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Restoring a stored record refused an artifact's eviction state because its proof does not match that artifact or the state claimed. This build has no path expected to emit it.",
+      "common_causes": "A caller would have to supply a state that contradicts its proof. This build derives the state from the recorded proof itself, refuses a different artifact earlier as an identity conflict, and restores an artifact that has no proof as unrecorded, which is normal.",
+      "handling": "Seeing it means the code that derives the state broke an internal invariant. Keep the ledger and the operation value and report a Runtime defect. Do not retry, edit records or infer that the file is present or gone. If host_halted is true, save the evidence before restarting."
     },
     "artifact_event_links_mismatch": {
       "category": "error",
@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact event links mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A material read was refused because the event it names carries the artifact but not the run, frame, request or correlation link the reader expected; nothing was returned. The frame cleaner's ledger query reuses the code, as fatal, for an artifact.verified record that lacks its artifact or instance link.",
+      "common_causes": "The read paired the artifact with an expected identifier of another event, for example from a mixed-up selection. The cleaner case is not expected: the record and its artifact index are compared first (ledger_index_mismatch), and only pinned frames are asked about, whose pin already required the instance link.",
+      "handling": "If operation is resolve_ledger_artifact, only this read failed: take the artifact and every expected identifier from the same event, then read again. If it is query_frame_retention, the ledger contradicts itself: the Runtime halts with host_halted true, while ledger-maintenance verify --frame-query only fails its check. Keep the ledger, inspect that artifact.verified record and report a defect; a restart can halt again on it."
     },
     "artifact_event_not_found": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction close conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused a new eviction intent whose verified, success or close record does not prove a closed, unprotected scope. No intent was written and nothing was removed. This build has no path that emits it.",
+      "common_causes": "One of those records would have to belong to another scope or owner epoch, the close to confirm no release of the scope, or Lab use to protect the material. This build admits no new intent: startup recovery, the only caller, settles intents already recorded and returns before this check.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger and logs and report a Runtime defect. Do not retry, remove the material by hand or conclude anything about the run or the file from it."
     },
     "artifact_eviction_failed": {
       "category": "error",
@@ -155,12 +155,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction guard required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused an eviction intent or outcome that did not come through its guarded eviction path. That record is not written; an earlier removal of the material may stand.",
+      "common_causes": "The one path is a start importing a ledger dump that holds an eviction outcome: startup recovery had removed the material and then could not write the outcome. That takes an intent recorded by an older Runtime; this build writes none and refuses the older ledger format that holds one, and no ordinary append carries such a record, so it is not expected.",
+      "handling": "Opening the ledger fails, and so does every later start while the dump (ledger-dump.jsonl in the state root, or the one in the fallback dump folder) is there, because it is deleted only after a complete import. Restarting does not help. Keep the dump and the ledger, check whether the material still exists and report a Runtime defect. Do not write an outcome by hand or remove the material again."
     },
     "artifact_eviction_intent_invalid": {
       "category": "error",
@@ -195,12 +195,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction intent missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused an eviction outcome for an artifact that has no recorded eviction intent. This build has no path expected to emit it.",
+      "common_causes": "The writer records an outcome only under a permit taken from the recorded intent, so the intent is there. An offline whole-ledger read or events page would need a stored outcome without its intent, which the writer never commits. This build also writes no new intent and refuses the older ledger format that holds one.",
+      "handling": "Seeing it means an internal invariant broke: keep the ledger and report a Runtime defect. In startup recovery it stops the writer and ends the start after removal may have been tried, so check whether the material still exists. Offline, only that read fails and nothing changes. Do not remove the material again or write an intent by hand."
     },
     "artifact_eviction_intent_pending": {
       "category": "error",
@@ -215,12 +215,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction intent pending.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused an eviction request because the artifact's earlier intent has no outcome yet and the ledger is not in startup recovery. This build has no path that emits it.",
+      "common_causes": "Something would have to request an eviction outside startup recovery while an intent is open. Startup recovery is the only caller, and the ledger stays in recovery until every open intent has its outcome, so an open intent gets a recovery permit instead.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger and report a Runtime defect. The refusal itself writes and removes nothing. An open intent is settled only by the recovery step of the next start, so waiting does not clear it. Do not remove the material by hand or request the eviction again."
     },
     "artifact_eviction_not_eligible": {
       "category": "error",
@@ -255,12 +255,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction outcome conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused an eviction outcome that cites a different intent from the artifact's recorded one, or whose intent already has an outcome. This build has no path expected to emit it.",
+      "common_causes": "The writer's permit is taken from the recorded open intent and can be used only once, so its outcome matches. An offline whole-ledger read or events page would need a stored outcome that fails this check, which the writer never commits. This build also writes no new intent and refuses the older ledger format that holds one.",
+      "handling": "Seeing it means an internal invariant broke: keep the ledger and report a Runtime defect. In startup recovery it stops the writer and ends the start after removal may have been tried, so check whether the material still exists. Offline, only that read fails and nothing changes. Do not remove the material again or write another outcome."
     },
     "artifact_eviction_outcome_guard_conflict": {
       "category": "error",
@@ -295,12 +295,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction root conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused a deletion guard whose material root is not the ledger's own root. No permit was issued and nothing was removed. This build has no path expected to emit it.",
+      "common_causes": "The artifact store and the ledger database would have to resolve to different roots. The Runtime opens both from the same configured state root and resolves the path the same way for each, so no setting can pair them wrongly.",
+      "handling": "Seeing it means an internal invariant broke. The check stops the ledger writer, and startup recovery, its only caller, then ends the start; an intent already recorded stays open. Keep the state root as it is and report a Runtime defect. Do not move files, change paths or remove the material by hand."
     },
     "artifact_eviction_settlement_conflict": {
       "category": "error",
@@ -315,12 +315,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction settlement conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused a new eviction intent because the scheduled run's settlement does not prove that run's success. No intent was written and nothing was removed. This build has no path that emits it.",
+      "common_causes": "The settlement would have to precede the run's success record; one of another scope or owner, or one that is not a success, is already left out when the intent is built. This build admits no new intent: startup recovery, the only caller, settles intents already recorded and returns before this check.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger and logs and report a Runtime defect. Do not retry, rerun the task to create evidence, write a settlement or remove the material by hand."
     },
     "artifact_eviction_settlement_missing": {
       "category": "error",
@@ -335,12 +335,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction settlement missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused a new eviction intent that names no settlement for a scheduled run, or names one for a run that was not scheduled. No intent was written and nothing was removed. This build has no path that emits it.",
+      "common_causes": "A settlement record would have to exist for a run without a policy dispatch; a scheduled run without its settlement is already left out when the intent is built. This build admits no new intent: startup recovery, the only caller, settles intents already recorded and returns before this check.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger with the run's dispatch and settlement records and report a Runtime defect. Do not retry, write a settlement or remove the material by hand."
     },
     "artifact_eviction_success_missing": {
       "category": "error",
@@ -355,12 +355,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction success missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An eviction intent for a frame outside a run cites a success event that does not prove the work was done. This build admits no new eviction intent, so nothing reaches this check.",
+      "common_causes": "The check expects a committed input recorded as performed or, without a lease, a completed capture. Startup recovery only settles intents already recorded, an imported intent is refused before it with artifact_eviction_guard_required, and ledger reads skip it.",
+      "handling": "Seeing it means an internal invariant broke. Keep the frame, the ledger and this outcome and report a defect. Do not retry, do not repeat the input or capture to create evidence, and do not conclude that the frame was removed."
     },
     "artifact_eviction_summary_conflict": {
       "category": "error",
@@ -375,12 +375,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact eviction summary conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An eviction intent for a run's frame cites a capture summary that does not show that frame in the same scope before the close. This build admits no new eviction intent, so nothing reaches this check.",
+      "common_causes": "The cited record would belong to another scope, not precede the close, or not be a capture summary listing the exact frame reference. Startup recovery only settles intents already recorded, an imported intent is refused before it with artifact_eviction_guard_required, and ledger reads skip it.",
+      "handling": "Seeing it means an internal invariant broke. Keep the frame, its summary and close records, the ledger and this outcome and report a defect. Do not retry, do not rerun the task for a new summary, and do not conclude that the frame was removed."
     },
     "artifact_eviction_summary_missing": {
       "category": "error",
@@ -475,12 +475,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact lab pin release request conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored Lab pin release cites an event that is not a later Lab release request for that exact pin and artifact. A live release is refused earlier for the same mismatch, as lab_pin_release_request_conflict.",
+      "common_causes": "A full ledger read such as ledger-maintenance verify --full, or the startup import of a leftover ledger dump, met a release whose cited event is no Lab request, lacks its request or correlation link, precedes the pin or names another target. The writer checks this before it records a release, so the stored records contradict each other.",
+      "handling": "Keep the ledger, any ledger dump and this outcome and report a defect. A failed read changes nothing. If startup failed, restarting imports the same dump and fails again. If host_halted is true, the live writer contradicted its own earlier check: after restart, confirm whether the pin is still active before asking for another release."
     },
     "artifact_material_admission_closed": {
       "category": "error",
@@ -515,12 +515,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact pin not releasable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored pin release names an active pin by the wrong sequence, or a pin whose reason is neither explicit nor Lab and which is never released. A live Lab release is refused earlier for this, as lab_pin_release_pin_not_lab.",
+      "common_causes": "A full ledger read such as ledger-maintenance verify --full, or the startup import of a leftover ledger dump, met a release that disagrees with the pin's own record. The writer copies the pin it holds into each release, so the stored records contradict each other.",
+      "handling": "Keep the ledger, any ledger dump and this outcome and report a defect; treat the pin as still active. A failed read changes nothing. If startup failed, restarting imports the same dump and fails again. If host_halted is true, the live writer contradicted its own earlier check: after restart, confirm the active pin before asking for another release."
     },
     "artifact_pin_reason_conflict": {
       "category": "error",
@@ -555,12 +555,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact pin release not closed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An explicit pin release cites an event that is not a successful close of the pin's own scope by its own owner. This build writes no explicit pin release, so nothing emits this code.",
+      "common_causes": "The cited event would be no performed lease release, confirmed quiescence or prior-epoch close of that scope and owner. Explicit pins are released only while admitting a new eviction; startup recovery, the one caller, only settles recorded intents, and ledger reads skip this check.",
+      "handling": "Seeing it means an internal invariant broke. The release was not recorded, so treat the pin as still active. Keep the pin and close records, the ledger and any ledger dump and report a defect. Do not retry, and do not infer that the work was closed or the frame removed."
     },
     "artifact_pin_release_source_missing": {
       "category": "error",
@@ -575,12 +575,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact pin release source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored pin release names a pin that is not active on that artifact at that point in the ledger. A live Lab release of such a pin is refused earlier as lab_pin_release_pin_unknown, or answered with the release already recorded.",
+      "common_causes": "A full ledger read such as ledger-maintenance verify --full, or the startup import of a leftover ledger dump, met a release whose pin was never recorded on that artifact or was already released by an earlier record. The writer releases only a pin it holds as active, so the stored records contradict each other.",
+      "handling": "Keep the ledger, any ledger dump and this outcome and report a defect; do not add a pin or a second release to repair it. A failed read changes nothing. If startup failed, restarting imports the same dump and fails again. If host_halted is true, the live writer contradicted its own earlier check: after restart, confirm which pins are active before asking for another release."
     },
     "artifact_pin_trigger_conflict": {
       "category": "error",
@@ -655,12 +655,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention clock failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not get a usable clock time for a retention or epoch-close record it writes itself, or could not convert a time to or from local time for a frame. That record, kept folder or listing was not produced.",
+      "common_causes": "The system clock reads before 1970, or the operating system cannot convert a stored or requested time. For a record, issuing its identifiers reads the same clock first and normally fails instead, so there the clock would have moved between the two reads.",
+      "handling": "Check the system clock, the time zone and the time that did not convert. If host_halted is true, a Lab pin release was requested but not recorded: after restart, confirm the pin is still active before asking again. If startup failed while settling an old eviction or closing the previous epoch, correct the clock and start again; the start resumes that work. In the frame cleaner only the current pass ends, the frame is not moved and a later pass tries again. An offline read changes nothing."
     },
     "artifact_retention_identity_conflict": {
       "category": "error",
@@ -735,12 +735,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention proof source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger holds no record with the sequence and event ID that a retention record or a prior-epoch scope close cites as its source. The citing record is not accepted.",
+      "common_causes": "The cited pin trigger, release source, eviction evidence, scope source or epoch import is missing from the history, or another event holds its sequence, for example in a damaged or replaced ledger. The writer cites records it read or wrote itself, so a sound ledger does not produce this.",
+      "handling": "If startup failed, the same ledger or dump fails every start: stop restarting, keep both, run ledger-maintenance verify --full with the Runtime stopped and report the result. If host_halted is true, the live writer stopped: run the same check before the next start, then confirm whether the pin or release it was writing was recorded. A failed read changes nothing. Do not write a replacement record or conclude that any material is gone."
     },
     "artifact_retention_recovery_pending": {
       "category": "error",
@@ -775,12 +775,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact retention snapshot gap.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger record reached the retention index with a sequence other than the next one the index expected, so it was refused. This build has no path to this code.",
+      "common_causes": "Earlier checks prevent it: stored history with a repeated or missing sequence fails first as sequence_discontinuity, and the writer numbers each new record from the same position that its index follows.",
+      "handling": "Seeing it means a writer or reader disagrees with its own retention index: an internal invariant broke. Keep the ledger, the operation and the build version and report a defect. Do not retry, renumber records or infer missing events from it. If it arrives under ledger_failure with host_halted true, the writer stopped before storing the refused record; run ledger-maintenance verify once the Runtime is stopped, before relying on the ledger."
     },
     "artifact_retention_source_missing": {
       "category": "error",
@@ -855,12 +855,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact store verification mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An artifact verifier returned a reference that differs from the recorded one it was asked to check, so the stored event was not restored. This build has no path to this code.",
+      "common_causes": "Every verifier in this build hands back the recorded reference it was given, field by field. A file whose size or hash differs is refused earlier by the artifact store, so no reference comes back: a segment scan then reports artifact_store_verification_failed and an SQLite reader lists the store's own code.",
+      "handling": "Seeing it means the verifier broke its own rule, not that a file is damaged. Keep the ledger, the artifact file and the build version and report a defect. Do not retry, do not replace the file, and do not infer that the artifact is lost."
     },
     "artifact_store_verification_unavailable": {
       "category": "error",
@@ -875,12 +875,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports artifact store verification unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An event with artifacts was restored by an open that must verify them but was given no artifact verifier, so the open failed. This build has no production path to this code.",
+      "common_causes": "Only the SQLite candidate open without a verifier reaches it, and only tests make that open. The Runtime start, unlock-owner and ledger-maintenance check no artifact files, and every production reader that does check them passes a verifier.",
+      "handling": "Seeing it outside a test means some caller opened the ledger through the candidate entry without a verifier. Keep the operation and the build version and report a defect; no setting supplies a verifier. Do not retry, and do not infer that an artifact file is missing or damaged: no file was read."
     },
     "candidate_production_conflict": {
       "category": "error",
@@ -895,12 +895,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports candidate production conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The SQLite candidate open refused a database in the formal format or with a marker other than candidate, and returned no ledger. In this build only tests make this open.",
+      "common_causes": "A test, or new code, passed a formal production database to the candidate open. The Runtime start and ledger-maintenance never use that open: for a root that is still a candidate they answer ledger_migration_required and candidate_requires_explicit_disposition instead.",
+      "handling": "Seeing it outside a test means production code called the candidate open. Keep the root unchanged, note the operation and the build version and report a defect. Do not retry, and do not edit the database format or the ledger marker to get past the check."
     },
     "candidate_segment_root_present": {
       "category": "error",
@@ -915,12 +915,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports candidate segment root present.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The SQLite candidate open refused a ledger root that holds a segments entry, before it read the database or took the writer lock. In this build only tests make this open.",
+      "common_causes": "A test, or new code, pointed the candidate open at a root that still has the old segment layout. The Runtime start and ledger-maintenance never use that open, and they accept a formal root whose old segment files are still there after the import.",
+      "handling": "Seeing it outside a test means production code called the candidate open. Keep the segment files, note the operation and the build version and report a defect. Do not retry, and do not move or delete the segments entry to get past the check."
     },
     "clock_before_epoch": {
       "category": "error",
@@ -995,12 +995,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports corrupt segment.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read-only scan of a segment ledger stopped at a damaged line, an unfinished last line, or an empty segment that is not the last one. Only the records before it were read.",
+      "common_causes": "A segment file may have been cut off by a crash, or edited or damaged later. A line that parses but fails the checks of its event also gives this code; an unsupported schema, a failed artifact, a sequence gap and a repeated event ID have codes of their own.",
+      "handling": "Nothing was changed, and the Runtime does not read segments as its own ledger. Run actingledger tail on the root for the segment and offset, and rely only on the records before it. Keep the segments, repair journal and quarantine files. No command in this build repairs a segment: ledger-maintenance refuses such a root, normally as migration_source_incomplete, and its restore does not repair it. Continue from an intact copy of that root if one exists."
     },
     "critical_action_id_mismatch": {
       "category": "error",
@@ -1015,12 +1015,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical action id mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A critical action had returned, but its outcome named a different action ID from the stored intent, so the outcome was not written. This build has no path to this code.",
+      "common_causes": "The host builds the intent and the outcome of every critical operation from one copy of the same links, so the two action IDs cannot differ unless that construction breaks.",
+      "handling": "Seeing it means an internal invariant broke. The host does not report this code: it halts, answers ledger_failure with operation append_critical_outcome and host_halted true, and drops the refused outcome. After the restart the ledger holds the intent without an outcome: use it to check on the instance what the action did, and do not repeat the action. Keep the intent and the build version and report a defect in how the outcome is built."
     },
     "critical_correlation_id_mismatch": {
       "category": "error",
@@ -1035,12 +1035,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical correlation id mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A critical action had returned, but its outcome carried a different correlation ID from the stored intent, so the outcome was not written. This build has no path to this code.",
+      "common_causes": "The host gives the intent and the outcome of every critical operation the same links, copied once for both, so the two correlation IDs cannot differ unless that construction breaks.",
+      "handling": "Seeing it means an internal invariant broke. The host does not report this code: it halts, answers ledger_failure with operation append_critical_outcome and host_halted true, and drops the refused outcome. After the restart the ledger holds the intent without an outcome: use it to check on the instance what the action did, and do not repeat the action. Keep the intent and the build version and report a defect in how the outcome is built."
     },
     "critical_duplicate_event_id": {
       "category": "error",
@@ -1055,12 +1055,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical duplicate event id.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A critical action had returned, but its outcome reused the event ID of the stored intent, so the outcome was not written. This build has no path to this code.",
+      "common_causes": "The host issues a new event ID for every draft it makes, the outcome included, so the outcome cannot carry the intent's ID unless that issuing breaks.",
+      "handling": "Seeing it means an internal invariant broke. The host does not report this code: it halts, answers ledger_failure with operation append_critical_outcome and host_halted true, and drops the refused outcome. After the restart the ledger holds the intent without an outcome: use it to check on the instance what the action did, and do not repeat the action. Keep the intent and the build version and report a defect in how event IDs are issued."
     },
     "critical_duplicate_event_type": {
       "category": "error",
@@ -1075,12 +1075,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical duplicate event type.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A critical action had returned, but its outcome had the same event type as the stored intent, so the outcome was not written. This build has no path to this code.",
+      "common_causes": "The check just before it requires the one outcome type fixed for the operation, and no operation uses its intent type as an outcome type. An outcome that repeats the intent's type is therefore refused there, as critical_outcome_role_mismatch.",
+      "handling": "Seeing it means the fixed map of operations to event types was changed wrongly. The host does not report this code: it halts, answers ledger_failure with operation append_critical_outcome and host_halted true, and drops the refused outcome. After the restart the ledger holds the intent without an outcome: use it to check on the instance what the action did, and do not repeat the action. Keep the intent and the build version and report a defect in that map."
     },
     "critical_effect_disposition_mismatch": {
       "category": "error",
@@ -1095,12 +1095,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical effect disposition mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, its outcome record stated no effect or another effect than the action reported, and the ledger refused to write it. No path in this build emits it.",
+      "common_causes": "Every outcome the host builds carries the effect the action reported, so the two cannot differ today. This code means an outcome builder dropped or changed that effect.",
+      "handling": "Treat it as a broken internal invariant and report a defect in the outcome builder. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and neither the refused outcome nor the action's report is kept. After the restart, start from the recorded intent and check on the device or instance what the action really did. Do not repeat it, and keep an unknown effect unknown."
     },
     "critical_event_family_mismatch": {
       "category": "error",
@@ -1115,12 +1115,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical event family mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, its outcome record belonged to another event family than the recorded intent, and the ledger refused to write it. No path in this build emits it.",
+      "common_causes": "The program pairs each host operation's intent with success and failure events of the same family, so they cannot differ today. This code means an outcome builder produced an event of another family.",
+      "handling": "Treat it as a broken internal invariant and report a defect in the outcome builder. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept. After the restart, start from the recorded intent and check on the device or instance what the action really did. Do not repeat the action to obtain a proper record."
     },
     "critical_event_not_durable": {
       "category": "error",
@@ -1155,12 +1155,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical missing action id.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, the ledger could not match its outcome to the intent because one of the two had no action identifier, and refused to write the outcome. No path in this build emits it.",
+      "common_causes": "An intent without an action identifier is refused before it is recorded, which the host reports as critical_event_plan_invalid, and each outcome carries a copy of its intent's links. This code means an outcome builder lost that link.",
+      "handling": "Treat it as a broken internal invariant and report a defect in how links reach the outcome. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept. After the restart, use the action identifier of the recorded intent and check on the device or instance what the action really did. Do not repeat the action because its outcome is missing."
     },
     "critical_missing_correlation_id": {
       "category": "error",
@@ -1175,12 +1175,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical missing correlation id.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, the ledger could not match its outcome to the intent because one of the two had no correlation identifier, and refused to write the outcome. No path in this build emits it.",
+      "common_causes": "An intent without a correlation identifier is refused before it is recorded, which the host reports as critical_event_plan_invalid, and each outcome carries a copy of its intent's links. This code means an outcome builder lost that link.",
+      "handling": "Treat it as a broken internal invariant and report a defect in how links reach the outcome. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept. After the restart, follow the correlation identifier of the recorded intent through the ledger and check on the device or instance what the action really did. Do not submit the action again to recreate the record."
     },
     "critical_outcome_role_mismatch": {
       "category": "error",
@@ -1195,12 +1195,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical outcome role mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, its outcome was of the right event family but not the success or failure event expected for that operation and result, and the ledger refused to write it. No path in this build emits it.",
+      "common_causes": "Each host operation fixes its target together with the matching success and failure events, so they cannot disagree today. This code means that pairing was changed on one side only.",
+      "handling": "Treat it as a broken internal invariant and report a defect in the pairing of the operation's target and its outcome events. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept. After the restart, start from the recorded intent and check on the device or instance what the action really did. Do not repeat the action to produce a new outcome."
     },
     "critical_payload_action_mismatch": {
       "category": "error",
@@ -1215,12 +1215,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical payload action mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, its outcome named another kind of action in its payload than the recorded intent, although their links matched, and the ledger refused to write it. No path in this build emits it.",
+      "common_causes": "The host puts one and the same action value into the intent and its outcome, so they cannot differ today. This code means an outcome builder used another action value.",
+      "handling": "Treat it as a broken internal invariant and report a defect in the outcome builder. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept, so only the intent's payload is left to read. After the restart, check on the device or instance whether that intended action took effect. Do not repeat it."
     },
     "critical_stable_link_mismatch": {
       "category": "error",
@@ -1235,12 +1235,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports critical stable link mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After a critical action ran, its outcome differed from the recorded intent in an instance, request, task, run or lease link, and the ledger refused to write it. No path in this build emits it.",
+      "common_causes": "The host copies the intent's links whole into the outcome, so they cannot differ today. This code means an outcome builder added, dropped or changed one of those links.",
+      "handling": "Treat it as a broken internal invariant and report a defect in how links reach the outcome. The host would halt and report ledger_failure at append_critical_outcome with host_halted true, not this code, and the refused outcome is not kept, so there is no second set of links to compare. After the restart, take the instance, run and lease from the recorded intent and check what the action really did there. Do not repeat the action."
     },
     "critical_unsupported_intent": {
       "category": "error",
@@ -1315,12 +1315,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports duplicate event id.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger met an event identifier that another record already has: it either refused a new record and did not write it, or stopped reading at a repeat in stored history.",
+      "common_causes": "A prepared record was submitted twice or reused an identifier, although each record normally gets a new one. The database keeps identifiers unique, so a stored repeat means that the database or an older segment file was damaged or altered outside the ledger writer.",
+      "handling": "Check operation. With append_event or append_transaction the record was not written, and a running Runtime halts on it (host_halted true; the receipt may show ledger_failure, with or without this code as its cause). After the restart, use request_id to compare what was recorded with the real state, report the defect, and do not repeat the action. With recover_event_ids stored history is damaged: a start or unlock-owner that reads the repeat fails and will fail again, a running Runtime halts when the background re-check or a read it depends on meets it, and an offline read fails alone. Keep the state root and its backups unchanged for diagnosis; no command removes the repeat, and ledger-maintenance restore reads the same root first and fails as well. In a segment-file ledger the repeat is reported as the corrupt tail, and import refuses that source."
     },
     "event_serialization_failed": {
       "category": "error",
@@ -1335,12 +1335,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports event serialization failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not encode a record, its index fields or a query value as JSON, so the write or read that needed it stopped.",
+      "common_causes": "This build is not expected to emit it, because the ledger encodes only typed values that already passed their checks. A type whose JSON form cannot be produced would be a program defect.",
+      "handling": "Report a defect with the operation: serialize_event, project_sqlite_record and verify_transaction_event concern a record, encode_ledger_query and query_frame_retention a query. A running Runtime halts on it (host_halted true), a start that meets it fails, and an offline read fails alone. A failed write committed nothing of its batch. After a restart, compare the last records of the ledger with the work that was in progress; do not repeat an action because its record is missing, and do not retry the same write or query."
     },
     "ingress_full": {
       "category": "error",
@@ -1395,12 +1395,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid artifact retention fact.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger's retention check refused a pin, pin release or eviction record whose own fields are not valid together. No path in this build emits it.",
+      "common_causes": "The same check already runs when a record is drafted or decoded. A bad one is refused there first, as invalid_artifact_retention for a new draft, invalid_typed_payload for a stored record, or corrupt_segment in a segment file. This code means the two checks disagreed.",
+      "handling": "Treat it as a broken internal invariant: keep the state root and this outcome, and report a defect. Do not retry, do not remove or restore an artifact file because of it, and do not conclude from it that a file was evicted or kept. If host_halted is true the Runtime stopped on it; after the restart, read the pin and eviction records in the ledger before any further work on that artifact."
     },
     "invalid_artifact_selection": {
       "category": "error",
@@ -1415,12 +1415,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid artifact selection.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused a material selection with event sequence 0, a sequence after its snapshot position, or a byte count of 0. No path in this build emits it.",
+      "common_causes": "Online and offline material reads check the same three conditions before they ask the ledger, and refuse them there as invalid_material_read_request. This code means a caller skipped that check.",
+      "handling": "Treat it as a broken internal invariant: keep the request and this outcome, and report a defect. No material was read, nothing changed and the Runtime goes on. Do not retry, and conclude nothing about the artifact itself. A selection that is simply wrong is reported as invalid_material_read_request."
     },
     "invalid_cutover_marker": {
       "category": "error",
@@ -1435,12 +1435,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid cutover marker.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger's single meta row holds a cutover state or migration record this build cannot interpret, so the ledger it heads is not accepted. The row is read at every start, by live event pages, by the background re-check and by offline tools, not only during a migration.",
+      "common_causes": "The stored state is neither candidate nor ready, a candidate row carries a migration record, or the record's text is not JSON in the shape this build knows. The row may have been damaged or written by a build with another record shape. Encoding a new marker during import does not normally fail.",
+      "handling": "At a start the Runtime does not come up, and restarting repeats it. While running, a live page or the re-check that meets it halts the whole Runtime (host_halted is true), and the next start then fails. An offline tool fails only its own operation; an unlock-owner that stops here has already recorded the unlock in the owner journal. Keep the state root unchanged and do not edit the row, which a keyed tag covers. No shipped operation repairs it: ledger-maintenance backup and restore read this root's ledger first and stop here too. Report it with the build that last wrote the root."
     },
     "invalid_event_column": {
       "category": "error",
@@ -1455,12 +1455,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid event column.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger's own conversion of a record into SQLite rows lacked a required text field or a row position. This build takes every such field from a typed record and builds rows of fixed length, so no current path emits it.",
+      "common_causes": "It would take an internal change: a converted row shorter than the index code expects, or a record field that no longer serializes as text under its expected name. A missing optional link is not a cause.",
+      "handling": "Treat it as an internal defect: keep the database and logs, note the build and operation, and report it. Do not retry, patch rows or draw conclusions about stored records. If a start met it, the Runtime would not come up and restarting would repeat it; an append, live read or background re-check that met it would halt the whole Runtime (host_halted is true); an offline tool would fail only its own read."
     },
     "invalid_event_integer": {
       "category": "error",
@@ -1475,12 +1475,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid event integer.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A sequence, time or count that the ledger reads from or converts into its SQLite tables was not a single integer. The tables this build creates declare those columns as integers and converted counts are typed, so no current path emits it.",
+      "common_causes": "It would take a ledger table this build did not create, file damage that SQLite itself did not notice, or a changed read statement. An empty ledger is not a cause: a missing maximum is accepted as no value.",
+      "handling": "Treat it as an internal defect or unnoticed file damage: keep the database, note the build and operation, and report it. Do not retry or substitute zero. If a start met it, the Runtime would not come up; an append, live read or background re-check would halt the whole Runtime (host_halted is true); at build_ledger_frame_refs or ledger_run_facts_fill only a background index stops being filled; an offline tool fails only its own read. With the Runtime stopped, ledger-maintenance verify --full checks the whole file and every record."
     },
     "invalid_event_link": {
       "category": "error",
@@ -1495,12 +1495,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid event link.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Text in a stored link or event ID column is not a valid identifier, so the ledger could not tell which run, request, lease or instance its records name. It does not treat such a record as unlinked.",
+      "common_causes": "The stored row was damaged or edited after it was written; the writer stores only typed identifiers. A link row of the wrong shape cannot come from the tables and statements of this build and would be an internal defect.",
+      "handling": "If a start reads the row, the Runtime does not come up and restarting repeats it. A live page or an append's check that meets it halts the whole Runtime (host_halted is true), and the damage is still there after a restart. As a warning at build_lab_relations it stops only that background index. An offline tool fails only its own read. Keep the database and, with the Runtime stopped, run ledger-maintenance verify --full, which reports such a row as ledger_index_mismatch or ledger_record_mismatch. Do not edit link rows. No shipped operation repairs them, and ledger-maintenance restore refuses a root whose ledger does not verify."
     },
     "invalid_event_query_value": {
       "category": "error",
@@ -1535,12 +1535,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid evidence prefix.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An evidence read asked for a fixed ledger prefix and also required every artifact file to verify, so it was refused before the ledger was opened. No caller in this build combines the two, so none emits it.",
+      "common_causes": "It would take a changed caller. The only reads that name a prefix, in saved-artifact recognition, first turn off the artifact check that every evidence read starts with.",
+      "handling": "Treat it as a defect in the calling code: keep the request, build and operation and report it. Nothing was read or changed, and only that read failed. Do not retry, and do not conclude anything about the ledger or its artifacts. No setting or command option selects this combination, so there is nothing to correct in the request."
     },
     "invalid_ledger_config": {
       "category": "error",
@@ -1615,12 +1615,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid redactor config.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to create its secret fingerprinter with an empty salt. No path in this build supplies one, and the Runtime and the Lab would replace this code with their own, so it is not emitted.",
+      "common_causes": "It would take a caller that skips the earlier checks: the actingd configuration requires secret_fingerprint_salt to be 16 to 1024 bytes, the Runtime host refuses an empty one again, the Lab bounds its key salt the same way, and the ledger's own uses pass fixed text.",
+      "handling": "Treat it as an internal defect: keep the log and build details, never the salt itself, and report it. No event was fingerprinted or written with that salt. Do not retry, and do not change the configured salt to clear it, because later fingerprints would no longer match the recorded ones."
     },
     "invalid_repair_record": {
       "category": "error",
@@ -1655,12 +1655,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports invalid replay page size.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger subscription asked for replay pages of zero or more than 1024 events and was refused. Every subscription the Runtime opens in this build uses the fixed 256, so none emits it.",
+      "common_causes": "It would take a changed caller: only tests build a subscription with another page size, and the writer repeats the check behind that constructor.",
+      "handling": "Treat it as a defect in the subscribing code: keep the request, build and operation and report it. Ledger history is unchanged. The refusal is fatal, so a live subscription that met it would halt the whole Runtime (host_halted is true). No setting or request field carries this size. Do not retry or conclude that events are missing."
     },
     "invalid_sequence": {
       "category": "error",
@@ -1735,12 +1735,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports joint event type unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer refused a joint write (one event committed together with State work): it was no draft, or its event type is not a joint type. Neither the event nor the State work was written. No caller in this build can cause it.",
+      "common_causes": "A caller would have to pass an event type outside the fixed set: catalog activated or rolled back, state migrated, approval decision, release staged, activated or rolled back, policy planning signal, fact invalidated. Every production caller passes one of these, and nothing calls the capture interface that could queue a record that is not a draft.",
+      "handling": "Seeing it means the program is wrong, not the data. The host treats it as fatal: a start fails, and a running Runtime halts (host_halted is true). Keep the daemon log and the ledger and report the defect; after a restart confirm that neither the event nor the State change is there. Do not retry, and do not write the event and the State change separately."
     },
     "lab_pin_release_artifact_sealed": {
       "category": "error",
@@ -1875,12 +1875,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release request conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A Lab pin release was denied because the pin sequence it named is not earlier than the release request the host had just recorded. The pin is unchanged, the recorded request stays in the ledger, and the Runtime goes on.",
+      "common_causes": "The pin sequence given to lab unpin was mistyped or came from another ledger. The same check covers the request's type, Lab origin, request and correlation ids and target, but the host fills those in from this very request, so they do not fail unless the program is wrong.",
+      "handling": "Read the pin's own record in this Runtime's ledger, found by its event id, and compare its sequence with the one you sent; then send a new release with the exact sequence and event id. If the sequence you sent was already lower than that of the recorded request, do not retry: keep the receipt and both records and report a defect."
     },
     "lab_pin_release_request_missing": {
       "category": "error",
@@ -1895,12 +1895,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports lab pin release request missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger writer could not find the Lab release request that the host had committed just before, so it denied the pin release. The pin is unchanged and the Runtime goes on. This build should never emit it.",
+      "common_causes": "The host first commits the request and then passes on the event id and sequence that commit returned, so the lookup normally succeeds. It would take a committed row that vanished from the database, or another event at that sequence.",
+      "handling": "The ledger does not show its own last write: keep the receipt and the ledger and report it. Do not send the release again to get past it. With the Runtime stopped, ledger-maintenance verify checks the newest records and their sequence."
     },
     "ledger_candidate_not_production": {
       "category": "error",
@@ -1915,12 +1915,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger candidate not production.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A read refused a ledger whose stored marker says candidate instead of ready for production. It returned no records and changed nothing. Only that read or request fails.",
+      "common_causes": "The state root holds a ledger that was only built as a candidate. No shipped program of this build creates one, only tests do, so the root probably comes from a test or another build, or the wrong state root was named.",
+      "handling": "Check that the state root you named is the production one. This build has no command that reads, promotes or converts a candidate: a Runtime start on it answers ledger_migration_required and ledger-maintenance answers candidate_requires_explicit_disposition. Keep the root unchanged and report where it came from."
     },
     "ledger_capture_buffer_busy": {
       "category": "warning",
@@ -2030,12 +2030,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger database root mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start or an offline ledger command refused its next ledger step because the open database's real folder is not the state root whose writer lock it holds. That step did nothing to the ledger. No normal run of this build reaches it.",
+      "common_causes": "Every start, ledger-maintenance pass and unlock-owner opens the database and takes the lock from one path, so the two agree unless a directory link on that path was redirected in between. The candidate openings that make the same check are called only by tests.",
+      "handling": "There is no setting that pairs the two, so do not look for one. Check whether a directory link or junction on the state root's path was changed while the program ran, and settle which folder is the intended state root before running it again. If the path did not change, keep the log and report a program defect."
     },
     "ledger_dump_failed": {
       "category": "fatal",
@@ -2146,12 +2146,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The dump file at path declares a dump_version newer than this build reads; the Runtime refuses to start and leaves the file untouched (Workflow #383 AO-1).",
-      "common_causes": "A newer Runtime wrote the dump and an older one was started on the same state root.",
-      "handling": "Start the Runtime build that wrote the dump so that it imports it."
+      "description": "The Runtime refused to start because a ledger dump that an earlier run left declares a dump_version newer than this build reads. No dump was imported and the file was left untouched.",
+      "common_causes": "A newer Runtime build wrote the dump, and an older build was then started on the same state root.",
+      "handling": "Starting this build again meets the same file. A start reads two places, so look in both: ledger-dump.jsonl in the state root, and ledger-dump-<16 hex digits>.jsonl in the ActingCommand\\ledger-dumps folder under the LOCALAPPDATA of the account that runs actingd; the file's first line names its state root and dump_version. This build's start error carries no path, and gives the version only in its developer text. Keep the file and start the build that wrote it, so that it imports the dump; then check the import record and any gap."
     },
     "ledger_flush_delayed": {
       "category": "warning",
@@ -2209,12 +2209,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The database holds a format-1 ledger (ledger revision 2, written by v0.11); this Runtime reads only ledger revision 3 (SQLite format 2) and refuses it after reading only its format: before any ledger row is read or written and, at the Runtime's start, before the owner journal and the writer lock.",
-      "common_causes": "The state root's runtime database holds ledger tables under SQLite format 1 (ledger revision 2), which v0.11 wrote; this Runtime reads only ledger revision 3 (format 2).",
-      "handling": "This Runtime has no conversion path: it refuses the database before reading or writing any ledger row. Check that the configuration's state_root names the intended state root; a state root of v0.11 cannot be used by this Runtime."
+      "description": "The state root's database holds a format-1 ledger (ledger revision 2), which v0.11 wrote; this build reads only revision 3 (SQLite format 2). It refuses after reading the format alone, before any ledger row is read or written; a Runtime start refuses before it writes the owner journal or takes the writer lock.",
+      "common_causes": "The state root is one that v0.11 used, or a copy of it: its database has ledger tables under SQLite format 1.",
+      "handling": "This build has no conversion path, and trying again gives the same refusal. Check that the configuration's state_root, or the root given to the tool or request, names the intended state root. A state root of v0.11 cannot be used by this Runtime: keep it unchanged if its history is still needed, and start on a root of this version or on a new, empty one."
     },
     "ledger_index_mismatch": {
       "category": "error",
@@ -2293,12 +2293,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger io.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A file step of the ledger failed: opening, reading, writing, locking, renaming or removing a file or folder it uses. These are the state root and ledger folders, the writer lock file, dump files, old segment files and the frame folders it lists. SQLite failures and a lock held by another writer have their own codes.",
+      "common_causes": "A missing or unreachable path, missing permission, a file another program holds, or a full or failing disk. Inside a running writer it also covers a spilled record that does not read back as written; that ends the writer and shows as writer_unavailable.",
+      "handling": "Find the step in operation and the system error in the developer text, and repair the path, permission or disk. A refused start or a failed offline command can then be run again. If the step is import_ledger_dump, leave the dump where it is: the next start imports it and skips records the ledger already has. As a cause under ledger_write_failed it means a spill could not be written: actingd has stopped, so repair the disk, start again and check the import and gap records before repeating work. Under query_frame_retention only one frame cleaning round failed and a later round tries again."
     },
     "ledger_joint_transaction_unsupported": {
       "category": "error",
@@ -2373,12 +2373,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger migration conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The import of a segment ledger found that the target database was neither empty nor already holding exactly this migration, and imported nothing. No command of this build reaches this check with such a database.",
+      "common_causes": "None expected in this build: under the same writer lock, ledger-maintenance import and dry-run first read the ledger's status and refuse a different ledger with migration_current_state_conflict and a candidate with candidate_requires_explicit_disposition. Seen, it would mean that another program changed the database in between.",
+      "handling": "Seeing it means an internal invariant broke or something wrote to the database past its locks. Keep the state root, the segment source and the backup as they are and report a defect. Do not run the import again and do not clear tables to get past it."
     },
     "ledger_not_an_empty_root": {
       "category": "error",
@@ -2393,12 +2393,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger not an empty root.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime's first start on a new state root refused to create its ledger because the root held a writer lock or ledger files from before. The Runtime did not come up, but it had already created a new database, key and ledger folder there.",
+      "common_causes": "A closed writer.lock file lies directly in the state root while the database, its key and the ledger, release-blobs and artifacts folders are all absent, for example after a partial cleanup or copy. A root that still has any of those is not treated as new and does not lead here.",
+      "handling": "Do not start on this root again: it no longer counts as new, and the next start is refused with malformed_owner_metadata for the empty ledger lock this one left, even if the old writer.lock is removed. Find out whether this state root once held a ledger whose files were moved or lost; if so, bring back that whole state root from a copy. Otherwise set state_root in the configuration to a new empty folder."
     },
     "ledger_prefix_beyond_head": {
       "category": "error",
@@ -2453,12 +2453,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger prefix unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A metadata-only opening of the ledger was asked to stop at a fixed ledger position, which that opening does not support. It refused before reading anything.",
+      "common_causes": "None in this build: no command or Runtime path passes a position to this opening. The reads that are bounded by a position, those of saved-frame OCR, use the evidence opening, which supports it. Seen, it means that calling code is wrong.",
+      "handling": "Nothing was read or changed, and no request or setting causes or avoids it. Report a defect with the command that was run; do not retry it and do not conclude anything about the ledger from it."
     },
     "ledger_probe_done": {
       "category": "info",
@@ -2534,12 +2534,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger record missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger record that a check or an index build needed, or the record right before it, was not among the stored records, or a stored reference pointed past the ledger's head.",
+      "common_causes": "Records were removed or lost outside the Runtime, or the database file is damaged. The Runtime meets this when a start checks the stored release baseline, when a fact, approval, planning or release change is written together with its ledger record, or when a frame or run index is built.",
+      "handling": "At start it refuses the Runtime, and every restart meets the same gap. On a running Runtime the change that met it is not committed and the whole Runtime stops (host_halted is true). An index build that meets it only leaves that index incomplete, and this code is then the cause named in the index's note or finding. Keep the state root, add no records by hand and do not repeat the change. With the Runtime stopped, run ledger-maintenance verify --full, which reads every record; do not search the table for the sequence yourself, because it stores sequences encoded and a plain search finds nothing even for a record that is there. Recover from a verified copy of the whole state root or report the defect."
     },
     "ledger_record_rejected": {
       "category": "error",
@@ -2558,12 +2558,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "One captured record failed assembly or sanitizing on the flush thread and was not written; a single-record gap takes its place. For a revisioned source the gap names its revision so the continuity check accepts the hole (Workflow #383 AO-2).",
-      "common_causes": "A Runtime bug: a payload the ledger refuses to store.",
-      "handling": "Report it as a Runtime bug with the event id; business continued."
+      "description": "A record captured for the ledger with no caller waiting for it was refused and not written; a gap record that names its event_id stands in its place. In this build only the ledger's own notes about its capture buffer are written this way.",
+      "common_causes": "A Runtime defect: the ledger drafted one of its own notes (capture buffer busy, overloaded or spilled) in a form that it then refused. A refused Runtime append does not come here, because its caller gets the refusal's own code, and nothing in this build waits on a capture ticket.",
+      "handling": "Read the cause under this code in the gap record and report a Runtime defect with event_id, which names the refused record and not the gap. Only that note is lost: the writer and the Runtime went on, so repeat nothing. ledger_source, source_lineage and source_revision are not filled in this build."
     },
     "ledger_run_inconsistent": {
       "category": "error",
@@ -2618,12 +2618,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger snapshot boundary mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger position or head hash that a step was working from did not match the ledger it then looked at, so an offline page was not answered or a start's creation of missing ledger views was rolled back. No path in this build meets it.",
+      "common_causes": "None expected in this build: a page of an old segment ledger takes its position from the same records it is compared with, and a start creates missing views right after it verified the same head, under the writer lock. Seen, it would mean that another program wrote to the database past that lock.",
+      "handling": "Seeing it means an internal invariant broke. In a start the Runtime does not come up; an offline page fails alone. Look for another program that writes to the state root and stop it, keep the state root unchanged and report a defect. Do not combine pages read before and after it."
     },
     "ledger_snapshot_overflow": {
       "category": "error",
@@ -2788,12 +2788,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A revisioned source's records in the ledger jumped from expected_revision to source_revision without a gap record covering the hole: a business change reached the store without passing its gate (Workflow #383 AO-2, AO-8).",
-      "common_causes": "A Runtime bug: a write path that bypasses the capture interface.",
-      "handling": "Report it as a Runtime bug; the store and the ledger are left as they are."
+      "description": "The ledger's finding that a store's record arrived with source_revision above expected_revision and no gap record covered the revisions between. No write in this build carries a source revision, so nothing emits it.",
+      "common_causes": "None in this build: only a record captured with a source revision is checked, and no Runtime path supplies one. Seen, it would mean a Runtime defect in which a state change of that store and lineage did not reach the ledger.",
+      "handling": "If it appears, keep the ledger and the store as they are and report a Runtime defect with ledger_source, source_lineage, expected_revision and source_revision. The check only records the finding: the record itself is still written and the Runtime goes on. Do not replay changes or write records to fill the hole."
     },
     "ledger_tag_index_mismatch": {
       "category": "fatal",
@@ -2812,12 +2812,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An index row of the ledger points at a record whose key or value hash differs from the row; the persisted state breaks an invariant and the Runtime refuses to start (Workflow #383 AO-6).",
-      "common_causes": "A damaged or edited state root, or a Runtime bug in index maintenance.",
-      "handling": "Restore the state root from a backup or report it as a Runtime bug; do not edit the database by hand."
+      "description": "A start found a row of the ledger's index table that does not agree with the record it names, and the Runtime refuses to start. The record is missing, has another event ID or hash, or does not carry the row's key.",
+      "common_causes": "The state root was damaged or edited by hand, or index maintenance has a Runtime defect. Index rows are written in the same transaction as their records, so normal operation keeps the two in step.",
+      "handling": "Do not keep restarting: every start reads the same rows and refuses again. No command in this build repairs or rebuilds the index table, and ledger-maintenance verify --full does not check it. Keep the state root unchanged, do not edit the database by hand, and report a Runtime defect with fact_key, event_id, expected_sha256 (the index row) and actual_sha256 (the record; absent when there is none). When those values are missing, the raw text linked to the refusal names the row's role, key and sequence. Going back to an older complete copy of the state root loses every record made since; that is the owner's decision."
     },
     "ledger_tag_key_unclassified": {
       "category": "warning",
@@ -2942,12 +2942,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports ledger transaction owner mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. This build has no path that emits it.",
+      "common_causes": "The state store is the only caller. It refuses a foreign transaction first, as state_transaction_owner_mismatch, or borrows the transaction from the same database handle, so only a Runtime defect could reach this check.",
+      "handling": "Seeing it means an internal invariant broke; it says nothing about the records, which were not read. Keep the logs and the state root and report a Runtime defect with operation. Do not retry, and do not infer whether the enclosing write took effect. If host_halted is true, compare that write with the ledger after the restart before repeating it."
     },
     "ledger_view_schema_mismatch": {
       "category": "error",
@@ -2987,12 +2987,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Every configured attempt to write a batch failed, or one attempt stalled beyond flush_attempt_stall_ms (then timeout_ms is set). The ledger wrote every unflushed record to the dump file (path) and the Runtime stopped; the next start imports the dump (Workflow #383 AO-1).",
-      "common_causes": "A full disk, a broken file system, a ledger file another program holds or a hung storage device.",
-      "handling": "Repair the disk or the ledger file, then start the Runtime again; it imports the dump before it opens for work. Do not delete the dump file."
+      "description": "The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. Write attempts ran out, an attempt stalled, an integrity check failed on the write path, or the queue in memory hit its limit or could not spill. A start that meets this while opening the ledger is refused instead and writes no dump.",
+      "common_causes": "A full or read-only disk, a file system error, a database file another program holds, or storage that stalled past timeout_ms (ledger_observer.flush_attempt_stall_ms). attempts is 0 when no write was running: the queue in memory reached its limit or a spill to the dump file failed. The linked cause names the last failure, an integrity failure included.",
+      "handling": "Read the daemon's last OUTCOME line for attempts, io_kind, timeout_ms, path and the linked cause; an earlier receipt or a refusal while opening the ledger carries none of these values, though the refusal's raw text names the last failure. Fix the disk or the file before another start. If the linked cause is an integrity code rather than a write failure, run ledger-maintenance verify --full first and report it. Leave the dump where it is: the next start imports it before any new record and skips records that had been committed after all. If ledger_dump_failed heads the line, the dump could not be completed and path is absent. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one; a record written together with a state change is never in the dump."
     },
     "ledger_write_retried": {
       "category": "warning",
@@ -3050,12 +3050,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration binding mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The migration record given to a segment import differs from the one recomputed from the same frozen source. This build has no path that emits it: ledger-maintenance derives the record from that source right before the import or dry run.",
+      "common_causes": "Real differences are refused earlier: a backup of another source as migration_backup_source_mismatch, a state that moved since the backup as migration_current_state_conflict, a changed source file as migration_source_changed. Only a Runtime defect could leave the two records unequal.",
+      "handling": "Seeing it means an internal invariant broke, not that the backup or the source is bad. No ledger row was imported. Keep the source, the backup and the command's output, report a Runtime defect and do not retry the import."
     },
     "migration_canonical_mismatch": {
       "category": "error",
@@ -3070,12 +3070,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration canonical mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The events read back inside a segment import's uncommitted transaction differ from the source events plus the completion record. This build has no path expected to emit it; the import or dry run is not committed.",
+      "common_causes": "The same read back first checks every row, the meta row and the cutover record, so a stored difference is refused as ledger_record_mismatch, ledger_meta_mismatch or migration_prefix_mismatch. Only an event that changes when it is encoded and decoded again, a Runtime defect, would be left.",
+      "handling": "Seeing it means an internal invariant broke. The staged rows went with the rollback, so the database holds nothing to compare, and the segment ledger is still the root's ledger. Keep the source and the backup, report a Runtime defect with the command's output, and do not retry the import."
     },
     "migration_completion_missing": {
       "category": "error",
@@ -3090,12 +3090,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration completion missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The imported prefix is long enough, but the migration completion event that must follow it is absent. This build has no path that emits it, neither in an import nor in a read of a migrated ledger.",
+      "common_causes": "An import appends that event itself before the check. A read refuses a ledger that lost its last records before this check, as ledger_meta_mismatch, or as ledger_prefix_incomplete when it reads only a prefix. Only a Runtime defect could reach the check without the event.",
+      "handling": "Seeing it means an internal invariant broke, not that the history is known to be short. Only the command or request that was reading or importing the ledger failed; a start does not run this check. Keep the state root and the migration's source and backup unchanged and report a Runtime defect. Do not append a substitute event and do not import again."
     },
     "migration_identity_invalid": {
       "category": "error",
@@ -3170,12 +3170,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration prefix mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The completion event or the imported prefix does not match the ledger's cutover record: the event's sequence or its migration record, or the prefix's content or head digest. This build has no path that emits it.",
+      "common_causes": "An import derives all four from the same events and record that it then checks. A read first authenticates every row and the meta row that holds the cutover record, so altered history is refused as ledger_record_mismatch or ledger_meta_mismatch. Only a Runtime defect could be left.",
+      "handling": "Seeing it means an internal invariant broke. Only the command or request that was reading or importing the ledger failed; a start does not run this check. Keep the state root and the migration's source and backup unchanged and report a Runtime defect. Do not rewrite the completion event or the cutover record, and do not import again."
     },
     "migration_prefix_missing": {
       "category": "error",
@@ -3190,12 +3190,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration prefix missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The event set checked against the cutover record is shorter than the imported prefix, or the prefix digest covers another number of events. This build has no path that emits it.",
+      "common_causes": "An import counts and digests the same events it then checks. A read refuses missing rows first, as sequence_discontinuity, ledger_meta_mismatch or, for a prefix read, ledger_prefix_incomplete. Only a Runtime defect could be left.",
+      "handling": "Seeing it means an internal invariant broke, not that events are known to be missing. Only the command or request that was reading or importing the ledger failed; a start does not run this check. Keep the state root and the migration's source and backup unchanged and report a Runtime defect. Do not fill a gap with new events and do not import again."
     },
     "migration_projection_mismatch": {
       "category": "error",
@@ -3250,12 +3250,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports migration requires import transaction.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused an ordinary append of a ledger.recovered event that carries a migration record; only the segment import may write one. The event was not written, and this build has no caller that submits one this way.",
+      "common_causes": "The only builder of such an event is ledger-maintenance import or dry-run, which hands it straight to the import transaction. Only a Runtime defect could send one through an append.",
+      "handling": "Seeing it means an internal call is wrong; it does not say that a migration is pending or failed. Report a Runtime defect with operation. Do not submit the event again and do not write a completion event by hand. If host_halted is true, the caller treated the refusal as a ledger failure: after the restart look up its original request in the ledger before repeating anything."
     },
     "migration_source_changed": {
       "category": "error",
@@ -3330,12 +3330,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection admission invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The single dispatch admission selected for a finished scheduled run does not hold an admission payload, so the run's scheduling outcome was not projected. This build has no path that emits it, and the host would report it as ledger_failure instead.",
+      "common_causes": "The search returns only policy.dispatch_admitted events, and a stored event whose payload does not fit its type is refused when it is read, as payload_type_mismatch. Settlement and recovery also check the same admission first, as policy_run_admission_invalid. Only a Runtime defect could be left.",
+      "handling": "Seeing it means an internal invariant broke. At startup the start is refused; in a live settlement, reconciliation or evaluation the whole Runtime halts and a receipt shows host_halted true. Keep the ledger and report a Runtime defect. A restart reads the same records and can stop at the same place. The run itself had finished: check its terminal, admission and execution records and do not dispatch it again."
     },
     "outcome_projection_admission_not_unique": {
       "category": "error",
@@ -3350,12 +3350,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection admission not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found no dispatch admission, or more than one, before a finished scheduled run's terminal, so the run's scheduling outcome was not projected. This build has no path that emits it, and the host would report it as ledger_failure instead.",
+      "common_causes": "Settlement, reconciliation and startup recovery run the same search first and refuse any count but one as policy_run_admission_conflict. An evaluation asks only for runs already projected once, and the ledger is append-only. Only a Runtime defect could be left.",
+      "handling": "Seeing it means an internal invariant broke; an admission that is really missing or repeated shows as policy_run_admission_conflict. At startup the start is refused; in a live settlement, reconciliation or evaluation the whole Runtime halts and a receipt shows host_halted true. Keep the ledger and report a Runtime defect. A restart reads the same records and can stop at the same place. Check the run's admission, terminal and execution records and do not dispatch again to replace one."
     },
     "outcome_projection_identity_invalid": {
       "category": "error",
@@ -3390,12 +3390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found one terminal, one admission and one lease grant for a scheduled run, but their links or order did not match the expected run. No path in this build produces this.",
+      "common_causes": "The three records are selected by the run's own links, and the host first refuses a differing terminal or admission with policy_run_receipt_terminal_mismatch or policy_run_admission_conflict. The order has no earlier check, but a dispatch always records its lease grant before its admission and runs only after both.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and report the defect. The host shows ledger_failure instead of this code, with operation project_policy_outcome, project_policy_scheduling_outcome or recover_policy_scheduling_outcomes; that halts a running Runtime or refuses the start. After a restart check that run's settlement first. Do not rerun the task or write replacement records."
     },
     "outcome_projection_invalid": {
       "category": "error",
@@ -3430,12 +3430,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection lease not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger did not find exactly one lease grant for a scheduled run before its terminal, so it projected no outcome. No path in this build produces this.",
+      "common_causes": "The host does not count the grants before it asks. A dispatch writes one grant under its run's links, before its admission, and replaying the same lease request writes no second one, so none or several would mean that these records were written wrongly.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and report the defect. The host shows ledger_failure instead of this code, usually with operation project_policy_outcome, and the running Runtime halts. On restart a dispatch without exactly one grant is left unsettled (policy_settlement_dispatch_unsettled) and its instance is paused; compare its grant, admission and terminal before resuming it. Do not rerun the task or write another grant."
     },
     "outcome_projection_position_invalid": {
       "category": "error",
@@ -3450,12 +3450,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection position invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An outcome projection was asked for a ledger position beyond the writer's current head, so no record was read. No path in this build produces this.",
+      "common_causes": "Every caller passes the head it has just read from the same ledger, and the head only grows. An evaluation at a stated position past the head is refused earlier with policy_input_position_unavailable.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and report the defect. The host does not show this code. A policy evaluation turns it into outcome_projection_not_ready, which leaves the Runtime running; settling a run or starting turns it into ledger_failure, which halts the Runtime or refuses the start. After a restart check that run's settlement first; do not repeat the dispatch."
     },
     "outcome_projection_terminal_invalid": {
       "category": "error",
@@ -3470,12 +3470,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The only terminal found for a scheduled run was not a committed success with a scheduling disposition, so there was no outcome to project. No path in this build produces this.",
+      "common_causes": "The host refuses such a terminal before it asks: with policy_run_receipt_terminal_mismatch, policy_outcome_terminal_invalid or policy_run_terminal_disposition_missing while settling, and with policy_run_terminal_invalid or policy_run_terminal_disposition_missing at start. Failed and stopped runs are never projected.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and report the defect. The host shows ledger_failure instead of this code, with operation project_policy_outcome, project_policy_scheduling_outcome or recover_policy_scheduling_outcomes; that halts a running Runtime or refuses the start. After a restart check that run's settlement first. Do not rerun the task to obtain another terminal."
     },
     "outcome_projection_terminal_not_unique": {
       "category": "error",
@@ -3490,12 +3490,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports outcome projection terminal not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger found no terminal, or more than one, for a scheduled run up to the requested position, so it projected no outcome. No path in this build produces this.",
+      "common_causes": "The host first requires exactly one terminal: policy_run_receipt_terminal_mismatch or policy_run_failure_terminal_conflict refuses it while settling, policy_run_terminal_missing or policy_run_terminal_conflict at start. A second terminal would have to be written after that check, and this build writes none for a run that already has one.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and report the defect. The host shows ledger_failure instead of this code, with operation project_policy_outcome, project_policy_scheduling_outcome or recover_policy_scheduling_outcomes; that halts a running Runtime or refuses the start. After a restart check that run's settlement first. Do not rerun the task."
     },
     "owner_checkpoint_invalid": {
       "category": "error",
@@ -3770,12 +3770,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports planning recovery interval incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A planning recovery page held the expected number of ledger records, but one of them did not directly follow the record before it. No path in this build produces this.",
+      "common_causes": "Reading the page already refuses a gap: a record whose predecessor is missing fails with sequence_discontinuity. A page of the wrong length would fail with planning_recovery_interval_invalid, and the same unchanged page is only checked again before it is committed.",
+      "handling": "Treat it as a broken internal invariant: keep the ledger and the state database and report the defect. It refuses the Runtime start with operation recover_planning_signal_page before this page is committed; the checkpoints of earlier pages stay as committed. Do not retry the start as a fix and do not move the planning checkpoint by hand."
     },
     "planning_recovery_interval_invalid": {
       "category": "error",
@@ -3790,12 +3790,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports planning recovery interval invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused a page of planning recovery whose bounds, checkpoint or event count did not fit its interval. No path in this build reaches it: a start reads a page only while its checkpoint is behind the ledger head, and a missing record fails first as sequence_discontinuity.",
+      "common_causes": "None in this build. The start's loop keeps the interval non-empty, a checkpoint that moved is answered first by policy_planning_projection_changed, and the row reader rejects a gap before the page is counted.",
+      "handling": "Seeing it means an internal check between reading and committing a recovery page broke while the Runtime was starting, so the Runtime did not come up. Keep the state database and the start's message and report a defect. Do not count on another start to clear it, and do not move the planning checkpoint by hand; pages committed before this one stay."
     },
     "planning_recovery_sequence_overflow": {
       "category": "error",
@@ -3830,12 +3830,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports planning recovery upper missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Planning recovery during a start found no single event at the ledger head it was to recover up to. No path in this build reaches it: that head is the open writer's own, and opening the ledger already matched the last stored record to it.",
+      "common_causes": "None in this build. A head record that is absent or not the last one stops the ledger open first with ledger_meta_mismatch, and from then on the writer only adds records.",
+      "handling": "Seeing it means the ledger's stored records changed under the running start or the head no longer matches them. The Runtime did not come up, and no page was built from this read. Keep the state database and the start's message and report a defect. Do not count on another start to clear it, and do not insert an event or move the planning checkpoint; pages committed earlier in the same start stay."
     },
     "prior_epoch_close_admission_conflict": {
       "category": "error",
@@ -3950,12 +3950,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch import missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A record closing a scope of a prior owner has no evidence import for that owner before it. No path in this build reaches it: a start writes the import before any close of that owner, and history with a missing record is refused earlier.",
+      "common_causes": "None in this build. The start copies the proof of a close from the import it holds, a close brought in from a ledger dump is refused first as prior_epoch_close_admission_conflict, and a full read refuses a gap first as sequence_discontinuity.",
+      "handling": "Seeing it means the ledger's own import and close records contradict each other. Keep the state database, the owner journal and the message and report a defect. Do not retry it away, add an import by hand or treat the scope as closed. If an offline read of the whole ledger reported it, only that read failed; if a start did, the Runtime did not come up."
     },
     "prior_epoch_import_prefix_conflict": {
       "category": "error",
@@ -3970,12 +3970,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch import prefix conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. No path in this build reaches it: the start builds the import from the index that checks it and writes it at once.",
+      "common_causes": "None in this build. The start builds an import only for an owner that has none, and copies the position and the owner's end from the same index with no other write in between. One brought in from a ledger dump is refused first as prior_epoch_close_admission_conflict.",
+      "handling": "Seeing it means the ledger's index of owners changed or broke between building and writing the import. Keep the state database, the owner journal and the message and report a defect. Do not retry it away or add a second import. If a start reported it, the Runtime did not come up, and imports and closes written earlier in that start stay; if an offline read of the whole ledger did, only that read failed."
     },
     "prior_epoch_import_source_conflict": {
       "category": "error",
@@ -4050,12 +4050,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch sanitize failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not sanitize the prior-owner import or scope close it had just built, so that record was not written. No path in this build reaches it: the owner journal reader and the scope index already hold every field to the same rules.",
+      "common_causes": "None in this build. Sanitizing repeats checks on the journal evidence, the writer differing from the closed owner, the scope's identity and the sequence bounds, all of which hold before the record is built. Event links are not part of this check.",
+      "handling": "Seeing it means one of those earlier checks no longer agrees with the record's rules. The ledger writer stopped and the Runtime did not come up. Keep the state database, the owner journal and the start's message and report a defect. Do not count on another start to clear it or write the record by hand; imports and closes written earlier in the same start stay."
     },
     "prior_epoch_scope_prefix_conflict": {
       "category": "error",
@@ -4070,12 +4070,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch scope prefix conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. No path in this build reaches it: the start copies each field from the index that checks it and skips closed scopes.",
+      "common_causes": "None in this build. A scope with an ordinary or prior-owner close is passed over, and an import or range that does not fit is refused earlier as prior_epoch_native_proof_conflict or prior_epoch_scope_range_conflict. A close from a ledger dump is refused first as prior_epoch_close_admission_conflict.",
+      "handling": "Seeing it means the ledger's index of imports and scopes changed or broke between building and writing the close. Keep the state database, the owner journal and the message and report a defect. Do not retry it away or add another close. If a start reported it, the Runtime did not come up, and imports and closes written earlier in that start stay; if an offline read of the whole ledger did, only that read failed."
     },
     "prior_epoch_scope_range_conflict": {
       "category": "error",
@@ -4130,12 +4130,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports prior epoch startup barrier conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start began closing prior owners' scopes before eviction recovery was finished or its own owner epoch stood last in the ledger. No path in this build reaches it: the start finishes that recovery, commits its own capacity record and reads the owner journal before it adds itself.",
+      "common_causes": "None in this build. Unfinished eviction recovery ends the start earlier as artifact_eviction_recovery_deferred or artifact_eviction_recovery_deadline, and a start without a committed capacity record of its own is refused before this step.",
+      "handling": "Seeing it means the order of the start or the ledger's record of owners broke. The ledger writer stopped and the Runtime did not come up; this page wrote nothing, and imports and closes written by earlier pages of the same start stay. Keep the state database, the owner journal and the start's message and report a defect. There is nothing for an operator to clear, so do not count on another start."
     },
     "prior_epoch_unproven_unclassified": {
       "category": "error",
@@ -4430,12 +4430,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery clock regressed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger could not measure a scheduled run it was asked to settle: the run's terminal is timed before the request that began it. No path in this build reaches it: the host subtracts the same two times first and answers policy_execution_clock_regressed.",
+      "common_causes": "None in this build. A run whose clock was set back between its request and its completion or failure stops at the host's own check; the ledger repeats the subtraction only for a decision that has no execution record yet.",
+      "handling": "Seeing it means the host and the ledger took different request or terminal records for one run. Keep those records with their Unix-millisecond times and report a defect. A start leaves the dispatch open and records policy_settlement_dispatch_unsettled with this code as failure_code; during a run the Runtime halts and host_halted is true, and the next start sets the dispatch aside. Do not count the runtime as zero or run the task again."
     },
     "scheduled_execution_recovery_conflict": {
       "category": "error",
@@ -4510,12 +4510,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery fact type invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run from a record that is no completion, failure or lease end it can settle from. No path in this build reaches it: the host refuses a cancelled terminal first as policy_run_terminal_conflict and settles a run without a terminal as interrupted.",
+      "common_causes": "None in this build. A stopped scheduled run is recorded as failed, not cancelled, and an interrupted settlement from a release, expiry or transfer is taken before this check. A recorded execution was already selected by its type.",
+      "handling": "Seeing it means the host's own check of the run's terminal was bypassed. Keep the run's terminal, lease records and any execution and report a defect. A start leaves the dispatch open and records policy_settlement_dispatch_unsettled with this code as failure_code; during a run the Runtime halts and host_halted is true, and the next start sets the dispatch aside. Do not record the run as failed by hand or run the task again."
     },
     "scheduled_execution_recovery_failure_conflict": {
       "category": "error",
@@ -4550,12 +4550,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery failure invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run because its task.failed record is not a committed failure that carries an outcome. No execution or completion was recorded. The host tests the terminal it selects by the same rule first and answers policy_run_terminal_invalid, so no run this build records reaches this refusal.",
+      "common_causes": "None known in this build. It would take a task.failed record that the host did not select, because its lease or correlation link differs from the granted lease's, with a payload that is no committed task terminal or names no failure outcome.",
+      "handling": "Seeing it means an internal invariant broke: the ledger judged a terminal the host had not. Keep the ledger and the daemon log and report the run id; do not rerun the task or infer its result from this code. A start leaves the dispatch open and pauses the instance unless it already was (policy_settlement_dispatch_unsettled): look at its screen once, then lift the pause. Online the Runtime halts (host_halted true) and the next start isolates the run in that way."
     },
     "scheduled_execution_recovery_failure_severity_ambiguous": {
       "category": "error",
@@ -4570,12 +4570,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery failure severity ambiguous.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run because the stored severity of its task.failed record is not the one its own payload gives. No execution or completion was recorded. The Runtime derives that severity from the payload by the same rule when it writes any event, so no path in this build emits this code.",
+      "common_causes": "None known in this build. The stored record would have to disagree with itself: its severity is the category of the outcome it carries, or of its event type when it carries none. Only a record requested at debug severity keeps another one, and no writer in this build requests that.",
+      "handling": "Seeing it means an internal invariant broke or the stored record changed after it was written. Keep the ledger as it is and the daemon log, and report the run id; do not correct the severity, rerun the task or take a failure class from the record. A start leaves the dispatch open and pauses the instance unless it already was (policy_settlement_dispatch_unsettled): look at its screen once, then lift the pause. Online the Runtime halts (host_halted true) and the next start isolates the run in that way."
     },
     "scheduled_execution_recovery_intent_not_unique": {
       "category": "error",
@@ -4710,12 +4710,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery outcome conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled dispatch because its decision already has more than one completion, or a completion with no execution record. This call recorded nothing. The start's replay of dispatch records refuses such a history first and a completed dispatch is not offered for settlement again, so no path in this build is expected to emit this code.",
+      "common_causes": "None known in this build. The dispatch journal would have to hold the dispatch as open while the ledger already has its completion. When the journal reads such records it fails first, with policy_dispatch_completion_incomplete for a completion with no execution and policy_dispatch_lifecycle_invalid for a second completion.",
+      "handling": "Seeing it means the dispatch journal and the ledger disagree. Keep the ledger and the daemon log and report the decision's policy.execution_recorded and policy.dispatch_completed records; do not add a completion or rerun the task. A start that isolates the dispatch leaves it open and pauses the instance unless it already was (policy_settlement_dispatch_unsettled): look at its screen once, then lift the pause. Online the Runtime halts (host_halted true); the next start isolates the dispatch or fails with one of the two codes above."
     },
     "scheduled_execution_recovery_payload_conflict": {
       "category": "error",
@@ -4810,12 +4810,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery severity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused a scheduled settlement because the execution record it had just built had a severity other than the one its payload gives. Nothing was recorded. Building the record sets the severity by the same rule, so no path in this build emits this code.",
+      "common_causes": "None known in this build. The record's severity or payload would have to change inside the ledger writer between the building of the record and this check.",
+      "handling": "Seeing it means an internal invariant broke. The refused record is not stored and the error carries no detail, so keep the daemon log and the ledger and report the run id and the build; do not rerun the task or change its records. A start leaves the dispatch open and pauses the instance unless it already was (policy_settlement_dispatch_unsettled): look at its screen once, then lift the pause. Online the Runtime halts (host_halted true) and the next start isolates the run in that way."
     },
     "scheduled_execution_recovery_success_conflict": {
       "category": "error",
@@ -4830,12 +4830,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery success conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run from its task.completed record: the record, its task request or its lease end does not fit a success, or the proposed result is neither a success of the measured runtime nor a failure over the admitted runtime budget. No execution or completion was recorded. The task's own success and its effects stand.",
+      "common_causes": "The completion record is not a committed success without an outcome, or has another severity than its payload gives. Or the task request lies before the admission or after the completion, the lease was released or transferred before the completion, the release belongs to another request, or a link differs from the granted lease's. The host does not check these before it asks the ledger; the runs this build records normally meet them, so look for a defect or a damaged record.",
+      "handling": "Read the task.completed record itself first, then the order and links of the admission, the task request, the completion and the lease end. A success that ran over its admitted runtime budget is settled as a failure on purpose; that alone is no conflict. At a start the dispatch stays open and the instance is paused unless it already was (policy_settlement_dispatch_unsettled carries this code as failure_code): look at its screen once, lift the pause and report the run id. Online the Runtime halts (host_halted true); after the restart check for the same record. Do not rerun the task to obtain a matching record."
     },
     "scheduled_execution_recovery_task_request_not_unique": {
       "category": "error",
@@ -4850,12 +4850,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports scheduled execution recovery task request not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger refused to settle a scheduled run because it found no single task request for the run's terminal, so it could not measure the runtime. No execution or completion was recorded. The host counts the requests first and answers policy_run_task_request_not_unique for none or several, so this code means that the ledger's stricter link check disagreed with the host's; this build is not expected to emit it.",
+      "common_causes": "None known in this build. The request would match the terminal, which is all the host compares, but not the granted lease: its instance or causation link differs, or it carries a frame or recognition link. Or the ledger used a terminal the host had not selected, because its lease or correlation link differs from the granted lease's.",
+      "handling": "Seeing it means an internal invariant broke. Keep the ledger and the daemon log and report the run id with the links of its lease.granted, its terminal and its request: a fixture run's lab.request, any other run's command.received for runtime.task_run. Do not submit another request to supply a start time and do not rerun the task. A start leaves the dispatch open and pauses the instance unless it already was (policy_settlement_dispatch_unsettled): look at its screen once, then lift the pause. Online the Runtime halts (host_halted true) and the next start isolates the run in that way."
     },
     "scheduled_execution_recovery_terminal_not_unique": {
       "category": "error",

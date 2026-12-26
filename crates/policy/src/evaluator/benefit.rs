@@ -116,14 +116,14 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_selection_policy::UnknownReason;
 
 use super::capped::{self, CappedMemory, Disposition, TriggerAt};
-use super::fact_refresh::{self, AffectedCandidate};
+use super::fact_refresh::AffectedCandidate;
 use super::list_reading::ListWaits;
 use super::{
     DecisionReason, DetectionSuggestion, EvaluationFacts, InstanceSnapshot, PlacementCandidate,
     PlacementContext, PolicyEvaluationError, PolicyEvaluationResult, SchedulingDecisionState,
-    TaskWork, UnknownReasonToken, activity_window_at, asleep_below_trigger_reason, min_wake,
-    next_pool_projection_change, offset_rank, project_pool_value, reason_with, resource_suggestion,
-    scope_matches_instance, unknown_token,
+    TaskWork, UnknownReasonToken, activity_window_at, asking_candidate, asking_for_pools,
+    asleep_below_trigger_reason, min_wake, next_pool_projection_change, project_pool_value,
+    reason_with, resource_suggestion, scope_matches_instance, unknown_token, with_amount_source,
 };
 use crate::codes::{BenefitGap, PolicyCode, ZeroTier};
 use crate::resource_targets::PoolWeight;
@@ -499,6 +499,9 @@ pub(super) enum LineRead<'a> {
         reading: i128,
         spent: u64,
         declared: &'a PoolSpendLine,
+        /// Workflow #522 BOOK-B4a-2: whether `reading` is the pool's row's in its instance's
+        /// resource book ([`super::PoolValues::spend`]).
+        booked: bool,
     },
 }
 
@@ -534,7 +537,7 @@ pub(super) fn line_read<'a>(
     if spent == 0 {
         return Ok(LineRead::Free);
     }
-    let Some(value) = context.pool_values.get(pool.id.as_str()) else {
+    let Some(value) = context.pool_values.spend(pool.id.as_str()) else {
         return Ok(LineRead::Unread(pool));
     };
     let Some(holding) = capped::pool_amount(context, facts, instance, pool, value)? else {
@@ -545,6 +548,7 @@ pub(super) fn line_read<'a>(
         reading: holding.reading(),
         spent,
         declared,
+        booked: context.pool_values.spends_book(&pool.id),
     })
 }
 
@@ -784,6 +788,7 @@ fn judge(
                     reading,
                     spent,
                     declared,
+                    booked,
                 } => match pressing(line, reading, spent, declared)? {
                     None => items.push(format!("{}:-0", effect.pool_id)),
                     Some(charged) => {
@@ -796,12 +801,9 @@ fn judge(
                             effect.pool_id,
                             numerator.div_ceil(denominator.max(1))
                         ));
-                        pressed.push(pressed_reason(
-                            &effect.pool_id,
-                            line,
-                            reading,
-                            spent,
-                            &charged,
+                        pressed.push(with_amount_source(
+                            pressed_reason(&effect.pool_id, line, reading, spent, &charged),
+                            booked,
                         ));
                     }
                 },
@@ -828,11 +830,12 @@ fn judge(
         // as before (unknown or expired, `B` is unknown), and wakes the evaluation at its next
         // step.
         if let PoolProjection::Regenerating(_) = &pool.projection {
-            let Some(reading) = context.pool_values.get(effect.pool_id.as_str()) else {
+            // Workflow #522 BOOK-B4a-2: only whether the amount is known, so what no gate spends by.
+            let Some(reading) = context.pool_values.read(effect.pool_id.as_str()) else {
                 readings.push(pool);
                 continue;
             };
-            if project_pool_value(pool, reading.bound, reading.snapshot, context.time.unix_ms)
+            if project_pool_value(pool, reading.bound, &reading.snapshot, context.time.unix_ms)
                 .is_err()
             {
                 readings.push(pool);
@@ -841,7 +844,7 @@ fn judge(
             if let Ok(Some(next)) = next_pool_projection_change(
                 pool,
                 reading.bound,
-                reading.snapshot,
+                &reading.snapshot,
                 context.time.unix_ms,
             ) {
                 wake_unix_ms = min_wake(wake_unix_ms, Some(next));
@@ -999,6 +1002,10 @@ pub(super) fn expected_duration_ms(candidate: &PlacementCandidate) -> u64 {
 /// starts nothing, neither the fact refresh's reader nor a list's; one whose net benefit is unknown
 /// is due, as before. Ruling 4: the lines' plan adds the waits of the consumers it holds on a pool
 /// read from rows of a list that the runs left unread (`capped::plan`).
+///
+/// Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26, ruling 2): with `refreshing`, a
+/// candidate the lines hold because their pool's amount is unknown asks for that pool's reading,
+/// where its instance's resource books are in use ([`asking_for_pools`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn gate(
     context: &PlacementContext<'_>,
@@ -1089,26 +1096,19 @@ pub(super) fn gate(
                 due,
             );
         }
-        if !refreshing {
-            return;
+        if refreshing {
+            affected.extend(asking_candidate(
+                context,
+                candidate,
+                task_work,
+                instance,
+                suggestions,
+                !due,
+            ));
         }
-        let keys = fact_refresh::predicate_keys(suggestions, instance, context.left_out);
-        if keys.is_empty() {
-            return;
-        }
-        let mut rank = candidate.rank.clone();
-        if let Some(record) = task_work.record.as_ref() {
-            rank.total_score = record.base_total;
-        }
-        affected.push(AffectedCandidate {
-            work_index: candidate.work_index,
-            instance_id: candidate.instance_id.clone(),
-            rank: offset_rank(&rank, facts, &candidate.task_id, &candidate.instance_id),
-            keys,
-            predicate: false,
-            held_not_positive: !due,
-        });
     };
+    // Workflow #522 BOOK-B4a-2: those the lines hold on a pool of unknown amount.
+    let mut held_unknown = Vec::new();
     let mut kept = Vec::with_capacity(ranked.len());
     for ((mut candidate, judged), disposition) in ranked.into_iter().zip(judged).zip(dispositions) {
         let Some((task, instance, judgement)) = judged else {
@@ -1140,10 +1140,15 @@ pub(super) fn gate(
                 // computed from a fixed value says so first, whatever the gate then decides. #455
                 // SL3 (register §1.559): so does each pressing below a pool's line, after it.
                 let (hold, below_trigger, trigger_at) = match disposition {
-                    Disposition::Held(reason) => {
+                    Disposition::Held(held) => {
                         note_pressed(task_work, &pressed);
                         note_fixed_value(task_work, task, saturating_milli(sum.floor()), expected);
-                        defer(task_work, reason);
+                        if refreshing {
+                            let unknown = held.unknown_pool.as_deref();
+                            held_unknown
+                                .extend(asking_for_pools(context, &candidate, task_work, unknown));
+                        }
+                        defer(task_work, held.reason);
                         continue;
                     }
                     Disposition::Member { benefit, mut slot } => {
@@ -1226,8 +1231,14 @@ pub(super) fn gate(
                     task_work.reasons.push(said);
                     if matches!(tier, ZeroTier::Released) {
                         // SS-2h: a released one is held by a pool's lines as a positive one is.
-                        if let Some(hold) = hold {
-                            defer(task_work, hold);
+                        if let Some(held) = hold {
+                            if refreshing {
+                                let unknown = held.unknown_pool.as_deref();
+                                held_unknown.extend(asking_for_pools(
+                                    context, &candidate, task_work, unknown,
+                                ));
+                            }
+                            defer(task_work, held.reason);
                             continue;
                         }
                         // Every later gate applies; the allocation takes it last in its tier.
@@ -1245,8 +1256,13 @@ pub(super) fn gate(
                 if passes {
                     // SS-2h: positive, but a pool's lines hold it (its hard line, or a capped
                     // pool's order).
-                    if let Some(hold) = hold {
-                        defer(task_work, hold);
+                    if let Some(held) = hold {
+                        if refreshing {
+                            let unknown = held.unknown_pool.as_deref();
+                            held_unknown
+                                .extend(asking_for_pools(context, &candidate, task_work, unknown));
+                        }
+                        defer(task_work, held.reason);
                         continue;
                     }
                     // #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "Below a
@@ -1310,6 +1326,7 @@ pub(super) fn gate(
             }
         }
     }
+    affected.extend(held_unknown);
     Ok(kept)
 }
 

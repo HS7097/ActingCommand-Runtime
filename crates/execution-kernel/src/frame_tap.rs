@@ -24,6 +24,10 @@
 //!   ([`TappedFrame::give_back`]). With no spare large enough the worker copies nothing: the frame
 //!   is counted left out and the writer is woken to make one. The worker never allocates for a view;
 //!   its worst is one copy of the frame's pixels into memory already made.
+//! - **The first frame has a spare too** (since 0.12.190). Until a session of the device took a
+//!   frame, its size is not known, so the writer keeps one spare made for the largest frame a
+//!   configured edge allows instead ([`FrameMailbox::keep_first_ready`]); once a size is noted, the
+//!   next [`FrameMailbox::keep_ready`] lets it go and makes the ones of that size.
 //! - **A failure is loud** (ruling on S2, item 9). A copy for a mailbox that fails, a mailbox's own
 //!   lock poisoned, or the lock of a point's mailboxes poisoned (every mailbox on it then) marks the
 //!   mailbox failed, and its view ends `internal_failure`; the frame, the worker's answer and every
@@ -54,6 +58,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+// The first frame of a device no session took a frame of yet, on the tap alone.
+#[cfg(test)]
+mod gate_live_first_frame;
+
 /// The spare frames a view's writer keeps ready in its mailbox: one the worker copies into while
 /// the writer still holds the one before. An implementation detail, not a bound of the view.
 const SPARE_FRAMES_READY: usize = 2;
@@ -62,6 +70,14 @@ const SPARE_FRAMES_READY: usize = 2;
 const SPARE_FRAMES_KEPT: usize = SPARE_FRAMES_READY + 1;
 /// The bytes a spare frame holds for each pixel of the device: the most any pixel format takes.
 const SPARE_BYTES_PER_PIXEL: usize = 4;
+
+/// The bytes a spare frame for a frame of `width` by `height` holds.
+fn bytes_of_spare(width: u32, height: u32) -> Option<usize> {
+    usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(SPARE_BYTES_PER_PIXEL)
+}
 
 /// Every application's tap point, by its alias; a point lives as long as the kernel. A leaf lock,
 /// taken by a session's creation under the kernel's state lock and by the hub alone.
@@ -96,10 +112,7 @@ pub struct LatestFrame {
 impl LatestFrame {
     /// The bytes a spare frame for a frame of this size holds.
     pub fn spare_bytes(&self) -> Option<usize> {
-        usize::try_from(self.width)
-            .ok()?
-            .checked_mul(usize::try_from(self.height).ok()?)?
-            .checked_mul(SPARE_BYTES_PER_PIXEL)
+        bytes_of_spare(self.width, self.height)
     }
 }
 
@@ -425,11 +438,15 @@ pub struct TappedFrame {
     pub geometry: Option<TappedGeometry>,
     /// The mailbox whose spare frame this is.
     home: Weak<FrameMailbox>,
+    /// Made before the device's size was known (`FrameMailbox::keep_first_ready`): larger than its
+    /// frames need, so let go once a size is.
+    before_size_known: bool,
 }
 
 impl TappedFrame {
-    /// A spare frame of `mailbox` whose pixels hold `bytes`; `None` when the memory is not given.
-    fn spare(mailbox: &Arc<FrameMailbox>, bytes: usize) -> Option<Self> {
+    /// A spare frame of `mailbox` whose pixels hold `bytes`, made before or after the device's size
+    /// was known (`before_size_known`); `None` when the memory is not given.
+    fn spare(mailbox: &Arc<FrameMailbox>, bytes: usize, before_size_known: bool) -> Option<Self> {
         let mut pixels = Vec::new();
         pixels.try_reserve_exact(bytes).ok()?;
         Some(Self {
@@ -441,6 +458,7 @@ impl TappedFrame {
             captured_at: UNIX_EPOCH,
             geometry: None,
             home: Arc::downgrade(mailbox),
+            before_size_known,
         })
     }
 
@@ -569,8 +587,9 @@ impl FrameMailbox {
 
     /// Makes spare frames until two (`SPARE_FRAMES_READY`) of at least `bytes` pixel bytes are ready:
     /// the view's writer's (or its open's) work, never a session worker's. Spares too small for
-    /// `bytes` are let go first. `false` when the memory for one is not given or the spares' lock
-    /// was poisoned (the mailbox is then failed too): the view ends.
+    /// `bytes`, and one made before the size was known ([`Self::keep_first_ready`]), are let go
+    /// first. `false` when the memory for one is not given or the spares' lock was poisoned (the
+    /// mailbox is then failed too): the view ends.
     pub fn keep_ready(self: &Arc<Self>, bytes: usize) -> bool {
         let mut spares = match self.spares.lock() {
             Ok(spares) => spares,
@@ -579,13 +598,39 @@ impl FrameMailbox {
                 return false;
             }
         };
-        spares.retain(|spare| spare.pixels.capacity() >= bytes);
+        spares.retain(|spare| !spare.before_size_known && spare.pixels.capacity() >= bytes);
         while spares.len() < SPARE_FRAMES_READY {
-            let Some(spare) = TappedFrame::spare(self, bytes) else {
+            let Some(spare) = TappedFrame::spare(self, bytes, false) else {
                 return false;
             };
             spares.push(Arc::new(spare));
         }
+        true
+    }
+
+    /// While no session of the view's device took a frame yet, so that the size of its frames is
+    /// not known: makes one spare frame ready, if none is, for any frame of up to `longest_edge`
+    /// by `longest_edge` pixels, so the device's first frame is copied and not left out. One is
+    /// enough: the gate is shut with that frame, and the writer calls [`Self::keep_ready`] before
+    /// it opens it again. The memory is reserved, not written; a copy uses what the frame needs.
+    /// Whose work it is and `false` are as for [`Self::keep_ready`].
+    pub fn keep_first_ready(self: &Arc<Self>, longest_edge: u32) -> bool {
+        let mut spares = match self.spares.lock() {
+            Ok(spares) => spares,
+            Err(_) => {
+                self.fail();
+                return false;
+            }
+        };
+        if !spares.is_empty() {
+            return true;
+        }
+        let Some(spare) = bytes_of_spare(longest_edge, longest_edge)
+            .and_then(|bytes| TappedFrame::spare(self, bytes, true))
+        else {
+            return false;
+        };
+        spares.push(Arc::new(spare));
         true
     }
 
