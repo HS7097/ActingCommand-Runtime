@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory or its root does not exist or cannot be resolved.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reader could not resolve the package locator or inspect the resolved root. This does not prove the content is absent.",
+      "common_causes": "Canonicalization or the initial metadata request failed, possibly because the location was missing or inaccessible.",
+      "handling": "Verify the absolute locator, resolved target and access for the reading process before requesting admission again."
     },
     "content_directory_link_or_type": {
       "category": "error",
@@ -54,12 +54,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry is a link, a junction or another type than a regular file or directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The content reader rejected a link, reparse point or unsupported entry type while inspecting the package.",
+      "common_causes": "A traversed entry is neither a directory nor a regular file, or a metadata check detects a link or an unexpected opened type.",
+      "handling": "Inspect the resolved tree and notice entries. Supply ordinary files and directories inside the package and revalidate them."
     },
     "content_directory_not_directory": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reader could not finish a package directory, metadata or file read. It returned no complete content snapshot.",
+      "common_causes": "Directory identity or enumeration failed, or metadata or bytes could not be read from an entry or opened container.",
+      "handling": "Verify stable access to the root and its entries. Resolve the read error and obtain a complete snapshot before admission."
     },
     "content_directory_open_failed": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry could not be opened.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reader could not open a regular package entry or container for reading.",
+      "common_causes": "Opening the file failed after the path was selected, possibly because its type or accessibility changed.",
+      "handling": "Verify that the file is present, readable and stable at the intended path. Restore access without bypassing link checks before reading again."
     },
     "content_directory_path_encoding": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry name is not valid UTF-8.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A directory entry name could not be represented as UTF-8 for the package path.",
+      "common_causes": "The filesystem supplied a name that could not be converted to a string without loss.",
+      "handling": "Use a valid UTF-8 entry name, update matching references and validate the tree again."
     },
     "content_directory_depth_limit": {
       "category": "error",
@@ -154,12 +154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory nests deeper than its limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package walk encountered a directory beyond the allowed nesting depth.",
+      "common_causes": "A directory at depth 64 below the root contained another directory.",
+      "handling": "Reduce directory nesting and update affected package references. Check the relative file path limits separately before admission."
     },
     "content_directory_entry_limit": {
       "category": "error",
@@ -194,12 +194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry path breaks the relative path rule.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A package file path failed the relative source path rules or included a reserved repository directory.",
+      "common_causes": "A component may be unsafe, the path may exceed 1024 bytes or 64 components, or a component is .git regardless of ASCII case.",
+      "handling": "Use safe relative file paths with forward slashes. Exclude repository metadata and correct all references before rechecking the package."
     },
     "content_directory_case_collision": {
       "category": "error",
@@ -214,12 +214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Two content directory entries differ only in letter case.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Two package file paths became identical after converting ASCII letters to lowercase.",
+      "common_causes": "A path was repeated or two entries differ only in ASCII case.",
+      "handling": "Compare the complete relative paths, give each file a distinct name under ASCII case folding and update references before validation."
     },
     "content_directory_size_limit": {
       "category": "error",
@@ -254,12 +254,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content directory entry is a Git LFS pointer instead of its content.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A package entry started with the Git LFS pointer signature instead of being accepted as file content.",
+      "common_causes": "An asset may have been supplied as a Git LFS pointer. The check uses the leading bytes alone.",
+      "handling": "Verify the affected source files and supply the actual asset bytes for the intended revision before admission."
     },
     "content_directory_deadline": {
       "category": "error",
@@ -274,12 +274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Reading a content directory passed its admission deadline.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The content reader reached its deadline before it could return a validated snapshot.",
+      "common_causes": "The time window was already spent at a checkpoint during directory traversal, file loading, ZIP expansion or entry admission.",
+      "handling": "Check elapsed time and content size. Use a fresh read window for a complete snapshot; do not rely on partially read entries."
     },
     "content_directory_changed_during_read": {
       "category": "error",
@@ -294,12 +294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package directory's root was replaced while it was being read (its file identity before and after the read differ); nothing read is admitted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package root had a different filesystem identity after directory traversal. The reader rejected the snapshot.",
+      "common_causes": "The directory may have been replaced while it was being read.",
+      "handling": "Ensure the root stays fixed during publication and reading, then obtain a fresh complete snapshot before admission."
     },
     "content_container_unsupported": {
       "category": "error",
@@ -314,12 +314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A content locator names a container type that is not supported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A regular package file had no supported container extension. The reader did not expand it.",
+      "common_causes": "The extension was absent, not representable as text, or neither zip nor json ignoring ASCII case.",
+      "handling": "Verify the actual container format. Supply a supported ZIP or content JSON file with its matching extension, or the source directory."
     },
     "content_container_size_limit": {
       "category": "error",
@@ -354,12 +354,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A ZIP content container cannot be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The source ZIP reader could not open the archive, access a member or read its contents.",
+      "common_causes": "The archive structure or a member stream may be incomplete, corrupt or unsupported by the reader.",
+      "handling": "Verify the supplied ZIP and its member streams against the intended source. Recreate a readable archive before admission."
     },
     "content_zip_entry_invalid": {
       "category": "error",
@@ -374,12 +374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A ZIP content container holds an entry that breaks the entry rules.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A source ZIP member failed the name, relative path or file type checks.",
+      "common_causes": "The raw name is not UTF-8, or a file entry uses a nonregular Unix type or an absolute or unsafe path.",
+      "handling": "Recreate the ZIP with UTF-8 relative names, forward slashes and ordinary files. Validate the member list before supplying it."
     },
     "content_json_invalid": {
       "category": "error",
@@ -394,12 +394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A JSON content container is not a valid content-json.v1 document.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package JSON was not a complete content-json.v1 document with a nonempty file map.",
+      "common_causes": "Parsing failed or left trailing data, or the envelope had a wrong version, missing, repeated or extra fields, or no files.",
+      "handling": "Validate the JSON syntax and supply exactly schema_version set to actingcommand.package.content-json.v1 and a nonempty files object of path-to-text pairs."
     },
     "content_json_duplicate_path": {
       "category": "error",
@@ -414,12 +414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A JSON content container names one file path twice.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A path occurs more than once in the JSON container's file map. The reader did not choose either copy.",
+      "common_causes": "Two decoded file keys are identical, even if their JSON escape sequences differ.",
+      "handling": "Inspect the original file map before any duplicate-key normalization. Supply one authoritative value per path and check the container again."
     },
     "content_json_file_not_string": {
       "category": "error",
@@ -434,12 +434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A JSON content container holds a file whose value is not a string.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A JSON container file had a value other than a string. The reader did not convert it to file bytes.",
+      "common_causes": "The files object contains a null, number, nested object or other non-string value.",
+      "handling": "Encode each file's text as a JSON string. Use a supported binary container for binary assets and revalidate."
     },
     "source_tree_deadline": {
       "category": "error",
@@ -454,12 +454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Assembling a source snapshot passed its admission deadline.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The source assembly deadline expired before the new bundle was installed for the instance.",
+      "common_causes": "The deadline was already due at conversion entry or was reached while generating files or building the bundle.",
+      "handling": "Check the conversion and admission time available for the snapshot. Start a new bounded admission with complete inputs; verify which bundle is loaded before use."
     },
     "source_operation_path_invalid": {
       "category": "error",
@@ -497,12 +497,12 @@
         "line": "optional",
         "column": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's operation declaration cannot be read. Workflow #411 A41: path is its path inside the package (resources/operations/<task>/task.json), line and column the parser's position where the parser gives one, and the parser's own text is the foreign_data_error cause.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The converter could not parse a source operation's task.json as JSON.",
+      "common_causes": "The operation file may be incomplete or contain malformed JSON.",
+      "handling": "Inspect the parser cause and any path, line and column supplied. Correct the original task file and validate the source again."
     },
     "source_entry_operation_missing": {
       "category": "error",
@@ -517,12 +517,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot names no entry operation.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The source converter found no operation directory matching the entry task named in the control document.",
+      "common_causes": "The requested task file is absent or its directory name differs from the declared entry ID.",
+      "handling": "Compare the control entry ID exactly with the supplied operation directory names and restore the intended task before conversion."
     },
     "source_conversion_metadata_missing": {
       "category": "error",
@@ -537,12 +537,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot lacks its conversion metadata.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The converter lacks required entry metadata. Missing defaults can reach this check; declaration validation normally rejects missing coordinate space first.",
+      "common_causes": "The entry has no defaults member. The same lookup requires coordinate space, normally checked earlier.",
+      "handling": "Check the entry task's defaults. If the converter reports missing coordinate space after validation, preserve the task document and report the inconsistent checks before retrying."
     },
     "source_conversion_encode_failed": {
       "category": "error",
@@ -557,12 +557,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's compiled content could not be encoded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "This guard would stop conversion if a generated JSON value could not be encoded. The converter normally passes already constructed JSON values to an in-memory encoder.",
+      "common_causes": "The guard checks encoding of the canonical task, derived documents and manifest. Invalid source syntax fails earlier, not in this check.",
+      "handling": "Preserve the source snapshot, build and affected document. Report an internal conversion defect; do not retry unchanged or publish a partial result."
     },
     "source_locale_missing": {
       "category": "error",
@@ -577,12 +577,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot declares no locale.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The converter found no locale string on the selected entry operation.",
+      "common_causes": "The locale is absent or null. A different non-string type may already fail declaration validation.",
+      "handling": "Provide the intended locale string on the entry task and validate its format before converting again."
     },
     "source_game_invalid": {
       "category": "error",
@@ -597,12 +597,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's game identifier is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The game identifier in the source control document failed the converter's identifier rules.",
+      "common_causes": "After trimming, the identifier was empty, longer than 128 bytes or contained an unsupported character.",
+      "handling": "Use the intended game identifier with ASCII letters, digits, dots, underscores or hyphens. Verify its lowercase form against task references."
     },
     "source_server_invalid": {
       "category": "error",
@@ -617,12 +617,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's server identifier is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The server identifier in the source control document failed the converter's identifier rules.",
+      "common_causes": "The trimmed value was empty, exceeded 128 bytes or used characters outside ASCII letters, digits, dot, underscore and hyphen.",
+      "handling": "Correct the server selector and verify the normalized lowercase identifier against the intended source bundle before conversion."
     },
     "source_locale_invalid": {
       "category": "error",
@@ -637,12 +637,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's locale is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The entry operation supplied a locale string that the converter cannot use.",
+      "common_causes": "After trimming, the string was empty, exceeded 128 bytes or contained an unsupported character.",
+      "handling": "Check the locale's spelling and case. Use ASCII letters, digits, dots, underscores or hyphens and validate the source again."
     },
     "source_resources_invalid": {
       "category": "error",
@@ -657,12 +657,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot's resource list is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The converter has a guard for failure to extract a string identifier from a source resource. Declaration validation normally rejects this first.",
+      "common_causes": "The resource ID reader requires a string id on each listed resource. The source path checks the same requirement before calling it.",
+      "handling": "Check the original resource declarations and identifiers. If this guard fires after successful validation, retain that exact document and report a validation inconsistency before retrying."
     },
     "source_compiled_entry_limit": {
       "category": "error",
@@ -717,12 +717,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A source snapshot contains derived output that only the compiler may produce.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Source conversion found a file at a path reserved for generated output and refused to overwrite it.",
+      "common_causes": "The source already contains the generated recognition, navigation or operation documents, or the derived resource manifest.",
+      "handling": "Separate the original source from build output. Validate a clean source snapshot, or use the assembled package reader for a completed package."
     },
     "ocr_fields_target_missing_or_duplicate": {
       "category": "error",
@@ -777,12 +777,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A post-admission OCR field declaration appears under a pack schema that does not support it (the message of a package_invalid refusal).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The OCR fields validator rejects unknown schemas or versions below 0.8. Normal bundle validation checks the same condition first and does not emit this diagnostic.",
+      "common_causes": "The fields-mode validator was given a schema that does not satisfy its minimum version.",
+      "handling": "Verify the schema provided to the validator. If normal bundle validation emits this code, retain the input and report the inconsistent version checks before retrying."
     },
     "ocr_fields_outcome_missing": {
       "category": "error",
@@ -821,12 +821,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.138",
-      "description": "Workflow #392 DA-V (contracts/package-reference.md \"Template variants\"; the coordinator's rulings of 12-06): the package carries template variants, files below its resource root's template_variants/<name>/, and one of them breaks a rule of variants, so the package is not admitted, whichever instance it is prepared for and whether or not that instance names the variant. template_variant_problem says which rule: name_invalid (the directory is no variant name), shadows_nothing (the path below it is no template of the package) or size_differs (the image is not its template's size); path is the file's path inside the package, template_variant the directory's name when it is one the key table takes, package_id the package's when its control declares one. The files are checked in path order and the first that breaks a rule is the one named. A variant image that keeps these rules and breaks a rule of the template admission that reads pixels (a mask, the flat-field floor, scales) is refused with that rule's own code, as its template would be. A package without template_variants/ is admitted as before.",
-      "common_causes": "A variant directory named with capitals or a dot, a variant image left behind after its template was renamed or removed, or an image cut from a device frame at another size than the template.",
-      "handling": "Rename the directory, remove or move the image to the template's own path below its variant, or cut it again from a frame brought to the package's base with the template's own box, then prepare the package again."
+      "description": "A template variant failed package admission, even if the intended instance would not use that variant.",
+      "common_causes": "The variant name is invalid, the file does not replace a declared and present template, or the two images have different pixel dimensions.",
+      "handling": "Check template_variant_problem and path. Correct the variant name, base template reference or image dimensions, and validate every variant before admission."
     }
   }
 }
