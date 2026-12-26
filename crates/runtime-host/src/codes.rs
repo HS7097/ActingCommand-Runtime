@@ -700,7 +700,7 @@ actingcommand_contract::outcome_codes! {
         CatalogManifestInvalid => "catalog_manifest_invalid": error / none,
         CatalogMigrationMissing => "catalog_migration_missing": error / none,
         CatalogMigrationSourceConflict => "catalog_migration_source_conflict": error / none,
-        CatalogMigrationSourceMissing => "catalog_migration_source_missing": error / none,
+        CatalogMigrationSourceMissing => "catalog_migration_source_missing": fatal / none,
         CatalogOutcomeIdentityMissing => "catalog_outcome_identity_missing": error / none,
         CatalogOutcomeIntentMissing => "catalog_outcome_intent_missing": error / none,
         CatalogOutcomeSourceConflict => "catalog_outcome_source_conflict": error / none,

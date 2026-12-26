@@ -3555,7 +3555,7 @@
       "handling": "TBD"
     },
     "catalog_migration_source_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",

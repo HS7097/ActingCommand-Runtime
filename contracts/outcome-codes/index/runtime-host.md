@@ -131,7 +131,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `catalog_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest invalid. |
 | `catalog_migration_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration missing. |
 | `catalog_migration_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source conflict. |
-| `catalog_migration_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
+| `catalog_migration_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
 | `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome identity missing. |
 | `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome intent missing. |
 | `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome source conflict. |

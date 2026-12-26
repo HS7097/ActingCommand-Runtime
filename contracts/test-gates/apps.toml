@@ -663,6 +663,14 @@ tests = [
 ]
 incident = ["#421 P12"]
 
+# On the fake host, a composite update whose new start ends with a fatal terminal outcome (the stored-state code release_boundary_already_present, its category read from the catalog) spawns the new build once, though install.start.attempts allows a second attempt, and still rolls back to the previous build: the swaps reversed, the previous build started, the hold released, the command deploy_rolled_back, the start step's record holding its one attempt and that code (D-6b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_inst2_deploy::inst2_d_6b_a_new_start_refused_fatally_is_tried_once_and_rolls_back_the_same_way",
+]
+incident = []
+
 # Workflow #421 P12 fix round 1 (v0.12.25; W1-1, brief rd-1028/brief-w1-1-fix1.md item 3; review rd-1028/review-w1-1.md L-2): on the fake host, the rollback gate evaluated before the close refuses a running image that would change and may not be renamed as rollback_gate_failed caused by running_image_blocks, closing nothing, the new Runtime running with the hold and next naming only release-hold (D-7b); a gate that fails after a new start that exited closes and starts nothing and names install start beside release-hold (D-7c)
 [[gate]]
 coverage = "Y"
