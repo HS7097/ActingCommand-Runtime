@@ -326,6 +326,8 @@ pub(super) struct FakeHost {
     pub(super) crash_after_undone: Cell<Option<usize>>,
     pub(super) stopped: RefCell<Vec<(String, usize)>>,
     pub(super) processes: RefCell<Vec<RunningImage>>,
+    /// LAB-DECOUPLE fix 1: a process that starts while an operation runs (none by default).
+    pub(super) visitor: RefCell<Option<Visitor>>,
     /// Workflow #434 LAB-3 fix 1: the process id the host answers as its own (none by default).
     pub(super) own_pid: Cell<Option<u32>>,
     /// Workflow #444 NOTICES-2: the `package` range the installer declares instead of
@@ -357,6 +359,16 @@ pub(super) struct FakeHost {
     /// does not answer (`process_probe_failed`); shared, so that a test's step hook can set it
     /// (unset by default).
     pub(super) probe_fails: Rc<Cell<bool>>,
+}
+
+/// LAB-DECOUPLE fix 1: a process that runs from the moment the fake Runtime's `calls` or the host's
+/// `log` hold an entry that begins with `after`, for `lasts_ms` on the fake clock from the first probe
+/// that finds it, or, without `lasts_ms`, to the end of the test.
+pub(super) struct Visitor {
+    pub(super) after: String,
+    pub(super) image: RunningImage,
+    pub(super) lasts_ms: Option<u64>,
+    pub(super) found_at: Option<u64>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -462,6 +474,7 @@ impl FakeHost {
             crash_after_undone: Cell::new(None),
             stopped: RefCell::new(Vec::new()),
             processes: RefCell::new(Vec::new()),
+            visitor: RefCell::new(None),
             own_pid: Cell::new(None),
             installer_package: Cell::new(None),
             programs: Programs {
@@ -596,6 +609,23 @@ impl Host for FakeHost {
                 mcp_serve: false,
                 parent_pid: None,
             });
+        }
+        // LAB-DECOUPLE fix 1: the process that started meanwhile, until its time is over.
+        if let Some(visitor) = self.visitor.borrow_mut().as_mut() {
+            let after = visitor.after.as_str();
+            let calls = self.runtime.calls.borrow();
+            let log = self.log.borrow();
+            if calls
+                .iter()
+                .chain(log.iter())
+                .any(|entry| entry.starts_with(after))
+            {
+                let now = self.clock.get();
+                let found_at = *visitor.found_at.get_or_insert(now);
+                if visitor.lasts_ms.is_none_or(|lasts| now < found_at + lasts) {
+                    images.push(visitor.image.clone());
+                }
+            }
         }
         Ok(images)
     }

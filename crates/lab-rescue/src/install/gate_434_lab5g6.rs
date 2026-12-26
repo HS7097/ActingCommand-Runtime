@@ -308,6 +308,8 @@ fn deploy_not_blocked_by_mcp() {
         [5201, 7701],
         "{status}"
     );
+    // LAB-DECOUPLE fix 1: the Lab's programs still on a replaced file are listed apart from them.
+    assert_eq!(pids(&status["lab_on_old_images"]), [5401], "{status}");
     host.processes.borrow_mut().clear();
 
     // Should a build carry the server in `runtime\`, it is treated the same there.

@@ -10,7 +10,7 @@
 
 use super::adopt::verify_live;
 use super::files::{self, join_relative};
-use super::host::{Host, RunningImage};
+use super::host::{Blocked, Host, RunningImage};
 use super::journal;
 use super::manifest::{self, Build, BuildProblem, Half, Speaks};
 use super::programs::{self, Checked};
@@ -50,7 +50,7 @@ const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
 /// program that plans (`renamed_own`) is renamed aside as `actinglab-mcp.exe` is and runs on to its
 /// own end on the old file, so a query, an offline check, a recording or a ledger read never keeps
 /// an install waiting. Neither serves MCP to a client that would have to reconnect.
-const LAB_IMAGES: [&str; 2] = ["actinglab.exe", "actingledger.exe"];
+pub(crate) const LAB_IMAGES: [&str; 2] = ["actinglab.exe", "actingledger.exe"];
 /// #411 P49 (MCP-ENTRY review L9): the MCP entries' images (`<root>\mcp-entry\g<N>\`), one
 /// program per generation: `actingcommand-mcp-entry.exe` (`g1`) and, Workflow #434 LAB-5G6 (the
 /// coordinator's ruling of 2026-11-12 on board #434), `actingcommand-mcp-entry-g2.exe` (`g2`).
@@ -145,7 +145,8 @@ pub(crate) struct Edge {
 /// The processes under the root that matter to the plan.
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct Running {
-    /// `actingcommand-actingd.exe` under the root.
+    /// `actingcommand-actingd.exe` under the root. LAB-DECOUPLE fix 1: while an owner answers, the
+    /// owner's process and what it started; every other one is in `blocked`.
     pub(crate) runtime: Vec<RunningImage>,
     pub(crate) owner_lock_held: bool,
     /// Running `actinglab-mcp.exe` images (`RENAMABLE_IMAGES`) that are
@@ -168,8 +169,10 @@ pub(crate) struct Running {
     /// whose clients reconnect. Absent when none runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_lab: Vec<RunningImage>,
-    /// Running images that would change and may not be renamed (`adb.exe` among them).
-    pub(crate) blocked: Vec<RunningImage>,
+    /// Running images that would change and may not be renamed (`adb.exe` among them). LAB-DECOUPLE
+    /// fix 1: and an `actingcommand-actingd.exe` under the root that is not the Runtime that answers,
+    /// a Lab command's short-lived child, with who started it: the checks after the close count it.
+    pub(crate) blocked: Vec<Blocked>,
     /// #411 P49 (MCP-ENTRY review L9): the pids of the MCP entries running under the root
     /// (`MCP_ENTRY_IMAGES`). An image serving MCP that one of them started is switched to the
     /// live build by that entry; its client does not reconnect.
@@ -991,7 +994,17 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             .to_lowercase()
     );
     let own_pid = host.own_pid();
-    for image in images {
+    // LAB-DECOUPLE fix 1: the Runtime is the process that holds the owner lock, as the Runtime that
+    // answers names it, never known by its file name alone. With no owner, or one whose status cannot
+    // be read, every actingd counts as the Runtime, as before: a plan without `--preview` refuses it,
+    // and a composite reads the status again before it pauses anything and refuses what it finds.
+    let owner_pid = images
+        .iter()
+        .any(RunningImage::is_daemon)
+        .then(|| host.runtime().status(&state_root).ok().flatten())
+        .flatten()
+        .map(|owner| owner.pid);
+    for image in images.iter().cloned() {
         let lower = image.path.to_lowercase();
         let relative = lower
             .strip_prefix(&root_prefix)
@@ -1002,7 +1015,13 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             running.mcp_entries.insert(image.pid);
         }
         if name == programs::DAEMON {
-            running.runtime.push(image);
+            let others = owner_pid
+                .is_some_and(|owner| image.pid != owner && image.parent_pid != Some(owner));
+            if others {
+                running.blocked.push(Blocked::daemon(image, &images));
+            } else {
+                running.runtime.push(image);
+            }
             continue;
         }
         let changes = files_planned.iter().any(|file| {
@@ -1025,7 +1044,7 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             // swap's own rename.
             running.renamed_lab.push(image);
         } else {
-            running.blocked.push(image);
+            running.blocked.push(Blocked::image(image));
         }
     }
     let mut document = json!({
@@ -1120,10 +1139,10 @@ fn refuse(planned: Planned) -> Result<Planned, Refused> {
                 super::refusal(operation, InstallRefusal::OwnerLockHeld).path(&planned.state_root);
             return Err(Refused::Answer(planned.answer(outcome)?));
         }
-        if let Some(image) = planned.running.blocked.first() {
+        if let Some(blocked) = planned.running.blocked.first() {
             let outcome = super::refusal(operation, InstallRefusal::RunningImageBlocks)
-                .path(&image.path)
-                .pid(image.pid);
+                .path(&blocked.image.path)
+                .pid(blocked.image.pid);
             return Err(Refused::Answer(planned.answer(outcome)?));
         }
     }

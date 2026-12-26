@@ -781,6 +781,11 @@ fn ask_again_after(refusal: &Outcome) -> Option<u64> {
     refusal.value("retry_after_ms").and_then(Value::as_u64)
 }
 
+/// LAB-DECOUPLE fix 1: the member of a close's evidence that holds the process id of the Runtime it
+/// closed, by which the check after it tells that Runtime from any other actingd under the root;
+/// absent when none answered.
+pub(crate) const CLOSED_PID: &str = "pid";
+
 /// The close step: `request-shutdown` and its wait within `wait_ms`, nothing killed; done
 /// already when no Runtime answers. Its evidence is what the wait observed and the closed
 /// start's terminal outcome; a terminal outcome that is not a stop (its category neither `info`
@@ -806,9 +811,9 @@ pub(crate) fn run_close(
     let running = runtime
         .status(state_root)
         .map_err(|cause| stop_failed(operation, cause))?;
-    if running.is_none() {
+    let Some(running) = running else {
         return Ok((json!({"already_stopped": true}), None));
-    }
+    };
     let asks_end_ms = host.now_unix_ms().saturating_add(wait_ms);
     let mut asks = Vec::new();
     let mut earlier = Vec::new();
@@ -850,15 +855,14 @@ pub(crate) fn run_close(
             InstallCaveat::StopTerminalUnconfirmed,
         )),
     };
-    Ok((
-        json!({
-            "wait": closed.wait,
-            "terminal": closed.terminal.as_ref().map(|(code, _)| code),
-            "log": closed.terminal.as_ref().map(|(_, log)| log),
-            "asks": asks,
-        }),
-        caveat,
-    ))
+    let mut evidence = json!({
+        "wait": closed.wait,
+        "terminal": closed.terminal.as_ref().map(|(code, _)| code),
+        "log": closed.terminal.as_ref().map(|(_, log)| log),
+        "asks": asks,
+    });
+    evidence[CLOSED_PID] = json!(running.pid);
+    Ok((evidence, caveat))
 }
 
 /// INSTALL-BUSY (the coordinator's HR1 of 12-14): a release of a hold that could not hand every

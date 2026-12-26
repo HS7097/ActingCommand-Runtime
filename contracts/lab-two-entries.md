@@ -1209,7 +1209,8 @@ sentence fails that test.
       its `limit_count` the children's limit. A child idle for `--child-idle <seconds>` (0 to 600,
       default 10; 0: at once after its answer) is ended by closing its input, by a thread of the
       server's, without waiting for the next call (ruling 5: a resident server keeps no idle
-      child, which would block a deploy). Both options are refused as `--jobs` is: outside the
+      child; one no longer blocks a deploy since 0.12.190, but would answer from the build before
+      it). Both options are refused as `--jobs` is: outside the
       range, no whole number, twice, without a value, and beside `--list-tools`.
     - *The answer.* The child's envelope (section 8.2): its `line` (a JSON object, as every line
       `serve` answers; since the slice's second part an envelope whose `line` is none is no

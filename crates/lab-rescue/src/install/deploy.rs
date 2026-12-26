@@ -65,6 +65,15 @@
 //! operation unfinished, as the reversal's own check does, never ended on the new files; a return
 //! that stopped names `op resume` alone; and an end reads the return as made by its files put back
 //! (`reversed_at_unix_ms`), not by its record, which is written before the return's steps.
+//!
+//! LAB-DECOUPLE fix 1 (0.12.190; `contracts/install-cli.md`, "An actingd that is not the Runtime"): a
+//! Lab command's child can start between the plan, which refuses one, and the close. The close knows
+//! the Runtime it closed by its process id and waits for any other actingd
+//! ([`launch::others_ended`], `install.stop.shutdown_wait_ms`, one wait per operation). One that stays
+//! ends an update or a rollback before a file changed, and the Runtime it closed is started again by
+//! the automatic rollback's own steps ([`begin_return`]); a start goes on beside it, and so does an
+//! automatic rollback beside a child of a running Lab program (any other actingd leaves its reversal
+//! unfinished, as before).
 
 use super::guards;
 use super::hold::{self, HoldInputs, HoldReport, PauseIntent, ReleaseEvidence, ReleaseIntent};
@@ -94,6 +103,9 @@ use std::path::Path;
 /// of the file the operation replaces (`super::config_swap::open`), what its automatic return puts
 /// back and judges `config` against.
 const REPLACED_SHA256: &str = "replaced_sha256";
+/// LAB-DECOUPLE fix 1: the member of the answer of an update or a rollback that started the Runtime it
+/// closed again before it changed a file: what stayed ([`launch::BESIDE`] of its close).
+const BLOCKED_BY: &str = "blocked_by";
 
 /// How one INST-2 step ended.
 pub(crate) enum StepEnd {
@@ -604,6 +616,14 @@ fn close(
         .and_then(Value::as_u64)
         .unwrap_or(loaded.settings.stop_shutdown_wait_ms);
     let rollback = of_rollback(&intent);
+    // LAB-DECOUPLE fix 1: a close that recorded the return of the Runtime it closed and stopped before
+    // that return stood in the journal goes on with it, whatever runs now.
+    if !rollback
+        && let Some(evidence) = operation.journal().steps[n - 1].evidence.clone()
+        && began_return(&evidence)
+    {
+        return plan_return(operation, n, evidence);
+    }
     // Workflow #515 START-ROLLBACK fix round 2: the close of a `config_replace` operation's return,
     // which runs on the new files with the hold kept.
     let config_return = rollback && operation.journal().kind == OperationKind::ConfigReplace;
@@ -630,7 +650,7 @@ fn close(
     let host = operation.host();
     // Workflow #503 SD-1: the close step asks again on a settling answer, within `wait_ms`.
     let answered = hold::run_close(host, &paths.root, &loaded.state_root, command, wait_ms);
-    let (evidence, caveat) = match answered {
+    let (mut evidence, caveat) = match answered {
         Ok(closed) => closed,
         // Workflow #515 START-ROLLBACK fix round 2: of a `config_replace` operation's return, both
         // files are still the new ones and the hold stays: ended here, the next start would take
@@ -661,21 +681,35 @@ fn close(
         }
     };
     notes.extend(caveat);
+    // LAB-DECOUPLE fix 1: the process the close ended, by its id; any other actingd under the root is
+    // not that Runtime and is waited for.
+    let closed = evidence
+        .get(hold::CLOSED_PID)
+        .and_then(Value::as_u64)
+        .and_then(|pid| u32::try_from(pid).ok());
+    let wait_ms = beside_wait_ms(operation.journal(), loaded);
+    let others =
+        || launch::others_ended(host, &paths, &loaded.state_root, command, closed, wait_ms);
     if rollback {
         // The rollback's close of the new Runtime: S0 stays the operation's own.
-        if let Err(refusal) = launch::refuse_running(host, &paths, &loaded.state_root, command) {
+        return match others() {
+            Ok(None) => Ok(StepEnd::Done(Some(evidence))),
             // Workflow #515 START-ROLLBACK fix round 2: an actingd still under the root, the owner
             // lock held or processes that cannot be read leave a `config_replace` operation's
             // return unfinished, as `reverse_config`'s own check does.
-            if config_return {
-                return Err(refusal);
+            Ok(Some(beside)) if config_return => Err(beside.refusal(command)),
+            Err(refusal) if config_return => Err(refusal),
+            // LAB-DECOUPLE fix 1: the new Runtime is closed, so the rollback goes on to the reversal,
+            // which judges what stayed, and never ends here with no Runtime.
+            Ok(Some(beside)) => {
+                evidence[launch::BESIDE] = beside.value();
+                Ok(StepEnd::Done(Some(evidence)))
             }
-            return Ok(StepEnd::Ends(
+            Err(refusal) => Ok(StepEnd::Ends(
                 refusal,
                 hold_kept(&paths, reason.as_ref(), false),
-            ));
-        }
-        return Ok(StepEnd::Done(Some(evidence)));
+            )),
+        };
     }
     // S0's ledger head, read with the live build's reader now that the Runtime stopped.
     let head = match programs::ledger_head(
@@ -697,18 +731,165 @@ fn close(
         }
     };
     operation.record_s0_head(head)?;
-    // Nothing of the Runtime may still run before a file changes.
-    if let Err(refusal) = launch::refuse_running(host, &paths, &loaded.state_root, command) {
-        return Ok(StepEnd::Ends(
-            refusal,
-            hold_kept(&paths, reason.as_ref(), true),
-        ));
-    }
-    let mut evidence = evidence;
     evidence["head"] = json!(head);
     for (member, value) in first_epoch {
         evidence[member.as_str()] = value;
     }
+    // Nothing of the Runtime may still run before a file changes. LAB-DECOUPLE fix 1: and no other
+    // actingd either; an update or a rollback that would start a Runtime again starts the one it
+    // closed when one stays.
+    let refusal = match others() {
+        Ok(None) => return Ok(StepEnd::Done(Some(evidence))),
+        Ok(Some(beside)) if starts_again(operation.journal(), n) => {
+            return begin_return(operation, n, &beside, evidence);
+        }
+        Ok(Some(beside)) => beside.refusal(command),
+        Err(refusal) => refusal,
+    };
+    Ok(StepEnd::Ends(
+        refusal,
+        hold_kept(&paths, reason.as_ref(), true),
+    ))
+}
+
+/// LAB-DECOUPLE fix 1: how long a step of the operation `journal` waits for an actingd that is not
+/// the Runtime it closed: `install.stop.shutdown_wait_ms`, the close's own wait for the Runtime to be
+/// gone, once per operation. After a step waited it out ([`launch::BESIDE`] in its evidence) a later
+/// one looks once, so no Runtime stays closed for the same process again.
+fn beside_wait_ms(journal: &journal::Journal, loaded: &Loaded) -> u64 {
+    let waited = journal.steps.iter().any(|step| {
+        step.evidence
+            .as_ref()
+            .is_some_and(|evidence| evidence.get(launch::BESIDE).is_some())
+    });
+    if waited {
+        0
+    } else {
+        loaded.settings.stop_shutdown_wait_ms
+    }
+}
+
+/// LAB-DECOUPLE fix 1: whether the operation `journal`, its close (step `n`) just made, is an update
+/// or a rollback that would start the Runtime again (`--start`) from a build it recorded as live
+/// before it: one whose refusal here must bring back the Runtime it closed. A `stop`, and an update
+/// without `--start`, were asked to leave it closed; a `config_replace` ends as before.
+fn starts_again(journal: &journal::Journal, n: usize) -> bool {
+    matches!(
+        journal.kind,
+        OperationKind::Update | OperationKind::Rollback
+    ) && journal.previous.live.is_some()
+        && journal.steps[n..]
+            .iter()
+            .any(|step| step.kind == StepKind::Start && step.state == StepState::Planned)
+}
+
+/// LAB-DECOUPLE fix 1: whether a close's evidence records that the operation starts the Runtime it
+/// closed again ([`begin_return`]).
+fn began_return(evidence: &Value) -> bool {
+    evidence.get("rollback").is_some()
+}
+
+/// LAB-DECOUPLE fix 1: the evidence of the operation's own close when it began a return
+/// ([`began_return`]); `None` for every other operation.
+fn return_evidence(journal: &journal::Journal) -> Option<&Value> {
+    journal
+        .steps
+        .iter()
+        .find(|step| step.kind == StepKind::Close && !of_rollback(&step.intent))
+        .and_then(|step| step.evidence.as_ref())
+        .filter(|evidence| began_return(evidence))
+}
+
+/// LAB-DECOUPLE fix 1: the refusal of an operation that started the Runtime it closed again because of
+/// `beside` ([`launch::Beside::value`], as its close recorded it): `running_image_blocks` naming the
+/// first actingd that stayed (`path`, `pid`), as the plan refuses the same process, or
+/// `processes_unreadable` caused by the probe's failure.
+fn return_refusal(command: InstallLocation, beside: &Value) -> Outcome {
+    if let Some(cause) = recorded_failure(beside) {
+        return super::refusal(command, InstallRefusal::ProcessesUnreadable).caused_by(cause);
+    }
+    let refusal = super::refusal(command, InstallRefusal::RunningImageBlocks);
+    let refusal = match beside[0]["path"].as_str() {
+        Some(path) => refusal.path(path),
+        None => refusal,
+    };
+    match beside[0]["pid"].as_u64() {
+        Some(pid) => refusal.pid(pid),
+        None => refusal,
+    }
+}
+
+/// LAB-DECOUPLE fix 1 (`contracts/install-cli.md`, "An actingd that is not the Runtime"): the update or
+/// rollback `operation` closed the Runtime (step `n`, `evidence`) and `beside` still runs under the
+/// root: it changes no file and starts the build it closed again. The close's evidence records what
+/// stayed and the return first, then the return is planned ([`plan_return`]), so a crash between the
+/// two goes on with it.
+fn begin_return(
+    operation: &mut Operation<'_>,
+    n: usize,
+    beside: &launch::Beside,
+    evidence: Value,
+) -> Result<StepEnd, Outcome> {
+    let mut evidence = evidence;
+    evidence[launch::BESIDE] = beside.value();
+    evidence["rollback"] = json!({"to": operation.journal().previous.live});
+    operation.progress(n, evidence.clone())?;
+    plan_return(operation, n, evidence)
+}
+
+/// LAB-DECOUPLE fix 1: plans the return [`begin_return`] recorded, as an automatic rollback's steps
+/// after its reversal: the start of the build that was live, its checks and the release of the hold,
+/// each `rollback: true`. Nothing is closed and nothing is reversed, since no file changed, and no
+/// rollback gate is judged, since the build is the one that ran; the rollback record says the files
+/// stand as before (`reversed_at_unix_ms`). The planned steps not begun are done `{"skipped":
+/// "rollback"}`. Planned once: a close run again after a crash finds the steps journalled.
+fn plan_return(
+    operation: &mut Operation<'_>,
+    n: usize,
+    evidence: Value,
+) -> Result<StepEnd, Outcome> {
+    let journal = operation.journal().clone();
+    if journal.steps[n..]
+        .iter()
+        .any(|step| of_rollback(&step.intent))
+    {
+        return Ok(StepEnd::Done(Some(evidence)));
+    }
+    let command = journal.kind.location();
+    let to = journal.previous.live.clone().ok_or_else(|| {
+        state_invalid(
+            command,
+            operation.paths().journal(&journal.operation_id),
+            None,
+        )
+    })?;
+    let failed = return_refusal(command, &evidence[launch::BESIDE])
+        .value("install_refusal")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .into_iter()
+        .collect();
+    let now = operation.host().now_unix_ms();
+    operation.record_rollback(RollbackRecord {
+        started_at_unix_ms: now,
+        to: to.clone(),
+        failed,
+        reversed_at_unix_ms: Some(now),
+    })?;
+    operation.skip_planned(n + 1, "rollback")?;
+    let again = json!({"commit": to, "rollback": true});
+    let mut steps: Vec<PlannedStep> = vec![
+        (StepKind::Start, "runtime".to_owned(), again.clone()),
+        (StepKind::PostCheck, "runtime".to_owned(), again),
+    ];
+    if let Some(reason) = hold_of(&journal) {
+        steps.push((
+            StepKind::ReleaseHold,
+            "runtime".to_owned(),
+            ReleaseIntent::value(&reason, true),
+        ));
+    }
+    operation.append_steps(steps)?;
     Ok(StepEnd::Done(Some(evidence)))
 }
 
@@ -765,6 +946,14 @@ fn start(
     // Workflow #434 LAB-3 (contracts/lab-two-entries.md §6, open point 4): in the rescue module
     // the start still waits for memory, then goes on and reports the row.
     let report = super::Face::of(operation.journal()).rescue();
+    // LAB-DECOUPLE fix 1: the start of an update or a rollback, an automatic rollback's or a return's
+    // among them, follows a close of its own: an actingd that is not a Runtime (the owner lock free)
+    // is waited for and then does not keep the Runtime down. Any other start refuses one, as before.
+    let beside_wait_ms = matches!(
+        operation.journal().kind,
+        OperationKind::Update | OperationKind::Rollback
+    )
+    .then(|| beside_wait_ms(operation.journal(), loaded));
     let launched = {
         let mut progress = |value: &Value| operation.progress(n, value.clone());
         launch::start(
@@ -776,6 +965,7 @@ fn start(
             &launch::Guarding {
                 acked: &acks,
                 report,
+                beside_wait_ms,
             },
             &mut progress,
         )
@@ -878,9 +1068,11 @@ fn post_check(
     // build's Runtime instead, so its checks judge without it. Workflow #515 START-ROLLBACK: a
     // `config_replace` operation's return follows the Runtime S0 closed (the new file's start never
     // came ready), so its checks read that close's first epoch, and judge `config` against the file
-    // it put back (`replaced_sha256`), not the new one.
+    // it put back (`replaced_sha256`), not the new one. LAB-DECOUPLE fix 1: the return of an update or
+    // a rollback that changed nothing ([`begin_return`]) follows the Runtime S0 closed too.
     let config_rollback = rollback && journal.kind == OperationKind::ConfigReplace;
-    let first_epoch = (!rollback || config_rollback) && closed_first_epoch(&journal, n);
+    let returned = return_evidence(&journal).is_some();
+    let first_epoch = (!rollback || config_rollback || returned) && closed_first_epoch(&journal, n);
     let begun_input = if config_rollback {
         REPLACED_SHA256
     } else {
@@ -1326,10 +1518,18 @@ fn rollback_gate(
             )));
         }
     };
-    if !runtime_closed && let Some(image) = planned.running.blocked.first() {
+    // LAB-DECOUPLE fix 1: an actingd that is not the new Runtime fails no gate: the close after it
+    // waits for one, and what stays never keeps a build that failed its checks running.
+    if !runtime_closed
+        && let Some(found) = planned
+            .running
+            .blocked
+            .iter()
+            .find(|found| !found.image.is_daemon())
+    {
         let blocked = super::refusal(command, InstallRefusal::RunningImageBlocks)
-            .path(&image.path)
-            .pid(image.pid);
+            .path(&found.image.path)
+            .pid(found.image.pid);
         return Ok(Some(StepEnd::Ends(refused_by(blocked), members)));
     }
     let gate = update::gate(host, &paths, &planned);
@@ -1387,8 +1587,22 @@ fn reverse_files(
     }
     // No program file is reversed under a running actingd, as `install undo` checks (re-review
     // S2 N4): also a rollback resumed past its gate. One found running leaves the operation
-    // unfinished, its gate's pass journalled, for `install resume` once it is gone.
-    launch::refuse_running(operation.host(), &paths, &loaded.state_root, command)?;
+    // unfinished, its gate's pass journalled, for `install resume` once it is gone. LAB-DECOUPLE fix
+    // 1: waited for first (unless the close waited it out); a child of a running Lab program is no
+    // Runtime, so the files are reversed beside it, its image renamed aside as every other one is.
+    let beside = launch::others_ended(
+        operation.host(),
+        &paths,
+        &loaded.state_root,
+        command,
+        None,
+        beside_wait_ms(operation.journal(), loaded),
+    )?;
+    if let Some(beside) = &beside
+        && !beside.only_lab_children()
+    {
+        return Err(beside.refusal(command));
+    }
     let ms2 = operation.host().now_unix_ms();
     let steps = operation.journal().steps.clone();
     let previous = operation.journal().previous.clone();
@@ -1428,6 +1642,9 @@ fn reverse_files(
         .cloned();
     let mut evidence = json!({"to": to, "kept": kept, "gate_passed": true, "rollback_gate": gate});
     evidence[FILES_VERIFIED] = json!(verified);
+    if let Some(beside) = &beside {
+        evidence[launch::BESIDE] = beside.value();
+    }
     Ok(StepEnd::Done(Some(evidence)))
 }
 
@@ -1888,6 +2105,20 @@ pub(crate) fn end(
             config_rollback_value(operation.journal(), running),
         );
     }
+    // LAB-DECOUPLE fix 1: a return that ends before its last step (its start, its release) still says
+    // what the operation was refused for.
+    let blocked = return_evidence(operation.journal()).map(|evidence| {
+        let beside = evidence[launch::BESIDE].clone();
+        let refusal = return_refusal(operation.journal().kind.location(), &beside);
+        (beside, refusal)
+    });
+    let refusal = match blocked {
+        Some((beside, blocked)) => {
+            members.insert(BLOCKED_BY.to_owned(), beside);
+            refusal.joined(CauseRelation::Related, blocked)
+        }
+        None => refusal,
+    };
     hold_caveats(&operation, &loaded.config, &mut notes);
     guard_caveats(&operation, &mut notes);
     // The operation's id on the family's own refusal; a fatal cause that tops it (the
@@ -2038,7 +2269,6 @@ pub(crate) fn finish(
             }
             match &journal.rollback {
                 Some(rollback) => {
-                    insert("failed_checks", json!(rollback.failed));
                     insert(
                         "rollback",
                         json!({
@@ -2048,10 +2278,27 @@ pub(crate) fn finish(
                             "released": released,
                         }),
                     );
-                    super::refusal(command, InstallRefusal::DeployRolledBack)
-                        .commit_sha(rollback.to.clone())
-                        .count(rollback.failed.len())
-                        .install_operation_id(operation_id.clone())
+                    match return_evidence(&journal) {
+                        // LAB-DECOUPLE fix 1: no file changed and no build was judged, so this is the
+                        // plan's own refusal of the process that stayed, never `deploy_rolled_back`;
+                        // the files its plan counts were not touched.
+                        Some(evidence) => {
+                            let beside = &evidence[launch::BESIDE];
+                            insert(BLOCKED_BY, beside.clone());
+                            for untouched in ["replaced", "added", "verified"] {
+                                insert(untouched, json!(0));
+                            }
+                            return_refusal(command, beside)
+                                .install_operation_id(operation_id.clone())
+                        }
+                        None => {
+                            insert("failed_checks", json!(rollback.failed));
+                            super::refusal(command, InstallRefusal::DeployRolledBack)
+                                .commit_sha(rollback.to.clone())
+                                .count(rollback.failed.len())
+                                .install_operation_id(operation_id.clone())
+                        }
+                    }
                 }
                 None => {
                     // Register §1.242: never a command certain to be refused.
@@ -2446,10 +2693,10 @@ pub(crate) fn open_composite<'h>(
     face: super::Face,
 ) -> Result<Result<Operation<'h>, Answer>, Outcome> {
     let operation = planned.inputs.operation;
-    if let Some(image) = planned.running.blocked.first() {
+    if let Some(blocked) = planned.running.blocked.first() {
         let refusal = super::refusal(operation, InstallRefusal::RunningImageBlocks)
-            .path(&image.path)
-            .pid(image.pid);
+            .path(&blocked.image.path)
+            .pid(blocked.image.pid);
         return Ok(Err(planned.answer(refusal)?));
     }
     // PAUSE-EXPIRY fix round 2: a pause with a deadline is borrowed only when the build installed
