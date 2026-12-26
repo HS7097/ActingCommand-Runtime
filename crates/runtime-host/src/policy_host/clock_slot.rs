@@ -6,8 +6,10 @@
 //! (`clock_slot_refused`); a transient gate defers it (`clock_slot_deferred`): a control gate (an
 //! operator pause; Workflow #429 R-7a2: a #403 fence) at first sight, a queue wait or an
 //! unavailable instance only once the pair's activity window has closed. A selected dispatch
-//! that serves an occurrence from before its window opened is owed (`clock_slot_owed`). Nothing is kept beyond one evaluation: a record's identity is its
-//! `signal_id`, checked against the planning-signal projection before it is written.
+//! that serves an occurrence from before its window opened is owed (`clock_slot_owed`). A record's
+//! identity is its `signal_id`, checked against the planning-signal projection before it is
+//! written. Beyond one evaluation only the ids found written are kept, in memory (LATENCY-B,
+//! `PolicyHost::clock_slots_recorded`).
 //!
 //! Workflow #372 K4 adds the slot losses no gate shows: an unserved occurrence whose `missed`
 //! grace ran out (`clock_slot_expired`, info) and one a later occurrence absorbed with no other
@@ -140,6 +142,11 @@ pub(crate) struct SlotValues {
     pub(crate) next_eligible_unix_ms: Option<u64>,
     pub(crate) next_occurrence_unix_ms: Option<u64>,
     pub(crate) first_run: bool,
+}
+
+/// LATENCY-B: whether `signal_id` is a clock-slot record's ([`signal_id`]).
+pub(super) fn is_record_id(signal_id: &str) -> bool {
+    signal_id.starts_with(crate::suspension_report::CLOCK_SLOT_SIGNAL_PREFIX)
 }
 
 /// `signal:clock_slot:<kind>:<hex>`, where `<hex>` is the lowercase SHA-256 of the UTF-8 bytes
@@ -363,6 +370,9 @@ struct Gate {
 
 struct Preview<'a> {
     store: &'a CatalogStore,
+    /// LATENCY-B: the ids known written before this preview, and those this preview found written.
+    recorded: &'a BTreeSet<String>,
+    found: RefCell<BTreeSet<String>>,
     catalog: &'a CompiledCatalog,
     facts: &'a EvaluationFacts,
     resources: &'a EvaluationResources,
@@ -386,10 +396,13 @@ struct Preview<'a> {
 /// closure's deferrals, then the placement blocks, then the owed selections; these three read
 /// only pairs whose trigger was true at this evaluation. Then (Workflow #372 K4) the expired
 /// and superseded occurrences of every pair in `facts.tasks` with a dispatch history. #486
-/// ASLEEP-5: with what the preview read (its time is the caller's to set).
+/// ASLEEP-5: with what the preview read (its time is the caller's to set). LATENCY-B: it asks the
+/// store nothing about an id in `recorded`, the ids the host knows written, and leaves there the
+/// ids it found written; a preview that fails leaves it as it was.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn preview(
     store: &CatalogStore,
+    recorded: &mut BTreeSet<String>,
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
     resources: &EvaluationResources,
@@ -402,6 +415,8 @@ pub(super) fn preview(
 ) -> RuntimeHostResult<(Vec<PolicyPlanningSignalEventData>, ClockSlotPreviewCost)> {
     let mut preview = Preview {
         store,
+        recorded,
+        found: RefCell::default(),
         catalog,
         facts,
         resources,
@@ -481,7 +496,9 @@ pub(super) fn preview(
         live_calls: preview.live_calls,
         store_reads: preview.store_reads.get(),
     };
-    Ok((preview.signals, cost))
+    let Preview { signals, found, .. } = preview;
+    *recorded = found.into_inner();
+    Ok((signals, cost))
 }
 
 impl<'a> Preview<'a> {
@@ -532,15 +549,23 @@ impl<'a> Preview<'a> {
         }))
     }
 
-    /// Whether a record with this id exists: written by this cycle, or in the projection.
+    /// Whether a record with this id exists: written by this cycle, known written before it
+    /// (LATENCY-B), or in the projection. Only an id found is kept: one the projection does not hold
+    /// may be written before the next preview, which asks again.
     fn known(&self, signal_id: &str) -> RuntimeHostResult<bool> {
-        if self.emitted.contains(signal_id) {
+        if self.emitted.contains(signal_id) || self.found.borrow().contains(signal_id) {
             return Ok(true);
         }
-        // #486 ASLEEP-5: each read of the store counted for the daemon's line of the cycle.
-        self.store_reads
-            .set(self.store_reads.get().saturating_add(1));
-        Ok(self.store.load_planning_signal(signal_id)?.is_some())
+        if !self.recorded.contains(signal_id) {
+            // #486 ASLEEP-5: each read of the store counted for the daemon's line of the cycle.
+            self.store_reads
+                .set(self.store_reads.get().saturating_add(1));
+            if self.store.load_planning_signal(signal_id)?.is_none() {
+                return Ok(false);
+            }
+        }
+        self.found.borrow_mut().insert(signal_id.to_owned());
+        Ok(true)
     }
 
     /// Workflow #372 K5: whether a `kind` record of the occurrence exists for the pair under any
