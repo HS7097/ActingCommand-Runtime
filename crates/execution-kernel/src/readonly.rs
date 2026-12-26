@@ -454,6 +454,7 @@ pub fn target_evaluation_response(evaluation: &TargetEvaluation) -> TargetEvalua
             region: color.region.map(rect_response),
             expected_index: color.expected_index,
         }),
+        color_share: evaluation.color_share.clone(),
     }
 }
 
@@ -797,6 +798,10 @@ pub struct TargetEvaluationResponse {
     pub matched_rect: Option<RectResponse>,
     pub template: Option<TemplateEvaluationResponse>,
     pub color: Option<ColorEvaluationResponse>,
+    /// Of a colour share target: its region, how many of its pixels are near its colours, the share
+    /// and the region's median, beside what it declares; absent for every other target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_share: Option<Box<actingcommand_contract::TaskDiagnosticColorShareData>>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

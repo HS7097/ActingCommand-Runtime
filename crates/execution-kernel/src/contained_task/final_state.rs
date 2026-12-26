@@ -22,9 +22,9 @@
 //! - **Admission** (`contained_task_program_invalid` with its `program_problem`, the task path and
 //!   the list entry's pointer, [`TaskProgram::validate_expected_targets`]): the two lists share no
 //!   target and list none twice (`expect_targets_overlap`); each entry names a target of the
-//!   package's recognition pack (`expect_target_unknown`) that is judged on one frame, a template
-//!   or colour target outside target consensus (`expect_target_kind`), and that stands in the
-//!   rules of the operation's `from` page or of one of its destinations, directly or as a member of
+//!   package's recognition pack (`expect_target_unknown`) that is judged on one frame, a template,
+//!   colour or colour share target outside target consensus (`expect_target_kind`), and that stands
+//!   in the rules of the operation's `from` page or of one of its destinations, directly or as a member of
 //!   a check there (`expect_target_unreachable`). An older task schema refuses the lists with
 //!   `contained_task_operation_invalid`, as its declaration gate does with `UnconsumedField`; a
 //!   `linear_steps` task refuses them with `contained_task_linear_invalid`, `reason=expect_targets`.
@@ -33,7 +33,8 @@
 //!   after its capture), and its time as an evaluation of that frame
 //!   ([`ContainedTaskRuntime::record_expected_target`]). Each listed target is evaluated on its own:
 //!   a template is matched again on every frame it is judged on, since the page recognition's
-//!   template results live in that recognition's own scene context; a colour target is computed.
+//!   template results live in that recognition's own scene context; a colour or colour share target
+//!   is computed.
 
 use super::{
     ContainedTaskError, ContainedTaskEvaluationTiming, ContainedTaskRunError, ContainedTaskRuntime,
@@ -89,13 +90,15 @@ pub(super) enum TargetState {
 }
 
 /// The state of a listed target from its evaluation `result`. A definite non-match carries the
-/// evidence of its evaluation: every evaluation of a template or colour target does, and a target
-/// a consumer did not evaluate carries none (`TargetEvaluation::not_evaluated`).
+/// evidence of its evaluation: every evaluation of a template, colour or colour share target does,
+/// and a target a consumer did not evaluate carries none (`TargetEvaluation::not_evaluated`).
 pub(super) fn target_state(result: &RecognitionPackResult<TargetEvaluation>) -> TargetState {
     match result {
         Ok(evaluation) if evaluation.passed => TargetState::Matched,
         Ok(evaluation)
-            if (evaluation.template.is_some() || evaluation.color.is_some())
+            if (evaluation.template.is_some()
+                || evaluation.color.is_some()
+                || evaluation.color_share.is_some())
                 && candidates::definitely_failed(evaluation) =>
         {
             TargetState::Unmatched
@@ -227,8 +230,10 @@ impl TaskProgram {
                 let Ok(kind) = evaluator.target_kind(target) else {
                     return Err(refuse(ProgramProblem::ExpectTargetUnknown));
                 };
-                if !matches!(kind, TargetKind::Template | TargetKind::Color)
-                    || evaluator.pack().target_consensus.contains_key(target)
+                if !matches!(
+                    kind,
+                    TargetKind::Template | TargetKind::Color | TargetKind::ColorShare
+                ) || evaluator.pack().target_consensus.contains_key(target)
                 {
                     return Err(refuse(ProgramProblem::ExpectTargetKind));
                 }

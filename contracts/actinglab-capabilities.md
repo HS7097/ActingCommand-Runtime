@@ -168,7 +168,9 @@ Colors of an area: `color probe (--scene <png>... | --pos <png>... --neg <png>..
 [--base-width-px <n> --base-height-px <n>]` (MCP `ac_color_probe`), a row of the authoring module,
 needs `offline` and `read_only`, is `available` and declares `no_effect`. It measures one rectangle
 of saved frames, so that an author chooses colors and thresholds from numbers; the answer holds
-numbers, never a pixel's place, a text or a file's name. No package declares these judgements yet.
+numbers, never a pixel's place, a text or a file's name. A package declares the first of the two,
+`share`, on a color probe ([resource-declarations.md](resource-declarations.md), "a share of an area's
+pixels"); none declares the second yet.
 
 - **Where the rectangles lie.** With a base (`--base-width-px`, `--base-height-px`, for example 1280
   and 720) `--rect` and `--against` are in the base's pixels, and a frame of another size is brought
@@ -340,7 +342,7 @@ installed resource or provider is usable. Workflow #336 PKG-S4 (option 丙): the
 locator domain, `package_locator`, says a package is found `by` its `path` and lists the
 `readings` its path may choose (`["directory", "zip", "json"]`, `package-reference.md`
 "Containers"); no package reference or digest form is offered. The recognition pack domain lists `0.1` and `0.3` through
-`0.7`; a pack is written at `0.7` only when it declares a `color_digest` or
+`0.7`; a pack is written at `0.7` only when it declares a `color_digest`, a `color_share` or
 `composite` target or a per-target color `max_distance` (`selection-graph.md`).
 
 `lab unpin --artifact-id <artifact-id> --pin-sequence <sequence>

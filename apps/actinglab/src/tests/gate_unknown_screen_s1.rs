@@ -5,7 +5,7 @@
 // `interrupts.json` writes the member `unknown_screen` takes the `package` revision 57, which
 // `standard-pack build`'s revision table counts for the member of the file itself, whatever it
 // holds; a file without it, and the same name anywhere else, keep their revision. This build
-// declares [3, 57]. `resource validate` reads the member with the file, in its family. The zip
+// declares [3, 58]. `resource validate` reads the member with the file, in its family. The zip
 // entries and the repository are neutral fixtures; no clock is read and nothing sleeps.
 
 use super::*;
@@ -124,7 +124,7 @@ fn us1_the_member_needs_package_57_and_a_file_without_it_keeps_its_revision() {
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 57]);
+    assert_eq!(own, [3, 58]);
     assert!(package_edge_holds(own, [57, 57]));
     assert!(!package_edge_holds([3, 56], [57, 57]));
 }

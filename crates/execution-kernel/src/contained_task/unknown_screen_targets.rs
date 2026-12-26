@@ -76,6 +76,7 @@ pub(super) fn target_kind(target: &RecognitionTarget) -> UnknownScreenTarget {
         | RecognitionTarget::ClickOnly(_)
         | RecognitionTarget::Nn(_)
         | RecognitionTarget::ColorDigest(_)
+        | RecognitionTarget::ColorShare(_)
         | RecognitionTarget::Composite(_)
         | RecognitionTarget::ValueTest(_) => UnknownScreenTarget::Other,
     }

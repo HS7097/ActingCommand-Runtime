@@ -104,6 +104,7 @@ it reads at an offset:
 | `color_check` | the template's `color_check.region` | the template |
 | `color` | a colour probe's region | the probe |
 | `color_digest` | a colour digest's region | the digest |
+| `color_share` | a colour share's region | the share |
 | `ocr` | an OCR target's region | the target |
 | `select_name` | an OCR target a candidate layout reads as a feature (a `fixed_slots` slot's `targets`, a feature's `target`), and none as an integer: a select's name region | the target |
 | `select_quantity` | an OCR target a candidate layout reads as an integer feature (`ocr_integer`): a select's quantity column, the integer column a `read_list` step publishes into its list; it is a reading | the target |
@@ -192,7 +193,7 @@ pack declares for it, the region itself when it declares none. The shifts of a r
 - of a feature a `fixed_slots` layout reads at an offset, in each slot: each sample of the
   feature's consensus.
 
-A template's colour check, an NN target's region and a layout's shared read are never moved: their
+A template's colour check, a colour share's and an NN target's region and a layout's shared read are never moved: their
 reach is their region. The comparison compares a region's reach; a scene pastes its area, as before.
 
 ### Where an unbounded read is confined

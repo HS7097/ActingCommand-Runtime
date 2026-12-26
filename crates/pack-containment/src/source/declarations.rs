@@ -12,6 +12,7 @@ use actingcommand_contract::{
     CLICK_DISPLAY_ANCHOR_MEMBER, DISPLAY_ANCHOR_MEMBER, DisplayAnchor, ResourceDeclarationIssue,
     ResourceDeclarationReason, TaskSchema,
 };
+use actingcommand_recognition::color_area::{ColorAreaError, ShareRule, ShareRuleError};
 use actingcommand_recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestGrid, MAX_GRID_AXIS,
 };
@@ -3209,6 +3210,7 @@ impl Declaration<'_> {
                 "max_distance",
                 "alternatives",
                 "digest",
+                "share",
                 "provenance",
                 // Workflow #522 S4b.
                 DISPLAY_ANCHOR_MEMBER,
@@ -3369,38 +3371,52 @@ impl Declaration<'_> {
                 ));
             }
         } else if family == "color_probes" {
-            // A color probe matches a mean color (`expected`) or verifies a digest, never both.
-            match (object.get("expected"), object.get("digest")) {
-                (_, None) => {
-                    self.required(object, pointer, "expected")?;
-                }
-                (None, Some(digest)) => {
-                    // Workflow #411 B3: nor `alternatives`.
-                    for field in ["max_distance", "alternatives"] {
-                        if object.contains_key(field) {
-                            return Err(self.error(
-                                &child(pointer, field),
-                                ResourceDeclarationReason::UnconsumedField,
-                            ));
-                        }
-                    }
-                    self.color_digest(
-                        digest,
-                        &child(pointer, "digest"),
-                        self.required(object, pointer, "region")?,
-                        &child(pointer, "region"),
-                        frame,
-                    )?;
-                }
-                (Some(_), Some(_)) => {
-                    return Err(self.error(
-                        &child(pointer, "digest"),
-                        ResourceDeclarationReason::InvalidValue,
-                    ));
-                }
-            }
+            self.color_probe(object, pointer, frame)?;
         }
         Ok(())
+    }
+
+    /// What a `color_probes[]` entry `object` judges, exactly one of three: a mean color
+    /// (`expected`), a digest (`digest`) or the share of its pixels near a few colors (`share`).
+    /// The later of two is `InvalidValue` at itself; `max_distance` and `alternatives` belong to
+    /// `expected` alone. Its region lies inside the task's coordinate space `frame`.
+    fn color_probe(
+        &self,
+        object: &Map<String, Value>,
+        pointer: &str,
+        frame: [u64; 2],
+    ) -> CliOutcome<()> {
+        let region = self.required(object, pointer, "region")?;
+        let region_pointer = child(pointer, "region");
+        let judged = ["digest", "share"]
+            .into_iter()
+            .filter_map(|member| object.get(member).map(|value| (member, value)))
+            .collect::<Vec<_>>();
+        let Some((member, value)) = judged.last().copied() else {
+            self.required(object, pointer, "expected")?;
+            // A region past the coordinate space was refused only where it was read, on every
+            // frame.
+            self.digest_region(region, &region_pointer, frame)?;
+            return Ok(());
+        };
+        let member_pointer = child(pointer, member);
+        if judged.len() > 1 || object.contains_key("expected") {
+            return Err(self.error(&member_pointer, ResourceDeclarationReason::InvalidValue));
+        }
+        // Workflow #411 B3: nor `alternatives`.
+        for field in ["max_distance", "alternatives"] {
+            if object.contains_key(field) {
+                return Err(self.error(
+                    &child(pointer, field),
+                    ResourceDeclarationReason::UnconsumedField,
+                ));
+            }
+        }
+        if member == "digest" {
+            self.color_digest(value, &member_pointer, region, &region_pointer, frame)
+        } else {
+            self.color_share(value, &member_pointer, region, &region_pointer, frame)
+        }
     }
 
     /// Workflow #522 S4b (`contracts/resource-declarations.md`, "A box's display anchor"): the
@@ -3552,7 +3568,69 @@ impl Declaration<'_> {
         Ok(())
     }
 
-    /// The width and height of the rectangle a digest samples. A `rect` region lies entirely
+    /// A `share` (`contracts/resource-declarations.md`, "A share of an area's pixels"), task
+    /// schema `0.9` only (`UnconsumedField` before it): a `rect` region inside the coordinate
+    /// space, and exactly `colors`, `tolerance` and `min_milli`, each required, held to the one rule
+    /// of a declared share ([`ShareRule`]), which the recognition pack's reader holds them to as
+    /// well. Nothing is defaulted.
+    fn color_share(
+        &self,
+        value: &Value,
+        pointer: &str,
+        region: &Value,
+        region_pointer: &str,
+        frame: [u64; 2],
+    ) -> CliOutcome<()> {
+        if self.schema_before(TaskSchema::V0_9) {
+            return Err(self.error(pointer, ResourceDeclarationReason::UnconsumedField));
+        }
+        let object = self.object(value, pointer, &["colors", "tolerance", "min_milli"])?;
+        if region.get("mode").and_then(Value::as_str) != Some("rect") {
+            return Err(self.error(
+                &child(region_pointer, "mode"),
+                ResourceDeclarationReason::InvalidValue,
+            ));
+        }
+        let extent = self.digest_region(region, region_pointer, frame)?;
+        let [width, height] = extent.map(|length| u32::try_from(length).unwrap_or(u32::MAX));
+        let colors_pointer = child(pointer, "colors");
+        let mut colors = Vec::new();
+        let declared = self.array(self.required(object, pointer, "colors")?, &colors_pointer)?;
+        for (index, color) in declared.iter().enumerate() {
+            let color_pointer = child(&colors_pointer, &index.to_string());
+            self.color(color, &color_pointer)?;
+            colors.push(
+                serde_json::from_value::<[u8; 3]>(color.clone()).map_err(|_| {
+                    self.error(&color_pointer, ResourceDeclarationReason::InvalidValue)
+                })?,
+            );
+        }
+        let tolerance_pointer = child(pointer, "tolerance");
+        let tolerance = self.digest_u32(
+            self.required(object, pointer, "tolerance")?,
+            &tolerance_pointer,
+        )?;
+        let tolerance = u8::try_from(tolerance)
+            .map_err(|_| self.error(&tolerance_pointer, ResourceDeclarationReason::InvalidValue))?;
+        let min_pointer = child(pointer, "min_milli");
+        let min_milli =
+            self.digest_u32(self.required(object, pointer, "min_milli")?, &min_pointer)?;
+        ShareRule::new(colors, tolerance, min_milli, (width, height)).map_err(|refusal| {
+            let at = match refusal {
+                ShareRuleError::Near(ColorAreaError::ToleranceOutOfRange { .. }) => {
+                    &tolerance_pointer
+                }
+                ShareRuleError::Near(_) => &colors_pointer,
+                ShareRuleError::MinMilliOutOfRange { .. } | ShareRuleError::LostByAPixel { .. } => {
+                    &min_pointer
+                }
+            };
+            self.error(at, ResourceDeclarationReason::InvalidValue)
+        })?;
+        Ok(())
+    }
+
+    /// The width and height of the rectangle a color probe reads. A `rect` region lies entirely
     /// inside the coordinate space with a non-negative origin and a positive size; a
     /// `full_frame` region is the whole coordinate space. Template-relative regions were
     /// already refused for color probes.
@@ -4635,8 +4713,8 @@ pub fn validate_navigation_declarations(path: &Path, navigation: &Value) -> CliO
 /// Workflow #407 LOAD-2 (register §1.258): the declaration gate of a pack's loading copy
 /// (`resources/loading.json`, read by `parse_pack_loading`), on the targets LOAD-1 carries as
 /// written: each is checked as a task schema `0.9` `task.json` declares one of its family in the
-/// pack's `frame`, and a colour target that declares `digest` is refused (`UnconsumedField`: a
-/// loading page reads single-frame template and colour targets only). The copy's
+/// pack's `frame`, and a colour target that declares `digest` or `share` is refused
+/// (`UnconsumedField`: a loading page reads single-frame template and colour targets only). The copy's
 /// `defaults.match_metric`, when it names one, is the pack's own `pack_metric` (`InvalidValue`
 /// otherwise): one recognition pack matches every template with one metric. Each refusal is
 /// `resource_declaration_invalid` at its pointer in the copy.
@@ -4671,9 +4749,12 @@ pub(super) fn validate_pack_loading_declarations(
             let pointer = format!("/{}/{index}", family.member());
             let value = Value::Object(target.declaration().clone());
             declaration.target(&value, &pointer, family.member(), false, frame)?;
-            if target.declaration().contains_key("digest") {
+            if let Some(member) = ["digest", "share"]
+                .into_iter()
+                .find(|member| target.declaration().contains_key(*member))
+            {
                 return Err(declaration.error(
-                    &child(&pointer, "digest"),
+                    &child(&pointer, member),
                     ResourceDeclarationReason::UnconsumedField,
                 ));
             }

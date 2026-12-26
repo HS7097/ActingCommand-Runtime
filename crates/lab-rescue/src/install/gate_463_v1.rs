@@ -109,9 +109,10 @@ fn v1_the_build_declares_package_through_revision_14() {
     // 44, LINEAR-AGAIN to 45, READ-LOUD to 46, Workflow #501 S3 to 47, an OCR region between two
     // templates to 48, Workflow #522 S4b to 49, Workflow #463 SELECT-STAY to 50, Workflow #522
     // S4d to 51, a drag's pause written as a range (0.12.180) to 52, Realtime S1 to 53,
-    // Workflow #522 BOOK-B2 to 54, Workflow #522 C2a (0.12.183) to 56 and `unknown_screen` of
-    // `interrupts.json` (0.12.185) to 57; the revision this test is about, 14, stays read.
-    assert_eq!(speaks.get("package"), Some(&[3, 57]));
+    // Workflow #522 BOOK-B2 to 54, Workflow #522 C2a (0.12.183) to 56, `unknown_screen` of
+    // `interrupts.json` (0.12.185) to 57 and a color probe's `share` to 58; the revision this test is
+    // about, 14, stays read.
+    assert_eq!(speaks.get("package"), Some(&[3, 58]));
     assert!(
         speaks
             .get("package")

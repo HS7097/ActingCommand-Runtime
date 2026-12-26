@@ -8,8 +8,8 @@
 //! - **The declaration.** A top-level `field_lists` of task schema `0.8` or `0.9`, one entry in
 //!   this revision (`FieldListDeclaration` in the contract crate). Admission ([`prepare_field_lists`])
 //!   checks it by the contract crate's rule ([`validate_field_lists`]) against the task's declared
-//!   fields, then its conditions' targets against the recognition pack (template or colour targets)
-//!   and its fields against the projection metadata (`target_personal`). Every refusal is
+//!   fields, then its conditions' targets against the recognition pack (template, colour or colour
+//!   share targets) and its fields against the projection metadata (`target_personal`). Every refusal is
 //!   `contained_task_resource_reading_invalid` with the detail `<id>:<member>`, or the task's
 //!   member alone for a rule of the task.
 //! - **The frames.** The list's frames are the frames the fields collector collects, in collection
@@ -227,8 +227,8 @@ impl PreparedFieldList {
 /// Contained task admission of the task's field lists, after its fields are prepared
 /// (`contracts/resource-readings.md`, "Lists from fields", "Declaration"): the contract crate's
 /// rule against the fields the task declares, its operation and mark ids, and every key its marks
-/// and its `read_list` steps write; then each condition's targets, each a template or colour
-/// target of the recognition pack (`<id>:start/required/<k>`, …); then each field the list reads,
+/// and its `read_list` steps write; then each condition's targets, each a template, colour or
+/// colour share target of the recognition pack (`<id>:start/required/<k>`, …); then each field the list reads,
 /// whose target the projection metadata does not mark personal (`<id>:target_personal`). Each
 /// refusal is `contained_task_resource_reading_invalid`.
 pub(super) fn prepare_field_lists(
@@ -298,7 +298,7 @@ pub(super) fn prepare_field_lists(
                 for (index, target) in targets.iter().enumerate() {
                     if !matches!(
                         evaluator.target_kind(target),
-                        Ok(TargetKind::Template | TargetKind::Color)
+                        Ok(TargetKind::Template | TargetKind::Color | TargetKind::ColorShare)
                     ) {
                         return Err(refuse(&format!("{name}/{member}/{index}")));
                     }

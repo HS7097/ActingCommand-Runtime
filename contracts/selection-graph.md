@@ -12,8 +12,8 @@ A check is a named combination of existing recognition targets that is judged as
 unit. The check states which targets it combines, and so which backends; each member keeps
 its own threshold. No package is forced onto a single backend.
 
-Implementation status: recognition pack schema `0.7` admits and evaluates `composite` and
-`color_digest` targets and per-target color `max_distance`. The source parser admits the
+Implementation status: recognition pack schema `0.7` admits and evaluates `composite`,
+`color_digest` and (`package` 58) `color_share` targets and per-target color `max_distance`. The source parser admits the
 `checks` family, digest entries and `max_distance` in task sources, `guard.check`, and a
 digest named by `guard.color_probe` (`resource-declarations.md`, section Pack schema `0.7`
 declarations).
@@ -38,7 +38,7 @@ Each check derives one recognition target of type `composite`:
 
 - Exactly one of `all_of` and `any_of` is declared; it becomes `mode`.
 - A check has 2 to 8 members, and no member appears twice.
-- Every member is an existing `template`, `color`, `color_digest`, `ocr` or `nn` target.
+- Every member is an existing `template`, `color`, `color_digest`, `color_share`, `ocr` or `nn` target.
   A composite never nests another composite and never has a `click_only` member.
 - Check IDs share one namespace with all target IDs. The same ID with an identical
   definition is kept once; the same ID with a different definition is rejected, as for OCR
@@ -49,7 +49,8 @@ Each check derives one recognition target of type `composite`:
 ### Pack schema `0.7`
 
 Only `pack.json` is written at schema `0.7`, and only when it uses a construct of that
-version: a `composite` target, a `color_digest` target (see `color-digest.md`), a
+version: a `composite` target, a `color_digest` target (see `color-digest.md`), a `color_share`
+target ([resource-declarations.md](resource-declarations.md), "a share of an area's pixels"), a
 per-target color `max_distance` or (Workflow #411 B3) color `alternatives` (on a `color`
 target or a template's `color_check`), or a candidate layout (section Candidate layouts). Every
 other derived document, including the page set, stays at `0.6`. Packs of schema `0.1` and
@@ -78,12 +79,12 @@ threshold that was applied.
   its own privacy treatment wherever the composite is serialized, and a composite with a
   personal member is itself personal in page projections and observation facts
   (`page-projection.md`).
-- Serialized evaluations gain a `composite` object, and a `color_digest` object for digest
-  targets, only for those kinds. Every other evaluation serializes exactly as before.
+- Serialized evaluations gain a `composite` object, a `color_digest` object for digest
+  targets and a `color_share` object for share targets, only for those kinds. Every other evaluation serializes exactly as before.
 
 ### Where a check may be used
 
-| Place | Composite | Color digest |
+| Place | Composite | Color digest, color share |
 |---|---|---|
 | Page rules `required`, `any_of`, `optional`, `forbidden` | Yes | Yes |
 | Operation guard | Yes, with `guard.check` | Yes, with `guard.color_probe` |
@@ -159,8 +160,8 @@ field:
 | Workflow #396 REC-8: a `fixed_slots` layout may declare `shared_ocr` (section Shared OCR read) from task schema `0.9` on, and (Workflow #463 SEL-2L, since 0.12.74) so may a `repeated_anchor` layout, which a Runtime before 0.12.74 refuses with `UnknownField`; an older task schema refuses it with `UnconsumedField`. Its `region` is a `rect` or `full_frame` region in the form of an OCR target's; `languages` are strings; `timeout_ms` is an unsigned integer; `model_ref`, `model_sha256` and `blocks` are strings; the optional `line_merge` is a string or `{"gap_factor": n}` with an unsigned `n`. Workflow #428 CFL-2: the optional `preprocess` is a chain of [recognition-preprocess.md](recognition-preprocess.md), refused at its own pointer below `…/shared_ocr/preprocess`, and a `threshold` of `"otsu"` in it is `InvalidValue` at `…/preprocess/steps/<k>/value` (section Shared OCR read, Preprocessing). Workflow #463 SEL-GRID G2 (since 0.12.76): the optional `lines` is `{"max": m, "line_height": h}`, both unsigned integers (another member `UnknownField`, one left out `MissingField`, another type `InvalidType`, each at its own pointer below `…/shared_ocr/lines`), of a layout of either kind; a Runtime before 0.12.76 refuses it with `UnknownField` at `…/shared_ocr/lines` (section Shared OCR read, "The lines of a name box"). OCR-BAND (`package` revision 42): `lines` may also write `band_height`, an unsigned integer (`InvalidType` at `…/shared_ocr/lines/band_height` otherwise, `null` too); a Runtime before it refuses it with `UnknownField` there. | `/candidate_layouts/i/shared_ocr` and its fields | gate |
 | Workflow #463 SEL-2L (since 0.12.74): a `repeated_anchor` layout's `shared_ocr` covers its `readable_band`, or the task's whole `coordinate_space` where it declares none: its region is `full_frame`, or a `rect` that holds the band (section Shared OCR read, "A `repeated_anchor` layout's shared read"). Otherwise `InvalidValue`. | `/candidate_layouts/i/shared_ocr/region` | gate |
 | The page is a page the declaring task itself declares (its `entry_page`, `target_page`, `error_pages`, `scheduling_outcome` terminal pages, or an operation's `from`, `to` or `expect_after.page_id`). Every build of the task therefore holds it. | `/candidate_layouts/i/page_id` | parser |
-| Each slot target is a `template`, `color`, `color_digest`, `composite`, `ocr` or `nn` target of the derived pack; a `measure_milli` feature never reads a composite. Every layout of the selected tasks needs its targets in the same build, as a check does. | `…/slots/k/targets/<name>` | parser |
-| A feature's own `target` is a `template`, `color`, `color_digest` or `ocr` target of the derived pack: an `nn` or `composite` feature cannot be read at an offset. | `…/features/j/target` | parser |
+| Each slot target is a `template`, `color`, `color_digest`, `color_share`, `composite`, `ocr` or `nn` target of the derived pack; a `measure_milli` feature never reads a composite. Every layout of the selected tasks needs its targets in the same build, as a check does. | `…/slots/k/targets/<name>` | parser |
+| A feature's own `target` is a `template`, `color`, `color_digest` or `ocr` target of the derived pack: an `nn`, `composite` or `color_share` feature cannot be read at an offset. | `…/features/j/target` | parser |
 | A `repeated_anchor` layout's `anchor` is a `template` target of the derived pack. | `/candidate_layouts/i/anchor` | parser |
 | Workflow #404 FS-2: an `anchor_milli` feature derives as `{name, value}`; the parser refuses it in a `fixed_slots` layout and with a `target`, as the gate does (`InvalidValue`). | `…/features/j/value`, `…/features/j/target` | parser |
 | The same layout ID with an identical derived definition, repeated by several tasks, is kept once; any other reuse of the ID is refused at the entry that reuses it. Layout IDs have their own namespace, separate from target IDs. | `/candidate_layouts/i/id` | parser |
@@ -594,7 +595,7 @@ Each failure message starts with the pointer of the offending field.
 | A feature's `target` and `offset` appear together. The target exists, is raw, and is a `template`, `color`, `color_digest` or `ocr` target with a rectangle region; a template's `color_check` is `template_relative`; an identity or `ocr_integer` feature reads OCR, and an icon identity reads its template pool instead. | `…/features/j`, `…/features/j/target`, `…/features/j/identity` |
 | The region a feature reads at an offset, for each of its samples, lies inside the `instance_rect`, or inside each slot's `rect`; a slot's `targets` never map such a feature. | `…/features/j/offset`, `…/slots/k`, `…/slots/k/targets/<name>` |
 | `rect` and `click` have a non-negative origin and a positive size and lie entirely inside `coordinate_space`. | `…/slots/k/rect`, `…/slots/k/click` |
-| Each `targets` key is a declared feature; its target exists and is a `template`, `color`, `color_digest`, `composite`, `ocr` or `nn` target, never `click_only`; a `measure_milli` feature never reads a composite. | `…/slots/k/targets/<name>` |
+| Each `targets` key is a declared feature; its target exists and is a `template`, `color`, `color_digest`, `color_share`, `composite`, `ocr` or `nn` target, never `click_only`; a `measure_milli` feature never reads a composite. | `…/slots/k/targets/<name>` |
 | One projection needs at most 16 OCR and NN evaluations, unless the layout declares more (Workflow #503 LIST-D, the next row), up to 64: one per distinct OCR or NN target the slots read, and one per OCR or NN member of each distinct composite they read; a shared OCR read counts one for each frame it serves and the targets it serves none (section Shared OCR read). One instance of a `repeated_anchor` layout needs at most the layout's limit; the producer checks the product with the actionable instances on each frame against the same limit. Workflow #463 SEL-2L: a `repeated_anchor` layout's shared read is counted once for each frame it serves, apart from that product. The message names the layout's limit (`… OCR and NN evaluations exceed the <limit>-evaluation projection budget`). | `/candidate_layouts/i/slots`, `…/features` |
 | Workflow #503 LIST-D (since 0.12.99, `package` revision 31): a layout of either kind may declare `provider_evaluations`, an unsigned integer of 17 to 64, the most OCR and NN evaluations one projection of it may perform; it only raises the limit of 16, which a layout without it keeps. Another value is refused as `max_instances` is (`/candidate_layouts/i/provider_evaluations must be 17..=64`); a value that is not an unsigned integer is refused on the wire, `InvalidType` at the member. The limit counts as the row above says, and the admission bound of a `repeated_anchor` layout counts as many instances as the layout's own limit lets one projection evaluate (section Select step, the provider need admission compares with the step's limit). | `/candidate_layouts/i/provider_evaluations` |
 | Workflow #396 REC-8: a `fixed_slots` layout declares `shared_ocr`, and since 0.12.74 (Workflow #463 SEL-2L) a `repeated_anchor` layout too, whose region covers its `readable_band`, or `coordinate_space` where it declares none. Its region is a rectangle with a non-negative origin and a positive size inside `coordinate_space`, or `full_frame`; `blocks` is `detect` with a `line_merge` whose `gap_factor` is 0 to 16; `timeout_ms` is 1 to 60000; and at least one OCR target of its slots or features takes its text from it. | `/candidate_layouts/i/shared_ocr`, `…/shared_ocr/region`, `…/shared_ocr/blocks`, `…/shared_ocr/line_merge`, `…/shared_ocr/timeout_ms` |
@@ -621,6 +622,7 @@ source/pack family and projection owner within its existing budgets.
 | `template` | verdict | `floor(score × 1000)` | `floor(score × 1000)` |
 | `color` | verdict | `floor(distance × 1000)` | `null` |
 | `color_digest` | verdict | `mean_milli` | `null` |
+| `color_share` | verdict | `share_milli` (the more the nearer, unlike the two above) | `null` |
 | `composite` | verdict | not allowed | `null` |
 | `ocr` | verdict | `ocr_confidence_milli(confidence)` | `ocr_confidence_milli(confidence)` |
 | `nn` | verdict | `floor(selected_score × 1000)` | `floor(selected_score × 1000)` |

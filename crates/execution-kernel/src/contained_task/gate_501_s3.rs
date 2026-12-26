@@ -886,7 +886,7 @@ fn s3_a_page_graph_package_with_an_external_step_is_refused_at_admission() {
 // pause is written as a range, 53 since Realtime S1, a game root's `realtime.json`, 54 since
 // Workflow #522 BOOK-B2, a task's bookings, 55 since Workflow #522 S4e, a candidate layout's
 // display anchor, 56 since Workflow #522 C2a, a game root's `display-calibration.json`, 57 since
-// `unknown_screen` of `interrupts.json`), so at the installer's
+// `unknown_screen` of `interrupts.json`, 58 since a color probe's `share`), so at the installer's
 // `package` edge (`package_edge_holds`) its range holds a bundle whose package has an external
 // step, which declares [47, 47], and a range that ends at 46, every earlier build's, refuses it; a
 // bundle without one keeps its revision ([3, 15]) and both ranges hold it. This build admits both
@@ -906,7 +906,7 @@ fn s3_a_package_with_an_external_step_needs_revision_47_and_an_earlier_range_ref
     let with_external = [EXTERNAL_REVISION, EXTERNAL_REVISION];
     let without_external = [3, 15];
 
-    assert_eq!(own, [3, EXTERNAL_REVISION + 10]);
+    assert_eq!(own, [3, EXTERNAL_REVISION + 11]);
     assert!(package_edge_holds(own, with_external));
     assert!(!package_edge_holds(earlier, with_external));
     assert!(package_edge_holds(own, without_external));

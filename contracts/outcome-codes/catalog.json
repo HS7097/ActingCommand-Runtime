@@ -10268,7 +10268,7 @@
           "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names no target of the package's recognition pack; json_pointer /operations/<i>/expect_after/<list>/<j>."
         },
         "expect_target_kind": {
-          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that is not judged on one frame: no template or colour target (located text, a value test, a check, an OCR, model or digest target), or one under target consensus; json_pointer /operations/<i>/expect_after/<list>/<j>."
+          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that is not judged on one frame: no template, colour or colour share target (located text, a value test, a check, an OCR, model or digest target), or one under target consensus; json_pointer /operations/<i>/expect_after/<list>/<j>."
         },
         "expect_target_unreachable": {
           "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that stands in the rules (required, any_of, optional, forbidden) of neither the operation's from page nor one of its destinations, directly or as a member of a check there; json_pointer /operations/<i>/expect_after/<list>/<j>."
@@ -12553,7 +12553,7 @@
     },
     "privacy_rect_kind": {
       "description": "The library uses privacy_rect_kind to identify a package read region or regression scene rectangle. No command in this build reports these privacy findings.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PrivacyRectKind"
@@ -12570,6 +12570,9 @@
         },
         "color_digest": {
           "description": "The region supplies a color digest."
+        },
+        "color_share": {
+          "description": "The region is the area of a color probe that asks for a share of near pixels (since package 58)."
         },
         "ocr": {
           "description": "The region belongs to an OCR target not used as a layout feature."

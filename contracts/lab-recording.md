@@ -6252,7 +6252,7 @@ the package it came with.
   | target | the region pasted |
   |---|---|
   | template (a verify template, a page's anchor) | its `region`, the search area (`--template`'s search, else the mark's region), and its colour check's `region` when it declares one |
-  | colour probe, colour digest | its `region` |
+  | colour probe, colour digest, colour share | its `region` |
   | OCR target (an OCR mark, a located-text mark, a value test's side, a select slot's name) | its `region` |
   | NN target | its `region` |
   | check (`all_of`, `any_of`), value test, click-only target | none of its own: a check's members and a value test's sides are targets of the package themselves, and a click-only target reads nothing |

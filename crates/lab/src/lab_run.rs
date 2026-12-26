@@ -24,6 +24,7 @@ const ROI_TEMPLATE_SCORE_EPSILON: f32 = 0.01;
 const ROI_TEMPLATE_POSITION_EPSILON: i32 = 1;
 const ROI_COLOR_DISTANCE_EPSILON: f32 = 2.0;
 const ROI_COLOR_MEAN_EPSILON: u8 = 2;
+const ROI_COLOR_SHARE_MILLI_EPSILON: u32 = 10;
 
 include!("lab_run/api.rs");
 include!("lab_run/execute.rs");

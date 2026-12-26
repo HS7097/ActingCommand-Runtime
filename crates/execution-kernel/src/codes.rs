@@ -473,8 +473,8 @@ actingcommand_contract::outcome_vocabulary! {
         ExpectTargetsOverlap => "expect_targets_overlap",
         /// A target names no target of the package's recognition pack.
         ExpectTargetUnknown => "expect_target_unknown",
-        /// A target is not judged on one frame: no template or colour target, or one under
-        /// target consensus.
+        /// A target is not judged on one frame: no template, colour or colour share target, or one
+        /// under target consensus.
         ExpectTargetKind => "expect_target_kind",
         /// A target stands in the rules of neither the operation's `from` page nor one of its
         /// destinations, directly or as a member of a check there.

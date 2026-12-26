@@ -180,6 +180,8 @@ pub enum BoxKind {
     ColorProbe,
     /// A colour digest's region.
     ColorDigest,
+    /// A colour share's region.
+    ColorShare,
     /// A plain OCR text area.
     TextArea,
     /// The region an OCR target locates its text in.
@@ -708,6 +710,7 @@ fn target_id(target: &RecognitionTarget) -> &str {
         RecognitionTarget::Ocr(target) => &target.id,
         RecognitionTarget::Nn(target) => &target.id,
         RecognitionTarget::ColorDigest(target) => &target.id,
+        RecognitionTarget::ColorShare(target) => &target.id,
         RecognitionTarget::Composite(target) => &target.id,
         RecognitionTarget::ValueTest(target) => &target.id,
     }
@@ -784,6 +787,13 @@ fn target_boxes(page: &str, target: &RecognitionTarget, boxes: &mut Vec<Declared
             digest.region,
             positional,
             digest.display_anchor,
+        ),
+        RecognitionTarget::ColorShare(share) => add(
+            BoxKind::ColorShare,
+            "region",
+            share.region,
+            positional,
+            share.display_anchor,
         ),
         RecognitionTarget::Ocr(ocr) => {
             if let PackRegion::Rect(rect) = &ocr.region {

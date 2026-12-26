@@ -8,8 +8,8 @@
 //!
 //! - **What is in it**, in the pack's order: each target in `targets` with what it reads of its
 //!   own (a template's search area, `region`, where `record mark` writes the crop with its margin,
-//!   then its colour check's region; a colour or colour digest probe's region; an OCR or NN
-//!   target's region); then, layout by layout, what a candidate layout reads itself: its shared
+//!   then its colour check's region; a colour, colour digest or colour share probe's region; an
+//!   OCR or NN target's region); then, layout by layout, what a candidate layout reads itself: its shared
 //!   OCR read (`shared_ocr.region`, as declared, of a layout of either kind: since #463 SEL-2L-b a
 //!   `repeated_anchor` layout's covers its readable band), then (fix round 1) each feature that
 //!   reads its target at an `offset`, where the kernel reads it: in a `fixed_slots` layout once per
@@ -69,6 +69,8 @@ pub enum PackReadKind {
     Color,
     /// A colour digest's region.
     ColorDigest,
+    /// A colour share's region.
+    ColorShare,
     /// An OCR target's region, when no candidate layout reads the target as a feature.
     Ocr,
     /// An NN target's region.
@@ -339,6 +341,14 @@ impl RecognitionPack {
                     &self.own_shifts(&digest.id),
                     None,
                 )),
+                // No sample moves a colour share: consensus takes none.
+                RecognitionTarget::ColorShare(share) => reads.regions.push(region(
+                    &share.id,
+                    PackReadKind::ColorShare,
+                    PackReadArea::Rect(share.region),
+                    &[],
+                    None,
+                )),
                 RecognitionTarget::Ocr(ocr) => {
                     reads.regions.push(region(
                         &ocr.id,
@@ -598,6 +608,7 @@ impl RecognitionPack {
                 Some((PackReadKind::ColorDigest, digest.region))
             }
             RecognitionTarget::Nn(_)
+            | RecognitionTarget::ColorShare(_)
             | RecognitionTarget::ClickOnly(_)
             | RecognitionTarget::Composite(_)
             | RecognitionTarget::ValueTest(_) => None,
