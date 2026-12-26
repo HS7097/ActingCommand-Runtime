@@ -37,12 +37,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not delete a staging file after an artifact write was abandoned, failed or rolled back, so unpublished bytes stay on disk. It is usually a secondary cause beside the failure that ended the write, and the top code when an otherwise sound stream was abandoned. In a running Runtime it halts the whole Runtime, even beside a failure that alone would not, with a few exceptions. When a run had already ended with a fatal failure of its own instance, for example of its input backend, this code can stand only in that failure's text, as diagnostic_cleanup, and then only that instance is fenced. When a run ends because the ledger did not finish the run's last read in its time or budget, it can likewise stand only in that failure's text, and then only that run fails. A failed attachment of an external step is dropped, this cause with it, when an earlier attachment failed or the step's process tree was not confirmed empty.",
+      "common_causes": "Another program may hold the staging file open, or deleting it may be denied. A file that is already gone is not an error here.",
+      "handling": "Read the failure it accompanies first: that one says why the write ended. When host_halted is true, actingd stops; a scheduled run has no receipt, so read actingd's final line. Where this code stands only in another failure's text, as diagnostic_cleanup, that failure decides: if it did not halt the Runtime, the run failed, its instance is fenced (instance_resources_fenced) when that failure was the instance's own, and one leftover file remains. Find what blocked the deletion, and after the restart check in the ledger what the interrupted run or request had already done before repeating it. The leftover file has .partial- in its name; no ledger record names it and this build never collects it, so it only takes space. In an offline restore only that restore fails. Files the frame cleaner could not delete or move are reported as frame_retention_remove_failed or frame_retention_move_failed, not here."
     },
     "artifact_collision": {
       "category": "error",

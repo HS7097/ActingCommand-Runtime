@@ -394,8 +394,8 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `emulator_relief_ended` | info | none | 0.12.105 | active | settled | written | Commit headroom reached the relief threshold and the host closed a previously reported shortage episode. |
 | `emulator_relief_unavailable` | warning | none | 0.12.105 | active | pending | written | The result (#503 MEM-R): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) stayed below the relief line in effect… |
 | `emulator_restart_previous_instance_running` | error | environment_fault | 0.12.9 | active | settled | written | The restart could not confirm that the previous emulator exited after a stop timeout. |
-| `emulator_restart_start_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | An operator emulator restart whose Stop phase was confirmed and whose Start phase failed: the provider's launch failed or its readiness wait expired. |
-| `emulator_restart_stop_failed` | error | environment_fault | 0.12.0 | active | pending | TBD | An operator emulator restart (a Stop phase and then a Start phase under one instance admission guard) whose Stop was not confirmed: the provider's shutdown… |
+| `emulator_restart_start_failed` | error | environment_fault | 0.12.0 | active | settled | written | An operator's emulator restart confirmed its Stop phase, but MuMuManager's launch in the Start phase failed or its readiness wait expired. |
+| `emulator_restart_stop_failed` | error | environment_fault | 0.12.0 | active | settled | written | An operator's emulator restart failed because its Stop phase was not confirmed, whatever its Start phase did. |
 | `emulator_state_read_failed` | warning | none | 0.12.9 | active | settled | written | The host could not read emulator state during a check or watch operation. |
 | `emulator_stop_process_unverified` | warning | none | 0.12.0 | active | settled | written | The host accepted Stop without verifying that the instance's device process had exited. |
 | `emulator_stopped_commit_short` | warning | none | 0.12.105 | active | settled | written | The host stopped an emulator to relieve low commit headroom. |
@@ -468,7 +468,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `frame_retention_counter_failed` | warning | none | 0.11.5 | active | settled | written | A frame reached its kept folder, but retention could not update the counter that tells other readers about moves. |
 | `frame_retention_lock_remove_failed` | warning | none | 0.12.9 | active | settled | written | The frame cleaner deleted a due frame or diagnostic JSON object, or moved a frame into its kept folder, but could not delete its use lock file. |
 | `frame_retention_move_failed` | warning | none | 0.11.5 | active | settled | written | Retention could not move a Lab or error frame to its kept folder and stopped scheduling that frame in this cleaner. |
-| `frame_retention_remove_failed` | warning | none | 0.11.5 | active | pending | written | The frame cleaner could not delete a due frame at its object key for another reason than a held or absent file. |
+| `frame_retention_remove_failed` | warning | none | 0.11.5 | active | settled | written | The frame cleaner could not delete a due frame, a diagnostic JSON object or an emptied kept folder, for another reason than it being in use or gone. |
 | `goal_page_view_declaration_absent` | error | none | 0.12.104 | active | pending | written | Workflow #455 RR4b-1 fix round 1 (contracts/runtime-interface.md, "Goal request kinds"; runtime-client 15): a GoalPageView with a cursor reached a page that is… |
 | `goal_page_view_declaration_moved` | error | none | 0.12.104 | active | settled | written | The goal page cursor identifies a different declaration. |
 | `goal_page_view_records_moved` | error | none | 0.12.104 | active | settled | written | The goal records cursor refers to another records version. |
@@ -704,7 +704,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `owner_released` | info | none | 0.12.0 | active | settled | written | The start released the previous owner, whose process had exited although its last journal record declared resources in use or unconfirmed: owner_pid is that… |
 | `owner_resource_unconfirmed` | error | none | 0.12.0 | active | settled | written | The host blocked ownership transfer or a disposition change because release of owner resources was not established. |
 | `owner_revision_overflow` | error | none | 0.12.0 | active | settled | written | The last record of the owner journal already carries the largest 64-bit revision, so the next owner record could not be numbered. |
-| `owner_sync_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner sync failed. |
+| `owner_sync_failed` | error | none | 0.12.0 | active | settled | written | A complete owner record was written to owner.lock, but syncing it to disk failed. |
 | `owner_unlock_confirmation_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner unlock confirmation missing. |
 | `owner_unlock_daemon_active` | error | none | 0.12.0 | active | settled | written | The retained-owner unlock operation could not take the exclusive owner file lock. |
 | `owner_unlock_failed` | error | none | 0.12.0 | active | settled | written | The host appended an inactive owner record but the explicit journal unlock failed. |
@@ -1086,11 +1086,11 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_stop_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | The rung would stop before Start if a successful Stop still showed a running process. |
 | `release_fact_identity_conflict` | fatal | none | 0.12.0 | active | settled | written | At start, the release reconciliation found two ledger records where only one may exist. |
 | `release_failure_fact_undurable` | error | none | 0.12.0 | active | settled | written | A release switch was rolled back, but its failure record could not be built, written or read back, which halts the host. |
-| `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
+| `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | settled | written | At start, the failure record of a release switch comes after its intent, has the intent's origin and transition data and says not_performed, but the links of… |
 | `release_intent_origin_invalid` | fatal | none | 0.12.0 | active | settled | written | At start, a release.transition_intent record in the ledger names a source, module or actor other than the Runtime. |
-| `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
+| `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | settled | written | At start, the activated or rolled_back record of a release switch does not come after its intent in the ledger. |
 | `release_intent_payload_invalid` | fatal | none | 0.12.0 | active | settled | written | At start, a record of type release.transition_intent was read without a transition-intent payload. |
-| `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
+| `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | settled | written | At start, the activated or rolled_back record of a release switch does not agree with its intent. |
 | `release_outcome_payload_invalid` | fatal | none | 0.12.0 | active | settled | written | At start, the record chosen as the outcome of a release switch had neither an activated nor a rolled_back payload. |
 | `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | settled | written | Reading release records at a start, the host received one whose ledger sequence was not after the last one read, or was past the head it reads through. |
 | `release_recovery_member_invalid` | error | none | 0.12.0 | active | settled | written | Startup recovery would stop if a release pointer reached the fact migration loop. |

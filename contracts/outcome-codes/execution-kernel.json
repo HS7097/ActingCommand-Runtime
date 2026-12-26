@@ -194,12 +194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's reply channel closed before the reply arrived.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "One instance's session worker took a command, but ended or dropped the reply channel before it answered. After an input, an application command or a session close it is not known whether the command took effect; a capture, a frame request or a geometry read presses nothing. That session is given up. Normally only this instance's work fails and the Runtime goes on; host_halted says when the Runtime stopped too, except on the receipt of a direct run, where it may mark only that the failure was fatal for that run.",
+      "common_causes": "The worker thread panicked inside a device backend while it ran the command, or it had already ended on an earlier failure while the command waited in its queue.",
+      "handling": "Do not send the input or application command again on this result. Find the original step by operation and request_id: a failed record of it whose effect is indeterminate may have been carried out. Look at a new frame, then decide. The instance is fenced (instance_resources_fenced) when an input of a scheduled run or of a package the Runtime starts itself meets this, when an application command meets it, when a second session in a row is lost at a capture or when the session's close is not confirmed: recover it before more work. On the receipt of a direct run host_halted true does not show that the Runtime stopped: read the Runtime's status first and restart it only when it is halted or does not answer. On any other receipt host_halted true means that it stopped: restart it. After a restart check the instance's state first. Look in the daemon log for a panic of the actingcommand-execution-session thread at that time and report it as a defect."
     },
     "execution_session_close_pending": {
       "category": "error",
@@ -1377,12 +1377,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task operation's input sampling declaration is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not draw a point in an input box, record how it was drawn, or split a path drag's time over its segments. This build has no path that emits it: each box is checked against the task's resolution before a point is drawn in it.",
+      "common_causes": "None in this build. A box with no size or outside the resolution is refused earlier as contained_task_operation_invalid or contained_task_input_out_of_bounds, and the configured touch sampling values are held to their ranges when the configuration is read.",
+      "handling": "Treat it as a broken kernel invariant. Keep the run's events and the package, report a defect and do not retry. The input being drawn was not sent, but earlier steps may have sent theirs, so check their recorded effects. A Lab press given --seed whose box has a negative place or reaches past the 32-bit range answers validation_failed and names this code only in its message: correct the box."
     },
     "contained_task_outcome_declaration_invalid": {
       "category": "error",
@@ -3055,12 +3055,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select dry run's frame is not the step's page.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline check of a select step or list reading found that a saved frame it judged does not show the page the step starts from. A scan replay and a package list check ask this of the first frame of their sequence; a recording's self-test asks it of every frame it tries and names the refused one in frame_id or frame, or gives a list, frames, whose first entry is the one meant. The check reads saved frames only, sent nothing to a device and gave no decision or list. A running task does not report this code.",
+      "common_causes": "The frame shows another page, or none the package recognizes, for example because the sequence does not begin where the step was dispatched. In a recording's self-test, for a scrolling select too, also a frame on which several of the package's pages passed.",
+      "handling": "In a scan replay or list check take the first frame, in a recording's self-test the one its answer names (frame_id, frame, or the first of frames), and compare it with the page the step starts from; the failure detail, where the answer gives one, names the pages that matched. Give a replay or list check a sequence that begins with the frame the step was dispatched on. If the frame is the right one, correct the pages' targets in the package or the recording so that only the step's page passes there, then repeat the check. Nothing on a device needs to be repaired for it."
     },
     "selection_scan_start_unconfirmed": {
       "category": "error",
@@ -4805,10 +4805,10 @@
     "observation_after_input": {
       "owner": "execution-kernel",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #386 SR-1: the observation that waits for a step's destination after its input (or a linear task's intermediate or retry-decision page) whose sampling timed out."
+      "description": "Watch the screen after a step's action for its destination or intermediate page, for any page of the package when the step names none, or to decide whether to act again; a step that declares an observation window keeps watching here after its destination has shown. A wait step, which takes no action, watches for its destination here too."
     },
     "observation_page_wait": {
       "owner": "execution-kernel",

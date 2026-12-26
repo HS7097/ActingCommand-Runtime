@@ -154,12 +154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection source unproven.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored approval row matches no approval decision in the ledger at its recorded position, so the Runtime refused to rebuild its approval rows from the ledger. The row's own digest and tag are right, but its key or exact bytes differ from the approval.decision event at that position, or no such event is there. No row was rewritten and no decision was recorded. A start that meets it is refused; a running Runtime halts when it meets it while admitting a dispatch that names approvals or promoting a proposal.",
+      "common_causes": "The row in projection_entries (namespace approval.latest.v1) may come from another copy of the same state root, the event it was written from may be gone from the ledger, or a build that encodes a decision differently may have written the row. This build writes a decision's event and row in one transaction, so normal work or a crash does not cause it. Every start compares all these rows, so a running Runtime meets it only if the database changed after its start.",
+      "handling": "Restarting does not help while the row is there: every start compares the rows again and is refused, and a watchdog only repeats that until its start budget is used (watchdog_budget_exhausted). What needs repair is the stored record. Keep the state root unchanged; the outcome does not name the row, so on a copy of runtime-state.sqlite compare the ledger_sequence and payload of each approval.latest.v1 row with the approval.decision event at that position. If it began with a change of build, name both builds in the report. No command of this build removes or rewrites the row; check-config and ledger-maintenance verify do not make this comparison, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; do not edit the row and do not record the approval again. If host_halted is true, the dispatch or promotion that met it was not carried out; check the ledger after recovery before asking for it again."
     },
     "approval_projection_transaction_failed": {
       "category": "error",
@@ -534,12 +534,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy detection quota projection conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A planning signal that carries a detection budget does not fit the stored quota row of its instance and window, so the signal was not stored. The row stands at a later ledger position than the signal, or at the same position without the signal's own row or with other usage. A start checks this while it replays the signals after the stored planning checkpoint: that page is not stored and the Runtime does not start. A running Runtime checks it when a policy evaluation records a new signal: event and rows are rolled back together and the whole Runtime halts.",
+      "common_causes": "At a start: the checkpoint row is missing or older than the quota row, so signals already counted are replayed, and the first of several signals of one window is then behind the stored total. While running: the quota row names a ledger position that the ledger has not reached, which no start checks. Both point to rows removed or replaced outside the Runtime; this build writes the signal, quota and checkpoint rows in the event's own transaction, so normal work or a crash does not cause it.",
+      "handling": "After a refused start, restarting does not help: each start replays from the same checkpoint and stops at the same page, and a watchdog only repeats that until its start budget is used (watchdog_budget_exhausted). A policy evaluation leaves no request receipt, so for a halt read the daemon's final outcome; later receipts have host_halted true. After such a halt a restart may come up and halt again at the next detection signal of the same instance and window. In both cases the stored rows need repair: keep the state root unchanged, and on a copy of runtime-state.sqlite compare the rows of policy.detection-quota.v1 and policy.planning-signal.v1, its checkpoint entry among them, with the policy.planning_signal_observed events that carry a detection budget. No command of this build repairs these rows; ledger-maintenance verify does not make this comparison, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect. Do not delete the quota or checkpoint row and do not take the usage as zero."
     },
     "policy_detection_quota_projection_encode_failed": {
       "category": "error",
@@ -1314,12 +1314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline member conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup found a record of the frozen release baseline that does not fit the other stored release data, so the Runtime refused to start. The record is filed under another key than its own, at another ledger position than the baseline, or the release tables no longer hold the same generation, switch or pointer. The data is stored, so every later start is refused the same way; no instance was prepared.",
+      "common_causes": "After the baseline was frozen, a row of release_generations, release_transitions or release_pointer_history may have been removed or replaced outside the Runtime, for example that of a staged release never switched to. A baseline row may also come from another copy of the database.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). In runtime-state.sqlite compare the rows of namespace release.legacy.members.v1 in projection_entries with the three release tables, and their ledger_sequence with that of the row boundary of namespace release.sources.v1 in the same table (the sequence column of ledger_events is stored in another form). No command of this build repairs these rows, and each carries an integrity tag, so do not edit them. Keep the whole state root, put back an earlier complete copy of it if there is one, knowing that later records are lost, and report a defect."
     },
     "release_baseline_member_limit": {
       "category": "fatal",
@@ -1374,12 +1374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline members missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start found a different number of frozen release member entries than the release baseline declares, and refused. The baseline is the state document release.legacy.baseline; its members are the projection_entries rows of namespace release.legacy.members.v1. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "Outside the Runtime, member rows were deleted, or rows with a valid integrity tag were added to that namespace. The Runtime writes the baseline and all its member rows in one transaction and never writes that namespace again. Whole tables taken from another copy of the state root do not lead here: they hold the same member rows or are refused earlier, for example as release_boundary_source_missing, release_source_fact_mismatch or release_ledger_source_reference_mismatch.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then compare the members count in the baseline document with the rows of that namespace, and those rows with the release generations, transitions and pointer history. This build has no command that rebuilds them, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_baseline_query_failed": {
       "category": "error",
@@ -1454,12 +1454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary history conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start found that the release baseline document is not the single first revision it must be, and refused. The document release.legacy.baseline must have schema release.atomic.v1, revision 1, no predecessor and exactly one history row, equal to it. No path in this build writes records that lead to it. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "None in this build: the Runtime writes this document once, as revision 1, and refuses every other write to that key, and the history table holds one row per revision. A document whose revision has no history row with the same payload digest is refused earlier as state_document_history_missing, and a row whose integrity tag does not fit as state_document_integrity_mismatch. Seeing this code means that another program wrote rows of this key with this state root's integrity key, or that an internal invariant broke.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then compare the state_documents row of that key with its state_document_history rows: schema_version, revision, previous_payload_sha256 and payload_sha256. This build has no command that corrects them, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_boundary_migration_conflict": {
       "category": "fatal",
@@ -1934,12 +1934,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release manifest invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A release manifest did not decode or broke the release-set contract: a stored one, or, at operation stage_release, one offered for staging. Stored: a row of release_generations is bad. A start reads every such row while it opens the state database, so the start is refused; check-config on an existing state root, and every ledger-maintenance pass but the default verify of a formal root, read them too and only that command fails. Offered: the staging was refused before any file was copied or anything was recorded, and a Runtime does not halt. No program of this build stages a release, so this build only meets the stored case.",
+      "common_causes": "Stored: the row was edited or damaged outside the Runtime, or written by a build with another manifest schema. The release ID follows from the rest of the manifest, so an edit of its content normally shows here; a manifest that is valid in itself but does not fit its row is release_generation_integrity_mismatch. Offered: an unsupported schema version, a version, identifier or digest in the wrong form, no resources or more than 64, resources repeated or out of order, or a release ID that does not follow from the content.",
+      "handling": "Read operation first. Any operation but stage_release, normally read_release_generations, is a stored row, and the stored record is what needs repair. Restarting does not help: the same row refuses every start, and a watchdog only repeats that until its start budget is used (watchdog_budget_exhausted). Keep the state root unchanged; the outcome does not name the release, so on a copy of runtime-state.sqlite compare each manifest_json in release_generations with the manifest in that release's release.staged event in the ledger. From ledger-maintenance the row may be in the backup it read. From check-config beside a running Runtime, that Runtime goes on, but its next start will be refused. No command of this build corrects the row, and ledger-maintenance backup and restore stop at the same check. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect, then start the Runtime yourself; do not edit the row to make it pass. stage_release is an offered manifest: nothing was stored and the state root needs no repair. This build has no command that stages a release, so report the call as a defect and do not repeat it with the same manifest."
     },
     "release_pointer_changed": {
       "category": "error",
@@ -2314,12 +2314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source fact mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because the stored link between a release record and its ledger event does not fit that record, although the event itself was found and verified. A restart reads the same link and is refused again.",
+      "common_causes": "The digest kept in the link may differ from the digest of the stored record, for example when the release baseline document and its link come from copies of the state root that each froze their own baseline. A link at another ledger position and an event that did not come from the Runtime are refused here too; the Runtime rules both out when it writes a link.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. On a copy of runtime-state.sqlite, read the release.sources.v1 entries in projection_entries: key boundary links the state document release.legacy.baseline, generation.<release id> a staged release and transition.<transition id> a switch. Look at boundary first: its object_sha256 must equal the payload_sha256 of that document's state_documents row, and in practice only this digest can differ. The object_sha256 of a generation or transition entry is the digest of the link's own encoding of the record; no column of release_generations or release_transitions holds it, so do not compare it with manifest_sha256. In every entry the ledger_sequence column must equal the sequence in the entry's payload, and the ledger_events row with its event_id must name the Runtime as origin_source, origin_module and origin_actor; the outcome does not name the entry. No command of this build repairs these records, ledger-maintenance restore included, and check-config and ledger-maintenance verify do not make this comparison. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; never write or delete single rows."
     },
     "release_source_fact_missing": {
       "category": "fatal",
@@ -2674,12 +2674,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A release transition did not decode or broke its field rules: a stored one, or the data of a release switch being prepared. Stored: a row of release_transitions is bad. A start reads every such row while it opens the state database, so the start is refused; check-config on an existing state root, and every ledger-maintenance pass but the default verify of a formal root, read them too and only that command fails. Switch data: the switch was refused before the active release changed. No program of this build starts a switch, and its data is built from records already checked, so this build only meets the stored case.",
+      "common_causes": "Stored: the row was edited or damaged outside the Runtime, or written by a build with another record format. It is not valid JSON, has an unknown, missing or malformed member, has pointer revision zero, or names the same release as both previous and new. A row that decodes but does not match its key or integrity tag is release_transition_integrity_mismatch. Switch data: none known in this build; a request for the release that is already active is refused earlier as release_already_active.",
+      "handling": "Read operation first. read_release_transitions, or release_baseline and verify_release_fact later in the same start, is a stored row, and the stored record is what needs repair. Restarting does not help: the same row refuses every start, and a watchdog only repeats that until its start budget is used (watchdog_budget_exhausted). Keep the state root unchanged; the outcome does not name the row, so on a copy of runtime-state.sqlite compare each data_json in release_transitions with the transition in the ledger's release.activated and release.rolled_back events. From ledger-maintenance the row may be in the backup it read. From check-config beside a running Runtime, that Runtime goes on, but its next start will be refused. No command of this build corrects the row, and ledger-maintenance backup and restore stop at the same check. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect, then start the Runtime yourself; do not edit or delete the row by hand. preview_release_transition, prepare_release_transition or commit_release_transition is the data of a switch: seeing it means an internal rule broke. Keep the evidence, report the defect and do not repeat the switch."
     },
     "release_transition_manifest_changed": {
       "category": "error",
@@ -2714,12 +2714,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a release switch recorded in the ledger (release.activated or release.rolled_back) that has no row in release_transitions, so the Runtime refused to start. The release tables agreed among themselves before this check; only the ledger knows of the switch. The same records refuse every later start.",
+      "common_causes": "Outside the Runtime, all rows of the switch were removed from the State tables or set back to older ones: those in release_transitions and release_pointer_history, the pointer and the release.sources.v1 entry. The State tables and the ledger are in one file, runtime-state.sqlite, and the store commits a switch and its ledger record in one transaction, so neither a crash alone nor an older copy of that file parts them.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Keep the state root unchanged and compare the transition in the ledger record (its ID, release and pointer revision) with release_transitions, release_pointer_history and the release.sources.v1 entries of projection_entries. No command of this build writes the row again from the ledger, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones or whose ledger ends before the current one. Restore the state root as a whole from an earlier backup, the database file (the ledger is in it) and its key from the same copy, or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_transition_pointer_missing": {
       "category": "fatal",
