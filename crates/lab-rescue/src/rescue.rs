@@ -2951,9 +2951,10 @@ fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>)
 /// change was composed from: the swap and the step `apply_change`, with no hold and no pause; with no
 /// Runtime running, after the stopped rule, the swap alone, which the next start reads. Its answer
 /// has the change's members, `backup`, `runtime_running`, `applied`, the other runners that took
-/// effect with it (`also_takes_effect`, journalled with the change) and the steps `check_config`,
-/// `dry_run`, `apply` (or `swap`); an apply with no answer leaves the file, `next` naming `op
-/// resume` and `undo`.
+/// effect with it (`also_takes_effect`, journalled with the change), External runners E4 the tasks a
+/// pause still holds over a runner it registered when the Runtime names any (`paused_tasks`), and the
+/// steps `check_config`, `dry_run`, `apply` (or `swap`); an apply with no answer leaves the file,
+/// `next` naming `op resume` and `undo`.
 fn runner_commit(
     context: &Context<'_>,
     paths: &Paths,
@@ -3066,11 +3067,11 @@ fn runner_commit(
     }
     let translated = module_answer(context, ended.clone());
     let mut result = translated.members;
+    let mut paused = None;
     let last = if live {
-        result.insert(
-            "evidence".to_owned(),
-            instance_change::applied(context.host, paths, &operation_id),
-        );
+        let evidence = instance_change::applied(context.host, paths, &operation_id);
+        paused = runner_change::paused_tasks(&evidence);
+        result.insert("evidence".to_owned(), evidence);
         "apply"
     } else {
         "swap"
@@ -3084,6 +3085,9 @@ fn runner_commit(
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     members.insert("applied".to_owned(), Value::Bool(live && !already));
     members.insert(runner_change::ALSO.to_owned(), also);
+    if let Some(paused) = paused {
+        members.insert(runner_change::PAUSED_TASKS.to_owned(), paused);
+    }
     external_runner::with_warnings(&mut members, &warnings);
     let done = install::done(command)
         .install_operation_id(operation_id)
