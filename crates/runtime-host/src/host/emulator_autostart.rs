@@ -212,6 +212,23 @@
 //! (`relief_memory`); the emulator it stops is started again only by an automatic start, which this
 //! gate holds until the commit is back at the reserve.
 //!
+//! #503 MEM-5 (0.12.191; `contracts/emulator-control.md`, "Physical memory"; the coordinator's
+//! rulings of 12-26, after two automatic starts on a host whose physical memory was nearly used up
+//! filled it, its commit far from its limit): once the commit and the spacing let a claim go on, the
+//! gate asks the host's available physical memory too (`actingcommand_host_metrics::
+//! sample_physical_memory`, read beside the commit, at once and every 5 s): below
+//! `emulator_control.start_memory_reserve_bytes` the claim is held as the gate holds one, with the
+//! turn and its key, for at most `emulator_control.start_memory_wait_ms` from when the memory first
+//! held it; then it goes on all the same, since short physical memory only slows the host and a
+//! host that stays full would otherwise start nothing again. Told once per short episode of the
+//! host (`emulator_autostart_memory_short`), then `emulator_autostart_memory_ready` or, waited out,
+//! `emulator_autostart_memory_waited_out`; a read that fails holds nothing and is recorded with its
+//! own code once per failing streak. The key `0` asks and reads nothing. The ladder's
+//! emulator-restart rung is never held for it: it is not asked (it stops before it starts), and an
+//! automatic start that holds the turn waiting for it holds no rung behind
+//! (`StartGateMemory::holder_waits_memory`). A person's, an agent's or the Lab's control never asks.
+//! A test build without the seam (`RuntimeHostConfig::with_physical_memory_for_test`) asks nothing.
+//!
 //! Workflow #511 HOSTDESK-2 (0.12.114; `contracts/emulator-control.md`, "Where the emulator host
 //! runs"): before the gate, every automatic start (the claim that holds the turn, at every tick;
 //! the ladder's rung, once) asks where the emulator host program runs (`host_placement_holds`,
@@ -230,7 +247,7 @@ use super::*;
 use crate::InstanceState;
 use crate::codes::{HostCode, HostLocation};
 use actingcommand_contract::outcome::Code;
-use actingcommand_host_metrics::{CommitSample, NetworkConnectivity};
+use actingcommand_host_metrics::{CommitSample, NetworkConnectivity, PhysicalMemorySample};
 use actingcommand_runtime_config::{EmulatorStartGateConfig, IdleAction};
 use std::sync::PoisonError;
 
@@ -241,7 +258,7 @@ const NETWORK_WAIT_MS: u64 = 600_000;
 /// How often the operating system's connectivity status is read during that wait (P3).
 const NETWORK_READ_INTERVAL_MS: u64 = 5_000;
 /// #503 MEM: how often the claim that holds the start turn reads the host's commit while the start
-/// gate holds it, as the network read.
+/// gate holds it, as the network read. #503 MEM-5: and the host's physical memory.
 const COMMIT_READ_INTERVAL_MS: u64 = 5_000;
 /// The key's TTL at its grant and at every renewal while the claim waits (H-5, review M-4).
 const AUTOSTART_HOLD_TTL_MS: u64 = 120_000;
@@ -350,7 +367,9 @@ type RungControlHook = (
 /// of the claim that holds the turn while the gate held it short at its latest ask (`holder_short`:
 /// set or cleared at each of its asks under the turn's lock, a pass clearing it there; cleared
 /// when where the emulator host program runs holds it before the gate, and when it leaves the
-/// turn). Memory only.
+/// turn). #503 MEM-5: and, of the physical memory, when the open short episode began, whether its
+/// reads are failing, and whether the claim that holds the turn was held for it at its latest ask
+/// (`holder_waits_memory`, set and cleared where `holder_short` is). Memory only.
 #[derive(Default)]
 struct StartGateMemory {
     last_start_returned_ms: Option<u64>,
@@ -359,6 +378,9 @@ struct StartGateMemory {
     rung_starting: Option<InstanceId>,
     ramping: BTreeMap<InstanceId, u64>,
     holder_short: Option<InstanceId>,
+    memory_short_since_ms: Option<u64>,
+    memory_reads_failing: bool,
+    holder_waits_memory: bool,
 }
 
 /// #503 MEM-4: the share the gate adds to its reserve for the emulators just started: how many it
@@ -396,6 +418,30 @@ struct CommitReads {
     latest: Option<CommitRead>,
 }
 
+/// #503 MEM-5: one read of the host's physical memory by the claim that holds the turn.
+#[derive(Clone, Copy)]
+enum MemoryRead {
+    Sample(PhysicalMemorySample),
+    Failed(Code),
+}
+
+/// #503 MEM-5: the physical memory reads of one claim while it holds the turn, as its commit reads,
+/// and when that memory first held it: its wait's bound counts from there.
+#[derive(Default)]
+struct MemoryReads {
+    next_read_ms: Option<u64>,
+    latest: Option<MemoryRead>,
+    held_since_ms: Option<u64>,
+}
+
+/// #503 MEM-5: what one asker of the start gate read: the commit, and, a claim alone, the physical
+/// memory.
+#[derive(Default)]
+struct GateReads {
+    commit: CommitReads,
+    memory: MemoryReads,
+}
+
 /// #503 MEM-3 (register §1.573): the start gate's verdict for one ask.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GateVerdict {
@@ -429,6 +475,10 @@ enum GateVerdict {
         credit_bytes: u64,
         overtaken: Option<InstanceId>,
     },
+    /// #503 MEM-5: an automatic start's claim only: the commit and the spacing let it go on, and the
+    /// host's available physical memory is below `emulator_control.start_memory_reserve_bytes`,
+    /// for less than `emulator_control.start_memory_wait_ms` so far.
+    MemoryShort,
 }
 
 impl GateVerdict {
@@ -548,8 +598,9 @@ pub(super) enum RungGate<'a> {
     Held(Outcome),
 }
 
-/// #503 MEM: what the start gate tells a person at one tick (at most one thing). #503 MEM-4: with
-/// the share of the emulators just started the gate added to its reserve then, if any.
+/// #503 MEM: what the start gate tells a person at one tick (at most one thing; #503 MEM-5: of the
+/// commit, and at most one of the physical memory). #503 MEM-4: with the share of the emulators
+/// just started the gate added to its reserve then, if any.
 enum GateNote {
     /// The episode's first short read.
     Short {
@@ -565,6 +616,22 @@ enum GateNote {
     },
     /// The first failed read of a streak: its code.
     Unknown(Code),
+    /// #503 MEM-5: the first read of the physical memory that held a start in this episode.
+    MemoryShort { sample: PhysicalMemorySample },
+    /// #503 MEM-5: the start that ends the episode goes on with this read, `elapsed_ms` after the
+    /// episode began.
+    MemoryReady {
+        elapsed_ms: u64,
+        sample: PhysicalMemorySample,
+    },
+    /// #503 MEM-5: the start goes on with this read all the same, `elapsed_ms` after the physical
+    /// memory first held it.
+    MemoryWaitedOut {
+        elapsed_ms: u64,
+        sample: PhysicalMemorySample,
+    },
+    /// #503 MEM-5: the first failed read of the physical memory of a streak: its code.
+    MemoryUnread(Code),
 }
 
 impl StartGateMemory {
@@ -661,7 +728,8 @@ impl StartGateMemory {
             return (GateVerdict::Spacing { retry_after_ms }, note);
         }
         // The start passes: the episode ends, told with the read that passed (a failed read or a
-        // reserve turned to 0 ends it without one).
+        // reserve turned to 0 ends it without one). #503 MEM-5: a claim's physical memory is asked
+        // after this (`decide_memory`) and may still hold it.
         if let Some(since) = self.short_since_ms.take()
             && let Some(CommitRead::Sample(sample)) = read
         {
@@ -672,6 +740,64 @@ impl StartGateMemory {
             });
         }
         (GateVerdict::Open, note)
+    }
+
+    /// #503 MEM-5: whether the host's available physical memory lets the claim that holds the turn
+    /// go on at `now_ms`, asked once `decide` lets it: `Open` or `MemoryShort`, and what to tell a
+    /// person. `reads` are the claim's own: its latest read (none while
+    /// `emulator_control.start_memory_reserve_bytes` is 0) and when the memory first held it. A read
+    /// at or above the reserve goes on, ending the short episode; one below it holds the claim until
+    /// `emulator_control.start_memory_wait_ms` after it first held it, and then goes on all the
+    /// same, ending the episode too, so that the next start's wait is told again. A failed read, or
+    /// none, holds nothing and ends the episode without a line of its end.
+    fn decide_memory(
+        &mut self,
+        now_ms: u64,
+        settings: EmulatorStartGateConfig,
+        reads: &mut MemoryReads,
+    ) -> (GateVerdict, Option<GateNote>) {
+        let sample = match reads.latest {
+            Some(MemoryRead::Sample(sample)) => sample,
+            Some(MemoryRead::Failed(code)) => {
+                self.memory_short_since_ms = None;
+                let told = std::mem::replace(&mut self.memory_reads_failing, true);
+                return (
+                    GateVerdict::Open,
+                    (!told).then_some(GateNote::MemoryUnread(code)),
+                );
+            }
+            None => {
+                self.memory_short_since_ms = None;
+                return (GateVerdict::Open, None);
+            }
+        };
+        self.memory_reads_failing = false;
+        if sample.available_bytes >= settings.memory_reserve_bytes {
+            let note = self
+                .memory_short_since_ms
+                .take()
+                .map(|since| GateNote::MemoryReady {
+                    elapsed_ms: now_ms.saturating_sub(since),
+                    sample,
+                });
+            return (GateVerdict::Open, note);
+        }
+        let held_since_ms = *reads.held_since_ms.get_or_insert(now_ms);
+        let elapsed_ms = now_ms.saturating_sub(held_since_ms);
+        if elapsed_ms >= settings.memory_wait_ms {
+            self.memory_short_since_ms = None;
+            return (
+                GateVerdict::Open,
+                Some(GateNote::MemoryWaitedOut { elapsed_ms, sample }),
+            );
+        }
+        let note = if self.memory_short_since_ms.is_none() {
+            self.memory_short_since_ms = Some(now_ms);
+            Some(GateNote::MemoryShort { sample })
+        } else {
+            None
+        };
+        (GateVerdict::MemoryShort, note)
     }
 
     /// #503 MEM: what is left at `now_ms` of `spacing_ms` since the latest emulator Start returned;
@@ -743,9 +869,12 @@ impl AutostartTurn {
     /// 0) is not held behind a holder the gate held short at its latest ask
     /// (`StartGateMemory::holder_short`): a restart stops before it starts, so it takes no commit
     /// a start held for want of commit is waiting for. Another rung's Start under way still holds
-    /// it.
+    /// it. #503 MEM-5 (the coordinator's rulings of 12-26, 4): no rung is held behind a holder that
+    /// waits for physical memory (`StartGateMemory::holder_waits_memory`), which holds no rung.
     fn rung_behind(&self, counts_own_stop: bool) -> Option<GateVerdict> {
-        if self.holder.is_some() && !(counts_own_stop && self.gate.holder_short.is_some()) {
+        let holder_waits =
+            self.gate.holder_waits_memory || (counts_own_stop && self.gate.holder_short.is_some());
+        if self.holder.is_some() && !holder_waits {
             Some(GateVerdict::Turn)
         } else if self.gate.rung_starting.is_some() {
             Some(GateVerdict::RungStarting)
@@ -776,14 +905,20 @@ impl AutostartTurn {
 
     /// The claim of `instance_id` released, handed off or yielded: it gives its turn back and
     /// contends no longer. EMU-HANG H8: whether the gate held it short goes with its turn.
-    /// EMU-HANG F6: the turn of another instance, at whatever place, stays as it is.
+    /// EMU-HANG F6: the turn of another instance, at whatever place, stays as it is. #503 MEM-5:
+    /// whether it waited for physical memory goes with its turn too, and with no claim left that
+    /// waits the short episode of that memory ends, so that a later start's wait is told.
     fn leave(&mut self, instance_id: InstanceId) {
         if self.holder == Some(instance_id) {
             self.holder = None;
             self.gate.holder_short = None;
+            self.gate.holder_waits_memory = false;
         }
         self.contenders
             .retain(|(_, contender)| *contender != instance_id);
+        if self.contenders.is_empty() {
+            self.gate.memory_short_since_ms = None;
+        }
     }
 
     /// The claim of `instance_id` was queued at its enqueue instead of granted: it contends no
@@ -1298,8 +1433,9 @@ impl HostShared {
         let mut network = NetworkWait::Reading {
             next_read_ms: granted_ms,
         };
-        // #503 MEM: the start gate's commit reads of this claim once it holds the turn.
-        let mut commit_reads = CommitReads::default();
+        // #503 MEM: the start gate's commit reads of this claim once it holds the turn; #503 MEM-5:
+        // and its reads of the physical memory.
+        let mut gate_reads = GateReads::default();
         // Workflow #511 HOSTDESK-2: its reads of where the emulator host program runs, likewise.
         let mut placement_reads = PlacementReads::default();
         loop {
@@ -1348,7 +1484,7 @@ impl HostShared {
                     .blackout_covering(pending.instance_id, &pending.instance_alias)?
                     .is_none()
                 && self.autostart_turn(|turn| turn.take(pending.position, pending.instance_id))?
-                && self.start_gate_open(pending, &mut commit_reads, &mut placement_reads)?
+                && self.start_gate_open(pending, &mut gate_reads, &mut placement_reads)?
             {
                 // The final checks just before the Start; emu-watch: the watch's claim reads the
                 // emulator status once more.
@@ -2106,18 +2242,21 @@ impl HostShared {
     /// host program is placed on the setting's desktop (`place_emulator_host`), which holds
     /// nothing; a recognition starts nothing and places nothing. EMU-HANG H8: held there, the claim
     /// is no longer one the gate holds short (`StartGateMemory::holder_short` cleared), so a rung
-    /// stays behind it.
+    /// stays behind it; #503 MEM-5: nor one that waits for physical memory.
     fn start_gate_open(
         &self,
         pending: &PendingAutostart,
-        reads: &mut CommitReads,
+        reads: &mut GateReads,
         placement: &mut PlacementReads,
     ) -> RuntimeHostResult<bool> {
         if self
             .host_placement_holds(pending.instance_id, &pending.instance_alias, placement)?
             .is_some()
         {
-            self.autostart_turn(|turn| turn.gate.holder_short = None)?;
+            self.autostart_turn(|turn| {
+                turn.gate.holder_short = None;
+                turn.gate.holder_waits_memory = false;
+            })?;
             return Ok(false);
         }
         let open = self
@@ -2150,12 +2289,16 @@ impl HostShared {
     /// its latest ask (`AutostartTurn::rung_behind`), in either look; its pass only by the credit
     /// then names that holder (`GateVerdict::Credited`'s `overtaken`). The holder's own ask sets or
     /// clears `StartGateMemory::holder_short` by its verdict under the same lock as the verdict,
-    /// so a holder that passes is behind no rung's look from that moment.
+    /// so a holder that passes is behind no rung's look from that moment. #503 MEM-5: a claim the
+    /// commit and the spacing let go on is then asked for the host's physical memory
+    /// (`StartGateMemory::decide_memory`, under the same lock, with the claim's own reads), and
+    /// `StartGateMemory::holder_waits_memory` is set or cleared by that verdict, so no rung is held
+    /// behind a claim that waits for it; a rung is not asked for it.
     fn start_gate(
         &self,
         asker: GateAsker<'_>,
         turn: GateTurn,
-        reads: &mut CommitReads,
+        reads: &mut GateReads,
     ) -> RuntimeHostResult<(GateVerdict, Option<RungStartMark<'_>>)> {
         #[cfg(test)]
         if self.commit_sample_for_test.is_none() {
@@ -2176,20 +2319,26 @@ impl HostShared {
         }
         let now_ms = self.monotonic_ms()?;
         let mut fresh = false;
+        let commit = &mut reads.commit;
         if settings.commit_reserve_bytes == 0 {
-            *reads = CommitReads::default();
-        } else if reads.next_read_ms.is_none_or(|next| now_ms >= next) {
-            reads.next_read_ms = Some(now_ms.saturating_add(COMMIT_READ_INTERVAL_MS));
-            reads.latest = Some(match self.read_commit() {
+            *commit = CommitReads::default();
+        } else if commit.next_read_ms.is_none_or(|next| now_ms >= next) {
+            commit.next_read_ms = Some(now_ms.saturating_add(COMMIT_READ_INTERVAL_MS));
+            commit.latest = Some(match self.read_commit() {
                 Ok(sample) => CommitRead::Sample(sample),
                 Err(code) => CommitRead::Failed(code),
             });
             fresh = true;
         }
-        let latest = reads.latest;
-        let (verdict, note) = self.autostart_turn(|held| {
+        let latest = commit.latest;
+        // #503 MEM-5: a claim's alone; the ladder's rung is not asked for physical memory.
+        let memory = &mut reads.memory;
+        if !rung {
+            self.read_gate_memory(now_ms, settings, memory);
+        }
+        let (verdict, note, memory_note) = self.autostart_turn(|held| {
             if rung && let Some(behind) = held.rung_behind(counts_own_stop) {
-                return (behind, None);
+                return (behind, None, None);
             }
             let (mut verdict, note) = held.gate.decide(
                 now_ms,
@@ -2199,20 +2348,26 @@ impl HostShared {
                 fresh,
                 credit_bytes,
             );
+            let mut memory_note = None;
             if rung {
                 if verdict.passes() {
                     held.gate.rung_starting = Some(asker.instance_id);
                 }
-                // EMU-HANG H8: past `rung_behind`, a holder of the turn is one held short.
+                // EMU-HANG H8: past `rung_behind`, a holder of the turn is one held short, or
+                // (#503 MEM-5) one that waits for physical memory.
                 if let GateVerdict::Credited { overtaken, .. } = &mut verdict {
-                    *overtaken = held.holder.and(held.gate.holder_short);
+                    *overtaken = held.holder;
                 }
             } else {
+                if verdict == GateVerdict::Open {
+                    (verdict, memory_note) = held.gate.decide_memory(now_ms, settings, memory);
+                }
                 // EMU-HANG H8: the holder's verdict, under the verdict's own lock.
                 held.gate.holder_short =
                     matches!(verdict, GateVerdict::Short { .. }).then_some(asker.instance_id);
+                held.gate.holder_waits_memory = verdict == GateVerdict::MemoryShort;
             }
-            (verdict, note)
+            (verdict, note, memory_note)
         })?;
         // #503 MEM-3 fix round 1: the mark set at the pass has its guard at once, so every way out
         // from here on clears it.
@@ -2224,10 +2379,35 @@ impl HostShared {
         } else {
             None
         };
-        if let Some(note) = note {
+        for note in [note, memory_note].into_iter().flatten() {
             self.record_start_gate(asker, settings, note)?;
         }
         Ok((verdict, mark))
+    }
+
+    /// #503 MEM-5: the claim's read of the host's physical memory, when `reads` says one is due (at
+    /// once and then every 5 s, as the commit's); none, and what was read forgotten, while
+    /// `emulator_control.start_memory_reserve_bytes` is 0. A test build without its seam reads
+    /// none.
+    fn read_gate_memory(
+        &self,
+        now_ms: u64,
+        settings: EmulatorStartGateConfig,
+        reads: &mut MemoryReads,
+    ) {
+        #[cfg(test)]
+        if self.physical_memory_for_test.is_none() {
+            return;
+        }
+        if settings.memory_reserve_bytes == 0 {
+            *reads = MemoryReads::default();
+        } else if reads.next_read_ms.is_none_or(|next| now_ms >= next) {
+            reads.next_read_ms = Some(now_ms.saturating_add(COMMIT_READ_INTERVAL_MS));
+            reads.latest = Some(match self.read_physical_memory() {
+                Ok(sample) => MemoryRead::Sample(sample),
+                Err(code) => MemoryRead::Failed(code),
+            });
+        }
     }
 
     /// #503 MEM-3 (register §1.573, rulings 1, 2 and 4): the ladder's emulator-restart rung asks
@@ -2268,8 +2448,7 @@ impl HostShared {
             idle_wake: false,
             own_stop,
         };
-        let (verdict, mark) =
-            self.start_gate(asker, GateTurn::Rung, &mut CommitReads::default())?;
+        let (verdict, mark) = self.start_gate(asker, GateTurn::Rung, &mut GateReads::default())?;
         let held = match verdict {
             GateVerdict::Open => {
                 // Workflow #511 HOSTDESK-3: the pass places the host program on the setting's
@@ -2322,7 +2501,8 @@ impl HostShared {
                 Outcome::new(HostCode::RecoveryEmulatorStartBehindAnother)
                     .retry_after_ms(retry_after_ms)
             }
-            GateVerdict::Turn | GateVerdict::RungStarting => {
+            // #503 MEM-5: `MemoryShort` holds an automatic start's claim alone; no rung is asked.
+            GateVerdict::Turn | GateVerdict::RungStarting | GateVerdict::MemoryShort => {
                 Outcome::new(HostCode::RecoveryEmulatorStartBehindAnother)
             }
         };
@@ -2432,6 +2612,39 @@ impl HostShared {
                     .failure_code(code)
                     .commit_reserve_bytes(reserve_bytes),
             ),
+            GateNote::MemoryShort { sample } => {
+                let outcome = Outcome::new(HostCode::EmulatorAutostartMemoryShort)
+                    .alias(alias)
+                    .memory_available_bytes(sample.available_bytes)
+                    .memory_total_bytes(sample.total_bytes)
+                    .memory_reserve_bytes(settings.memory_reserve_bytes);
+                let outcome = if asker.idle_wake {
+                    outcome.idle_action(IdleAction::StopEmulator.as_str())
+                } else {
+                    outcome
+                };
+                (EventSeverity::Warning, outcome)
+            }
+            GateNote::MemoryReady { elapsed_ms, sample } => (
+                EventSeverity::Info,
+                Outcome::new(HostCode::EmulatorAutostartMemoryReady)
+                    .alias(alias)
+                    .elapsed_ms(elapsed_ms)
+                    .memory_available_bytes(sample.available_bytes)
+                    .memory_total_bytes(sample.total_bytes)
+                    .memory_reserve_bytes(settings.memory_reserve_bytes),
+            ),
+            GateNote::MemoryWaitedOut { elapsed_ms, sample } => (
+                EventSeverity::Warning,
+                Outcome::new(HostCode::EmulatorAutostartMemoryWaitedOut)
+                    .alias(alias)
+                    .elapsed_ms(elapsed_ms)
+                    .memory_available_bytes(sample.available_bytes)
+                    .memory_total_bytes(sample.total_bytes)
+                    .memory_reserve_bytes(settings.memory_reserve_bytes),
+            ),
+            // #503 MEM-5: the read's own code says it; no gate code stands for it.
+            GateNote::MemoryUnread(code) => (EventSeverity::Error, Outcome::new(code)),
         };
         let at = HostLocation::RunEmulatorAutostart;
         let links = self.events.system_links()?.with_instance_id(
@@ -2464,6 +2677,16 @@ impl HostShared {
             return read();
         }
         actingcommand_host_metrics::sample_commit()
+    }
+
+    /// #503 MEM-5: the host's physical memory, read once by the sample the capture frame stores
+    /// budget from (a test build reads its seam).
+    fn read_physical_memory(&self) -> Result<PhysicalMemorySample, Code> {
+        #[cfg(test)]
+        if let Some(read) = &self.physical_memory_for_test {
+            return read();
+        }
+        actingcommand_host_metrics::sample_physical_memory()
     }
 
     /// #503 MEM: an emulator Start of any kind (an automatic start's, a person's, an agent's or the

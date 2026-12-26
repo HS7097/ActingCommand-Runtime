@@ -163,6 +163,9 @@ fn target_payload(
             .as_ref()
             .map(|value_test| Box::new(value_test.data.clone())),
         skipped: None,
+        // Ledger revision 19: no target asks for either yet.
+        color_share: None,
+        color_compare: None,
     }
 }
 

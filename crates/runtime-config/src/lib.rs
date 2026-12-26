@@ -282,6 +282,11 @@ mod gate_479_tpl_allow;
 #[cfg(test)]
 mod gate_503_mem4;
 
+// #503 MEM-5: the two keys of the physical memory an automatic start waits for, and the spacing's
+// default.
+#[cfg(test)]
+mod gate_503_mem5;
+
 // #503 EMU-UNSTOP: the switch of the end of an instance's own emulator process.
 #[cfg(test)]
 mod gate_503_emu_unstop;
