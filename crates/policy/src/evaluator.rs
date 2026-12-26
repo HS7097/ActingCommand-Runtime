@@ -2,6 +2,7 @@
 
 //! Deterministic scheduling decisions over compiled catalogs and pinned input snapshots.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -61,6 +62,9 @@ mod device_order;
 mod list_reading;
 // #506 S3 (register §1.565): whether anything of the evaluation bounds what a dispatch may spend.
 mod spend_bounded;
+// Workflow #522 BOOK-B4a-2: what the host gives of its instances' resource books, and how a key
+// with a row is read.
+mod books;
 
 use benefit::KnownBenefit;
 pub(crate) use benefit::manual_request;
@@ -68,6 +72,9 @@ pub use blackout::{
     Blackout, BlackoutEntry, BlackoutSources, BlackoutWindow, DayBoundaryDeferral, blackout_at,
     day_boundary_fit, next_blackout_start,
 };
+pub(crate) use books::with_amount_source;
+use books::with_book_keys;
+pub use books::{GivenBook, GivenBookState, GivenBooks};
 pub use capped::{
     CappedMemory, CappedRestore, CappedStateProblem, InstanceLineSet, InstancePoolLines,
     KeptConsumer, KeptEpisode, KeptMember, KeptRound, instance_valued_pool_ids,
@@ -576,6 +583,8 @@ impl LeftOutFacts {
     /// out for its pool's instance, so a pool whose reading is unknown raises no fact refresh
     /// demand: the refresh asks the instance's recognition maintenance package, whose marks never
     /// name a list's key, and the package that reads the list is scheduled by its own rule.
+    /// Workflow #522 BOOK-B4a-2: a key of the resource books given with them is left out of
+    /// nothing: its reading is asked for as any key's is.
     pub fn give_pool_readings(&mut self, readings: GivenPoolReadings) {
         for reading in readings.readings.values() {
             self.insert(&reading.instance_id, &reading.fact_key);
@@ -637,6 +646,9 @@ impl LeftOutFacts {
 /// fact pool's projected reading goes ([`project_fact_pools_with_readings`]), and every reader of
 /// a pool's reading takes the reading's freshness, or its reason, from here. Memory only: none of
 /// it enters a snapshot or decision identity beyond that number.
+///
+/// Workflow #522 BOOK-B4a-2: also what the host gives of its instances' resource books
+/// ([`GivenBooks`]), which every reader of a key that holds a row reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GivenPoolReadings {
     readings: BTreeMap<String, GivenPoolReading>,
@@ -645,6 +657,8 @@ pub struct GivenPoolReadings {
     /// whose scheduled run published the list record the readings were computed from, as the host
     /// noted it in memory when that run published it; none for a list another run published.
     readers: BTreeMap<String, BTreeMap<String, String>>,
+    /// Workflow #522 BOOK-B4a-2: the resource books of the instances whose books are in use.
+    books: GivenBooks,
 }
 
 /// #455 P2: the reading the host computed for one pool read from rows of a list.
@@ -717,9 +731,19 @@ impl GivenPoolReadings {
         self.readings.get(pool_id)
     }
 
-    /// Whether no pool was given a reading.
+    /// Whether no pool was given a reading and no instance's resource book is in use.
     pub fn is_empty(&self) -> bool {
-        self.readings.is_empty()
+        self.readings.is_empty() && self.books.is_empty()
+    }
+
+    /// Workflow #522 BOOK-B4a-2: gives the resource books in use, replacing those given before.
+    pub fn give_books(&mut self, books: GivenBooks) {
+        self.books = books;
+    }
+
+    /// Workflow #522 BOOK-B4a-2: the resource books in use.
+    pub fn books(&self) -> &GivenBooks {
+        &self.books
     }
 
     /// #455 RR3e ruling 2 (register §1.560): binds each list the readings were computed from (by
@@ -1728,38 +1752,99 @@ pub fn pool_capacity_with(
 }
 
 /// A pool's value at one evaluation: its snapshot and (#386 CF-5) the capacity it is held to.
-#[derive(Debug, Clone, Copy)]
+/// Workflow #522 BOOK-B4a-2: one read from a resource book holds its own snapshot, observed when the
+/// row was last set.
+#[derive(Debug, Clone)]
 pub(crate) struct PoolReading<'a> {
-    pub(crate) snapshot: &'a PoolValueSnapshot,
+    pub(crate) snapshot: Cow<'a, PoolValueSnapshot>,
     pub(crate) bound: PoolBound,
+}
+
+/// Workflow #522 BOOK-B4a-2: what the row in force of a pool's key gives beside the record's own
+/// reading.
+#[derive(Debug, Clone)]
+struct BookedPool<'a> {
+    /// The booked value: what every reader but a spending gate reads.
+    read: PoolReading<'a>,
+    /// The spendable value ([`GivenBookState::in_force`]).
+    spendable: PoolReading<'a>,
+    /// Whether the spending gates read the spendable value, the lower of the two
+    /// ([`PoolValues::with_spending`]).
+    spends: bool,
 }
 
 /// The pool values an evaluation reads ([`evaluation_pool_values`]), by pool id, and (#455 P2)
 /// the readings the host gave the pools read from rows of a list, as the timeline's resets leave
-/// them, which every reader of such a pool's freshness or unknown reason reads.
+/// them, which every reader of such a pool's freshness or unknown reason reads. Workflow #522
+/// BOOK-B4a-2: a reader says whether it spends: [`Self::spend`] is what a gate that lets a run
+/// spend may count on, [`Self::read`] what every other reader reads.
 pub(crate) struct PoolValues<'a> {
+    /// Each pool's own reading, its record's: a pool without one has no value for any reader.
     values: BTreeMap<&'a str, PoolReading<'a>>,
+    /// Workflow #522 BOOK-B4a-2: of those, the pools whose key has a row in force.
+    booked: BTreeMap<&'a str, BookedPool<'a>>,
     given: &'a GivenPoolReadings,
     /// #477 LF-1 (register §1.509): the pools whose current reading a run handed a `run_cap` does
     /// not show ([`HandedRuns`]): unknown, `fact_stale`. #455 RR3c (register §1.543): and those the
     /// production told under a goal's gap since their reading left unread (#455 RR3d, register
-    /// §1.548: summed over the dispatches since the reading).
+    /// §1.548: summed over the dispatches since the reading). Workflow #522 BOOK-B4a-2: and those
+    /// whose key's row stopped.
     unread: BTreeSet<&'a str>,
+    /// Workflow #522 BOOK-B4a-2: of those, the pools whose key's row stopped: their record is
+    /// current, and what they hold less than it says is not known.
+    stopped: BTreeSet<&'a str>,
     /// #455 RR3c: the pools the production told under a goal's gap since their reading left
     /// unread ([`produced_unread`]), which a resource target's observation of its pool reads too.
+    /// Workflow #522 BOOK-B4a-2: and those whose key's row stopped.
     produced: BTreeSet<String>,
 }
 
 impl<'a> PoolValues<'a> {
-    /// The value of the pool `pool_id`, when the evaluation reads one.
-    pub(crate) fn get(&self, pool_id: &str) -> Option<&PoolReading<'a>> {
-        self.values.get(pool_id)
+    /// The value of the pool `pool_id` for a reader that lets no run spend, when the evaluation
+    /// reads one: a predicate, the ranking, whether an amount is known. Workflow #522 BOOK-B4a-2:
+    /// the booked value of a pool whose key has a row in force, its record's reading otherwise.
+    pub(crate) fn read(&self, pool_id: &str) -> Option<&PoolReading<'a>> {
+        let own = self.values.get(pool_id)?;
+        Some(self.booked.get(pool_id).map_or(own, |booked| &booked.read))
+    }
+
+    /// The value of the pool `pool_id` for a gate that lets a run spend, when the evaluation reads
+    /// one: the reserves, the pools' lines, the lines a person sets, and what a dispatch is told it
+    /// may spend. Workflow #522 BOOK-B4a-2: its record's reading, or its row's spendable value where
+    /// that leaves less ([`Self::with_spending`]).
+    pub(crate) fn spend(&self, pool_id: &str) -> Option<&PoolReading<'a>> {
+        let own = self.values.get(pool_id)?;
+        Some(
+            self.booked
+                .get(pool_id)
+                .filter(|booked| booked.spends)
+                .map_or(own, |booked| &booked.spendable),
+        )
+    }
+
+    /// Workflow #522 BOOK-B4a-2: whether [`Self::read`] gives the pool `pool_id` its booked value.
+    fn reads_book(&self, pool_id: &str) -> bool {
+        self.values.contains_key(pool_id) && self.booked.contains_key(pool_id)
+    }
+
+    /// Workflow #522 BOOK-B4a-2: whether [`Self::spend`] gives the pool `pool_id` its row's
+    /// spendable value.
+    pub(crate) fn spends_book(&self, pool_id: &str) -> bool {
+        self.values.contains_key(pool_id)
+            && self.booked.get(pool_id).is_some_and(|booked| booked.spends)
+    }
+
+    /// Workflow #522 BOOK-B4a-2: whether the pool `pool_id` is unknown because its key's row stopped,
+    /// though its record is current.
+    pub(crate) fn stopped(&self, pool_id: &str) -> bool {
+        self.stopped.contains(pool_id)
     }
 
     /// Why the pool `pool` has no value at `time`, as every reader names it: #477 LF-1,
     /// `fact_stale` while a run handed a `run_cap` that its reading does not show makes it
     /// unknown; otherwise its observation's own reason (a fact pool's record, Workflow #390
-    /// POOL-1; #455 P2, the reading the host gave a pool read from rows of a list). `None` for a
+    /// POOL-1; #455 P2, the reading the host gave a pool read from rows of a list). Workflow #522
+    /// BOOK-B4a-2: `fact_stale` too while its key's row is stopped. `None` for a
     /// pool observed through an outcome and for a usable record.
     pub(crate) fn unknown_reason(
         &self,
@@ -1779,9 +1864,19 @@ impl<'a> PoolValues<'a> {
         }
     }
 
-    /// Every pool value, by pool id.
-    fn iter(&self) -> impl Iterator<Item = (&&'a str, &PoolReading<'a>)> {
-        self.values.iter()
+    /// Every reading of every pool, by pool id. Workflow #522 BOOK-B4a-2: of a pool whose key has a
+    /// row in force its record's own, its booked and its spendable one, whichever a reader takes.
+    fn readings(&self) -> impl Iterator<Item = (&'a str, &PoolReading<'a>)> {
+        self.values.iter().flat_map(|(&pool_id, own)| {
+            let booked = self
+                .booked
+                .get(pool_id)
+                .into_iter()
+                .flat_map(|booked| [&booked.read, &booked.spendable]);
+            std::iter::once(own)
+                .chain(booked)
+                .map(move |reading| (pool_id, reading))
+        })
     }
 
     /// #455 P2: the readings given to the pools read from rows of a list.
@@ -1800,7 +1895,10 @@ impl<'a> PoolValues<'a> {
 /// reads is current. #386 CF-5: each with the capacity it is held to; a pool whose capacity fact
 /// gives no capacity has no value, and its `resource_projection` is Unknown with that fact's
 /// reason ([`resource_suggestion`]). #455 P2: a pool read from rows of a list is current while the
-/// list its reading was computed from is (`given`, as the timeline's resets leave it).
+/// list its reading was computed from is (`given`, as the timeline's resets leave it). Workflow #522
+/// BOOK-B4a-2: a pool whose key's row stopped has no value while its record is current
+/// ([`PoolValues::unknown_reason`]: `fact_stale`), and one whose key has a row in force has the
+/// row's readings beside its own, held to the same capacity.
 fn evaluation_pool_values<'a>(
     pool_specs: &BTreeMap<&str, &PoolSpec>,
     resources: &'a EvaluationResources,
@@ -1808,28 +1906,79 @@ fn evaluation_pool_values<'a>(
     given: &'a GivenPoolReadings,
     time: EvaluationTime,
 ) -> PoolValues<'a> {
-    let values = resources
-        .pools
-        .iter()
-        .filter_map(|snapshot| {
-            let pool = pool_specs.get(snapshot.pool_id.as_str())?;
-            let current = pool.value_source.is_static()
-                || pool_record_times(pool, facts, given).is_some_and(|(observed, expiry)| {
-                    observed <= time.unix_ms && expiry.is_none_or(|expiry| time.unix_ms <= expiry)
-                });
-            if !current {
-                return None;
-            }
-            let bound = pool_bound(pool, facts, time).ok()?;
-            Some((snapshot.pool_id.as_str(), PoolReading { snapshot, bound }))
-        })
-        .collect();
+    let mut values = BTreeMap::new();
+    let mut booked = BTreeMap::new();
+    let mut stopped = BTreeSet::new();
+    for snapshot in &resources.pools {
+        let pool_id = snapshot.pool_id.as_str();
+        let Some(pool) = pool_specs.get(pool_id) else {
+            continue;
+        };
+        let current = pool.value_source.is_static()
+            || pool_record_times(pool, facts, given).is_some_and(|(observed, expiry)| {
+                observed <= time.unix_ms && expiry.is_none_or(|expiry| time.unix_ms <= expiry)
+            });
+        if !current {
+            continue;
+        }
+        let book = pool_book(pool, facts, given);
+        if let Some(GivenBookState::Stopped { .. }) = book {
+            stopped.insert(pool_id);
+            continue;
+        }
+        let Ok(bound) = pool_bound(pool, facts, time) else {
+            continue;
+        };
+        if let Some(GivenBookState::InForce {
+            value,
+            spendable,
+            as_of_unix_ms,
+        }) = book
+        {
+            let set_to = |value| PoolReading {
+                snapshot: Cow::Owned(PoolValueSnapshot {
+                    pool_id: snapshot.pool_id.clone(),
+                    value,
+                    observed_at_unix_ms: as_of_unix_ms,
+                }),
+                bound,
+            };
+            booked.insert(
+                pool_id,
+                BookedPool {
+                    read: set_to(value),
+                    spendable: set_to(spendable),
+                    spends: false,
+                },
+            );
+        }
+        values.insert(
+            pool_id,
+            PoolReading {
+                snapshot: Cow::Borrowed(snapshot),
+                bound,
+            },
+        );
+    }
     PoolValues {
         values,
+        booked,
         given,
-        unread: BTreeSet::new(),
+        unread: stopped.clone(),
+        stopped,
         produced: BTreeSet::new(),
     }
+}
+
+/// Workflow #522 BOOK-B4a-2: what the row of the key `pool` is read from says on the record the
+/// pool's value is read from ([`pool_fact`], [`GivenBooks::on`]). `None` for a pool read from
+/// anything else.
+fn pool_book(
+    pool: &PoolSpec,
+    facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+) -> Option<GivenBookState> {
+    given.books.on(pool_fact(pool, facts)?)
 }
 
 impl<'a> PoolValues<'a> {
@@ -1871,10 +2020,56 @@ impl<'a> PoolValues<'a> {
             .collect::<Vec<_>>();
         for pool_id in unshown {
             self.values.remove(pool_id);
+            self.booked.remove(pool_id);
             self.unread.insert(pool_id);
         }
         self.produced = produced;
         self
+    }
+
+    /// Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26, ruling 1;
+    /// `contracts/scheduling/README.md`, "Pool lines"): decides, for each pool whose key has a row in
+    /// force, which reading the spending gates take ([`Self::spend`]): of the amounts the pools'
+    /// lines read from each (the value projected to the evaluation's time less the consumption
+    /// dispatched on the instance at or after it was set, [`capped::amount_on`]), the row's
+    /// spendable value where it leaves less than the record's reading. The record's reading alone
+    /// counts one dispatch of a task since it, however many runs of it were booked on it; the row's
+    /// counts every booked one. The value and its time change together, so a gate that leaves a
+    /// candidate's own dispatch out of what is not shown (the reserves) leaves out no more with the
+    /// row than without: a row is never set before its record was observed.
+    fn with_spending(
+        mut self,
+        pool_specs: &BTreeMap<&str, &PoolSpec>,
+        tasks: &[TaskSpec],
+        states: &[TaskRuntimeSnapshot],
+        amounts: &ConsumptionAmounts,
+        time: EvaluationTime,
+    ) -> PolicyEvaluationResult<Self> {
+        for (pool_id, booked) in &mut self.booked {
+            let (Some(pool), Some(own)) = (pool_specs.get(pool_id), self.values.get(pool_id))
+            else {
+                continue;
+            };
+            let ScopeSelector::Instance { instance_id } = &pool.scope else {
+                continue;
+            };
+            let left = |reading: &PoolReading<'_>| -> PolicyEvaluationResult<Option<i128>> {
+                let amount = capped::amount_on(
+                    pool,
+                    reading,
+                    (instance_id, states),
+                    |task_id| tasks.iter().find(|task| task.id == task_id),
+                    amounts,
+                    time,
+                )?;
+                Ok(amount.map(capped::PoolAmount::reading))
+            };
+            booked.spends = match (left(&booked.spendable)?, left(own)?) {
+                (Some(by_book), Some(by_record)) => by_book < by_record,
+                _ => false,
+            };
+        }
+        Ok(self)
     }
 }
 
@@ -1896,7 +2091,8 @@ fn read_pool(pool: &PoolSpec) -> bool {
 /// of their admission, [`HandedRuns::produced_unshown`]), by pool id. The one judgement its
 /// readers take: the evaluation's pool values ([`PoolValues::without_unshown`]), a resource
 /// target's observation of its pool (`crate::resource_targets::resolve_instance_targets`) and the
-/// holdings of the needs computed from the records ([`crate::NeedsProjection`]).
+/// holdings of the needs computed from the records ([`crate::NeedsProjection`]). Workflow #522
+/// BOOK-B4a-2: and the pools whose key's row stopped (`given`), for the same readers.
 pub(crate) fn produced_unread<'p>(
     pools: impl IntoIterator<Item = &'p PoolSpec>,
     facts: &EvaluationFacts,
@@ -1907,9 +2103,17 @@ pub(crate) fn produced_unread<'p>(
     pools
         .into_iter()
         .filter(|pool| {
+            let stopped = || {
+                matches!(
+                    pool_book(pool, facts, given),
+                    Some(GivenBookState::Stopped { .. })
+                )
+            };
             read_pool(pool)
-                && pool_record_times(pool, facts, given)
-                    .is_some_and(|(observed, _)| handed.produced_unshown(tasks, &pool.id, observed))
+                && (stopped()
+                    || pool_record_times(pool, facts, given).is_some_and(|(observed, _)| {
+                        handed.produced_unshown(tasks, &pool.id, observed)
+                    }))
         })
         .map(|pool| pool.id.clone())
         .collect()
@@ -1924,6 +2128,8 @@ pub(crate) fn produced_unread<'p>(
 /// time a task is due. The Runtime's idle plan reads them to tell such a wake from one a time
 /// names. Empty when no pool the evaluation reads regenerates. #455 P2: with the readings the
 /// host gave the pools read from rows of a list (`readings`), as the evaluation reads them.
+/// Workflow #522 BOOK-B4a-2: of a pool whose key has a row in force the next step of each of its
+/// readings, since a predicate wakes at the booked one's and a spending gate at the one it takes.
 pub fn pool_projection_steps(
     catalog: &CompiledCatalog,
     facts: &EvaluationFacts,
@@ -1942,12 +2148,12 @@ pub fn pool_projection_steps(
         .collect();
     let mut steps = BTreeSet::new();
     let values = evaluation_pool_values(&pool_specs, resources, &effective, &given, time);
-    for (pool_id, reading) in values.iter() {
+    for (pool_id, reading) in values.readings() {
         let Some(spec) = pool_specs.get(pool_id) else {
             continue;
         };
         if let Some(step) =
-            next_pool_projection_change(spec, reading.bound, reading.snapshot, time.unix_ms)?
+            next_pool_projection_change(spec, reading.bound, &reading.snapshot, time.unix_ms)?
         {
             steps.insert(step);
         }
@@ -2132,7 +2338,8 @@ fn survives_resets_in_forms(
 /// list as the timeline's resets leave them at `time`, by the rule a fact obeys
 /// ([`survives_resets`], the list's key in its pool's scope, at the list's observation time): a
 /// reading whose list a reset invalidated is gone, and the pool reads as one whose list is missing
-/// (`fact_missing`); a reset still to come bounds its expiry.
+/// (`fact_missing`); a reset still to come bounds its expiry. Workflow #522 BOOK-B4a-2: and the
+/// resource books given with them ([`GivenBooks::project`]).
 pub(crate) fn project_given_validity(
     catalog: &CompiledCatalog,
     readings: &GivenPoolReadings,
@@ -2167,6 +2374,7 @@ pub(crate) fn project_given_validity(
             reading.state = GivenReadingState::Unknown(ListRowsUnknown::FactMissing);
         }
     }
+    projected.books.project(catalog, &resets, instances);
     Ok(projected)
 }
 
@@ -3098,6 +3306,15 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
     // from the facts this evaluation pins, for each task and instance its scope covers; every
     // reader of a consumption reads these amounts.
     let amounts = consumption::resolve(&catalog_bundle.tasks.tasks, &pool_specs, facts, time)?;
+    // Workflow #522 BOOK-B4a-2: which reading the spending gates take of each pool whose key has a
+    // row in force, from the consumption not shown yet by each.
+    let pool_values = pool_values.with_spending(
+        &pool_specs,
+        &catalog_bundle.tasks.tasks,
+        &facts.tasks,
+        &amounts,
+        time,
+    )?;
     // Workflow #427-B: each host as the round starts. The round deducts nothing from it; the
     // heavy dispatches chosen in the round are counted beside it (`RoundSlots`).
     let host_resources: BTreeMap<&str, HostView> = resources
@@ -3327,9 +3544,12 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                 PredicateTruth::False => {
                     task_work.eligibility = EligibilityState::False;
                     task_work.state = SchedulingDecisionState::Blocked;
-                    task_work.reasons.push(reason(
-                        PolicyCode::TriggerFalse,
-                        "the task trigger evaluated to false for this instance",
+                    task_work.reasons.push(with_book_keys(
+                        reason(
+                            PolicyCode::TriggerFalse,
+                            "the task trigger evaluated to false for this instance",
+                        ),
+                        &trigger.book_keys,
                     ));
                 }
                 PredicateTruth::Unknown => {
@@ -3424,9 +3644,12 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                         PredicateTruth::True => {
                             task_work.eligibility = EligibilityState::False;
                             task_work.state = SchedulingDecisionState::Blocked;
-                            task_work.reasons.push(reason(
-                                PolicyCode::FeedbackStopTrue,
-                                "the feedback stop predicate evaluated to true for this instance",
+                            task_work.reasons.push(with_book_keys(
+                                reason(
+                                    PolicyCode::FeedbackStopTrue,
+                                    "the feedback stop predicate evaluated to true for this instance",
+                                ),
+                                trigger.book_keys.iter().chain(&stop.book_keys),
                             ));
                         }
                         PredicateTruth::Unknown => {
@@ -3450,9 +3673,12 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
                         PredicateTruth::False => {
                             task_work.eligibility = EligibilityState::True;
                             task_work.state = SchedulingDecisionState::Eligible;
-                            task_work.reasons.push(reason(
-                                PolicyCode::TaskEligible,
-                                "trigger passed and feedback stop did not fire",
+                            task_work.reasons.push(with_book_keys(
+                                reason(
+                                    PolicyCode::TaskEligible,
+                                    "trigger passed and feedback stop did not fire",
+                                ),
+                                trigger.book_keys.iter().chain(&stop.book_keys),
                             ));
                             // SCHED-C1f1 (ruling 1): and by every usable consumption record of
                             // the instance a reader of its decision reads.
@@ -5537,8 +5763,13 @@ enum CandidateScore {
         known_until_unix_ms: Option<u64>,
     },
     /// A gate or term met an input no reading can supply: the candidate is deferred with these
-    /// reasons and no wake, and takes no part in ranking (Workflow #384, D2 S1).
-    InputUnknown(Vec<DecisionReason>),
+    /// reasons and no wake, and takes no part in ranking (Workflow #384, D2 S1). Workflow #522
+    /// BOOK-B4a-2: `inputs` names those inputs, so what a run leaves in a reserved pool is known for
+    /// what it is: missing while the pool's amount is unknown.
+    InputUnknown {
+        reasons: Vec<DecisionReason>,
+        inputs: BTreeSet<String>,
+    },
     /// Gates or terms met only unknown realistic keys: the candidate is deferred and takes no
     /// part in ranking; the fact refresh gives its reasons (Workflow #384, D2 S1, S4).
     RefreshNeeded(Vec<RefreshKey>),
@@ -6045,6 +6276,7 @@ fn apply_priority_selection(
             &candidates,
             &reserves,
             context.left_out,
+            context.pool_values.given(),
         )?,
         None => vec![None; candidates.len()],
     };
@@ -6069,10 +6301,22 @@ fn apply_priority_selection(
             // An unknown input of the document defers only this candidate, with no wake: it is
             // evaluated again when its facts, the catalog or the configuration change, and it
             // takes no part in ranking (D2 S1; model §3.3, §3.7 rows 1-2).
-            Some(CandidateScore::InputUnknown(reasons)) => {
+            Some(CandidateScore::InputUnknown { reasons, inputs }) => {
                 let task_work = &mut work[candidate.work_index];
                 task_work.state = SchedulingDecisionState::Deferred;
                 task_work.reasons.extend(reasons);
+                // Workflow #522 BOOK-B4a-2 (ruling 2): where the resource books are in use, a
+                // candidate whose document reads what its run leaves in a pool of unknown amount asks
+                // for the pool's reading.
+                if refreshing {
+                    let unknown = reserves
+                        .get(&candidate.work_index)
+                        .into_iter()
+                        .flatten()
+                        .filter(|view| view.misses_any(&inputs))
+                        .map(|view| view.pool_id.as_str());
+                    affected.extend(asking_for_pools(context, &candidate, task_work, unknown));
+                }
                 continue;
             }
             // Unknown realistic keys only: the fact refresh gives the reasons (D2-S4; model
@@ -6524,7 +6768,16 @@ fn apply_priority_selection(
         crate::resource_targets::UnshownConsumption::new()
     };
     if reserves_declared {
-        ranked = apply_reserves(catalog, context, ranked, work, &reserves, &unshown, waits)?;
+        ranked = apply_reserves(
+            catalog,
+            context,
+            ranked,
+            work,
+            &reserves,
+            &unshown,
+            waits,
+            refreshing.then_some(&mut affected),
+        )?;
     }
     // SS-6: the spend values of the candidates the gate admitted, from the same reserve views and
     // pending consumption (the gate's own available amount, at the same instant) and each
@@ -6609,9 +6862,80 @@ impl CandidateSpends {
     }
 }
 
+/// Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26, ruling 2;
+/// `contracts/scheduling/README.md`, "Fact Refresh"): `candidate`, held because the amounts of
+/// `pools` (by id) are unknown, as the fact refresh takes it: asking for their readings, the key and
+/// reason a trigger that reads the pool asks for, lending its catalog rank before the score stage
+/// with its manual offset. Its trigger is true and its feedback stop false, so it is due as one whose
+/// net benefit waits for a reading is. `None`, nothing asked, where the instance's resource books are
+/// not in use, and where no reading of the instance supplies them.
+fn asking_for_pools<'p>(
+    context: &PlacementContext<'_>,
+    candidate: &PlacementCandidate,
+    task_work: &TaskWork,
+    pools: impl IntoIterator<Item = &'p str>,
+) -> Option<AffectedCandidate> {
+    if !context
+        .pool_values
+        .given()
+        .books()
+        .used_on(&candidate.instance_id)
+    {
+        return None;
+    }
+    let suggestions = pools
+        .into_iter()
+        .filter_map(|pool_id| context.pool_specs.get(pool_id))
+        .map(|pool| resource_suggestion(pool, context.facts, context.pool_values, context.time))
+        .collect::<Vec<_>>();
+    let instance = context
+        .facts
+        .instances
+        .iter()
+        .find(|instance| instance.instance_id == candidate.instance_id)?;
+    asking_candidate(context, candidate, task_work, instance, &suggestions, false)
+}
+
+/// The judged or held `candidate` as the fact refresh takes it, asking for the readings
+/// `suggestions` name ([`fact_refresh::predicate_keys`]), with the rank it lends the reader: its
+/// catalog rank before the score stage, with its manual offset (D2 model §3.4); `None` when no
+/// reading of the instance answers any of them. `held_not_positive` as
+/// [`AffectedCandidate::held_not_positive`] says.
+fn asking_candidate(
+    context: &PlacementContext<'_>,
+    candidate: &PlacementCandidate,
+    task_work: &TaskWork,
+    instance: &InstanceSnapshot,
+    suggestions: &[DetectionSuggestion],
+    held_not_positive: bool,
+) -> Option<AffectedCandidate> {
+    let keys = fact_refresh::predicate_keys(suggestions, instance, context.left_out);
+    if keys.is_empty() {
+        return None;
+    }
+    let mut rank = candidate.rank.clone();
+    if let Some(record) = task_work.record.as_ref() {
+        rank.total_score = record.base_total;
+    }
+    Some(AffectedCandidate {
+        work_index: candidate.work_index,
+        instance_id: candidate.instance_id.clone(),
+        rank: offset_rank(
+            &rank,
+            context.facts,
+            &candidate.task_id,
+            &candidate.instance_id,
+        ),
+        keys,
+        predicate: false,
+        held_not_positive,
+    })
+}
+
 /// Workflow #411 B16 part 2: the reserve views of every candidate whose task declares
 /// `reserves`, by work index; a pool's amount is its projection at the evaluation, as the
-/// `resource_projection` predicate reads it.
+/// `resource_projection` predicate reads it. Workflow #522 BOOK-B4a-2: of a pool whose key has a row
+/// in force, as the spending gates read it ([`PoolValues::spend`]).
 fn reserve_views(
     catalog: &CompiledCatalog,
     context: &PlacementContext<'_>,
@@ -6628,20 +6952,23 @@ fn reserve_views(
                     "compiled catalog references missing pool '{pool_id}'"
                 ))
             })?;
-            let Some(reading) = context.pool_values.get(pool_id) else {
+            let Some(reading) = context.pool_values.spend(pool_id) else {
                 return Ok(None);
             };
             Ok(Some((
-                project_pool_value(spec, reading.bound, reading.snapshot, context.time.unix_ms)?,
+                project_pool_value(spec, reading.bound, &reading.snapshot, context.time.unix_ms)?,
                 next_pool_projection_change(
                     spec,
                     reading.bound,
-                    reading.snapshot,
+                    &reading.snapshot,
                     context.time.unix_ms,
                 )?,
             )))
         })?;
-        if let Some(reserved) = reserved {
+        if let Some(mut reserved) = reserved {
+            for view in &mut reserved {
+                view.booked = context.pool_values.spends_book(&view.pool_id);
+            }
             views.insert(candidate.work_index, reserved);
         }
     }
@@ -6817,7 +7144,7 @@ fn reserve_unshown<'a>(
         |pool_id| {
             context
                 .pool_values
-                .get(pool_id)
+                .spend(pool_id)
                 .map(|reading| reading.snapshot.observed_at_unix_ms)
         },
         context.amounts,
@@ -6832,6 +7159,11 @@ fn reserve_unshown<'a>(
 /// #455 RR3e fix round 1 (register §1.560, ruling 4): a held candidate one of whose reserved pools
 /// has no known amount because the runs left it unread, read from rows of a list, waits on that
 /// list (`waits`, not due).
+///
+/// Workflow #522 BOOK-B4a-2 (ruling 2): where the resource books are in use, one held because a
+/// reserved pool's amount is unknown asks for the readings of its reserved pools of unknown amount
+/// through `asks`, when the fact refresh takes any.
+#[allow(clippy::too_many_arguments)]
 fn apply_reserves(
     catalog: &CompiledCatalog,
     context: &PlacementContext<'_>,
@@ -6840,6 +7172,7 @@ fn apply_reserves(
     reserves: &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
     unshown: &crate::resource_targets::UnshownConsumption<'_>,
     waits: &mut ListWaits,
+    mut asks: Option<&mut Vec<AffectedCandidate>>,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
     // The allocation order (the round's own sort), without moving the candidates; SS-2h: a capped
     // block at its lead's place.
@@ -6907,6 +7240,17 @@ fn apply_reserves(
                 waits.note(&candidate.instance_id, list, &candidate.task_id, false);
             }
         }
+        if hold.amount_unknown
+            && let Some(affected) = &mut asks
+        {
+            let unknown = reserves
+                .get(&candidate.work_index)
+                .into_iter()
+                .flatten()
+                .filter(|view| view.after.is_none())
+                .map(|view| view.pool_id.as_str());
+            affected.extend(asking_for_pools(context, &candidate, task_work, unknown));
+        }
     }
     Ok(admitted)
 }
@@ -6923,6 +7267,7 @@ fn score_candidates(
     candidates: &[PlacementCandidate],
     reserves: &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
     left_out: &LeftOutFacts,
+    given: &GivenPoolReadings,
 ) -> PolicyEvaluationResult<Vec<Option<CandidateScore>>> {
     let mut by_instance: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, candidate) in candidates.iter().enumerate() {
@@ -6942,7 +7287,7 @@ fn score_candidates(
                     "candidate instance '{instance_id}' is missing from the snapshot"
                 ))
             })?;
-        let projection = instance_fact_projection(facts, instance, time.unix_ms);
+        let projection = instance_fact_projection(facts, given.books(), instance, time.unix_ms);
         let snapshot = SelectionFactSnapshot {
             snapshot_id: facts.fact_snapshot_id.clone(),
             snapshot_at_unix_ms: time.unix_ms,
@@ -7005,7 +7350,7 @@ fn score_candidates(
                     known_until_unix_ms,
                 },
                 CollectedVerdict::Unknown { inputs } => {
-                    unknown_inputs(instance_id, inputs, &projection.expired_fields, left_out)
+                    unknown_inputs(instance_id, inputs, &projection.unknown_fields, left_out)
                 }
             });
         }
@@ -7032,7 +7377,7 @@ pub(crate) const REALISTIC_FACT_PREFIXES: [&str; 2] = ["resource.", "inventory."
 fn unknown_inputs(
     instance_id: &str,
     inputs: &[UnknownInput],
-    expired_fields: &BTreeSet<String>,
+    unknown_fields: &BTreeMap<String, UnknownReason>,
     left_out: &LeftOutFacts,
 ) -> CandidateScore {
     let inputs = inputs
@@ -7051,14 +7396,16 @@ fn unknown_inputs(
                     (table_id.as_str(), unknown.reason)
                 }
                 // A field that names an instance fact whose record has expired is read as
-                // expired, not as missing (decision D1).
-                ValueRef::Field { field }
-                    if unknown.reason == UnknownReason::FieldMissing
-                        && expired_fields.contains(field) =>
-                {
-                    (field.as_str(), UnknownReason::FactExpired)
-                }
-                ValueRef::Field { field } => (field.as_str(), unknown.reason),
+                // expired, not as missing (decision D1); Workflow #522 BOOK-B4a-2: one whose key's
+                // row stopped, as stale.
+                ValueRef::Field { field } => (
+                    field.as_str(),
+                    unknown_fields
+                        .get(field)
+                        .copied()
+                        .filter(|_| unknown.reason == UnknownReason::FieldMissing)
+                        .unwrap_or(unknown.reason),
+                ),
             };
             (unknown.rule_id.as_str(), key, unknown_reason)
         })
@@ -7079,12 +7426,15 @@ fn unknown_inputs(
                 .collect(),
         )
     } else {
-        CandidateScore::InputUnknown(
-            inputs
+        let unread = inputs
+            .iter()
+            .filter(|(_, key, unknown_reason)| {
+                !is_realistic_on(key, *unknown_reason, instance_id, left_out)
+            })
+            .collect::<Vec<_>>();
+        CandidateScore::InputUnknown {
+            reasons: unread
                 .iter()
-                .filter(|(_, key, unknown_reason)| {
-                    !is_realistic_on(key, *unknown_reason, instance_id, left_out)
-                })
                 .filter(|(rule_id, _, _)| seen.insert(*rule_id))
                 .map(|(rule_id, _, unknown_reason)| {
                     reason_with(
@@ -7099,7 +7449,8 @@ fn unknown_inputs(
                     )
                 })
                 .collect(),
-        )
+            inputs: unread.iter().map(|(_, key, _)| (*key).to_owned()).collect(),
+        }
     }
 }
 
@@ -7156,8 +7507,9 @@ struct InstanceFactProjection {
     fields: BTreeMap<String, ScalarValue>,
     /// The expiry of each field whose record has one.
     field_expiries: BTreeMap<String, u64>,
-    /// The keys whose record has expired and so carry no field.
-    expired_fields: BTreeSet<String>,
+    /// The keys whose record holds a scalar and carry no field all the same, each with why: the
+    /// record has expired, or (Workflow #522 BOOK-B4a-2) its key's row stopped.
+    unknown_fields: BTreeMap<String, UnknownReason>,
 }
 
 /// Projects the facts one instance can see (its own, its server's and its game's scope, the
@@ -7165,9 +7517,12 @@ struct InstanceFactProjection {
 /// sources and the scalar fields every candidate on that instance carries. A field holds only
 /// a record that has not expired at `now_unix_ms`, by the predicate the fact contract and the
 /// `fact` source share (D2 S1, decision D2); the snapshot keeps an expired record, which the
-/// selection-policy crate reads as expired.
+/// selection-policy crate reads as expired. Workflow #522 BOOK-B4a-2: a key whose row (`books`) is in
+/// force reads its booked value, in both forms, with its record's own time, expiry and confidence;
+/// one whose row stopped is unknown in both (`fact_stale`) while its record has not expired.
 fn instance_fact_projection(
     facts: &EvaluationFacts,
+    books: &GivenBooks,
     instance: &InstanceSnapshot,
     now_unix_ms: u64,
 ) -> InstanceFactProjection {
@@ -7188,14 +7543,31 @@ fn instance_fact_projection(
         entries: BTreeMap::new(),
         fields: BTreeMap::new(),
         field_expiries: BTreeMap::new(),
-        expired_fields: BTreeSet::new(),
+        unknown_fields: BTreeMap::new(),
     };
     for (key, (_, fact)) in chosen {
-        let entry = match selection_scalar(&fact.value) {
+        let expired = fact
+            .expires_at_unix_ms
+            .is_some_and(|expiry| now_unix_ms > expiry);
+        if !expired && books.stopped(fact) {
+            let reason = UnknownReason::FactStale;
+            projection.unknown_fields.insert(key.to_owned(), reason);
+            projection
+                .entries
+                .insert(key.to_owned(), SelectionFactEntry::Unusable { reason });
+            continue;
+        }
+        let read = match books.booked(fact) {
+            Some((value, _)) => Ok(ScalarValue::Integer(value)),
+            None => selection_scalar(&fact.value),
+        };
+        let entry = match read {
             Ok(value) => {
                 match fact.expires_at_unix_ms {
                     Some(expiry) if now_unix_ms > expiry => {
-                        projection.expired_fields.insert(key.to_owned());
+                        projection
+                            .unknown_fields
+                            .insert(key.to_owned(), UnknownReason::FactExpired);
                     }
                     expiry => {
                         if let Some(expiry) = expiry {
@@ -7720,7 +8092,7 @@ fn resource_urgency_milli(
     if matches!(spec.projection, PoolProjection::NonRegenerating { .. }) {
         return Some(0);
     }
-    let reading = values.get(effect.pool_id.as_str())?;
+    let reading = values.read(effect.pool_id.as_str())?;
     // A capacity is positive: a constant is validated so, a read one is required to be.
     let capacity = reading.bound.capacity();
     let ratio = reading.snapshot.value.min(capacity).saturating_mul(1_000) / capacity;
@@ -7941,6 +8313,8 @@ struct PredicateEvaluation {
     /// only when the evaluation reads the pool again. Only the asleep release reads it.
     end_unix_ms: Option<u64>,
     fresh_until_unix_ms: Option<u64>,
+    /// Workflow #522 BOOK-B4a-2: the keys its evaluation read at their booked values.
+    book_keys: BTreeSet<String>,
 }
 
 impl PredicateEvaluation {
@@ -7955,6 +8329,7 @@ impl PredicateEvaluation {
             next_wake_unix_ms,
             end_unix_ms: next_wake_unix_ms,
             fresh_until_unix_ms: None,
+            book_keys: BTreeSet::new(),
         }
     }
 
@@ -7965,6 +8340,7 @@ impl PredicateEvaluation {
             next_wake_unix_ms: None,
             end_unix_ms: None,
             fresh_until_unix_ms: None,
+            book_keys: BTreeSet::new(),
         }
     }
 
@@ -8002,6 +8378,7 @@ fn evaluate_predicate(
             let mut end = None;
             let mut fresh_until = None;
             let mut unknown = false;
+            let mut book_keys = BTreeSet::new();
             for child in predicates {
                 let result = evaluate_predicate(
                     child,
@@ -8018,10 +8395,12 @@ fn evaluate_predicate(
                 next_wake = min_wake(next_wake, result.next_wake_unix_ms);
                 end = min_wake(end, result.end_unix_ms);
                 fresh_until = min_wake(fresh_until, result.fresh_until_unix_ms);
+                book_keys.extend(result.book_keys);
                 match result.truth {
                     PredicateTruth::False => {
                         let mut falsified = PredicateEvaluation::known(false, next_wake);
                         falsified.end_unix_ms = end;
+                        falsified.book_keys = book_keys;
                         return Ok(falsified);
                     }
                     PredicateTruth::Unknown => {
@@ -8041,6 +8420,7 @@ fn evaluate_predicate(
                 next_wake_unix_ms: next_wake,
                 end_unix_ms: end,
                 fresh_until_unix_ms: fresh_until,
+                book_keys,
             })
         }
         PredicateSpec::Any { predicates } => {
@@ -8048,6 +8428,7 @@ fn evaluate_predicate(
             let mut next_wake = None;
             let mut end = None;
             let mut unknown = false;
+            let mut book_keys = BTreeSet::new();
             for child in predicates {
                 let result = evaluate_predicate(
                     child,
@@ -8063,6 +8444,7 @@ fn evaluate_predicate(
                 )?;
                 next_wake = min_wake(next_wake, result.next_wake_unix_ms);
                 end = min_wake(end, result.end_unix_ms);
+                book_keys.extend(result.book_keys);
                 match result.truth {
                     PredicateTruth::True => {
                         return Ok(PredicateEvaluation {
@@ -8071,6 +8453,7 @@ fn evaluate_predicate(
                             next_wake_unix_ms: next_wake,
                             end_unix_ms: end,
                             fresh_until_unix_ms: result.fresh_until_unix_ms,
+                            book_keys,
                         });
                     }
                     PredicateTruth::Unknown => {
@@ -8090,6 +8473,7 @@ fn evaluate_predicate(
                 next_wake_unix_ms: next_wake,
                 end_unix_ms: end,
                 fresh_until_unix_ms: None,
+                book_keys,
             })
         }
         PredicateSpec::Not { predicate } => {
@@ -8184,7 +8568,9 @@ fn evaluate_predicate(
                     "compiled catalog references missing pool '{pool_id}'"
                 ))
             })?;
-            let Some(reading) = pool_values.get(pool_id.as_str()) else {
+            // Workflow #522 BOOK-B4a-2: the booked value of a pool whose key has a row in force; the
+            // freshness below stays its record's.
+            let Some(reading) = pool_values.read(pool_id.as_str()) else {
                 return Ok(PredicateEvaluation::unknown(resource_suggestion(
                     spec,
                     facts,
@@ -8193,7 +8579,7 @@ fn evaluate_predicate(
                 )));
             };
             let projected =
-                project_pool_value(spec, reading.bound, reading.snapshot, time.unix_ms)?;
+                project_pool_value(spec, reading.bound, &reading.snapshot, time.unix_ms)?;
             let projected = i64::try_from(projected).map_err(|_| {
                 PolicyEvaluationError::overflow(format!(
                     "projected pool '{pool_id}' value exceeds i64"
@@ -8243,8 +8629,13 @@ fn evaluate_predicate(
             };
             let mut result = PredicateEvaluation::known(
                 truth,
-                next_pool_projection_change(spec, reading.bound, reading.snapshot, time.unix_ms)?,
+                next_pool_projection_change(spec, reading.bound, &reading.snapshot, time.unix_ms)?,
             );
+            if pool_values.reads_book(pool_id)
+                && let ObservationRef::Fact { fact_key } = &spec.observation
+            {
+                result.book_keys.insert(fact_key.clone());
+            }
             // #503 WAKE fix round 1: the pool's next step is when the evaluation reads it again,
             // which ends nothing; the end of the reading's freshness does.
             result.end_unix_ms = None;
@@ -8313,19 +8704,30 @@ fn evaluate_predicate(
                 };
                 return unknown(unknown_reason, Some(expiration));
             }
+            // Workflow #522 BOOK-B4a-2: a key whose row stopped is unknown since its value was last
+            // set, so a probe of it is owed again unless the task's own run was dispatched after;
+            // one whose row is in force reads its booked value, as fresh as its record.
+            let books = pool_values.given().books();
+            if let Some(GivenBookState::Stopped { as_of_unix_ms }) = books.on(observation) {
+                return unknown(UnknownReason::FactStale, Some(as_of_unix_ms));
+            }
+            let booked = books
+                .booked(observation)
+                .map(|(value, _)| FactValue::Integer(value));
+            let observed = booked.as_ref().unwrap_or(&observation.value);
             // Workflow #355 D12: an observed kind the predicate does not compare makes this
             // predicate Unknown; it no longer fails the whole evaluation. #386 CF-4: a fact
             // reference compares integers, so the fact must hold one.
             let kind_matches = match value {
-                FactComparand::Value(value) => fact_kind(&observation.value) == fact_kind(value),
-                FactComparand::Fact(_) => matches!(observation.value, FactValue::Integer(_)),
+                FactComparand::Value(value) => fact_kind(observed) == fact_kind(value),
+                FactComparand::Fact(_) => matches!(observed, FactValue::Integer(_)),
             };
             if !kind_matches {
                 return unknown(UnknownReason::TypeMismatch, None);
             }
             let (truth, fresh_until) = match value {
                 FactComparand::Value(value) => (
-                    compare_fact_values(&observation.value, *comparison, value)?,
+                    compare_fact_values(observed, *comparison, value)?,
                     fresh_until,
                 ),
                 // #386 CF-4: the referenced fact obeys the predicate's `max_age_ms` and its own
@@ -8335,7 +8737,7 @@ fn evaluate_predicate(
                     match referenced_integer(facts, scope, reference, *max_age_ms, time)? {
                         Ok(referenced) => (
                             compare_with_reference(
-                                &observation.value,
+                                observed,
                                 *comparison,
                                 referenced.value,
                                 reference.offset,
@@ -8367,6 +8769,9 @@ fn evaluate_predicate(
                     .filter(|expiration| *expiration > time.unix_ms),
             );
             result.fresh_until_unix_ms = fresh_until;
+            if booked.is_some() {
+                result.book_keys.insert(fact_key.clone());
+            }
             Ok(result)
         }
         PredicateSpec::RecordDeadline {
@@ -8650,7 +9055,8 @@ fn evaluate_predicate(
 ///
 /// - the fact's unknown period began at the later of the latest occurrence, at or before the
 ///   evaluation, of a timeline reset that clears the key in this scope, and `expired_at`, the end
-///   of the freshness of a reading that is past it (neither: the key was never cleared);
+///   of the freshness of a reading that is past it (neither: the key was never cleared); Workflow
+///   #522 BOOK-B4a-2: for a key whose resource book row stopped, when its value was last set;
 /// - the task served the period when its own latest run (`task_state`, which no reset clears)
 ///   succeeded and was dispatched after that start (or at all, when there is none): then the
 ///   predicate is false, no wake, until a reading, a reset or an expiry begins a new period;
@@ -10140,7 +10546,7 @@ fn asleep_below_trigger_reason(
     trigger: &capped::TriggerAt,
     release: u64,
 ) -> DecisionReason {
-    reason_with(
+    let said = reason_with(
         Outcome::new(PolicyCode::InstanceAsleepBelowTriggerLine)
             .instance_id(instance_id)
             .pool_id(trigger.pool_id.as_str())
@@ -10157,7 +10563,8 @@ fn asleep_below_trigger_reason(
             trigger.trigger,
             trigger.source.as_str()
         ),
-    )
+    );
+    with_amount_source(said, trigger.booked)
 }
 
 fn normalize_suggestions(suggestions: &mut Vec<DetectionSuggestion>) {
@@ -13008,8 +13415,10 @@ pub(crate) mod tests {
             &BTreeMap::new(),
             &PoolValues {
                 values: BTreeMap::new(),
+                booked: BTreeMap::new(),
                 given: &GivenPoolReadings::default(),
                 unread: BTreeSet::new(),
+                stopped: BTreeSet::new(),
                 produced: BTreeSet::new(),
             },
             r7_time(now),

@@ -50,7 +50,8 @@ use crate::canonical::canonical_serialized;
 use crate::codes::PolicyCode;
 use crate::evaluator::{
     Amounts, ConsumptionAmounts, activity_scope_specificity, pool_bound, project_given_validity,
-    project_pool_value, project_time_validity, scope_matches_instance, with_values,
+    project_pool_value, project_time_validity, scope_matches_instance, with_amount_source,
+    with_values,
 };
 use crate::record_needs::{
     GoalNeedTaken, InstanceRecordNeeds, NeedNumbers, NeedPending, PoolNeed, PoolNeedKind,
@@ -1080,6 +1081,9 @@ pub(crate) enum TargetObservation {
         current: i64,
         observed_at_unix_ms: u64,
         fresh_until_unix_ms: Option<u64>,
+        /// Workflow #522 BOOK-B4a-2: whether `current` comes from the key's booked value in the
+        /// instance's resource book.
+        booked: bool,
     },
     Pending {
         reason: ResourceTargetPendingReason,
@@ -1095,6 +1099,9 @@ pub(crate) enum TargetObservation {
 /// evaluator share it. #455 P2 (register §1.505, ruling 7): a pool read from rows of a list reads
 /// no fact: its inventory is the reading the host gave it (`given`, as the timeline's resets leave
 /// it), its observation and expiry the list's, or awaits observation with that reading's reason.
+/// Workflow #522 BOOK-B4a-2: of a key whose resource book row (`given`) is in force, the booked
+/// value, projected from when it was last set; its observation and expiry stay its record's. One
+/// whose row stopped is left to the caller's unread pools ([`unless_unread`]).
 pub(crate) fn observe_target(
     projected_facts: &EvaluationFacts,
     given: &GivenPoolReadings,
@@ -1136,19 +1143,16 @@ pub(crate) fn observe_target(
             reason: Reason::Expired,
         };
     }
+    let booked = given.books().booked(fact);
     match fact.value {
-        FactValue::Integer(current) if current >= 0 => {
-            match live_pool_inventory(
-                projected_facts,
-                pool,
-                current,
-                fact.observed_at_unix_ms,
-                time,
-            ) {
+        FactValue::Integer(read) if read >= 0 => {
+            let (current, set_at_unix_ms) = booked.unwrap_or((read, fact.observed_at_unix_ms));
+            match live_pool_inventory(projected_facts, pool, current, set_at_unix_ms, time) {
                 Ok((current, capacity_fresh_until)) => TargetObservation::Known {
                     current,
                     observed_at_unix_ms: fact.observed_at_unix_ms,
                     fresh_until_unix_ms: min_expiry(fact.expires_at_unix_ms, capacity_fresh_until),
+                    booked: booked.is_some(),
                 },
                 Err(reason) => TargetObservation::Pending { reason },
             }
@@ -1164,7 +1168,8 @@ pub(crate) fn observe_target(
 /// left it unread (`unread`, [`crate::evaluator::produced_unread`], the judgement the evaluation's
 /// pool values read): a reading that would be known is then pending with the reason a stale
 /// reading gives (`expired`), so the target weighs nothing and its gap is unknown (no goal term of
-/// `run_cap`, no `gap_remaining`). A pending observation keeps its own reason.
+/// `run_cap`, no `gap_remaining`). A pending observation keeps its own reason. Workflow #522
+/// BOOK-B4a-2: a pool whose key's row stopped is one of `unread` too.
 fn unless_unread(
     observed: TargetObservation,
     pool: &PoolSpec,
@@ -1224,6 +1229,7 @@ fn observe_given(
             current,
             observed_at_unix_ms,
             fresh_until_unix_ms: min_expiry(expires_at_unix_ms, capacity_fresh_until),
+            booked: false,
         },
         Err(reason) => TargetObservation::Pending { reason },
     }
@@ -2529,6 +2535,7 @@ fn pool_view_row(
                 current,
                 observed_at_unix_ms,
                 fresh_until_unix_ms,
+                ..
             } => (
                 Some(current),
                 Some(observed_at_unix_ms),
@@ -3298,6 +3305,9 @@ struct ResolvedTargetV2<'a> {
     /// [`PoolNeedKind::Making`], the pool's makers ([`pool_makers`]).
     named: Option<BTreeSet<&'a str>>,
     status: TargetStatus,
+    /// Workflow #522 BOOK-B4a-2: whether the holding `status` reads comes from the pool's key's
+    /// booked value.
+    held_by_book: bool,
 }
 
 /// What a resolved v2 target contributes this evaluation.
@@ -3943,6 +3953,8 @@ fn resolve_v2(
                 Some(named)
             }
         };
+        // Workflow #522 BOOK-B4a-2: whether the holding comes from the instance's resource book.
+        let mut held_by_book = false;
         let status = match target_terms(target, pool) {
             Err(_) => TargetStatus::Unresolved {
                 why: if pool.declared_valuation().is_none() {
@@ -3961,8 +3973,10 @@ fn resolve_v2(
                     TargetObservation::Known {
                         current,
                         fresh_until_unix_ms,
+                        booked,
                         ..
                     } => {
+                        held_by_book = booked;
                         let TargetCondition::AtLeast { amount } = target.condition;
                         let held = current.unsigned_abs();
                         let gap = amount.saturating_sub(held);
@@ -4002,6 +4016,7 @@ fn resolve_v2(
             pool,
             named,
             status,
+            held_by_book,
         });
     }
     let empty = ResourceTerm {
@@ -4061,6 +4076,7 @@ fn resolve_v2(
                     &target.target.resource,
                     said,
                     stacked.needs.tables_sha256(),
+                    target.held_by_book,
                 ));
                 lifted[index].push(task.id.clone());
             }
@@ -4765,9 +4781,22 @@ pub(crate) struct ReserveView {
     pub(crate) projected: Option<u64>,
     /// The next instant the projected amount of a regenerating pool changes.
     pub(crate) next_change_unix_ms: Option<u64>,
+    /// Workflow #522 BOOK-B4a-2: whether the pool's amount is its row's in the instance's resource
+    /// book, not its record's reading.
+    pub(crate) booked: bool,
 }
 
 impl ReserveView {
+    /// Workflow #522 BOOK-B4a-2: whether `inputs`, the inputs a selection document found unknown,
+    /// name a field of this reserve that is missing because the pool's amount is unknown
+    /// ([`Self::fields`]).
+    pub(crate) fn misses_any(&self, inputs: &BTreeSet<String>) -> bool {
+        self.after.is_none()
+            && ["task.after.", "task.reserve_gap."]
+                .iter()
+                .any(|field| inputs.contains(&format!("{field}{}", self.pool_id)))
+    }
+
     /// The selection document's candidate fields of this reserve: `task.consumes.<pool>`
     /// always; `task.after.<pool>` and `task.reserve_gap.<pool>` (`after − at_least`) while the
     /// pool's amount is known.
@@ -4902,6 +4931,7 @@ pub(crate) fn reserve_views_with(
             after,
             projected: pool.map(|(amount, _)| amount),
             next_change_unix_ms: pool.and_then(|(_, next)| next),
+            booked: false,
         });
     }
     Ok(Some(views))
@@ -4994,6 +5024,8 @@ pub(crate) struct ReserveCandidate<'a> {
 pub(crate) struct ReserveHold {
     pub(crate) reason: DecisionReason,
     pub(crate) wake_unix_ms: Option<u64>,
+    /// Workflow #522 BOOK-B4a-2: whether it holds because the pool's amount is unknown.
+    pub(crate) amount_unknown: bool,
 }
 
 /// The reserve gate over one round's ranked candidates, given in allocation order; the answer is
@@ -5125,18 +5157,20 @@ fn reserve_insufficient(
     if let Some(first) = first {
         outcome = outcome.task_id(first);
     }
+    let reason = DecisionReason {
+        outcome,
+        detail: format!(
+            "pool={} at_least={} after={} first={}",
+            view.pool_id,
+            view.at_least,
+            after.map_or_else(|| "unknown".to_owned(), |after| after.to_string()),
+            first.unwrap_or("-")
+        ),
+    };
     ReserveHold {
-        reason: DecisionReason {
-            outcome,
-            detail: format!(
-                "pool={} at_least={} after={} first={}",
-                view.pool_id,
-                view.at_least,
-                after.map_or_else(|| "unknown".to_owned(), |after| after.to_string()),
-                first.unwrap_or("-")
-            ),
-        },
+        reason: with_amount_source(reason, view.booked),
         wake_unix_ms: after.and(view.next_change_unix_ms),
+        amount_unknown: after.is_none(),
     }
 }
 // ---- Workflow #411 B16 part 2: end ----

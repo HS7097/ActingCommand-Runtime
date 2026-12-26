@@ -2024,3 +2024,99 @@ tests = [
     "actingcommand-policy::lib::compiler::tests::catalog_loud_a_size_refusal_tells_its_bytes_and_its_bound",
 ]
 incident = ["#515 CATALOG-LOUD"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: no resource book given, empty books given and, every amount known, the books of the instance in use with no row given: the same evaluation bytes, no-progress guards, idle-plan pool steps and clock-slot liveness; nothing says a value came from a book, and the reserve gate's and the false trigger's reasons carry the values of before alone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t1_without_a_book_every_evaluation_is_the_one_before",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a key whose row is in force reads its booked value for a fact and a projection trigger, a clock slot, a selection document's field, a goal's gap (its item and what the dispatch is told), a need's holding and the no-progress guard
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t2_a_row_in_force_is_what_triggers_goals_and_the_guard_read",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: ruling 1: a reserve that three booked runs of another task would leave broken is held on the row's amount where the record's reading lets it run; over a spread of amounts, adjustments, booked gains and losses and dispatches before and after the row was set, for a reserve, written lines, the default lines and a line a person set, what passes with the row passes without it with no larger spend_allowance and no more turns, and with the row stopped nothing passes
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t3_no_spending_gate_passes_with_a_book_what_it_holds_without",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: the spendable value of a row from the record's value, the base and the losses (a gain a page showed stays, a booked one does not, a loss a page showed is taken once), and the reserve gate on it
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t4_an_adjustment_s_gain_stays_spendable_a_booked_gain_does_not",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: ruling 2: a stopped row leaves its key fact_stale for the reserve gate, written and default lines, a selection document's task.after field, a fact and a projection trigger, a goal and a need's holding, and the maintenance package is requested for it and dispatched in the same round; an expired reading behind a reserve is asked for where the books are in use and not where they are not; a pair whose own run stopped the row is not held by its no-progress guard, and is again once the old value is read
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t5_a_stopped_row_is_unknown_to_every_reader_and_its_reading_is_asked_for",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: LF-1 and RR3c with a row in force: the pool stays fact_stale by its record's own time, a fact trigger reads the booked value, and the reserve behind it asks for the reading in the same round
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t6_a_pool_a_run_left_unread_stays_unread_with_a_row_in_force",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a key that is a pool's capacity, a comparand and a consumption's amount reads its record there: the evaluation is the same bytes with a row in force as without one
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t7_capacities_references_and_consumptions_read_the_record_alone",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a row in force and a stopped one are read to the last millisecond of the record's expiry and of max_age_ms and no later (fact_expired, fact_stale); a reset after the record clears both (fact_missing), and a record read since is read as it is
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t8_a_book_never_outlives_its_reading",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a booked or a spendable value past a pool's constant capacity, or past the integer range, is read as a stopped row: unknown and asked for, the evaluation goes on and another instance's task is dispatched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t9_a_booked_value_past_a_constant_capacity_fails_no_evaluation",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a self-read probe's unknown period begins when the stopped row was last set: a run of the task dispatched before is no longer served, one after is, also through the no-progress guard
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t10_a_probe_is_owed_again_once_its_row_stopped",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: pool_amount_source book with the row's amount on resource_reserve_insufficient, pool_line_held, capped_spend, spend_line_pressed and instance_asleep_below_trigger_line and on a basis reading of policy_no_progress, fact_keys on trigger_false, task_eligible and feedback_stop_true, held_source=book on goal_records_need; none of it without the row
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t11_the_reasons_say_what_came_from_the_book",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: the idle plan's pool steps hold the next step of the record's reading and of the row's of a regenerating pool; none for a stopped row
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t12_the_pool_steps_hold_both_readings_next_steps",
+]
+incident = ["#522 BOOK-B4a"]

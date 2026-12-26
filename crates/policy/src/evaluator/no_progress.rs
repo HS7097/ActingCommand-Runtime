@@ -33,14 +33,18 @@
 //!   keys has a reading whose value differs from the admission's (a reading where there was none
 //!   counts) is released for good: a later reading that brings the old value back does not arm it
 //!   again. A newer reading of the same value is no progress; only values are compared. A key
-//!   with no reading now (a reset cleared it) releases nothing.
+//!   with no reading now (a reset cleared it) releases nothing. Workflow #522 BOOK-B4a-2: a key
+//!   whose resource book row is in force reads its booked value, at capture and after.
 //! - **Held.** A pair whose guard is armed, whose latest run is the guarded dispatch and
 //!   succeeded, and whose catalog generation is the one the dispatch pinned is deferred with
 //!   `policy_no_progress` and no wake ([`NoProgressGuards`]), while it is due for the cause the
 //!   guard served (SS-4b, register §1.310): the basis keys of its trigger as it is true now, read
 //!   part by part as at capture with its reserve gate's, are all keys of the guard's basis. A
 //!   run that failed or was cancelled is never held: failures keep their retry and escalation
-//!   path.
+//!   path. Workflow #522 BOOK-B4a-2: nor is a pair one of whose basis keys was read at its
+//!   admission and is unknown now because its row stopped: a hold would wait for a reading nobody
+//!   asks for. Its guard stays armed, so a reading of the old value holds it again; meanwhile its
+//!   trigger and its gates read the key as unknown, and ask for it.
 //! - **Released by another cause** (SS-4b). A pair that would be held, whose trigger is true now
 //!   by no basis key (a clock, a timeline, an outcome or a dependency alone) or by a key the
 //!   guard's basis does not hold, is due for another cause: it is not held, and the evaluation
@@ -50,6 +54,7 @@
 //! Memory only: nothing here enters a snapshot, a decision identity, a ledger record or a state
 //! file, and a start begins with none.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,7 +68,7 @@ use super::{
     evaluation_pool_values, holds_by_once_per_window, names_once_per_window,
     project_given_validity, project_time_validity, reason_with,
 };
-use crate::codes::PolicyCode;
+use crate::codes::{PolicyCode, PoolAmountSource};
 use crate::{
     CompiledCatalog, FactComparand, FactScalar, FactValue, ObservationRef, PoolCapacity, PoolSpec,
     PredicateSpec, ProjectionComparand, ScopeSelector, TaskSpec, TaskTerminalState, TimelineEvent,
@@ -90,6 +95,9 @@ pub struct BasisReading {
     pub value: Option<FactValue>,
     /// When that reading was observed; `None` with `value`.
     pub observed_at_unix_ms: Option<u64>,
+    /// Workflow #522 BOOK-B4a-2: whether `value` is the key's booked value in its instance's
+    /// resource book, `observed_at_unix_ms` then the time of the reading its row rests on.
+    pub booked: bool,
 }
 
 /// SS-4: the basis of one dispatch intent, captured as the evaluation that chose it held its facts.
@@ -183,6 +191,7 @@ impl NoProgressGuards {
                 decision.facts,
                 decision.pool_values.given(),
             )
+            || stopped_since(guard, decision.facts, decision.pool_values.given())
         {
             return Ok(None);
         }
@@ -349,13 +358,21 @@ impl NoProgressMemory {
             let readings = keys
                 .into_iter()
                 .map(|(scope, fact_key)| {
-                    let reading = basis_value(&effective, &given, &scope, &fact_key);
-                    let observed_at_unix_ms = reading.as_ref().map(|(_, observed_at)| *observed_at);
+                    let (value, observed_at_unix_ms, booked) =
+                        match key_reading(&effective, &given, &scope, &fact_key) {
+                            KeyReading::Read {
+                                value,
+                                observed_at_unix_ms,
+                                booked,
+                            } => (Some(value.into_owned()), Some(observed_at_unix_ms), booked),
+                            KeyReading::Stopped { .. } | KeyReading::Missing => (None, None, false),
+                        };
                     BasisReading {
-                        value: reading.map(|(value, _)| value),
-                        observed_at_unix_ms,
                         scope,
                         fact_key,
+                        value,
+                        observed_at_unix_ms,
+                        booked,
                     }
                 })
                 .collect();
@@ -476,27 +493,89 @@ impl NoProgressMemory {
 /// captured (a reading where none was counts; no reading now counts as none). #455 P2 fix round
 /// 1: a key no fact holds is read from `given` ([`list_reading`]).
 fn changed(readings: &[BasisReading], facts: &EvaluationFacts, given: &GivenPoolReadings) -> bool {
-    readings.iter().any(
-        |reading| match current_reading(facts, &reading.scope, &reading.fact_key) {
-            Some((value, _)) => reading.value.as_ref() != Some(value),
-            None => list_reading(given, &reading.scope, &reading.fact_key)
-                .is_some_and(|(value, _)| reading.value.as_ref() != Some(&value)),
-        },
-    )
+    readings.iter().any(|reading| {
+        match key_reading(facts, given, &reading.scope, &reading.fact_key) {
+            KeyReading::Read { value, .. } => reading.value.as_ref() != Some(value.as_ref()),
+            KeyReading::Stopped { .. } | KeyReading::Missing => false,
+        }
+    })
 }
 
-/// SS-4, #455 P2 fix round 1: the reading of the basis key (`scope`, `fact_key`) a capture
-/// records: the fact's in `facts` ([`current_reading`]), else the list's in `given`
-/// ([`list_reading`]). Its value and observation time.
-fn basis_value(
+/// Workflow #522 BOOK-B4a-2: whether one of the basis keys of `guard` is unknown now because its
+/// resource book row stopped, on a reading its pair's admission had not: one it read, or one taken
+/// since. One already stopped at the admission is none: that run was dispatched to read it.
+fn stopped_since(
+    guard: &NoProgressGuard,
     facts: &EvaluationFacts,
+    given: &GivenPoolReadings,
+) -> bool {
+    guard.basis.readings.iter().any(|reading| {
+        match key_reading(facts, given, &reading.scope, &reading.fact_key) {
+            KeyReading::Stopped {
+                observed_at_unix_ms,
+            } => reading.value.is_some() || observed_at_unix_ms > guard.dispatched_at_unix_ms,
+            KeyReading::Read { .. } | KeyReading::Missing => false,
+        }
+    })
+}
+
+/// What a basis key reads ([`key_reading`]).
+enum KeyReading<'a> {
+    /// A value, when the reading behind it was observed, and whether it is the key's booked value.
+    Read {
+        value: Cow<'a, FactValue>,
+        observed_at_unix_ms: u64,
+        booked: bool,
+    },
+    /// Workflow #522 BOOK-B4a-2: nothing: its resource book row stopped, on the record observed
+    /// then.
+    Stopped { observed_at_unix_ms: u64 },
+    /// Nothing: no record, one of confidence 0 or one a reset cleared, and no list's reading.
+    Missing,
+}
+
+/// SS-4, #455 P2 fix round 1: the reading of the basis key (`scope`, `fact_key`), at a capture and
+/// after: the fact's in `facts` as every predicate reads one (present and above confidence 0), else
+/// the list's in `given` ([`list_reading`]). Workflow #522 BOOK-B4a-2: a fact whose key holds a
+/// resource book row (`given`) as the row says.
+fn key_reading<'a>(
+    facts: &'a EvaluationFacts,
     given: &GivenPoolReadings,
     scope: &ScopeSelector,
     fact_key: &str,
-) -> Option<(FactValue, u64)> {
-    match current_reading(facts, scope, fact_key) {
-        Some((value, observed_at)) => Some((value.clone(), observed_at)),
-        None => list_reading(given, scope, fact_key),
+) -> KeyReading<'a> {
+    let fact = facts
+        .facts
+        .iter()
+        .find(|fact| fact.scope == *scope && fact.fact_key == fact_key)
+        .filter(|fact| fact.confidence_milli > 0);
+    let Some(fact) = fact else {
+        return match list_reading(given, scope, fact_key) {
+            Some((value, observed_at_unix_ms)) => KeyReading::Read {
+                value: Cow::Owned(value),
+                observed_at_unix_ms,
+                booked: false,
+            },
+            None => KeyReading::Missing,
+        };
+    };
+    let observed_at_unix_ms = fact.observed_at_unix_ms;
+    if given.books().stopped(fact) {
+        return KeyReading::Stopped {
+            observed_at_unix_ms,
+        };
+    }
+    match given.books().booked(fact) {
+        Some((value, _)) => KeyReading::Read {
+            value: Cow::Owned(FactValue::Integer(value)),
+            observed_at_unix_ms,
+            booked: true,
+        },
+        None => KeyReading::Read {
+            value: Cow::Borrowed(&fact.value),
+            observed_at_unix_ms,
+            booked: false,
+        },
     }
 }
 
@@ -539,21 +618,6 @@ fn list_reading(
         })
         .collect::<Option<Vec<_>>>()?;
     Some((FactValue::RecordList(rows), observed_at))
-}
-
-/// The reading of (`scope`, `fact_key`) in `facts`, as every predicate reads one: present and
-/// above confidence 0. Its value and observation time.
-fn current_reading<'a>(
-    facts: &'a EvaluationFacts,
-    scope: &ScopeSelector,
-    fact_key: &str,
-) -> Option<(&'a FactValue, u64)> {
-    facts
-        .facts
-        .iter()
-        .find(|fact| fact.scope == *scope && fact.fact_key == fact_key)
-        .filter(|fact| fact.confidence_milli > 0)
-        .map(|fact| (&fact.value, fact.observed_at_unix_ms))
 }
 
 /// SS-4: what the evaluation that chose a dispatch read its trigger with, to evaluate each part
@@ -763,6 +827,9 @@ fn no_progress_reason(guard: &NoProgressGuard) -> DecisionReason {
         }
         if let Some(observed_at) = reading.observed_at_unix_ms {
             record = record.observed_at_unix_ms(observed_at);
+        }
+        if reading.booked {
+            record = record.pool_amount_source(PoolAmountSource::Book);
         }
         record
     });

@@ -101,11 +101,11 @@ use super::benefit::{
 use super::list_reading::{ListWaits, unread_list};
 use super::tie_break::TieKey;
 use super::{
-    Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, InstanceSnapshot,
+    Amounts, ConsumptionAmounts, DecisionReason, EvaluationFacts, EvaluationTime, InstanceSnapshot,
     PlacementCandidate, PlacementContext, PolicyEvaluationError, PolicyEvaluationResult,
-    PoolReading, SchedulingDecisionState, TaskWork, UnknownReasonToken, pool_bound,
-    project_pool_value, reason_with, scope_matches_identity, scope_matches_instance, unknown_token,
-    with_values,
+    PoolReading, SchedulingDecisionState, TaskRuntimeSnapshot, TaskWork, UnknownReasonToken,
+    pool_bound, project_pool_value, reason_with, scope_matches_identity, scope_matches_instance,
+    unknown_token, with_amount_source, with_values,
 };
 use crate::codes::{LinesSource, PolicyCode, PoolLineHold};
 use crate::resource_targets::{LineView, PoolLines};
@@ -440,17 +440,36 @@ pub(super) enum Disposition {
     /// an asleep instance, `trigger_at` when such a pool's lines read, the earliest time one of them
     /// reaches its line ([`Lines::trigger_at`]); `None` on every other instance.
     Normal {
-        hold: Option<DecisionReason>,
+        hold: Option<LineHold>,
         below_trigger: bool,
         trigger_at: Option<TriggerAt>,
     },
     /// A capped order holds it back this round.
-    Held(DecisionReason),
+    Held(LineHold),
     /// A capped round tries it: it passes with its own `B`, whatever its sign.
     Member {
         benefit: KnownBenefit,
         slot: Box<CappedSlot>,
     },
+}
+
+/// A pool's hold of a candidate: its reason, and, Workflow #522 BOOK-B4a-2 (the coordinator's
+/// rulings of 12-26, ruling 2), the pool (by id) when it holds because that pool's amount is unknown,
+/// whose reading then lets the lines decide.
+#[derive(Debug, Clone)]
+pub(super) struct LineHold {
+    pub(super) reason: DecisionReason,
+    pub(super) unknown_pool: Option<String>,
+}
+
+impl From<DecisionReason> for LineHold {
+    /// A hold that waits for no pool's reading.
+    fn from(reason: DecisionReason) -> Self {
+        Self {
+            reason,
+            unknown_pool: None,
+        }
+    }
 }
 
 /// #503 WAKE (register §1.549; `contracts/scheduling/README.md`, "An asleep instance", "Below a
@@ -464,6 +483,9 @@ pub(super) struct TriggerAt {
     pub(super) reading: i64,
     pub(super) trigger: u64,
     pub(super) source: LinesSource,
+    /// Workflow #522 BOOK-B4a-2: whether the reading is the pool's row's in its instance's resource
+    /// book ([`super::PoolValues::spend`]).
+    pub(super) booked: bool,
 }
 
 /// SS-2h: a candidate's place in a capped round's block: the pool, its place among the block's
@@ -560,6 +582,9 @@ struct Lines {
     /// pool regenerates; `None` for a pool that does not, or whose snapshot is above a capacity read
     /// from its fact (it does not regenerate).
     rise: Option<Rise>,
+    /// Workflow #522 BOOK-B4a-2: whether the reading is the pool's row's in its instance's resource
+    /// book ([`super::PoolValues::spend`]).
+    booked: bool,
 }
 
 /// #503 WAKE (register §1.549): a regenerating pool's reading as [`lines`] read it: its snapshot's
@@ -628,7 +653,7 @@ impl Lines {
 /// Why a pool's lines cannot be kept at the evaluation.
 enum LinesProblem {
     /// The capacity, the reading or a line's fact gives no value; `written` when the pool writes
-    /// its lines.
+    /// its lines (Workflow #522 BOOK-B4a-2: or its key's resource book row stopped).
     Unknown {
         written: bool,
         fact_key: Option<String>,
@@ -726,6 +751,13 @@ pub(super) fn plan(
                 &pool.id,
                 context.amounts.on(&instance.instance_id),
             )?;
+            // Workflow #522 BOOK-B4a-2 (ruling 2): a hold that says so holds because the pool's own
+            // amount is unknown, not a line's fact.
+            let unknown_pool = context
+                .pool_values
+                .spend(&pool.id)
+                .is_none()
+                .then(|| pool.id.clone());
             let lines = match lines(context, facts, instance, pool)? {
                 Ok(lines) => lines,
                 // SCHED-C1d: an episode under way waits on an unknown value: its judged candidates
@@ -739,7 +771,10 @@ pub(super) fn plan(
                     let hold = unknown_lines_reason(&pool.id, fact_key.as_deref(), unknown_reason);
                     let list = waited_list(context, pool, fact_key.as_deref());
                     for (&task_id, (index, _, _)) in &candidates {
-                        decided[*index].held(for_task(task_id, hold.clone()));
+                        decided[*index].held(LineHold {
+                            reason: for_task(task_id, hold.clone()),
+                            unknown_pool: unknown_pool.clone(),
+                        });
                         if let Some(list) = list {
                             waits.note(&instance.instance_id, list, task_id, false);
                         }
@@ -786,7 +821,10 @@ pub(super) fn plan(
                         // lines give no value counts as below its trigger line.
                         decided[*index].below_trigger |= regenerates;
                         if let Some(hold) = &hold {
-                            decided[*index].normal_hold(&for_task(task_id, hold.clone()));
+                            decided[*index].normal_hold(LineHold {
+                                reason: for_task(task_id, hold.clone()),
+                                unknown_pool: unknown_pool.clone(),
+                            });
                         }
                         if let Some(list) = list {
                             waits.note(&instance.instance_id, list, task_id, false);
@@ -805,7 +843,7 @@ pub(super) fn plan(
             {
                 let reason = for_task(least_task, unspendable_reason(&pool.id, lines, least));
                 for (index, _, _) in candidates.values() {
-                    decided[*index].held(reason.clone());
+                    decided[*index].held(reason.clone().into());
                 }
                 continue;
             }
@@ -837,6 +875,7 @@ pub(super) fn plan(
                         reading: record_integer(lines.reading),
                         trigger: lines.trigger(),
                         source: lines.source,
+                        booked: lines.booked,
                     });
                 for (&task_id, (index, _, term)) in &candidates {
                     decided[*index].below_trigger |= below_trigger;
@@ -845,10 +884,8 @@ pub(super) fn plan(
                     }
                     let after = lines.reading - i128::from(units(term.consumed_milli)?);
                     if after < i128::from(lines.hard) {
-                        decided[*index].normal_hold(&for_task(
-                            task_id,
-                            hard_line_reason(&pool.id, lines, after),
-                        ));
+                        let reason = hard_line_reason(&pool.id, lines, after);
+                        decided[*index].normal_hold(for_task(task_id, reason).into());
                     }
                 }
                 continue;
@@ -929,8 +966,8 @@ pub(super) fn settle(
 /// pool it consumes is below its trigger line, with no episode under way.
 #[derive(Default)]
 struct Decided {
-    held: Option<DecisionReason>,
-    hold: Option<DecisionReason>,
+    held: Option<LineHold>,
+    hold: Option<LineHold>,
     member: Option<(KnownBenefit, CappedSlot)>,
     below_trigger: bool,
     /// #503 WAKE (register §1.549): on an asleep instance, the earliest time a regenerating pool it
@@ -939,15 +976,15 @@ struct Decided {
 }
 
 impl Decided {
-    fn held(&mut self, reason: DecisionReason) {
+    fn held(&mut self, hold: LineHold) {
         if self.held.is_none() {
-            self.held = Some(reason);
+            self.held = Some(hold);
         }
     }
 
-    fn normal_hold(&mut self, reason: &DecisionReason) {
+    fn normal_hold(&mut self, hold: LineHold) {
         if self.hold.is_none() {
-            self.hold = Some(reason.clone());
+            self.hold = Some(hold);
         }
     }
 
@@ -1068,24 +1105,45 @@ pub(super) fn pool_amount(
     pool: &PoolSpec,
     value: &PoolReading<'_>,
 ) -> PolicyEvaluationResult<Option<PoolAmount>> {
-    let Ok(projected) = project_pool_value(pool, value.bound, value.snapshot, context.time.unix_ms)
-    else {
+    amount_on(
+        pool,
+        value,
+        (&instance.instance_id, &facts.tasks),
+        |task_id| context.tasks.get(task_id).map(|(_, task)| *task),
+        context.amounts,
+        context.time,
+    )
+}
+
+/// [`pool_amount`] of the instance `instance_id` from its parts: the task snapshots `states`, the
+/// catalog's tasks by id (`task_of`), the consumptions in effect and the evaluation's time. Workflow
+/// #522 BOOK-B4a-2: the choice between a record's reading and its row's compares the two by it
+/// ([`super::PoolValues::spend`]), before a gate reads the one chosen.
+pub(super) fn amount_on<'t>(
+    pool: &PoolSpec,
+    value: &PoolReading<'_>,
+    (instance_id, states): (&str, &[TaskRuntimeSnapshot]),
+    task_of: impl Fn(&str) -> Option<&'t TaskSpec>,
+    amounts: &ConsumptionAmounts,
+    time: EvaluationTime,
+) -> PolicyEvaluationResult<Option<PoolAmount>> {
+    let Ok(projected) = project_pool_value(pool, value.bound, &value.snapshot, time.unix_ms) else {
         return Ok(None);
     };
     let mut unshown = 0_i128;
-    for state in &facts.tasks {
-        if state.instance_id != instance.instance_id
+    for state in states {
+        if state.instance_id != instance_id
             || state
                 .last_dispatched_unix_ms
                 .is_none_or(|dispatched| dispatched < value.snapshot.observed_at_unix_ms)
         {
             continue;
         }
-        if let Some((_, task)) = context.tasks.get(state.task_id.as_str()) {
+        if let Some(task) = task_of(state.task_id.as_str()) {
             unshown += i128::from(crate::resource_targets::consumption(
                 task,
                 &pool.id,
-                context.amounts.on(&instance.instance_id),
+                amounts.on(instance_id),
             )?);
         }
     }
@@ -1122,13 +1180,17 @@ fn lines(
                 LinesSource::Defaults,
             ),
         };
-    let written = stop_line.is_some() || hard_line.is_some();
+    // Workflow #522 BOOK-B4a-2 (ruling 1): the defaults keep a hard line of 0 while the pool reads,
+    // so a pool whose key's row stopped is held as one that writes its lines: unknown, it must let
+    // no run through that its record's reading, still current, would hold.
+    let written =
+        stop_line.is_some() || hard_line.is_some() || context.pool_values.stopped(&pool.id);
     let unknown = |fact_key: Option<String>, unknown_reason| LinesProblem::Unknown {
         written,
         fact_key,
         unknown_reason,
     };
-    let Some(reading) = context.pool_values.get(pool.id.as_str()) else {
+    let Some(reading) = context.pool_values.spend(pool.id.as_str()) else {
         // The capacity's fact first, then the pool's own reading (as its predicates ask).
         if let (PoolCapacity::Fact(reference), Err(reason)) =
             (&pool.capacity, pool_bound(pool, facts, context.time))
@@ -1216,6 +1278,7 @@ fn lines(
             .map_err(|_| PolicyEvaluationError::overflow("a trigger line"))?,
         source,
         rise,
+        booked: context.pool_values.spends_book(&pool.id),
     }))
 }
 
@@ -1699,13 +1762,14 @@ impl RoundView<'_> {
                 continue;
             }
             match held {
-                Some(held) => decided[*index].held(held),
+                Some(held) => decided[*index].held(held.into()),
                 // Listed after the order was frozen, or of no value without the pool's cost:
                 // held only if it would pass.
-                None => decided[*index].normal_hold(&for_task(
-                    task_id,
-                    self.reason(PoolLineHold::CappedNotHead, pool_id, lines, None, head),
-                )),
+                None => {
+                    let reason =
+                        self.reason(PoolLineHold::CappedNotHead, pool_id, lines, None, head);
+                    decided[*index].normal_hold(for_task(task_id, reason).into());
+                }
             }
         }
         // The consumers that are no candidates of the gate (nor riders of a chain, nor of an
@@ -1816,7 +1880,7 @@ impl RoundView<'_> {
         // SCHED-C1e: where the lines come from.
         outcome = outcome.lines_source(lines.source);
         detail.push_str(&format!(" lines_source={}", lines.source.as_str()));
-        reason_with(outcome, detail)
+        with_amount_source(reason_with(outcome, detail), lines.booked)
     }
 }
 
@@ -1867,7 +1931,7 @@ fn spend_reason(
     // SCHED-C1e: where the lines come from.
     outcome = outcome.lines_source(lines.source);
     detail.push_str(&format!(" lines_source={}", lines.source.as_str()));
-    reason_with(outcome, detail)
+    with_amount_source(reason_with(outcome, detail), lines.booked)
 }
 
 /// `pool_line_held` `capped_round_empty`.
@@ -1898,7 +1962,7 @@ fn hard_line_reason(pool_id: &str, lines: Lines, after: i128) -> DecisionReason 
         .hard_line(lines.hard)
         .amount_after(record_integer(after))
         .lines_source(lines.source);
-    reason_with(
+    let said = reason_with(
         outcome,
         format!(
             "pool_line_hold={} pool_id={pool_id} pool_reading={} pool_capacity={} stop_line={} \
@@ -1910,7 +1974,8 @@ fn hard_line_reason(pool_id: &str, lines: Lines, after: i128) -> DecisionReason 
             lines.hard,
             lines.source.as_str()
         ),
-    )
+    );
+    with_amount_source(said, lines.booked)
 }
 
 /// #455 RR3e fix round 1 (register §1.560, ruling 4): the list a `capped_cap_unknown` hold of

@@ -799,7 +799,7 @@ outcome_keys! {
     // ---- SS-4 (the no-progress guard, contracts/scheduling/README.md): begin ----
     reading_value: name,
     reading_digest: hash,
-    basis_readings: records(fact_key; reading_value, reading_digest, observed_at_unix_ms),
+    basis_readings: records(fact_key; reading_value, reading_digest, observed_at_unix_ms, pool_amount_source),
     // ---- SS-4: end ----
     // ---- ACT-2 (the gap between two actions, contracts/runtime-config.md): begin ----
     action_gap_ms: duration_ms,
@@ -920,6 +920,9 @@ outcome_keys! {
     consumption: integer,
     consumption_source: vocab(consumption_source),
     // ---- #428 SCHED-C1f1: end ----
+    // Workflow #522 BOOK-B4a-2: where the pool amount a reason names comes from when it is not the
+    // reading of the pool's record.
+    pool_amount_source: vocab(pool_amount_source),
     // ---- #428 DIAG-SI (register §1.320): what `contained_task_state_invalid` found invalid, kept
     // in codes mode, and the declared id of the stage a phased route's run was in. ----
     state_problem: vocab(state_problem),

@@ -898,11 +898,13 @@ impl EvaluatedNeeds {
 /// and what follows from it `pending` while the evaluation does not know it. #455 MAKE (register
 /// §1.558): on a pool of the kind [`PoolNeedKind::Making`], then `made`, the made part, there only.
 /// #455 RR4b-2 (register §1.562): the numbers are the goal's [`NeedNumbers`], the ones the
-/// evaluation hands out; the text is as before.
+/// evaluation hands out; the text is as before. Workflow #522 BOOK-B4a-2: last `held_source=book`
+/// when the holding comes from the instance's resource book (`held_by_book`), there only.
 pub(crate) fn need_reason(
     pool_id: &str,
     numbers: &NeedNumbers,
     tables_sha256: Option<&str>,
+    held_by_book: bool,
 ) -> DecisionReason {
     let (held, to_characters, gap) = match numbers.held {
         Ok(known) => (
@@ -924,6 +926,9 @@ pub(crate) fn need_reason(
     );
     if let Some(made) = numbers.made {
         detail.push_str(&format!(" made={made}"));
+    }
+    if held_by_book && numbers.held.is_ok() {
+        detail.push_str(" held_source=book");
     }
     DecisionReason {
         outcome: Outcome::new(PolicyCode::GoalRecordsNeed).pool_id(pool_id),
@@ -970,7 +975,8 @@ pub enum NeedHolding {
     /// #455 RR3c (register §1.543): not known because the runs told under a goal's gap on the pool
     /// since its reading were told enough to close it (#455 RR3d, register §1.548: together),
     /// which would be known otherwise: the evaluation reads the pool as unknown, `fact_stale`,
-    /// until it is read after their end.
+    /// until it is read after their end. Workflow #522 BOOK-B4a-2: or because its key's resource
+    /// book row stopped, until it is read again.
     Unread,
 }
 
