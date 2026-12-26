@@ -58,6 +58,9 @@
 // - k1: `--config` changes a candidate without a root, the version before kept; never the root's own
 //   (which file that is, as the programs find it: `apps/actinglab/tests/external_runner_candidate.rs`).
 // - v1: the section in effect is read from its row of the Runtime's configuration facts.
+// - e4 (External runners E4): the tasks a pause still holds over a runner a change registers are asked
+//   of a Runtime that declares `runtime-client` 40 and named by the finished `add` and by the undo of a
+//   removal; of one that declares 39 they are neither asked nor named.
 
 use super::files;
 use super::fixture::{
@@ -75,8 +78,8 @@ use crate::rescue::{self, Context};
 use crate::rescue_reads;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CONFIG_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, OriginModule, RuntimeFactRecord,
-    RuntimeFactScope,
+    CONFIG_PARAMETERS_FACT_PREFIX, FactScalar, FactValue, OriginModule, RunnerPausedTask,
+    RuntimeFactRecord, RuntimeFactScope,
 };
 use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
@@ -1758,4 +1761,38 @@ fn external_e3_v1_the_section_in_effect_is_read_from_its_row_of_the_facts() {
     assert_eq!(seen.external_runners, Some(section));
     let seen = config_seen(&[record(vec![row("neutral_key", "1")])]).expect("the facts");
     assert_eq!(seen.external_runners, None);
+}
+
+#[test]
+fn external_e4_the_tasks_a_pause_still_holds_are_named_by_the_runtime_that_answers_them() {
+    let named = json!([{
+        "instance_alias": "neutral.a", "task_id": "neutral.task", "external_runner": ENGINE,
+    }]);
+    for (client, answers) in [([18, 40], true), ([18, 39], false)] {
+        let bench = Bench::running(client, None);
+        *bench.host.runtime.paused_tasks.borrow_mut() = vec![RunnerPausedTask {
+            instance_alias: "neutral.a".to_owned(),
+            task_id: "neutral.task".to_owned(),
+            external_runner: ENGINE.to_owned(),
+        }];
+        let expected = answers.then_some(&named);
+        let done = bench.added();
+        assert_eq!(done.get("paused_tasks"), expected, "{client:?}: {done}");
+        assert_eq!(bench.asked(), ["dry run", "apply"], "{client:?}");
+
+        bench.host.runtime.paused_tasks.borrow_mut().clear();
+        let (removed, exit) = bench.row(REMOVE, json!({"runner": ENGINE}));
+        assert_eq!(exit, 0, "{removed}");
+        assert!(removed.get("paused_tasks").is_none(), "{removed}");
+
+        *bench.host.runtime.paused_tasks.borrow_mut() =
+            serde_json::from_value(named.clone()).expect("the tasks");
+        let (undone, exit) = bench.row("undo", json!({"op": bench.operation()}));
+        assert_eq!(exit, 0, "{undone}");
+        assert_eq!(
+            undone["external_runner"].get("paused_tasks"),
+            expected,
+            "{client:?}: {undone}"
+        );
+    }
 }

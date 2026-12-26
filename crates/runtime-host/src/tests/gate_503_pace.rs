@@ -37,6 +37,10 @@
 //! aside and telling a person again (SK2, which asserted a set-aside at once and the wait for the
 //! ladder gone before); a success before the first failure after the release opens the way at
 //! once (SK4).
+//!
+//! External runners E4 (the same section, *Released by its external runner*): an external runner
+//! registered releases the pairs held over a failure that names it, set aside or waiting, and no other
+//! (the memory alone; the host's tests are `gate_513_b1_1b::external_runners`' e4).
 
 use super::gate_372k2::{SlotTask, Slots, at, slot_sources};
 use super::gate_386_sr2b1::failure_of;
@@ -533,6 +537,7 @@ fn failed_with(decision_id: &str, unix_ms: u64, exempt: bool, packages: &str) ->
         observed_at_unix_ms: unix_ms,
         exempt,
         packages: packages.to_owned(),
+        runner: None,
     }
 }
 
@@ -2041,4 +2046,111 @@ fn pace_sk3_released_its_next_failure_with_other_packages_counts_from_one() {
         (1, 0, 0, false),
         "other packages: a first, nothing against it"
     );
+}
+
+// ---- External runners E4.
+
+/// [`failed`] of a run that ended because the external runner `runner` was not registered.
+fn failed_over(decision_id: &str, unix_ms: u64, runner: &str) -> PacedSettlement {
+    let outcome = Outcome::new(SharedCode::ExternalRunnerUnknown).external_runner(runner);
+    PacedSettlement::Failed {
+        decision_id: decision_id.to_owned(),
+        failure_code: actingcommand_contract::scheduled_failure_code_str(&outcome),
+        observed_at_unix_ms: unix_ms,
+        exempt: false,
+        packages: PACKAGES.to_owned(),
+        runner: Some(runner.to_owned()),
+    }
+}
+
+/// The memory and the gate alone, under a first interval that is the longest, so that a pair is set
+/// aside at its third failure in a row with a success of `OTHER` before each. `TASK` is set aside so
+/// over the runner `one`; on another instance it waits after its second failure over it. Four more
+/// pairs do not: a first failure over `one`, which waits for nothing; one that waits over the runner
+/// `two`; one that waits over another failure; and one whose latest failure is another, after one over
+/// `one`. The runner `one` registered releases the first two, whose gates then hold them no more, their
+/// failures in a row and against them kept, and leaves the four exactly as they were; a change that
+/// registers none releases nothing.
+#[test]
+fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone() {
+    const FIRST: &str = "fixture.first_failure";
+    const ANOTHER_RUNNER: &str = "fixture.another_runner";
+    const ANOTHER_FAILURE: &str = "fixture.another_failure";
+    const LATEST_IS_ANOTHER: &str = "fixture.latest_is_another";
+    let longest_at_once = UnavailableProbeConfig {
+        first_interval_ms: LONGEST_MS,
+        ..shipped()
+    };
+    let instance = instance_id();
+    let elsewhere = instance_id();
+    let under = rule(at(1, 23, 30), false);
+    let start = at(1, 7, 0);
+    let mut pairs = FailurePairs::default();
+    for step in 0..3_u64 {
+        let failed_at = start + step * HOUR_MS;
+        let told = pairs.settle(
+            instance,
+            TASK,
+            failed_over(&format!("aside-{step}"), failed_at, "one"),
+            under,
+            longest_at_once,
+        );
+        assert_eq!(
+            matches!(told, Some(PacedRecord::SetAside(_))),
+            step == 2,
+            "{step}"
+        );
+        assert_eq!(
+            pairs.settle(
+                instance,
+                OTHER,
+                PacedSettlement::Succeeded,
+                under,
+                longest_at_once
+            ),
+            None
+        );
+    }
+    let latest = start + 2 * HOUR_MS;
+    for (task, settlement) in [
+        (TASK, failed_over("waits-1", latest, "one")),
+        (TASK, failed_over("waits-2", latest, "one")),
+        (FIRST, failed_over("first-1", latest, "one")),
+        (ANOTHER_RUNNER, failed_over("runner-1", latest, "two")),
+        (ANOTHER_RUNNER, failed_over("runner-2", latest, "two")),
+        (ANOTHER_FAILURE, failed("failure-1", latest, false)),
+        (ANOTHER_FAILURE, failed("failure-2", latest, false)),
+        (LATEST_IS_ANOTHER, failed_over("latest-1", latest, "one")),
+        (LATEST_IS_ANOTHER, failed("latest-2", latest, false)),
+    ] {
+        pairs.settle(elsewhere, task, settlement, under, longest_at_once);
+    }
+    let before = pairs.pairs().clone();
+    assert_eq!(before.len(), 6);
+    pairs.release_of_runners(&BTreeSet::new());
+    assert_eq!(pairs.pairs(), &before, "no runner registered");
+
+    pairs.release_of_runners(&BTreeSet::from(["one".to_owned()]));
+    let now = latest + 1_000;
+    for (key, was) in &before {
+        let is = &pairs.pairs()[key];
+        if key.1 != TASK {
+            assert_eq!(is, was, "{}", key.1);
+            continue;
+        }
+        assert_eq!(was.set_aside, key.0 == instance, "one of each");
+        assert_eq!((is.until_unix_ms, is.set_aside), (0, false));
+        assert_eq!(
+            (is.in_a_row, is.against, is.window_end, &is.decision_id),
+            (was.in_a_row, was.against, was.window_end, &was.decision_id),
+            "its evidence is kept"
+        );
+        for (pair, held) in [(was, true), (is, false)] {
+            let gates = FailurePacingGates::new(BTreeMap::from([(
+                (ALIAS.to_owned(), TASK.to_owned()),
+                FailurePacingGate::of(pair),
+            )]));
+            assert_eq!(gates.deferral(ALIAS, TASK, now, false).is_some(), held);
+        }
+    }
 }
