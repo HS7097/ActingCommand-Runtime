@@ -447,7 +447,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
     // start would not restore as it was is in the report's `instructions` by its key and a note
     // of the code why with that key, never its value. Workflow #515 CONFIG-PREFLIGHT: and the
     // configuration in effect over them checked as a start checks what it records; a record the
-    // start could not write refuses the configuration. Without the option nothing here runs.
+    // start could not write refuses the configuration. Without the option the file's own
+    // configuration is checked so, as a start that holds no instruction records it.
     if let Some(file) = &instructions {
         let (member, not_restored) = restored_instructions(file, &checked)?;
         report["instructions"] = member;
@@ -455,6 +456,8 @@ pub(super) fn run(arguments: Vec<std::ffi::OsString>) -> Result<Reported, Acting
         if let Some(not_checked) = report["not_checked"].as_array_mut() {
             not_checked.retain(|item| item != "instruction_values");
         }
+    } else {
+        refuse_start_records(&checked, None, &checked.manifest)?;
     }
     let passed = notes.into_iter().fold(
         Outcome::new(ActingdCode::CheckConfigPassed),
@@ -511,8 +514,7 @@ struct InstructionsFile {
 /// shape, or holds a row a start would refuse is `check_config_instructions_invalid` naming it.
 /// Workflow #515 CONFIG-PREFLIGHT: then the configuration in effect over the rows passes the
 /// checks a start makes of what it records ([`start_records_refusal`]); otherwise the refusal's
-/// code with its values at stage `config_validate` (a record list past its bound:
-/// `runtime_fact_record_list_too_large`, `fact_key`, `count`, `limit_count`).
+/// code with its values at stage `config_validate` ([`refuse_start_records`]).
 fn restored_instructions(
     file: &Path,
     checked: &CheckedAssembly,
@@ -550,17 +552,7 @@ fn restored_instructions(
     // start records it, and the start's checks of what it records.
     let in_effect = effective.manifest();
     let overrides = (!read.rows.is_empty()).then(|| effective.override_rows());
-    if let Some((code, refusal)) = start_records_refusal(
-        &checked.manifest,
-        checked.config_selection.as_ref(),
-        overrides,
-        &in_effect,
-    ) {
-        return Err(staged(
-            ActingdError::refused(code, refusal),
-            ActingdLocation::ConfigValidate,
-        ));
-    }
+    refuse_start_records(checked, overrides, &in_effect)?;
     let member = json!({
         "rows": read.rows.len(),
         "not_restored": not_restored
@@ -628,17 +620,40 @@ pub(super) fn restored_over(
     Ok((effective, not_restored))
 }
 
+/// Refuses, at stage `config_validate`, a configuration whose records a start could not write
+/// ([`start_records_refusal`] of `checked`'s file layer and selection, the restored rows
+/// `overrides` and `in_effect`), with the refusal's code and values.
+fn refuse_start_records(
+    checked: &CheckedAssembly,
+    overrides: Option<Vec<BTreeMap<String, FactScalar>>>,
+    in_effect: &RuntimeConfigManifest,
+) -> Result<(), ActingdError> {
+    match start_records_refusal(
+        &checked.manifest,
+        checked.config_selection.as_ref(),
+        overrides,
+        in_effect,
+    ) {
+        Some((code, refusal)) => Err(staged(
+            ActingdError::refused(code, refusal),
+            ActingdLocation::ConfigValidate,
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Workflow #515 CONFIG-PREFLIGHT (`contracts/actingd-check-config.md`, "Invocation"): the two
 /// checks a start makes of the configuration in effect it records, made before anything is
-/// recorded: each record it writes from it must pass `RuntimeFactRecord::validate` (the
+/// recorded: each record it writes from it must pass `RuntimeFactRecord::validate_for_append` (the
 /// `config.subsystems` of the file layer `file_layer`, the `config.selection` of `selection`, the
 /// restored `host.config_overrides` rows `overrides` when the start held any, and each
 /// `config.parameters.<fact section>` of `in_effect`, the manifest in effect over them, one per
 /// instance for the per-instance rows), and `in_effect` must pass the manifest's own check. The
 /// code and the outcome of the first refusal: for a record list past its bound
 /// `runtime_fact_record_list_too_large` naming the record (`fact_key`) and the bound it passes
-/// (`count` against `limit_count`), the values the start's refusal carries; `None` when both pass.
-/// Pure.
+/// (`count` against `limit_count`), for a record no snapshot part could carry
+/// `runtime_fact_snapshot_payload_too_large` naming it and its bytes (`actual_bytes` against
+/// `limit_bytes`), the values the start's refusal carries; `None` when both pass. Pure.
 pub(super) fn start_records_refusal(
     file_layer: &RuntimeConfigManifest,
     selection: Option<&actingcommand_contract::ConfigSelection>,
@@ -647,14 +662,7 @@ pub(super) fn start_records_refusal(
 ) -> Option<(Code, Outcome)> {
     start_records(file_layer, selection, overrides, in_effect)
         .iter()
-        .find_map(|record| {
-            record.validate().err().map(|error| {
-                (
-                    error.code(),
-                    record.with_refusal_values(Outcome::new(error.code())),
-                )
-            })
-        })
+        .find_map(|record| record.refusal().map(|refusal| (*refusal.code(), refusal)))
         .or_else(|| {
             in_effect
                 .validate()

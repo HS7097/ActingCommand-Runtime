@@ -199,7 +199,7 @@ impl HostShared {
     /// are not those in effect (`current`), and each `config.parameters.<fact section>` whose rows
     /// differ (Workflow #515 INSTANCE-FACTS: an added instance's own fact, not every instance's), a
     /// fact section the file no longer has empty. Pure: the apply checks every record before
-    /// it records any ([`RuntimeFactRecord::validate`]).
+    /// it records any ([`RuntimeFactRecord::validate_for_append`]).
     pub(super) fn applied_config_facts(
         manifest: &RuntimeConfigManifest,
         selection: Option<&ConfigSelection>,
@@ -2248,8 +2248,8 @@ impl AppliedConfigFacts {
     }
 
     /// Workflow #515 CONFIG-PREFLIGHT: the refusal of the first of [`Self::records`] the ledger
-    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record list past its
-    /// bound the record's key and the bound it passes); `None` when it takes every one. The apply
+    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record past a bound the
+    /// record's key and the bound it passes); `None` when it takes every one. The apply
     /// and the dry run of a change of one instance judge the change by it before anything is
     /// written.
     pub(super) fn refusal(&self) -> Option<Outcome> {
@@ -2271,11 +2271,12 @@ fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
 
 /// Workflow #515 CONFIG-PREFLIGHT (`contracts/runtime-config.md`, "`ConfigureSettings`"): the
 /// refusal of the first record a commit of `applied` would write that the ledger would not take,
-/// checked as `RuntimeFactRecord::validate` checks it: the whole new `host.config_overrides`, then
-/// each fact section's `config.parameters.<fact section>` the change records again
-/// (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the record's code and,
-/// for a record list past its bound, the record's key and the bound it passes (`fact_key`, `count`,
-/// `limit_count`); `None` when every record passes. Pure.
+/// checked as `RuntimeFactRecord::validate_for_append` checks it: the whole new
+/// `host.config_overrides`, then each fact section's `config.parameters.<fact section>` the change
+/// records again (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the
+/// record's code and, for a record list past its bound, the record's key and the bound it passes
+/// (`fact_key`, `count`, `limit_count`), for a record no snapshot part could carry its key and its
+/// bytes (`actual_bytes`, `limit_bytes`); `None` when every record passes. Pure.
 fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostError> {
     let in_effect = applied.config.manifest();
     std::iter::once(overrides_record(applied.config.override_rows()))
@@ -2283,7 +2284,7 @@ fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostErro
             in_effect.parameter_section_fact_record(section, 0, OriginModule::Runtime)
         }))
         .find_map(|record| {
-            record.validate().err().map(|error| {
+            record.validate_for_append().err().map(|error| {
                 RuntimeHostError::request(
                     error.code(),
                     ConfigHostLocation::ConfigureSettings,

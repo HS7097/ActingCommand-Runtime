@@ -294,7 +294,8 @@ pub struct RuntimeFactRecord {
 
 impl RuntimeFactRecord {
     /// Checks key, value bounds, and lifetime. A record that fails here never
-    /// reaches the ledger or the store.
+    /// reaches the ledger or the store. Read-safe: it never serializes the record;
+    /// [`Self::validate_for_append`] is the check before a write.
     pub fn validate(&self) -> Result<(), SanitizationError> {
         validate_runtime_fact_key(&self.key)?;
         if let FactValue::RecordList(records) = &self.value
@@ -315,6 +316,42 @@ impl RuntimeFactRecord {
             ));
         }
         Ok(())
+    }
+
+    /// [`Self::validate`], then the bytes one snapshot part may carry: a record that no part could
+    /// hold ([`Self::snapshot_part_bytes`] past [`MAX_RUNTIME_FACT_SNAPSHOT_BYTES`]) is refused
+    /// `runtime_fact_snapshot_payload_too_large` before it is written, since the next seal of the
+    /// store holding it would stop the Runtime. Write side only; never call it on a decoded record.
+    pub fn validate_for_append(&self) -> Result<(), SanitizationError> {
+        self.validate()?;
+        if self.snapshot_part_bytes()? > MAX_RUNTIME_FACT_SNAPSHOT_BYTES {
+            return Err(SanitizationError::new(
+                SharedCode::RuntimeFactSnapshotPayloadTooLarge,
+                "value",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The most bytes a snapshot part holding this record alone is sealed in: the part's own
+    /// members and the record's observation time each at their widest, so that neither a later
+    /// observation of the same value nor the ledger position it is sealed at adds a byte.
+    pub fn snapshot_part_bytes(&self) -> Result<usize, SanitizationError> {
+        let refused = |_| SanitizationError::new(SharedCode::InvalidRuntimeFactSnapshot, "records");
+        let part = serde_json::to_vec(&RuntimeFactSnapshot {
+            schema_version: RUNTIME_FACT_SCHEMA_VERSION.to_owned(),
+            ledger_position: u64::MAX,
+            taken_at_unix_ms: u64::MAX,
+            snapshot_id: u64::MAX,
+            part: u16::MAX,
+            parts: u16::MAX,
+            records: Vec::new(),
+        })
+        .map_err(refused)?;
+        let record = serde_json::to_vec(self).map_err(refused)?;
+        // The digits the widest observation time has over this one's.
+        let widening = u64::MAX.ilog10() - self.observed_at_unix_ms.checked_ilog10().unwrap_or(0);
+        Ok(part.len() + record.len() + widening as usize)
     }
 
     /// Workflow #515 INSTANCE-FACTS (Fail Loud): which bound of a record list this record passes,
@@ -338,8 +375,19 @@ impl RuntimeFactRecord {
     /// Workflow #515 INSTANCE-FACTS (Fail Loud): `outcome`, a refusal of this record, with the
     /// values of `runtime_fact_record_list_too_large` when that is its code: the record's key
     /// (`fact_key`) and the bound it passes (`count` against `limit_count`,
-    /// [`Self::record_list_excess`]). Any other outcome is returned as it is.
+    /// [`Self::record_list_excess`]); for `runtime_fact_snapshot_payload_too_large` the record's key
+    /// and its bytes (`actual_bytes`, [`Self::snapshot_part_bytes`]) against `limit_bytes`. Any
+    /// other outcome is returned as it is.
     pub fn with_refusal_values(&self, outcome: crate::outcome::Outcome) -> crate::outcome::Outcome {
+        if *outcome.code() == SharedCode::RuntimeFactSnapshotPayloadTooLarge.code() {
+            return match self.snapshot_part_bytes() {
+                Ok(bytes) => outcome
+                    .fact_key(self.key.clone())
+                    .actual_bytes(bytes)
+                    .limit_bytes(MAX_RUNTIME_FACT_SNAPSHOT_BYTES),
+                Err(_) => outcome,
+            };
+        }
         if *outcome.code() != SanitizationCode::RuntimeFactRecordListTooLarge.code() {
             return outcome;
         }
@@ -352,13 +400,13 @@ impl RuntimeFactRecord {
         }
     }
 
-    /// Workflow #515 CONFIG-PREFLIGHT: the refusal [`Self::validate`] gives this record, as the
-    /// outcome its write would carry: the refusal's code and, for
-    /// `runtime_fact_record_list_too_large`, the values of [`Self::with_refusal_values`] (the
-    /// record's key and the bound it passes). A check made before anything is written names the
-    /// record as the write would. `None` for a record `validate` takes.
+    /// Workflow #515 CONFIG-PREFLIGHT: the refusal [`Self::validate_for_append`] gives this record,
+    /// as the outcome its write would carry: the refusal's code and, for a record past one of its
+    /// bounds, the values of [`Self::with_refusal_values`] (the record's key and the bound it
+    /// passes). A check made before anything is written names the record as the write would. `None`
+    /// for a record `validate_for_append` takes.
     pub fn refusal(&self) -> Option<crate::outcome::Outcome> {
-        self.validate()
+        self.validate_for_append()
             .err()
             .map(|error| self.with_refusal_values(crate::outcome::Outcome::new(error.code())))
     }

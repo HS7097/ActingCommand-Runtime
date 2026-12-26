@@ -648,12 +648,10 @@ fn refused_removal_record(
     alias: &str,
     facts: &AppliedConfigFacts,
 ) -> Option<InstanceChangeRefusal> {
-    facts.records().find_map(|record| {
-        record.validate().err().map(|error| {
-            InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
-                .with_alias(alias)
-                .caused_by(Outcome::new(error.code()))
-        })
+    facts.refusal().map(|cause| {
+        InstanceChangeRefusal::new(InstanceChangeProblem::CandidateInvalid)
+            .with_alias(alias)
+            .caused_by(cause)
     })
 }
 

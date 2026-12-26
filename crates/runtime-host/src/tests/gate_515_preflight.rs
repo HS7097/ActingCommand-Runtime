@@ -16,16 +16,26 @@
 //   (`candidate_invalid`, the added instance's alias) caused by `runtime_fact_record_list_too_large`
 //   naming `config.subsystems` and the fields of its widest row against that bound; the same
 //   candidate with the row as in use is answered; neither records or changes anything.
+// - p3 (External runners E0): a record no snapshot part could carry is never written, so no seal
+//   stops the Runtime over it. A configuration whose `external_runners` makes
+//   `config.parameters.top_level` exactly one part's bytes starts and is sealed; one byte more
+//   refuses the start `runtime_fact_snapshot_payload_too_large` naming the record (`fact_key`) and
+//   its bytes (`actual_bytes`) against the bound (`limit_bytes`). Before E0 that start went through
+//   and its first seal, a minute on, stopped the Runtime.
+// - p4 (External runners E0): the dry run of a candidate whose `config.subsystems` no snapshot part
+//   could carry is Denied `instance_change_refused` caused by the same refusal, naming that record;
+//   nothing is recorded or changed.
 
 use super::gate_369_s6c::head;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use actingcommand_contract::outcome::{KeyKind, Outcome, key_table};
 use actingcommand_contract::{
-    CONFIG_OVERRIDES_FACT_KEY, CONFIG_SUBSYSTEMS_FACT_KEY, ConfigParameter, ConfigParameterSource,
-    ConfigSettingChange, ConfigSubsystem, FactScalar, InstanceChangeKind,
-    MAX_CONFIG_SETTING_CHANGES, MAX_RUNTIME_FACT_RECORD_FIELDS, MAX_RUNTIME_FACT_RECORD_ROWS,
-    MAX_RUNTIME_FACT_SNAPSHOT_BYTES, RuntimeConfigManifest, RuntimeFactScope,
+    CONFIG_OVERRIDES_FACT_KEY, CONFIG_SUBSYSTEMS_FACT_KEY, CONFIG_TOP_LEVEL_SECTION,
+    ConfigParameter, ConfigParameterSource, ConfigSettingChange, ConfigSubsystem, FactScalar,
+    InstanceChangeKind, MAX_CONFIG_SETTING_CHANGES, MAX_RUNTIME_FACT_RECORD_FIELDS,
+    MAX_RUNTIME_FACT_RECORD_ROWS, MAX_RUNTIME_FACT_SNAPSHOT_BYTES, RuntimeConfigManifest,
+    RuntimeFactScope, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::{
     DefaultsFile, EXTERNAL_RUNNERS, STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, ValueType,
@@ -466,22 +476,53 @@ fn start_over(
 }
 
 #[test]
-fn preflight_p3_today_a_start_takes_a_record_the_first_seal_stops_the_runtime_over() {
+fn preflight_p3_a_start_writes_no_record_past_a_snapshot_part_and_seals_one_at_its_bound() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id()];
-    let manifest = runner_manifest(&root, &ids, MAX_RUNTIME_FACT_SNAPSHOT_BYTES);
-    let host = start_over(&root, &ids, manifest, START_MS).expect("the host starts today");
+    let bytes = runner_manifest(&root, &ids, 0)
+        .parameter_section_fact_record(CONFIG_TOP_LEVEL_SECTION, 0, OriginModule::Runtime)
+        .snapshot_part_bytes()
+        .expect("the record's bytes");
+    let room = MAX_RUNTIME_FACT_SNAPSHOT_BYTES - bytes;
+
+    // At the bound: written and sealed.
+    let host = start_over(&root, &ids, runner_manifest(&root, &ids, room), START_MS)
+        .expect("a record at the bound is taken");
+    assert!(
+        host.append_runtime_fact_snapshot_for_test()
+            .expect("the seal"),
+        "the store had changed"
+    );
     assert!(host.fatal_error().expect("runtime health").is_none());
-    let error = host
-        .append_runtime_fact_snapshot_for_test()
-        .expect_err("the seal a minute on");
-    assert_eq!(error.code(), "runtime_fact_snapshot_payload_too_large");
-    assert!(error.is_fatal(), "{error:?}");
-    assert!(host.fatal_error().expect("runtime health").is_some());
+    host.close().expect("close the host");
+
+    // One byte past it: the start is refused, naming the record, its bytes and the bound.
+    let past = runner_manifest(&root, &ids, room + 1);
+    let Err(refused) = start_over(&root, &ids, past, START_MS + 60_000) else {
+        panic!("a record past the bound is refused");
+    };
+    let outcome = refused.outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        "runtime_fact_snapshot_payload_too_large",
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.value("fact_key"),
+        Some(&json!(config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION)))
+    );
+    assert_eq!(
+        outcome.value("actual_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES + 1))
+    );
+    assert_eq!(
+        outcome.value("limit_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES))
+    );
 }
 
 /// p4: the subsystems of both manifests, enough that their rows with [`long`] outcomes pass one
-/// snapshot part's bytes together (asserted by the refusal).
+/// snapshot part's bytes together (the refusal says so).
 const MANY: usize = 50;
 
 /// p4: [`MANY`] subsystems, each with `outcome`.
@@ -514,7 +555,7 @@ fn long() -> Outcome {
 }
 
 #[test]
-fn preflight_p4_today_a_dry_run_answers_a_record_no_snapshot_part_carries() {
+fn preflight_p4_a_dry_run_refuses_a_record_no_snapshot_part_could_carry() {
     let root = TempDir::new().expect("tempdir");
     let ids = [instance_id(), instance_id()];
     let added = instance_id();
@@ -548,10 +589,34 @@ fn preflight_p4_today_a_dry_run_answers_a_record_no_snapshot_part_carries() {
     )
     .expect("the host starts");
     let (receipt, outcome) = dry_run(&host, 5_172);
+    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{outcome:?}");
+    let outcome = outcome.expect("the refusal's outcome");
     assert_eq!(
-        receipt.state(),
-        RuntimeReceiptState::Completed,
+        outcome.value("instance_change_problem"),
+        Some(&json!(InstanceChangeProblem::CandidateInvalid.as_str())),
         "{outcome:?}"
     );
+    let cause = outcome
+        .causes()
+        .iter()
+        .map(|link| link.outcome())
+        .find(|cause| cause.code().as_str() == "runtime_fact_snapshot_payload_too_large")
+        .unwrap_or_else(|| panic!("the record's refusal: {outcome:?}"));
+    assert_eq!(
+        cause.value("fact_key"),
+        Some(&json!(CONFIG_SUBSYSTEMS_FACT_KEY))
+    );
+    assert_eq!(
+        cause.value("limit_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES))
+    );
+    assert!(
+        cause
+            .value("actual_bytes")
+            .and_then(Value::as_u64)
+            .is_some_and(|bytes| bytes > MAX_RUNTIME_FACT_SNAPSHOT_BYTES as u64),
+        "{cause:?}"
+    );
+    assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
 }

@@ -3623,14 +3623,17 @@
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
-        "request_id": "optional"
+        "request_id": "optional",
+        "fact_key": "optional",
+        "actual_bytes": "optional",
+        "limit_bytes": "optional"
       },
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
       "description": "A Runtime fact snapshot exceeds the payload or grouping bounds.",
-      "common_causes": "The encoded payload or the number of groups cannot fit the permitted representation.",
-      "handling": "Check the grouping and encoded size before attempting to publish the snapshot."
+      "common_causes": "The encoded payload or the number of groups cannot fit the permitted representation. With fact_key, that one record alone is too large for a part of its own and was refused before it was written; config.parameters.top_level is the record of the configuration's top-level keys, external_runners among them.",
+      "handling": "Check the grouping and encoded size before attempting to publish the snapshot. With fact_key, make that record smaller: actual_bytes is its size, limit_bytes the bound."
     },
     "runtime_identifier_issue_failed": {
       "category": "error",
