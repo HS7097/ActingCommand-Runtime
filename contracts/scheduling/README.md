@@ -2525,16 +2525,34 @@ before the report's `as_of_unix_ms` is none. Naming
 `<outcome_key>.duration_ms` or `<outcome_key>.completed_at_unix_ms` reads the
 settled duration or completion time.
 
-Before it projects a completed run, the host confirms from the ledger that the
-run's admission request is the run's only `policy.dispatch_admitted` up to its
-terminal (Workflow #317 item F). The confirmation is cached in memory only,
-keyed by the run's `(decision_id, completed_sequence)` and held once per
-(task, instance) pair: a repeated cycle that projects the same run through the
-same terminal does not read the ledger again, while a different key (a newer
-run of the pair), a different run identity or terminal, or a restarted host
-confirms again. A failed confirmation is not cached and keeps its error. The
-failed-run residual check, the run and outcome identity match and the outcome
-re-projection still run on every cycle.
+Before it projects a completed run, the host confirms the run from the ledger:
+the outcome it holds in memory for the run is the one the ledger projects (from
+the run's only terminal, admission and lease), and the run's admission request
+is the run's only `policy.dispatch_admitted` up to its terminal (Workflow #317
+item F). The confirmation is cached in memory only, held once per pair of the
+task id the run was dispatched under and its instance: the run's whole identity
+(its `decision_id` and its completion's sequence in it) and the whole outcome it
+was confirmed with. While the pair's latest completed run is that run and the
+outcome in memory equals the confirmed one in every member, no projection reads
+the ledger for the pair again: not a cycle's, not an admission's and not a
+read's, which are one projection. A newer run of the pair (its confirmation
+replaces the older one's under the same task id), an outcome in memory that
+differs in any member from the confirmed one, or a restarted host confirms
+again. A failed confirmation, of the outcome or of the admission request, is not
+cached (the next projection checks both again) and keeps its error; an
+outcome that is not the one the ledger projects is the fatal
+`policy_outcome_projection_mismatch`. The failed-run residual check, the run and
+outcome identity match and the check that the run's terminal is not past the
+projected position (`outcome_projection_not_ready`) still run on every cycle and
+read no ledger. So a second terminal of a run already confirmed is not found by
+the cycles after it: the write of a run's terminal refuses a second one, and the
+run's settlement and every start of the host project the outcome from the ledger
+as before. Nor do they find a ledger record of a confirmed run (its terminal,
+admission or lease) that is damaged on disk afterwards: the ledger's background
+scrub ([ledger-observer.md](../ledger-observer.md)) or the host's next start
+finds it. The line of a cycle names how many runs its projection read from the
+ledger to confirm them and what those reads took (`projection_outcome_reads`,
+`projection_outcome_reads_ms`).
 
 ## Runtime Enforcement
 
@@ -4444,6 +4462,7 @@ the admission record. Not behind the switch.
   | `after_held_ms` | from the held observation through the evaluation's last bookkeeping and the reads under the policy lock after it |
   | `capped_record_ms` | the capped record |
   | `unattributed_ms` | the time up to the end of the capped record that none of the named parts covers |
+  | `projection_outcome_reads`, `projection_outcome_reads_ms` | a part of `projection_ms`, no stretch of its own: how many completed runs the projection read from the ledger to confirm them, counted where they are read, one for each (task, instance) pair whose run or outcome is not the one confirmed before, and what those reads took (each run's outcome and its admission request); both 0 when it read none; a run an admission's or a read's projection confirmed first is in no cycle's count; for a line of several cycles, their sums |
   | `evaluation_setup_slowest` | the three calls of `evaluation_setup_ms` that took longest, `name:milliseconds` each and comma-separated as `wakes` is, the slowest first and of two that took as long the earlier in the cycle's order; `none` when no call took any time; for a line of several cycles, the three slowest of the calls' sums |
 
   To read one: the named parts (with `projection_ms`, `evaluation_ms`, `clock_slots_ms` and
