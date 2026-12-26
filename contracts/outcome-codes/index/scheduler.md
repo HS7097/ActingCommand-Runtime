@@ -9,9 +9,9 @@ column means. 14 codes.
 | `destructive_state_mismatch` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease's destructive step state does not match the request. |
 | `identifier_issuance_failed` | error | none | 0.12.0 | active | settled | written | The scheduler could not initialize its lease ID issuer or mint an ID. |
 | `invalid_connection_id` | error | none | 0.12.0 | active | settled | written | The scheduler rejected connection ID zero. |
-| `invalid_scheduler_config` | error | none | 0.12.0 | active | pending | TBD | The scheduler's configuration breaks a bound or relation (for example the cooldown against the heartbeat interval). |
+| `invalid_scheduler_config` | error | none | 0.12.0 | active | settled | written | The scheduler rejected a claim, handoff or renewal lifetime, a scheduler limit or generated lease data. |
 | `lease_expiry_overflow` | error | none | 0.12.0 | active | settled | written | A cooldown, queue deadline, lease expiry or claim lifetime overflowed the scheduler's millisecond range. |
-| `lease_not_expired` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease named for an expiry-only action has not expired. |
+| `lease_not_expired` | error | none | 0.12.0 | active | settled | written | The expiry guard would refuse a matching lease whose deadline is still ahead. |
 | `lease_queue_full` | error | none | 0.12.0 | active | settled | written | The scheduler refused another lease request or claim because the shared device queue had reached its depth limit. |
 | `lease_queue_missing` | error | none | 0.12.0 | active | settled | written | The scheduler could not find the expected lease queue entry. |
 | `lease_queue_request_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduler rejected a claim, replay or transfer whose request identity or release details conflict with the expected state. |

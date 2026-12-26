@@ -6,54 +6,54 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `backup_busy_exhausted` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup busy exhausted. |
-| `backup_destination_exists` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup destination exists. |
+| `backup_busy_exhausted` | error | none | 0.12.0 | active | settled | written | SQLite returned Busy or Locked for the fourth time during this backup, ending the copy before completion. |
+| `backup_destination_exists` | error | none | 0.12.0 | active | settled | written | Backup creation stopped because the resolved destination already exists. |
 | `backup_key_mismatch` | error | none | 0.12.0 | active | settled | written | The archived key bytes differ from the open database key even though the manifest and listed files passed verification. |
-| `backup_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest invalid. |
-| `backup_manifest_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest mismatch. |
-| `backup_manifest_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest order invalid. |
-| `backup_manifest_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest size invalid. |
-| `backup_manifest_too_large` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup manifest too large. |
-| `backup_material_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup material mismatch. |
+| `backup_manifest_invalid` | error | none | 0.12.0 | active | settled | written | The stored backup manifest could not be decoded. |
+| `backup_manifest_mismatch` | error | none | 0.12.0 | active | settled | written | The decoded backup manifest failed its schema, identity or integrity check. |
+| `backup_manifest_order_invalid` | error | none | 0.12.0 | active | settled | written | Backup verification found duplicate or out-of-order manifest paths. |
+| `backup_manifest_size_invalid` | error | none | 0.12.0 | active | settled | written | The stored backup manifest was empty or larger than 8 MiB, so verification stopped before decoding it. |
+| `backup_manifest_too_large` | error | none | 0.12.0 | active | settled | written | Backup creation stopped because the encoded material used to identify the backup exceeded 8 MiB. |
+| `backup_material_mismatch` | error | none | 0.12.0 | active | settled | written | A written item did not match its locked source bytes, or a backup file did not match the manifest. |
 | `backup_material_missing` | error | none | 0.12.0 | active | settled | written | A verified manifest omitted the database or integrity key from its inventory. |
 | `backup_material_reserved` | error | none | 0.12.0 | active | settled | written | A backup item used a reserved name, or a locked file repeated an inventory path. |
 | `backup_page_count_invalid` | error | none | 0.12.0 | active | settled | written | A backup page count would be rejected if negative. |
-| `backup_page_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup page size invalid. |
-| `backup_parent_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup parent missing. |
+| `backup_page_size_invalid` | error | none | 0.12.0 | active | settled | written | A backup page size would be rejected if negative. |
+| `backup_parent_missing` | error | none | 0.12.0 | active | settled | written | A written backup directory or material file had no parent for the final directory sync step. |
 | `backup_result_unknown` | error | none | 0.12.0 | active | settled | written | The backup loop rejected an unrecognized SQLite step status. |
-| `backup_source_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports backup source changed. |
+| `backup_source_changed` | error | none | 0.12.0 | active | settled | written | An ordinary backup item failed comparison with the source inventory before or after copying. |
 | `database_maintenance_io_failed` | error | none | 0.12.0 | active | settled | written | A filesystem operation failed while resolving, inspecting, copying or synchronizing maintenance data. |
 | `database_maintenance_sql_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed during database access, integrity checking or a backup operation. |
-| `maintenance_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance budget exceeded. |
-| `maintenance_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance deadline overflow. |
-| `maintenance_limits_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance limits invalid. |
-| `maintenance_material_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance material changed. |
+| `maintenance_budget_exceeded` | error | none | 0.12.0 | active | settled | written | A maintenance or startup checkpoint ran over its byte or file allowance or reached its deadline. |
+| `maintenance_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The monotonic deadline could not be represented. |
+| `maintenance_limits_invalid` | error | none | 0.12.0 | active | settled | written | A maintenance limit was outside its accepted range. |
+| `maintenance_material_changed` | error | none | 0.12.0 | active | settled | written | Maintenance read a different number of bytes than the file length recorded before hashing. |
 | `maintenance_path_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance path invalid. |
 | `maintenance_path_unsafe` | error | none | 0.12.0 | active | settled | written | Maintenance found a link or reparse point while listing material and stopped before following it. |
-| `maintenance_paths_overlap` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance paths overlap. |
-| `maintenance_size_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance size overflow. |
-| `maintenance_target_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports maintenance target invalid. |
-| `restore_target_not_empty` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports restore target not empty. |
+| `maintenance_paths_overlap` | error | none | 0.12.0 | active | settled | written | The resolved maintenance roots coincide or one contains the other. |
+| `maintenance_size_overflow` | error | none | 0.12.0 | active | settled | written | A page size calculation or material byte total exceeded the unsigned 64-bit range. |
+| `maintenance_target_invalid` | error | none | 0.12.0 | active | settled | written | The destination path was empty or a new target lacked a parent or final name. |
+| `restore_target_not_empty` | error | none | 0.12.0 | active | settled | written | Database restore found an entry other than the owner lock in the target directory. |
 | `restored_material_mismatch` | error | none | 0.12.0 | active | settled | written | A file in the restore target did not match the verified backup manifest after copying. |
 | `sqlite_backup_busy` | warning | none | 0.12.0 | active | settled | written | SQLite reported Busy on the first contested backup step. |
-| `sqlite_backup_locked` | warning | none | 0.12.0 | active | pending | written | actingd ledger-maintenance backup: a step of SQLite's online backup of the runtime database answered SQLITE_LOCKED. |
+| `sqlite_backup_locked` | warning | none | 0.12.0 | active | settled | written | The backup loop would warn if the first contention result were Locked. |
 | `state_connection_busy` | error | none | 0.12.0 | active | settled | written | The shared connection was busy during joint commit readback. |
 | `state_connection_poisoned` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state connection poisoned. |
 | `state_database_config_failed` | error | none | 0.12.0 | active | settled | written | During fresh database creation SQLite could not apply connection settings before the state schema was initialized. |
 | `state_database_corrupt` | error | none | 0.12.0 | active | settled | written | SQLite's integrity check returned a result other than ok. |
-| `state_database_inspect_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database inspect failed. |
-| `state_database_journal_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database journal invalid. |
-| `state_database_open_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database open failed. |
-| `state_database_sync_config_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database sync config failed. |
+| `state_database_inspect_failed` | error | none | 0.12.0 | active | settled | written | The database file guard could not inspect a required database, key, manifest or material file. |
+| `state_database_journal_invalid` | error | none | 0.12.0 | active | settled | written | SQLite reported a journal mode other than WAL for a writable existing database or a separate read snapshot. |
+| `state_database_open_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not open the database during fresh initialization after the integrity key was obtained. |
+| `state_database_sync_config_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not set or verify SQLite synchronization around an observational batch. |
 | `state_database_sync_relaxed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database sync relaxed. |
-| `state_database_unsafe` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database unsafe. |
-| `state_integrity_check_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity check failed. |
-| `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key clock failed. |
-| `state_integrity_key_create_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key create failed. |
+| `state_database_unsafe` | error | none | 0.12.0 | active | settled | written | A required database, key, manifest or material path failed the regular-file safety check. |
+| `state_integrity_check_failed` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not obtain SQLite's integrity check result after creating the state schema. |
+| `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | settled | written | The clock was before the Unix epoch when a fresh state root needed its integrity key. |
+| `state_integrity_key_create_failed` | error | none | 0.12.0 | active | settled | written | Fresh database initialization could not create the new integrity key file exclusively. |
 | `state_integrity_key_invalid` | error | none | 0.12.0 | active | settled | written | A stored integrity key was not 32 bytes, or a bootstrap seed was outside 16 to 1024 bytes. |
 | `state_integrity_key_missing` | error | none | 0.12.0 | active | settled | written | The initializer saw a database without its integrity key and refused to mint a replacement. |
 | `state_integrity_key_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key read failed. |
-| `state_integrity_key_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state integrity key write failed. |
+| `state_integrity_key_write_failed` | error | none | 0.12.0 | active | settled | written | Fresh initialization created a new key file but could not finish writing or synchronizing it. |
 | `state_schema_initialize_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not finish applying the built-in state schema to a newly initialized database. |
-| `state_schema_metadata_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state schema metadata missing. |
-| `state_schema_version_unsupported` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state schema version unsupported. |
+| `state_schema_metadata_missing` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not read the schema version after applying the schema. |
+| `state_schema_version_unsupported` | error | none | 0.12.0 | active | settled | written | The new database's schema version would be rejected if it differed from the initializer's expected version. |

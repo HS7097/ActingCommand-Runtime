@@ -15,6 +15,7 @@ use actingcommand_contract::outcome::{Code, Detail, Outcome, StateProblem};
 use actingcommand_contract::{
     InputAction, InputFrameReference, InputSamplingEvidence, InstanceFactContext,
     InstanceFactSnapshot, OcrFieldPrivacy, OcrFieldsReport, OfflineFrameIssuer,
+    ResourceBookingDeclaration,
 };
 use actingcommand_device::Frame;
 use actingcommand_pack_containment::Sha256Hash;
@@ -162,6 +163,10 @@ pub struct OfflineSimulationResult {
     /// it; a run given this seed draws the same points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// Workflow #522 BOOK-B6: the task's bookings, which only a real run books; absent for a task
+    /// that declares none, so that such a result is as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_bookings: Option<OfflineResourceBookings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -169,6 +174,30 @@ pub struct OfflinePostAdmissionOcrStatus {
     pub declared: bool,
     pub executed: bool,
     pub pending_real_execution: bool,
+}
+
+/// Workflow #522 BOOK-B6 (`contracts/resource-readings.md`, "Bookings"): the bookings a task
+/// declares, as an offline simulation answers them: listed as declared, in declaration order, none
+/// of them booked and no amount added up. Only a real run that succeeds on one of a booking's
+/// outcomes books it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OfflineResourceBookings {
+    /// Always `false`: a simulation books nothing.
+    pub executed: bool,
+    /// Always `true`: a real run books them.
+    pub pending_real_execution: bool,
+    pub bookings: Vec<ResourceBookingDeclaration>,
+}
+
+impl OfflineResourceBookings {
+    /// The bookings of `task`, pending; `None` for a task that declares none.
+    fn pending(task: &PreparedContainedTask) -> Option<Self> {
+        task.has_resource_bookings().then(|| Self {
+            executed: false,
+            pending_real_execution: true,
+            bookings: task.resource_bookings().to_vec(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +472,8 @@ fn simulate(
         decision,
         selection_now_unix_ms: runtime.selection_now_unix_ms,
         seed,
+        // Workflow #522 BOOK-B6: listed beside the decision, never part of its fingerprint.
+        resource_bookings: OfflineResourceBookings::pending(task),
     })
 }
 

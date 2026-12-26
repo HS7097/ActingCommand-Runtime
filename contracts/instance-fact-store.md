@@ -1498,8 +1498,8 @@ E ([scheduling/README.md](scheduling/README.md), "Settlement Feedback And Eligib
 ## Resource book facts (Workflow #522 BOOK-B1, since 0.12.181)
 
 The owner's plan for v1.0.0 books what a run that succeeded gained and spent, so that fewer readings
-are needed; the coordinator's rulings of 12-20 set the shape. This slice adds the record alone: no
-path writes it outside the tests yet, so no instance holds one and every evaluation is as before.
+are needed; the coordinator's rulings of 12-20 set the shape. "Writers" below names the paths that
+write it; no evaluation reads it, so every evaluation is as without one.
 
 | Key | Value | Scope |
 | --- | --- | --- |
@@ -1537,7 +1537,11 @@ path writes it outside the tests yet, so no instance holds one and every evaluat
   ([resource-readings.md](resource-readings.md), "Bookings"). Only booked: no evaluation reads the
   book yet. A row's `base_event` is the record it rests on now: the reading it opened on, or the
   latest adjustment write of the key whose change it booked (the coordinator's rulings of 12-20,
-  rulings 1 and 5); `base_value` and `base_observed_at` stay that reading's. A write the book's path
+  rulings 1 and 5), or, on an `ended` row with `runs` 1 or more that did not end `drift`, the latest
+  adjustment write that replaced the record it rested on, whose change it did not book (Workflow
+  #522 BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 3); `base_value` and
+  `base_observed_at` stay that reading's. A run whose end only moved such a row writes the book from
+  `resource_book:<the row's end_reason>:<run>`. A write the book's path
   cannot make is the Warning `resource_book_unwritten`, an underflow `resource_book_underflow`
   (`booked_runs`); neither names an amount. Each of these writers replaces a record it cannot read
   as the next write above does, an empty book when it writes nothing else, so the record is told

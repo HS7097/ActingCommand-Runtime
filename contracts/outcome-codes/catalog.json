@@ -802,6 +802,14 @@
       "type": "integer",
       "description": "How far a real reading of a key lay outside what the instance's resource book expected (Workflow #522 BOOK-B3): the reading less the upper bound of the expectation when above it (positive), less the lower bound when below it (negative); never 0, and neither the reading nor the expectation itself."
     },
+    "booked_amount": {
+      "type": "integer",
+      "description": "What a package's booking of one run (resource_bookings, per run) declares that a run changes its key by, a constant of the package's task file (Workflow #522 BOOK-B6)."
+    },
+    "effect_amount": {
+      "type": "integer",
+      "description": "The whole amount of one pool a rule's consumes or produces writes for one run, a constant of schedule.json or pack-catalog.json, several entries of the pool on that side added up (Workflow #522 BOOK-B6)."
+    },
     "frame_indices": {
       "type": "list<integer>",
       "description": "The frames of a contained task's fields report (their frame_index) that a field list's miss names: the unresolved frames, every frame that holds a repeated key, the first frame (start not seen) or the last frame (end not seen), in ascending order; at most 64 kept, frame_indices_total past that (Workflow #450 FL-1b, contracts/resource-readings.md \"Lists from fields\")."
