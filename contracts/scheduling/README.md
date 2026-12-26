@@ -1057,7 +1057,8 @@ read it, and the candidate waits.
   row is in force at its booked value wherever nothing is spent by it (a
   predicate, the ranking, a selection document's fields, a goal, the no-progress
   guard; the spending gates: "Pool lines", *With a resource book*), and a key
-  whose row stopped after it booked as unknown, `fact_stale`, for every reader.
+  whose row stopped after it booked as unknown, `fact_stale`, for every reader
+  but a goal on a `static_snapshot` pool, which reads the record as before.
   A row counts only while the record it rests on is the instance's own and
   fresh; one whose value is past a constant capacity of a pool read from the key
   is read as stopped; a capacity, a comparand, a line's reference and a
@@ -1065,8 +1066,10 @@ read it, and the candidate waits.
   candidate the reserve gate, a pool's lines, or a selection document's
   `task.after` or `task.reserve_gap` field holds because a pool's amount is
   unknown raises demand for the pool's key too, whatever made it unknown, and is
-  due. A decision whose trigger or feedback stop read a booked value lists the
-  keys as `fact_keys` (`trigger_false`, `task_eligible`, `feedback_stop_true`).
+  due; so does one whose turns a goal bounds on a pool whose key's row stopped
+  ("Task Reserves", *Turns a goal bounds, its pool's row stopped*). A decision
+  whose trigger or feedback stop read a booked value lists the keys as
+  `fact_keys` (`trigger_false`, `task_eligible`, `feedback_stop_true`).
   Given no book, every evaluation is the one before.
   Workflow #411 6438574534 follow-up 2 (since 0.12.26): a task's own placement
   never holds back the demand its undecided trigger or feedback stop raises.
@@ -1873,11 +1876,23 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   part in the allocation. A regenerating pool wakes the evaluation at its next projection step;
   otherwise the next reading (FactsChanged) brings the next evaluation. A candidate without
   reserves is never held, and its consumption still counts against the others.
-- **With a resource book** (Workflow #522 BOOK-B4a-2). The gate, the selection fields and the spend
-  values read a reserved pool whose key's row is in force as the lines do ("Pool lines", *With a
-  resource book*), so step 3 counts the dispatches the row does not hold; a hold by the row's amount
-  carries `pool_amount_source` `book`. Where the instance's books are in use a hold of case 1 asks
-  for the pool's reading ("Fact Refresh").
+- **With a resource book** (Workflow #522 BOOK-B4a-2). For a reserved pool whose key's row is in
+  force the gate and the spend values read, as the lines do ("Pool lines", *With a resource book*),
+  the lower of the record's reading and the row's spendable value, but by the reserve's own count:
+  each less the consumption of the other tasks dispatched since it (step 3), never the task's own.
+  The fields `task.after.<pool>` and `task.reserve_gap.<pool>`, which take no other task's
+  consumption off, read the lower of the two amounts themselves. A hold by the row's amount carries
+  `pool_amount_source` `book`. Where the instance's books are in use a hold of case 1 asks for the
+  pool's reading ("Fact Refresh").
+- **Turns a goal bounds, its pool's row stopped** (Workflow #522 BOOK-B4a-2, the coordinator's ruling
+  after its review). A candidate whose dispatch would be told a `run_cap` of at least 1, and that
+  produces a pool on which a goal in force covering it would give the goal term of that `run_cap`, is
+  not admitted while that pool's key's row is stopped on a record still fresh: what the goal lacks is
+  not known, and without its term the turns would be all the reserves and the lines pay for. It is
+  deferred with `pool_line_held` `capped_cap_unknown` (`pool_id` the goal's pool, `fact_key`,
+  `unknown_reason` `fact_stale`) before the reserve gate, so it takes no room there, and asks for the
+  pool's reading in the same round; once read, it goes on as before. A candidate told no `run_cap`,
+  and a goal's pool unknown for any other reason, are as without a book.
 - **Scored again after the refresh.** The other task of such a pair waits while the pool's
   latest reading predates the winner's dispatch (case 3), and is scored again on the first
   reading or adjustment taken since. A pool that is never read again after the winner keeps it
@@ -3351,14 +3366,38 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   consumption dispatched since it, `r` as above, and the row's spendable value, projected from when
   the row was last set, less the consumption dispatched since then. The spendable value is the
   record's value less the losses booked, plus what a page already showed taken since the base: a
-  gain only booked is not in it. A gate thus never lets a run leave a pool lower than it would
-  without the book; a reading either rule above leaves unread stays unread by its record's own time.
+  gain only booked is not in it. Each gate takes the lower by its own count: the lines and a line a
+  person set of every task's dispatches, a reserve of the other tasks' ("Task Reserves"). A reading
+  either rule above leaves unread stays unread by its record's own time.
   Each reason that names the row's amount carries `pool_amount_source` `book` (`pool_line_held`,
   `capped_spend`, `spend_line_pressed`, `resource_reserve_insufficient`,
   `instance_asleep_below_trigger_line`). A pool whose key's row stopped is unknown: `pool_line_held`
   `capped_cap_unknown`, also for a valued pool that writes no lines, whose hard line of 0 its reading
-  kept. A lower amount can leave a pool below its trigger line where the reading alone would begin a
-  capped episode; its consumers are then judged as below the line, each above the hard line still.
+  kept.
+- **What a book keeps, and what it does not** (Workflow #522 BOOK-B4a-2, the coordinator's ruling after
+  its review). Kept: the amount every gate of a hard line, a reserve or a spend line reads is never
+  above the one it would read without the book; and every decision to spend made with a book is one
+  the rules without a book would make on a reading of exactly the row's spendable value. So counted
+  from that amount no dispatch takes a pool below the hard line or the reserve it is held to. Not
+  kept: which candidates pass, how many turns they are told and how much is spent in all may differ
+  from what they would be without the book, and may be more.
+  - *A capped round.* Its stop line is no floor. A lower amount may be at or below the stop line
+    where the reading alone would begin or go on with an episode; the pool's consumers are then
+    judged as below the trigger line, each down to the hard line, one the round would have held
+    (`benefit_limited`, not its head) included.
+  - *Candidates of one round.* One the lower amount holds takes no room from another, so another that
+    it would have held passes, by its own reserves and lines.
+  - *A goal's gap.* Losses booked on the goal's pool open it, and its producers are told more turns.
+  - *A pool that regenerates.* The row's amount regenerates from when the row was last set, not from
+    the record's reading before it, so between the two it may read less than the pool holds; a gate
+    then holds a run it could let through, never the reverse.
+  - *A trigger as the only brake.* A trigger reads the booked value, gains included, and lets a task
+    run again as the row moves, where the reading alone let it run once. A task that consumes a key
+    with neither a reserve nor a line on it has no floor there.
+- **Before an instance's books are put in use** (Workflow #522 BOOK-B4a-2; the switch's slice adds to
+  this list). Look through the instance's catalog for tasks whose trigger is their only brake: each
+  that consumes a pool whose key is booked, writes no reserve on it, and is held by no line of the
+  pool nor one a person set there. Give each a reserve, or the pool its lines, first.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,
@@ -3782,7 +3821,7 @@ Once run counts are optional ("Optional run-count bounds") they no longer stop a
 - **The basis.** The basis of a dispatch is the pools, stocks, remaining counts and completion times its admission was decided on, as the evaluation that chose the dispatch held them (after the resets, "Runtime Enforcement"). The trigger is read again part by part as that evaluation read it, and the parts that made it true count: every child of a true `all`, the first true child of an `any` in its order, and below a `not` every fact of the negated predicate. Of those parts: each `resource.` or `inventory.` fact (the families recognition writes, [resource-readings.md](../resource-readings.md)) a `fact` or `record_deadline` names, and a fact reference's ("Fact references"); each fact a `fact_time_reached` names, whatever its family; and the reading, capacity and comparand facts of each pool a `resource_projection` projects ("Pool fact references"). Beside them, the reading and capacity facts of each pool the task reserves, which the reserve gate reads at every admission ("Task Reserves"). Such a pool read from rows of a list (#455 P2 fix round 1, since 0.12.79, register §1.505; "A pool read from rows of a list") is read by its list's key in its instance, and its reading is the sum the host computed for it, the reading the evaluation was given (when several pools read the one list, each one's sum, as rows `{pool_id, value}` in the order of their ids); a key no fact holds is read from those readings, at capture, at release and at the hold. A fact of another family (a lock, a health flag, a session value), the feedback stop and a pool the task only consumes or produces are no basis. Each reading is the value present above confidence 0, or none. A dispatch decided by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone (a clock beside a lock; an `any` whose due clock comes first), or one whose trigger is not true as captured (an immediate rerun, a remedy request), has no basis and no guard: those are edges of their own. Since 0.12.181 (the coordinator's ruling of 12-20) a `once_per_window` names no key, and a part of the trigger that holds by it alone is decided by it only while it is true ("Once per activity window"). A basis of more than 32 keys arms none.
 - **Armed.** The Runtime captures the basis of each new dispatch intent as the evaluation that chose it read its facts, and arms the pair's guard when that intent is admitted, replacing the pair's earlier one. Memory only: no ledger record, state file or snapshot carries it.
 - **Released.** At every evaluated cycle, before the evaluation, a guard one of whose basis keys has a reading whose value differs from the admission's reading (a reading where the admission had none counts) is released, and stays released: a later reading of the old value does not arm it again. Only values are compared: a newer reading of the same value, such as a fact refresh that reads the same stock again, is no progress, and a key a reset cleared, which reads nothing, releases nothing. Workflow #522 BOOK-B4a-2: a key whose resource book row is in force ("Fact Refresh") reads its booked value here, at capture and after, its basis reading then marked `pool_amount_source` `book`. **Released by another cause** (SS-4b, since 0.12.55, register §1.310): at the evaluation that would hold the pair (below), its trigger is read again part by part as at capture, as it is true now, which gives the basis keys of the trigger as it is true now (with the reserve gate's keys, as at capture). When that basis is empty (the trigger is true now by a `clock`, a `timeline_active`, an `outcome` or a `dependency_completed` alone, a clock slot for example), or holds a key the armed guard's basis does not hold, the pair is due for another cause: it is **not held**, and its guard is released and stays released, as a changed reading releases it; the pair's next admitted dispatch arms a new guard on the basis of that dispatch.
-- **Held.** A (task, instance) pair whose guard is armed, whose own latest run (its own last result, which no reset clears, "Reset exclusions and the task's own last result") is the guarded dispatch and **succeeded**, whose catalog generation is the one that dispatch pinned, and which is due **for the cause the guard served** (every key of the basis of its trigger as it is true now, read as under "Released by another cause", is a key of the guard's basis, and, as above, none of them reads another value) is deferred with `policy_no_progress` (info) {`basis_readings` one record per basis key: `fact_key`, and the admission's reading as `reading_value` (its canonical JSON, at most 128 bytes) or `reading_digest` (its SHA-256 when longer) with `observed_at_unix_ms`, nothing more when the key had no reading; `served_by_dispatch_unix_ms` the run's dispatch}, with **no wake**: a reading wakes the scheduler. The bound is 32 records, about 13 KiB at most; real rules name a handful of keys. An operator therefore sees `policy_no_progress` on a pair only while the pair is due for the cause its guarded run was admitted on; once it is due for another (a new completion time, a count, a clock slot), it is a candidate again and its decision reads as any other. Workflow #522 BOOK-B4a-2: nor is a pair held while a basis key its admission read (or one read since) is unknown because its resource book row stopped, which the pair's own run may have done: no reading would come of the wait. Its gates then read the key as unknown and ask for it, and the guard, still armed, holds the pair again on a reading of the old value.
+- **Held.** A (task, instance) pair whose guard is armed, whose own latest run (its own last result, which no reset clears, "Reset exclusions and the task's own last result") is the guarded dispatch and **succeeded**, whose catalog generation is the one that dispatch pinned, and which is due **for the cause the guard served** (every key of the basis of its trigger as it is true now, read as under "Released by another cause", is a key of the guard's basis, and, as above, none of them reads another value) is deferred with `policy_no_progress` (info) {`basis_readings` one record per basis key: `fact_key`, and the admission's reading as `reading_value` (its canonical JSON, at most 128 bytes) or `reading_digest` (its SHA-256 when longer) with `observed_at_unix_ms`, nothing more when the key had no reading; `served_by_dispatch_unix_ms` the run's dispatch}, with **no wake**: a reading wakes the scheduler. The bound is 32 records, about 13 KiB at most; real rules name a handful of keys. An operator therefore sees `policy_no_progress` on a pair only while the pair is due for the cause its guarded run was admitted on; once it is due for another (a new completion time, a count, a clock slot), it is a candidate again and its decision reads as any other. Workflow #522 BOOK-B4a-2: nor is a pair held while a basis key its admission read (or one whose record holds another number since) is unknown because its resource book row stopped, which the pair's own run may have done: no reading would come of the wait. A key already stopped at the admission that a run's adjustment writes back at the same number since is no progress. Its gates then read the key as unknown and ask for it, and the guard, still armed, holds the pair again on a reading of the old value.
 - **Why a new cause is not held** (SS-4b). The guard stops a run that changed nothing from being repeated for the same reason; a cause it did not serve is no repetition. Nor does it reopen the loop the guard exists for: a package that spends nothing, a broken reading or a game that does not respond leaves the same basis keys with the same readings, so the pair is still held after one more run, a clock beside its reading in an `all` included; a new cause gets one run, and that run arms its own guard.
 - **Where it sits.** After the trigger, the feedback stop and the task cooldown, before placement, so a held pair is not a candidate: the net-benefit gate ("Net benefit within a tier"; judged and unjudged pairs alike) and the Runtime's deferrals ([`scheduling-blackout.md`](../scheduling-blackout.md), "Order of the deferrals") never see it, and its decision ends with `policy_no_progress`, which `ac_schedule`, the not-run explanation and the idle plan read ("Why A Candidate Does Not Run"; the idle plan counts it neither due nor as a wake of its own). A trigger that is Unknown still raises its fact refresh demand ("Fact Refresh"), so the reading that releases the guard can come.
 - **Failures are unchanged.** A run that failed or was cancelled is never held: its retry, backoff and escalation (`on_failure`) apply as before. An immediate rerun, a remedy request or retry and an owed rerun are never held either. The guard only covers "succeeded but no progress". A run a `StopInstanceRun` stopped (Workflow #429 R-6b, since 0.12.55) is not held either: its admission armed the pair's guard as every admission does, and the guard holds only a guarded dispatch that succeeded.

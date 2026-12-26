@@ -44,7 +44,9 @@
 //!   path. Workflow #522 BOOK-B4a-2: nor is a pair one of whose basis keys was read at its
 //!   admission and is unknown now because its row stopped: a hold would wait for a reading nobody
 //!   asks for. Its guard stays armed, so a reading of the old value holds it again; meanwhile its
-//!   trigger and its gates read the key as unknown, and ask for it.
+//!   trigger and its gates read the key as unknown, and ask for it. Fix round 1: of a key already
+//!   stopped at the admission only a record of another number since counts, so a run that writes the
+//!   key back unchanged is no progress.
 //! - **Released by another cause** (SS-4b). A pair that would be held, whose trigger is true now
 //!   by no basis key (a clock, a timeline, an outcome or a dependency alone) or by a key the
 //!   guard's basis does not hold, is due for another cause: it is not held, and the evaluation
@@ -98,6 +100,9 @@ pub struct BasisReading {
     /// Workflow #522 BOOK-B4a-2: whether `value` is the key's booked value in its instance's
     /// resource book, `observed_at_unix_ms` then the time of the reading its row rests on.
     pub booked: bool,
+    /// Workflow #522 BOOK-B4a-2 fix round 1: what the key's record held when its resource book row
+    /// was stopped at the admission, so the key read nothing (`value` is `None`); `None` otherwise.
+    pub stopped_on: Option<FactValue>,
 }
 
 /// SS-4: the basis of one dispatch intent, captured as the evaluation that chose it held its facts.
@@ -358,21 +363,31 @@ impl NoProgressMemory {
             let readings = keys
                 .into_iter()
                 .map(|(scope, fact_key)| {
-                    let (value, observed_at_unix_ms, booked) =
-                        match key_reading(&effective, &given, &scope, &fact_key) {
-                            KeyReading::Read {
-                                value,
-                                observed_at_unix_ms,
-                                booked,
-                            } => (Some(value.into_owned()), Some(observed_at_unix_ms), booked),
-                            KeyReading::Stopped { .. } | KeyReading::Missing => (None, None, false),
-                        };
-                    BasisReading {
+                    let read = key_reading(&effective, &given, &scope, &fact_key);
+                    let nothing = BasisReading {
                         scope,
                         fact_key,
-                        value,
-                        observed_at_unix_ms,
-                        booked,
+                        value: None,
+                        observed_at_unix_ms: None,
+                        booked: false,
+                        stopped_on: None,
+                    };
+                    match read {
+                        KeyReading::Read {
+                            value,
+                            observed_at_unix_ms,
+                            booked,
+                        } => BasisReading {
+                            value: Some(value.into_owned()),
+                            observed_at_unix_ms: Some(observed_at_unix_ms),
+                            booked,
+                            ..nothing
+                        },
+                        KeyReading::Stopped { on, .. } => BasisReading {
+                            stopped_on: Some(on.clone()),
+                            ..nothing
+                        },
+                        KeyReading::Missing => nothing,
                     }
                 })
                 .collect();
@@ -503,7 +518,10 @@ fn changed(readings: &[BasisReading], facts: &EvaluationFacts, given: &GivenPool
 
 /// Workflow #522 BOOK-B4a-2: whether one of the basis keys of `guard` is unknown now because its
 /// resource book row stopped, on a reading its pair's admission had not: one it read, or one taken
-/// since. One already stopped at the admission is none: that run was dispatched to read it.
+/// since of another number. One already stopped at the admission is none: that run was dispatched to
+/// read it. Fix round 1: nor is a record written since that holds the number the stopped one held: a
+/// run's adjustment writes the key back whatever it changed it by, 0 included, and a stopped row
+/// follows the write, so by its time alone each run of the pair would release its own guard.
 fn stopped_since(
     guard: &NoProgressGuard,
     facts: &EvaluationFacts,
@@ -512,8 +530,13 @@ fn stopped_since(
     guard.basis.readings.iter().any(|reading| {
         match key_reading(facts, given, &reading.scope, &reading.fact_key) {
             KeyReading::Stopped {
+                on,
                 observed_at_unix_ms,
-            } => reading.value.is_some() || observed_at_unix_ms > guard.dispatched_at_unix_ms,
+            } => {
+                reading.value.is_some()
+                    || (observed_at_unix_ms > guard.dispatched_at_unix_ms
+                        && reading.stopped_on.as_ref() != Some(on))
+            }
             KeyReading::Read { .. } | KeyReading::Missing => false,
         }
     })
@@ -527,9 +550,12 @@ enum KeyReading<'a> {
         observed_at_unix_ms: u64,
         booked: bool,
     },
-    /// Workflow #522 BOOK-B4a-2: nothing: its resource book row stopped, on the record observed
-    /// then.
-    Stopped { observed_at_unix_ms: u64 },
+    /// Workflow #522 BOOK-B4a-2: nothing: its resource book row stopped, on the record observed then,
+    /// which holds `on`.
+    Stopped {
+        on: &'a FactValue,
+        observed_at_unix_ms: u64,
+    },
     /// Nothing: no record, one of confidence 0 or one a reset cleared, and no list's reading.
     Missing,
 }
@@ -562,6 +588,7 @@ fn key_reading<'a>(
     let observed_at_unix_ms = fact.observed_at_unix_ms;
     if given.books().stopped(fact) {
         return KeyReading::Stopped {
+            on: &fact.value,
             observed_at_unix_ms,
         };
     }

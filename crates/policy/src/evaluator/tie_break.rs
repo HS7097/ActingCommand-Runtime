@@ -513,7 +513,7 @@ fn measure_reserve(
         return;
     };
     // Workflow #522 BOOK-B4a-2: a reserve reads what the reserve gate reads.
-    let reading = context.pool_values.spend(&reserve.pool_id);
+    let reading = context.pool_values.reserve(&reserve.pool_id, &task.id);
     if let Some(actual) = projected(context, &reserve.pool_id, reading, bounds) {
         let least = i128::from(reserve.at_least) + i128::from(consumes);
         bounds.threshold(actual, least, consumes);

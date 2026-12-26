@@ -1101,7 +1101,8 @@ pub(crate) enum TargetObservation {
 /// it), its observation and expiry the list's, or awaits observation with that reading's reason.
 /// Workflow #522 BOOK-B4a-2: of a key whose resource book row (`given`) is in force, the booked
 /// value, projected from when it was last set; its observation and expiry stay its record's. One
-/// whose row stopped is left to the caller's unread pools ([`unless_unread`]).
+/// whose row stopped reads its record here and is left to the caller's unread pools
+/// ([`unless_unread`]), so a caller without them (the reading faces) must be given no books.
 pub(crate) fn observe_target(
     projected_facts: &EvaluationFacts,
     given: &GivenPoolReadings,
@@ -4784,6 +4785,11 @@ pub(crate) struct ReserveView {
     /// Workflow #522 BOOK-B4a-2: whether the pool's amount is its row's in the instance's resource
     /// book, not its record's reading.
     pub(crate) booked: bool,
+    /// Workflow #522 BOOK-B4a-2 fix round 1: `after` by the other of the two readings of a pool whose
+    /// key has a row in force, where that one's own amount is the lower: the gate takes the reading
+    /// that leaves less once the other tasks' consumption is off, which the selection fields do not
+    /// take off, so they read the lower amount itself.
+    pub(crate) lower_after: Option<i64>,
 }
 
 impl ReserveView {
@@ -4799,7 +4805,8 @@ impl ReserveView {
 
     /// The selection document's candidate fields of this reserve: `task.consumes.<pool>`
     /// always; `task.after.<pool>` and `task.reserve_gap.<pool>` (`after − at_least`) while the
-    /// pool's amount is known.
+    /// pool's amount is known (Workflow #522 BOOK-B4a-2 fix round 1: by [`Self::lower_after`] where
+    /// there is one).
     pub(crate) fn fields(&self) -> PolicyEvaluationResult<Vec<(String, i64)>> {
         let consumes = i64::try_from(self.consumes).map_err(|_| {
             PolicyEvaluationError::overflow(format!(
@@ -4808,7 +4815,7 @@ impl ReserveView {
             ))
         })?;
         let mut fields = vec![(format!("task.consumes.{}", self.pool_id), consumes)];
-        if let Some(after) = self.after {
+        if let Some(after) = self.lower_after.or(self.after) {
             let gap = i64::try_from(self.at_least)
                 .ok()
                 .and_then(|at_least| after.checked_sub(at_least))
@@ -4932,6 +4939,7 @@ pub(crate) fn reserve_views_with(
             projected: pool.map(|(amount, _)| amount),
             next_change_unix_ms: pool.and_then(|(_, next)| next),
             booked: false,
+            lower_after: None,
         });
     }
     Ok(Some(views))
@@ -4940,6 +4948,26 @@ pub(crate) fn reserve_views_with(
 /// Per (instance, pool): the tasks whose consumption the pool's latest reading does not show yet,
 /// with that consumption, in task id order.
 pub(crate) type UnshownConsumption<'a> = BTreeMap<(&'a str, &'a str), Vec<(&'a str, u64)>>;
+
+/// Workflow #522 BOOK-B4a-2 fix round 1: the [`UnshownConsumption`] of the reserved pools by the
+/// readings their reserves take, which differ by task on a pool whose key has a row in force: what
+/// the records' readings do not show, and what the rows' amounts do not hold.
+#[derive(Debug, Default)]
+pub(crate) struct ReserveUnshown<'a> {
+    pub(crate) records: UnshownConsumption<'a>,
+    pub(crate) rows: UnshownConsumption<'a>,
+}
+
+impl<'a> ReserveUnshown<'a> {
+    /// What the reading behind the reserve `view` does not show; the records' without a reserve.
+    pub(crate) fn of(&self, view: Option<&ReserveView>) -> &UnshownConsumption<'a> {
+        if view.is_some_and(|view| view.booked) {
+            &self.rows
+        } else {
+            &self.records
+        }
+    }
+}
 
 /// The consumption a pool's latest reading does not show yet, per (instance, pool) of `pools`:
 /// each task of the catalog that consumes the pool and whose latest dispatch on the instance is
@@ -5043,10 +5071,11 @@ pub(crate) struct ReserveHold {
 /// A candidate without reserves is never held; its consumption still counts against the others.
 /// SCHED-C1f1: every consumption is the one in effect on the candidates' instance (`amounts`), and
 /// a hold of a pool the candidate's consumption of which is read from a fact carries
-/// `consumption` and `consumption_source`.
+/// `consumption` and `consumption_source`. Workflow #522 BOOK-B4a-2: `projected` and `unshown` are of
+/// the one reading the candidate's reserve takes of the pool ([`ReserveUnshown::of`]).
 pub(crate) fn hold_reserves(
     candidates: &[ReserveCandidate<'_>],
-    unshown: &UnshownConsumption<'_>,
+    unshown: &ReserveUnshown<'_>,
     amounts: &ConsumptionAmounts,
 ) -> PolicyEvaluationResult<Vec<Option<ReserveHold>>> {
     let mut order = (0..candidates.len()).collect::<Vec<_>>();
@@ -5080,7 +5109,7 @@ fn reserve_hold(
     views: &[ReserveView],
     kept: &[usize],
     candidates: &[ReserveCandidate<'_>],
-    unshown: &UnshownConsumption<'_>,
+    unshown: &ReserveUnshown<'_>,
     amounts: &ConsumptionAmounts,
 ) -> PolicyEvaluationResult<Option<ReserveHold>> {
     for view in views {
@@ -5104,7 +5133,7 @@ fn reserve_hold(
         let mut left = i128::from(after);
         let mut first = None;
         for (task_id, consumes) in pending_consumption(
-            unshown,
+            unshown.of(Some(view)),
             candidate.instance_id,
             &view.pool_id,
             &candidate.task.id,
@@ -5439,7 +5468,10 @@ pub(crate) fn spend_values_with_lines(
 }
 
 /// The view of `pool_id` among a candidate's reserve views.
-fn reserve_view<'a>(views: Option<&'a [ReserveView]>, pool_id: &str) -> Option<&'a ReserveView> {
+pub(crate) fn reserve_view<'a>(
+    views: Option<&'a [ReserveView]>,
+    pool_id: &str,
+) -> Option<&'a ReserveView> {
     views
         .into_iter()
         .flatten()
@@ -5628,6 +5660,16 @@ fn goal_runs(
         needed = needed.max(runs);
     }
     (needed > 0).then_some(needed)
+}
+
+/// Workflow #522 BOOK-B4a-2 fix round 1: whether an open gap on `pool_id` would be a goal term of the
+/// `run_cap` of `task` ([`goal_runs`]): what a dispatch loses, and its turns are no longer held to,
+/// while the gap of a goal there is not known.
+pub(crate) fn gap_bounds_turns(task: &TaskSpec, pools: &[PoolSpec], pool_id: &str) -> bool {
+    goal_runs(task, pools, &|gap_on: &str| {
+        (gap_on == pool_id).then_some(1)
+    })
+    .is_some()
 }
 
 /// #455 RR3c (register §1.543): the task's production of `pool_id` per run in thousandths, as the

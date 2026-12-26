@@ -2120,3 +2120,35 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::t12_the_pool_steps_hold_both_readings_next_steps",
 ]
 incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: round after round with the no-progress guard on, each run booked after its dispatch, a run is started exactly while the pool's true amount less the run keeps the floor of a reserve, written lines, the default lines or a line a person set; one that takes less than it declares, only then
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t13_a_run_on_a_book_is_one_a_reading_of_it_would_start",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a reserve takes the lower amount by its own count, the task's own dispatch left out: a second run that the record's reading alone would let past the reserve is held on the row's amount; spend_allowance and the selection document's task.after field each read their lower amount
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t14_a_reserve_takes_the_lower_amount_by_its_own_count",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a run_cap a goal bounds is the one a reading of the row's value gives; with the goal's pool's row stopped the candidate is held, pool_line_held capped_cap_unknown on that pool, its reading asked for in the same round, and runs once it is read; a candidate the goal bounds no turns of is told what it is told without a book
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t15_turns_a_goal_bounds_wait_for_its_pool_once_its_row_stopped",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a pair admitted with its basis key's row stopped is held by the no-progress guard while its runs write the key back at the same number, and goes on at another
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t16_a_key_written_back_unchanged_under_a_stopped_row_is_no_progress",
+]
+incident = ["#522 BOOK-B4a"]

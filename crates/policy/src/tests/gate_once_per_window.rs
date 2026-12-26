@@ -293,6 +293,7 @@ fn opw_t7_an_any_with_a_reading_first_runs_again_in_the_next_window() {
             value: Some(FactValue::Integer(5)),
             observed_at_unix_ms: Some(READ_AT),
             booked: false,
+            stopped_on: None,
         }]
     );
 

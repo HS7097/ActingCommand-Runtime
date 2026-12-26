@@ -11,10 +11,15 @@
 //!   pools' lines, the lines a person sets, and the spend values a dispatch is told) read the lower
 //!   of two amounts: the record's reading less the consumption dispatched since it, as without a
 //!   book, and the row's spendable value less the consumption dispatched since the row was last set
-//!   (`super::PoolValues::spend`). So none of them lets a run leave a pool lower than it would
-//!   without the book.
+//!   (`super::PoolValues::spend`; a reserve counts the other tasks' dispatches alone, so it takes its
+//!   own lower one, `super::PoolValues::reserve`). So every gate of a hard line, a reserve or a spend
+//!   line reads an amount no higher than without the book, and every decision to spend made with it
+//!   is one the rules without a book make on a reading of exactly the row's spendable value. Which
+//!   candidates pass, their turns and the total spent may still differ from what they would be
+//!   without the book (the contract's "Pool lines", *What a book keeps*).
 //! - **Stopped.** The key is unknown, `fact_stale`, for every reader, and its reading is asked for
-//!   as an unknown key's is.
+//!   as an unknown key's is. A candidate whose turns the gap of a goal on such a pool would bound
+//!   waits for that reading (`super::hold_unbounded_turns`).
 //! - **The record rules.** A row counts only while it rests on the record the evaluation reads, and
 //!   only as long as that record does: its expiry, its age and the timeline's resets are the
 //!   record's own.

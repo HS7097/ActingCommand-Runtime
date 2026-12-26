@@ -2013,6 +2013,25 @@ fn unknown_lines_reason(
     reason_with(outcome, detail)
 }
 
+/// Workflow #522 BOOK-B4a-2 fix round 1: `pool_line_held` `capped_cap_unknown` of a candidate that
+/// waits because the turns its dispatch is told are bounded by what a goal lacks on `pool`, whose
+/// amount is unknown for `unknown_reason` ([`super::hold_unbounded_turns`]).
+pub(super) fn unknown_goal_reason(
+    pool: &PoolSpec,
+    unknown_reason: Option<UnknownReason>,
+) -> DecisionReason {
+    let fact_key = match &pool.observation {
+        ObservationRef::Fact { fact_key } | ObservationRef::ListRows { fact_key, .. } => {
+            Some(fact_key.as_str())
+        }
+        ObservationRef::Outcome { .. } => None,
+    };
+    let mut said = unknown_lines_reason(&pool.id, fact_key, unknown_reason);
+    said.detail
+        .push_str("; a goal on the pool bounds the turns the run is told");
+    said
+}
+
 /// `pool_line_held` `lines_invalid` of the lines read `(stop, hard, trigger)`; SCHED-C1c: with
 /// `trigger_line` when the pool writes one; SCHED-C1e: with `lines_source`.
 fn invalid_lines_reason(

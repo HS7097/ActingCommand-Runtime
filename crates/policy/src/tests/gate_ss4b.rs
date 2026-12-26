@@ -125,6 +125,7 @@ fn ss4b_t1_the_incident_shape_runs_at_a_new_completion_time_and_at_the_next_cloc
             value: Some(FactValue::TimestampMs(SECOND_TIME)),
             observed_at_unix_ms: Some(READ_AT),
             booked: false,
+            stopped_on: None,
         }],
         "(a) the new guard holds the second completion time"
     );
@@ -705,6 +706,7 @@ fn armed_head(catalog: &CompiledCatalog, second_time: u64) -> NoProgressMemory {
             value: Some(FactValue::TimestampMs(FIRST_TIME)),
             observed_at_unix_ms: Some(READ_AT),
             booked: false,
+            stopped_on: None,
         }],
         "round 1's guard holds the first completion time alone"
     );

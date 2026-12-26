@@ -6,10 +6,10 @@
 // evaluation given the resource books of its instances reads them.
 // - every reader that spends nothing reads a key whose row is in force at its booked value;
 // - the spending gates read the lower of the record's reading and the row's spendable value, each
-//   less the consumption it does not show, so none of them lets through what it holds without the
-//   book;
+//   less the consumption it does not show, a reserve by its own count of it, so what one of them lets
+//   through a reading of exactly the row's spendable value would let through too;
 // - a key whose row stopped is unknown (`fact_stale`) for every reader, and its reading is asked
-//   for, by the gates and the selection document too;
+//   for, by the gates, the selection document and a run whose turns a goal on it bounds too;
 // - a row counts only as long as the record it rests on;
 // - without a book every evaluation is the one of before.
 //
@@ -90,14 +90,20 @@ const NEVER_KEY: &str = "resource.never";
 // t1. The switch off is the evaluation of before. A round that reads every kind of reader (a `fact`
 // and a projection trigger, a reserve, written lines, a line in effect, a goal) is the same bytes with
 // no books given, with empty books given and, every amount known, with the books of `instance-a` in
-// use and no row given; so are the guards the round captures, the idle plan's pool steps and a clock
-// slot's liveness. None of it says a value came from a book, and the reserve gate's and the false
-// trigger's reasons carry the values of before and nothing else.
+// use and no row given; so are the guard the round's admitted dispatch arms, on a key its trigger
+// read, the idle plan's pool steps and a clock slot's liveness. None of it says a value came from a
+// book, and the reserve gate's and the false trigger's reasons carry the values of before and nothing
+// else.
 #[test]
 fn t1_without_a_book_every_evaluation_is_the_one_before() {
     let world = |books: Option<GivenBooks>| {
         let mut world = World::new(vec![
-            rule("task_goal", hourly(), json!([]), json!([produce(GOAL, 10)])),
+            rule(
+                "task_goal",
+                read_at_least(GOAL_KEY, 1),
+                json!([]),
+                json!([produce(GOAL, 10)]),
+            ),
             reserving("task_held", STOCK, 20, 190),
             judged("task_lined", hourly(), json!([consume(LINED, 20)])),
             judged("task_line", hourly(), json!([consume(CURRENCY, 20)])),
@@ -143,12 +149,16 @@ fn t1_without_a_book_every_evaluation_is_the_one_before() {
         ],
     );
     assert_values(last(decision(&first, "task_undue", A)), &[]);
+    before.admit(&first, "task_goal");
+    assert!(before.guards.armed("task_goal", A).is_some());
 
     let mut switched = GivenBooks::default();
     switched.use_on(A);
     for (label, books) in [("empty", GivenBooks::default()), ("in use", switched)] {
         let mut other = world(Some(books));
-        assert_eq!(bytes(&other.round()), bytes(&first), "{label}");
+        let same = other.round();
+        assert_eq!(bytes(&same), bytes(&first), "{label}");
+        other.admit(&same, "task_goal");
         assert_eq!(other.guards, before.guards, "{label}: the guards");
         assert_eq!(other.steps(), before.steps(), "{label}: the idle plan");
         assert_eq!(
@@ -275,11 +285,13 @@ fn t2_a_row_in_force_is_what_triggers_goals_and_the_guard_read() {
 //
 // Then every gate over a spread of amounts: the reserve, written lines (the hard line), the default
 // lines (a hard line of 0) and a line a person set, each with the record's value, a gain and a loss a
-// page showed, a gain and losses only booked, the task itself dispatched after the row was set or
-// never, and another consumer dispatched before it was set or after. Whenever the task passes with
-// the row it passes without it, told no larger an allowance and no more turns; and with the row
-// stopped it never passes. (No amount here is at a pool's trigger line: at the head of a capped
-// episode the turns are those that end it, a bound a lower amount outside one does not have.)
+// page showed, a gain and losses only booked, the task itself never dispatched, dispatched before the
+// row was set or after, and another consumer dispatched before it was set or after. Whenever the task
+// passes with the row it passes without it, told no larger an allowance and no more turns; and with
+// the row stopped it never passes. (One candidate, and no amount at a pool's trigger line. Of two
+// candidates the row may hold the one that held the other, and at the head of a capped episode the
+// turns are those that end it, a bound a lower amount outside one does not have: differences the
+// contract allows. What a run takes after another is t13's, the turns a goal bounds t15's.)
 #[test]
 fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
     let mut world = World::new(vec![
@@ -350,7 +362,7 @@ fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
             if base < 0 || value < 0 {
                 continue;
             }
-            for own in [None, Some(SET_AT + MINUTE_MS)] {
+            for own in [None, Some(SET_AT - MINUTE_MS), Some(SET_AT + MINUTE_MS)] {
                 for others in [SET_AT - MINUTE_MS, SET_AT + MINUTE_MS] {
                     let case = format!(
                         "{gate}: {record} {seen} {booked_gain} {booked_loss} {own:?} {others}"
@@ -383,10 +395,10 @@ fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
                         (Some(told), Some(before)) => {
                             both += 1;
                             assert!(
-                                told.allowance <= before.allowance,
+                                within(told.allowance, before.allowance)
+                                    && within(told.turns, before.turns),
                                 "{case}: {told:?} {before:?}"
                             );
-                            assert!(told.turns <= before.turns, "{case}: {told:?} {before:?}");
                         }
                         (Some(told), None) => {
                             panic!("{case}: held without the row, told {told:?} with it")
@@ -1088,6 +1100,328 @@ fn t12_the_pool_steps_hold_both_readings_next_steps() {
     }
 }
 
+// t13 (fix round 1; the review's M3, what t3 did not reach). A run on a book is one that today's rules
+// start on a reading of exactly what the book says is left. Hour after hour as the Runtime runs it,
+// the no-progress guard on, `task_a`, which declares 20 a run of the pool, is dispatched, and what
+// the run took is booked after its dispatch; no dispatch is told its turns, so no run leaves the pool
+// unread. Of a pool at `left` in truth a run is started exactly while `left` − 20 keeps the gate's
+// floor, for a reserve, written lines, the default lines and a line a person set, with another task's
+// run booked before the first or none, so the pool never ends below its floor. A run that takes less
+// than it declares (15) is started only then: the record's reading, less one whole declared run, may
+// be the lower one.
+#[test]
+fn t13_a_run_on_a_book_is_one_a_reading_of_it_would_start() {
+    let gates = [
+        (
+            "a reserve",
+            STOCK_KEY,
+            STOCK,
+            170,
+            PLAIN_KEY,
+            uncounted(reserving("task_a", STOCK, 20, 170), PLAIN),
+        ),
+        (
+            "written lines",
+            LINED_KEY,
+            LINED,
+            100,
+            PLAIN_KEY,
+            uncounted(
+                judged("task_a", hourly(), json!([consume(LINED, 20)])),
+                PLAIN,
+            ),
+        ),
+        (
+            "the default lines",
+            PLAIN_KEY,
+            PLAIN,
+            0,
+            LINED_KEY,
+            uncounted(
+                judged("task_a", hourly(), json!([consume(PLAIN, 20)])),
+                LINED,
+            ),
+        ),
+        (
+            // Worth 1 milli: the least pressing below the line, 10 milli, holds it.
+            "a line in effect",
+            CURRENCY_KEY,
+            CURRENCY,
+            100,
+            OTHER_KEY,
+            judged_of(1, "task_a", hourly(), json!([consume(CURRENCY, 20)])),
+        ),
+    ];
+    for (gate, key, pool, floor, beside, task) in gates {
+        for (extra, others, took) in [19, 20, 25, 47, 80]
+            .into_iter()
+            .flat_map(|extra| [(extra, 0), (extra, 30)])
+            .flat_map(|(extra, others)| [(extra, others, 20), (extra, others, 15)])
+        {
+            let start: i64 = floor + extra + others;
+            let mut world = World::new(vec![
+                task.clone(),
+                rule(
+                    "task_b",
+                    read_at_least(NEVER_KEY, 1),
+                    json!([consume(pool, 30)]),
+                    json!([]),
+                ),
+            ])
+            .with_goals(vec![goal("line", CURRENCY, 100)]);
+            world.read(key, start);
+            world.read(beside, 500);
+            let mut left = start - others;
+            let row = |left: i64, at: u64| {
+                GivenBookState::in_force(
+                    unsigned(start),
+                    unsigned(start),
+                    unsigned(start - left),
+                    unsigned(left),
+                    at,
+                )
+            };
+            let mut runs = 0;
+            if others > 0 {
+                world.tasks = vec![ran("task_b", READ_AT + MINUTE_MS)];
+                world.book(key, row(left, SET_AT));
+            }
+            loop {
+                let case = format!("{gate}: {start} took {took}, run {runs}, {left} left");
+                let evaluation = world.round();
+                let started = dispatched(&evaluation) == [("task_a", A)];
+                let keeps = left - 20 >= floor;
+                assert!(!started || keeps, "{case}: {evaluation:#?}");
+                assert!(took < 20 || started == keeps, "{case}: {evaluation:#?}");
+                if !started {
+                    break;
+                }
+                let told = passed(&evaluation, "task_a").and_then(|told| told.turns);
+                assert_eq!(told, None, "{case}");
+                world.admit(&evaluation, "task_a");
+                let booked_at = world.now + MINUTE_MS;
+                left -= took;
+                runs += 1;
+                world.book(key, row(left, booked_at));
+                world.book(
+                    beside,
+                    GivenBookState::in_force(500, 500, runs, 500 - runs, booked_at),
+                );
+                world.now += HOUR_MS;
+            }
+            assert_eq!(runs > 0, extra >= 20, "{gate}: {start} took {took}");
+        }
+    }
+}
+
+// t14 (fix round 1; the review's M2). A reserve takes the lower amount by its own count, which leaves
+// the task's own dispatch out, not by the lines', which counts it: with a run of the task booked, 180
+// left of 200, both readings leave the lines 180 (200 − 20, and 180 since nothing ran after the row
+// was set), and 200 alone would then let a second run past the reserve of 170. Held at 180 − 20 = 160
+// on the row's amount. With a reserve of 100 it runs, told an allowance of 180 − 100 = 80, and the
+// selection document reads what it leaves as 160. Then another task's run, declared 30 and booked 10:
+// the record leaves 200 − 30 = 170, less than the row's 190, so the allowance is 70; the document's
+// field, which takes no other task's run off, reads the lower amount itself, 190 − 20.
+#[test]
+fn t14_a_reserve_takes_the_lower_amount_by_its_own_count() {
+    let after = format!("task.after.{STOCK}");
+    let document = selection(
+        vec![integer_field(&after)],
+        Vec::new(),
+        Vec::new(),
+        vec![identity_term(
+            "term.after",
+            field_ref(&after),
+            drop_candidate(),
+        )],
+    );
+    let world = |at_least: u64| {
+        let mut world = World::of(catalog(
+            vec![
+                uncounted(reserving("task_a", STOCK, 20, at_least), PLAIN),
+                rule(
+                    "task_b",
+                    read_at_least(NEVER_KEY, 1),
+                    json!([consume(STOCK, 30)]),
+                    json!([]),
+                ),
+            ],
+            pools(),
+            json!([]),
+            Some(&document),
+        ));
+        world.read(STOCK_KEY, 200);
+        world.read(PLAIN_KEY, 100);
+        world
+    };
+    for at_least in [170, 100] {
+        let mut world = world(at_least);
+        let first = world.round();
+        assert_eq!(dispatched(&first), [("task_a", A)], "{first:#?}");
+        assert_eq!(effective(&first, "task_a"), Some(180));
+        world.admit(&first, "task_a");
+        world.book(
+            STOCK_KEY,
+            GivenBookState::in_force(200, 200, 20, 180, world.now + MINUTE_MS),
+        );
+        world.now += HOUR_MS;
+        let second = world.round();
+        if at_least == 100 {
+            assert_eq!(effective(&second, "task_a"), Some(160));
+            let told = passed(&second, "task_a").and_then(|told| told.allowance);
+            assert_eq!(told, Some(80), "{second:#?}");
+            continue;
+        }
+        assert!(dispatched(&second).is_empty(), "{second:#?}");
+        let held = &last(decision(&second, "task_a", A)).outcome;
+        assert!(held.is(PolicyCode::ResourceReserveInsufficient), "{held:?}");
+        assert_eq!(held.value("amount_after"), Some(&json!(160)));
+        assert_eq!(held.value("pool_amount_source"), Some(&json!("book")));
+    }
+
+    let mut other = world(100);
+    other.tasks = vec![ran("task_b", SET_AT - MINUTE_MS)];
+    other.book(
+        STOCK_KEY,
+        GivenBookState::in_force(200, 200, 10, 190, SET_AT),
+    );
+    let evaluation = other.evaluate();
+    assert_eq!(effective(&evaluation, "task_a"), Some(170));
+    let told = passed(&evaluation, "task_a").and_then(|told| told.allowance);
+    assert_eq!(told, Some(70), "{evaluation:#?}");
+}
+
+// t15 (fix round 1; the review's M1). A run whose turns a goal bounds waits for the goal's pool once
+// the pool's key's row stopped. A task spends 20 of a pool at 400 that must keep 100 (a reserve, or a
+// hard line), 15 turns' worth, and produces 10 of the goal's pool, whose goal is 300. The turns are
+// those the goal lacks: with the row in force, as many as without a book on a reading of its value,
+// 15 once it is met; with the row stopped the dispatch would be told all 15, so it is held on the
+// goal's pool, whose reading is asked for in the same round, and runs again once it is read. Nothing
+// else waits: a task the goal bounds no turns of (it spends nothing, it produces nothing of the
+// goal's pool, or a pool with a value of its own beside it) runs, told what it is told without a book,
+// and one its reserve holds is held by the reserve.
+#[test]
+fn t15_turns_a_goal_bounds_wait_for_its_pool_once_its_row_stopped() {
+    let aimed = |task: Value, stock: i64| {
+        let mut world = World::new(vec![task]).with_goals(vec![goal("stock", GOAL, 300)]);
+        world.read(STOCK_KEY, stock);
+        world.read(LINED_KEY, 400);
+        world.read(GOAL_KEY, 290);
+        world
+    };
+    let producing = |mut task: Value, produces: Value| {
+        task["produces"] = produces;
+        task
+    };
+    let turns = |world: &World| passed(&world.evaluate(), "task_a").map(|told| told.turns);
+    let by_reserve = || reserving("task_a", STOCK, 20, 100);
+    let by_lines = || judged("task_a", hourly(), json!([consume(LINED, 20)]));
+    for (gate, task) in [("a reserve", by_reserve()), ("a hard line", by_lines())] {
+        let mut world = aimed(producing(task, json!([produce(GOAL, 10)])), 400);
+        assert_eq!(turns(&world), Some(Some(1)), "{gate}");
+        for (value, told) in [(250, 5), (285, 2), (300, 15)] {
+            world.books = None;
+            world.read(GOAL_KEY, value);
+            assert_eq!(turns(&world), Some(Some(told)), "{gate}: {value} read");
+            world.read(GOAL_KEY, 290);
+            world.book(GOAL_KEY, in_force(unsigned(value), 240));
+            assert_eq!(turns(&world), Some(Some(told)), "{gate}: {value} booked");
+        }
+        world.book(GOAL_KEY, stopped());
+        let evaluation = world.evaluate();
+        assert_asked(
+            &evaluation,
+            "task_a",
+            "pool_line_held",
+            (GOAL_KEY, "fact_stale"),
+            gate,
+        );
+        assert_values(
+            reason(decision(&evaluation, "task_a", A), PolicyCode::PoolLineHeld),
+            &[
+                ("pool_line_hold", json!("capped_cap_unknown")),
+                ("pool_id", json!(GOAL)),
+                ("fact_key", json!(GOAL_KEY)),
+                ("unknown_reason", json!("fact_stale")),
+            ],
+        );
+        world.read_at(GOAL_KEY, 290, NOW - MINUTE_MS);
+        assert_eq!(turns(&world), Some(Some(1)), "{gate}: read again");
+    }
+
+    for (unbound, task, told) in [
+        (
+            "spends nothing",
+            rule("task_a", hourly(), json!([]), json!([produce(GOAL, 10)])),
+            None,
+        ),
+        ("produces nothing", by_reserve(), Some(15)),
+        (
+            "produces a pool with a value too",
+            producing(by_reserve(), json!([produce(GOAL, 10), produce(PLAIN, 10)])),
+            Some(15),
+        ),
+    ] {
+        let mut world = aimed(task, 400);
+        assert_eq!(turns(&world), Some(told), "{unbound}");
+        world.book(GOAL_KEY, stopped());
+        assert_eq!(turns(&world), Some(told), "{unbound}: the row stopped");
+    }
+
+    let mut short = aimed(producing(by_reserve(), json!([produce(GOAL, 10)])), 110);
+    short.book(GOAL_KEY, stopped());
+    let evaluation = short.evaluate();
+    let held = last(decision(&evaluation, "task_a", A));
+    assert!(
+        held.outcome.is(PolicyCode::ResourceReserveInsufficient),
+        "{held:?}"
+    );
+    assert!(requested(&evaluation).is_empty(), "{evaluation:#?}");
+}
+
+// t16 (fix round 1; the review's open question 1). A run's adjustment writes its key back whatever it
+// changed it by, 0 included, and a stopped row follows the write. The task is due by what the key
+// reads, unknown or not. Its first run stops the row on the 200 its admission read: it goes on once.
+// The second, admitted with the row stopped, writes the key back at 200: no progress, held, however
+// new the record is; at 205 it goes on.
+#[test]
+fn t16_a_key_written_back_unchanged_under_a_stopped_row_is_no_progress() {
+    let due = json!({
+        "kind": "not",
+        "predicate": {
+            "kind": "all",
+            "predicates": [read_at_least(STOCK_KEY, 1), read_at_least(NEVER_KEY, 1)]
+        }
+    });
+    for (written, goes_on) in [(200, false), (205, true)] {
+        let mut world = World::new(vec![rule("task_a", due.clone(), json!([]), json!([]))]);
+        world.read(STOCK_KEY, 200);
+        for back in [200, written] {
+            let evaluation = world.round();
+            assert_eq!(dispatched(&evaluation), [("task_a", A)], "{evaluation:#?}");
+            world.admit(&evaluation, "task_a");
+            let at = world.now + MINUTE_MS;
+            world.read_at(STOCK_KEY, back, at);
+            world.book_on(STOCK_KEY, at, stopped());
+            world.now += 5 * MINUTE_MS;
+        }
+        let evaluation = world.round();
+        assert_eq!(
+            dispatched(&evaluation).is_empty(),
+            !goes_on,
+            "{written}: {evaluation:#?}"
+        );
+        assert_eq!(
+            has(
+                decision(&evaluation, "task_a", A),
+                PolicyCode::PolicyNoProgress
+            ),
+            !goes_on,
+            "{written}"
+        );
+    }
+}
+
 // ---- The spread of t3 ----
 
 /// The record's value, what an adjustment of it a page showed changed it by since its base, and the
@@ -1111,6 +1445,12 @@ fn amounts() -> Vec<(i64, i64, i64, i64)> {
 struct Passed {
     allowance: Option<u64>,
     turns: Option<u64>,
+}
+
+/// Whether a dispatch told `told` is held to no more than one told `before`: one told nothing is held
+/// to nothing.
+fn within(told: Option<u64>, before: Option<u64>) -> bool {
+    before.is_none_or(|before| told.is_some_and(|told| told <= before))
 }
 
 /// What `task_id`'s dispatch on `instance-a` was told; `None` when it has none.
@@ -1198,11 +1538,16 @@ impl World {
     /// The host gives `state`, what the row of `key` of `instance-a` says on the record observed at
     /// [`READ_AT`], in place of the key's earlier one.
     fn book(&mut self, key: &str, state: GivenBookState) {
+        self.book_on(key, READ_AT, state);
+    }
+
+    /// [`Self::book`] of a row that rests on the record observed at `at`.
+    fn book_on(&mut self, key: &str, at: u64, state: GivenBookState) {
         self.books.get_or_insert_default().give(
             A,
             key,
             GivenBook {
-                record_observed_at_unix_ms: READ_AT,
+                record_observed_at_unix_ms: at,
                 state,
             },
         );
@@ -1785,6 +2130,25 @@ fn rule(id: &str, trigger: Value, consumes: Value, produces: Value) -> Value {
 fn reserving(id: &str, pool: &str, amount: u64, at_least: u64) -> Value {
     let mut task = rule(id, hourly(), json!([consume(pool, amount)]), json!([]));
     task["reserves"] = json!([{"pool_id": pool, "at_least": at_least}]);
+    task
+}
+
+/// `task` that also spends 1.5 of `pool` a run by expectation and reserves 10 of it, so a dispatch of
+/// it is told no turns (`run_cap`) and leaves no pool unread.
+fn uncounted(mut task: Value, pool: &str) -> Value {
+    let spent = json!({
+        "pool_id": pool,
+        "direction": "consume",
+        "expected_amount_milli": 1500,
+        "observation_source": "scan_verified",
+        "confidence_milli": 1000
+    });
+    let kept = json!({"pool_id": pool, "at_least": 10});
+    for (member, entry) in [("consumes", spent), ("reserves", kept)] {
+        let mut entries = task[member].as_array().cloned().unwrap_or_default();
+        entries.push(entry);
+        task[member] = Value::Array(entries);
+    }
     task
 }
 

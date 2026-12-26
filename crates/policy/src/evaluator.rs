@@ -1768,9 +1768,12 @@ struct BookedPool<'a> {
     read: PoolReading<'a>,
     /// The spendable value ([`GivenBookState::in_force`]).
     spendable: PoolReading<'a>,
-    /// Whether the spending gates read the spendable value, the lower of the two
-    /// ([`PoolValues::with_spending`]).
+    /// Whether the lines, which count every dispatch on the instance, read the spendable value, the
+    /// lower of the two ([`PoolValues::with_spending`]).
     spends: bool,
+    /// Fix round 1: the tasks, by id, whose reserve on the pool reads the spendable value: the lower
+    /// of the two by the reserves' own count, which leaves the task's own dispatch out.
+    reserved_by: BTreeSet<String>,
 }
 
 /// The pool values an evaluation reads ([`evaluation_pool_values`]), by pool id, and (#455 P2)
@@ -1808,16 +1811,30 @@ impl<'a> PoolValues<'a> {
         Some(self.booked.get(pool_id).map_or(own, |booked| &booked.read))
     }
 
-    /// The value of the pool `pool_id` for a gate that lets a run spend, when the evaluation reads
-    /// one: the reserves, the pools' lines, the lines a person sets, and what a dispatch is told it
-    /// may spend. Workflow #522 BOOK-B4a-2: its record's reading, or its row's spendable value where
-    /// that leaves less ([`Self::with_spending`]).
+    /// The value of the pool `pool_id` for a gate that lets a run spend and counts every dispatch on
+    /// the instance its reading does not show, when the evaluation reads one: the pools' lines, the
+    /// lines a person sets, and what they tell a dispatch it may spend. Workflow #522 BOOK-B4a-2:
+    /// its record's reading, or its row's spendable value where that leaves less
+    /// ([`Self::with_spending`]).
     pub(crate) fn spend(&self, pool_id: &str) -> Option<&PoolReading<'a>> {
+        self.spending(pool_id, self.spends_book(pool_id))
+    }
+
+    /// Workflow #522 BOOK-B4a-2 fix round 1: [`Self::spend`] for the reserve the task `task_id`
+    /// writes on the pool `pool_id` and the spend values read from it, which count the dispatches of
+    /// the instance's other tasks alone.
+    pub(crate) fn reserve(&self, pool_id: &str, task_id: &str) -> Option<&PoolReading<'a>> {
+        self.spending(pool_id, self.reserves_book(pool_id, task_id))
+    }
+
+    /// Workflow #522 BOOK-B4a-2 fix round 1: of the two readings a spending gate chooses between, the
+    /// row's spendable value (`by_row`, where the pool's key has a row in force) or the record's.
+    fn spending(&self, pool_id: &str, by_row: bool) -> Option<&PoolReading<'a>> {
         let own = self.values.get(pool_id)?;
         Some(
             self.booked
                 .get(pool_id)
-                .filter(|booked| booked.spends)
+                .filter(|_| by_row)
                 .map_or(own, |booked| &booked.spendable),
         )
     }
@@ -1832,6 +1849,16 @@ impl<'a> PoolValues<'a> {
     pub(crate) fn spends_book(&self, pool_id: &str) -> bool {
         self.values.contains_key(pool_id)
             && self.booked.get(pool_id).is_some_and(|booked| booked.spends)
+    }
+
+    /// Workflow #522 BOOK-B4a-2 fix round 1: whether [`Self::reserve`] gives the reserve of the task
+    /// `task_id` on the pool `pool_id` its row's spendable value.
+    fn reserves_book(&self, pool_id: &str, task_id: &str) -> bool {
+        self.values.contains_key(pool_id)
+            && self
+                .booked
+                .get(pool_id)
+                .is_some_and(|booked| booked.reserved_by.contains(task_id))
     }
 
     /// Workflow #522 BOOK-B4a-2: whether the pool `pool_id` is unknown because its key's row stopped,
@@ -1949,6 +1976,7 @@ fn evaluation_pool_values<'a>(
                     read: set_to(value),
                     spendable: set_to(spendable),
                     spends: false,
+                    reserved_by: BTreeSet::new(),
                 },
             );
         }
@@ -1972,12 +2000,15 @@ fn evaluation_pool_values<'a>(
 
 /// Workflow #522 BOOK-B4a-2: what the row of the key `pool` is read from says on the record the
 /// pool's value is read from ([`pool_fact`], [`GivenBooks::on`]). `None` for a pool read from
-/// anything else.
+/// anything else, and at once where no instance's books are in use.
 fn pool_book(
     pool: &PoolSpec,
     facts: &EvaluationFacts,
     given: &GivenPoolReadings,
 ) -> Option<GivenBookState> {
+    if given.books.is_empty() {
+        return None;
+    }
     given.books.on(pool_fact(pool, facts)?)
 }
 
@@ -2034,9 +2065,11 @@ impl<'a> PoolValues<'a> {
     /// dispatched on the instance at or after it was set, [`capped::amount_on`]), the row's
     /// spendable value where it leaves less than the record's reading. The record's reading alone
     /// counts one dispatch of a task since it, however many runs of it were booked on it; the row's
-    /// counts every booked one. The value and its time change together, so a gate that leaves a
-    /// candidate's own dispatch out of what is not shown (the reserves) leaves out no more with the
-    /// row than without: a row is never set before its record was observed.
+    /// counts every booked one. Fix round 1: a reserve leaves its own task's dispatch out of that
+    /// consumption, so it takes the lower of the two counted that way, by each task that reserves
+    /// the pool ([`Self::reserve`]): compared by the lines' count, a run booked on the row and not
+    /// shown by the record would leave the two equal, and the reserve would then add that run back
+    /// to the record's.
     fn with_spending(
         mut self,
         pool_specs: &BTreeMap<&str, &PoolSpec>,
@@ -2053,21 +2086,42 @@ impl<'a> PoolValues<'a> {
             let ScopeSelector::Instance { instance_id } = &pool.scope else {
                 continue;
             };
-            let left = |reading: &PoolReading<'_>| -> PolicyEvaluationResult<Option<i128>> {
-                let amount = capped::amount_on(
-                    pool,
-                    reading,
-                    (instance_id, states),
-                    |task_id| tasks.iter().find(|task| task.id == task_id),
-                    amounts,
-                    time,
-                )?;
-                Ok(amount.map(capped::PoolAmount::reading))
+            // Whether the row leaves less, the dispatch of the task `apart` left out of both.
+            let row_leaves_less = |apart: Option<&str>| -> PolicyEvaluationResult<bool> {
+                let left = |reading: &PoolReading<'_>| -> PolicyEvaluationResult<Option<i128>> {
+                    let amount = capped::amount_on(
+                        pool,
+                        reading,
+                        (instance_id, states),
+                        |task_id| {
+                            tasks
+                                .iter()
+                                .find(|task| task.id == task_id && apart != Some(task_id))
+                        },
+                        amounts,
+                        time,
+                    )?;
+                    Ok(amount.map(capped::PoolAmount::reading))
+                };
+                Ok(match (left(&booked.spendable)?, left(own)?) {
+                    (Some(by_book), Some(by_record)) => by_book < by_record,
+                    _ => false,
+                })
             };
-            booked.spends = match (left(&booked.spendable)?, left(own)?) {
-                (Some(by_book), Some(by_record)) => by_book < by_record,
-                _ => false,
-            };
+            let spends = row_leaves_less(None)?;
+            let mut reserved_by = BTreeSet::new();
+            for task in tasks {
+                let reserves = task
+                    .reserves
+                    .iter()
+                    .flatten()
+                    .any(|reserve| reserve.pool_id == *pool_id);
+                if reserves && row_leaves_less(Some(task.id.as_str()))? {
+                    reserved_by.insert(task.id.clone());
+                }
+            }
+            booked.spends = spends;
+            booked.reserved_by = reserved_by;
         }
         Ok(self)
     }
@@ -6759,13 +6813,33 @@ fn apply_priority_selection(
     // LF-1 (register §1.509): the consumed pools whose lines take part in each judged candidate's
     // spend values, read once the capped order has given its blocks.
     let lines = spend_lines(catalog, facts, context, &ranked)?;
+    // Workflow #522 BOOK-B4a-2 fix round 1: a candidate a goal's gap would bound the turns of waits
+    // for the goal's pool while its key's row is stopped, before the reserve gate, so it takes no
+    // room there from another candidate. Nothing is stopped without a book.
+    let stopped = stopped_pools(context, facts);
+    if !stopped.is_empty() {
+        ranked = hold_unbounded_turns(
+            catalog,
+            facts,
+            context,
+            ranked,
+            work,
+            (&reserves, &lines),
+            |candidate, task| {
+                targets_for(candidate.work_index, candidate.instance_id.as_str())
+                    .map(|targets| targets.unread_goal_pools(task, &stopped, context.pool_specs))
+                    .unwrap_or_default()
+            },
+            refreshing.then_some(&mut affected),
+        )?;
+    }
     // The consumption the reserved pools' readings do not show yet: the gate's step 3 and, SS-6,
     // the allowances read the same entries (LF-1: a pool whose lines take part takes the lines'
     // gate's own reading instead).
     let unshown = if reserves_declared {
         reserve_unshown(catalog, facts, context, &reserves)?
     } else {
-        crate::resource_targets::UnshownConsumption::new()
+        crate::resource_targets::ReserveUnshown::default()
     };
     if reserves_declared {
         ranked = apply_reserves(
@@ -6827,7 +6901,7 @@ fn apply_priority_selection(
             |pool_id| line_allowance_of(candidate_line_views, pool_id),
             |pool_id| {
                 crate::resource_targets::pending_total(
-                    &unshown,
+                    unshown.of(crate::resource_targets::reserve_view(views, pool_id)),
                     &candidate.instance_id,
                     pool_id,
                     &task.id,
@@ -6935,7 +7009,9 @@ fn asking_candidate(
 /// Workflow #411 B16 part 2: the reserve views of every candidate whose task declares
 /// `reserves`, by work index; a pool's amount is its projection at the evaluation, as the
 /// `resource_projection` predicate reads it. Workflow #522 BOOK-B4a-2: of a pool whose key has a row
-/// in force, as the spending gates read it ([`PoolValues::spend`]).
+/// in force, as the task's reserve reads it ([`PoolValues::reserve`]); fix round 1: the selection
+/// fields, which take no other task's consumption off, by the lower of the pool's two amounts
+/// themselves.
 fn reserve_views(
     catalog: &CompiledCatalog,
     context: &PlacementContext<'_>,
@@ -6952,7 +7028,7 @@ fn reserve_views(
                     "compiled catalog references missing pool '{pool_id}'"
                 ))
             })?;
-            let Some(reading) = context.pool_values.spend(pool_id) else {
+            let Some(reading) = context.pool_values.reserve(pool_id, &task.id) else {
                 return Ok(None);
             };
             Ok(Some((
@@ -6967,12 +7043,35 @@ fn reserve_views(
         })?;
         if let Some(mut reserved) = reserved {
             for view in &mut reserved {
-                view.booked = context.pool_values.spends_book(&view.pool_id);
+                view.booked = context.pool_values.reserves_book(&view.pool_id, &task.id);
+                view.lower_after = lower_after(context, view)?;
             }
             views.insert(candidate.work_index, reserved);
         }
     }
     Ok(views)
+}
+
+/// Workflow #522 BOOK-B4a-2 fix round 1: what a run would leave in the pool of `view` by the reading
+/// its reserve did not take, where the pool's key has a row in force and that reading's own amount is
+/// the lower (`crate::resource_targets::ReserveView::lower_after`); `None` otherwise.
+fn lower_after(
+    context: &PlacementContext<'_>,
+    view: &crate::resource_targets::ReserveView,
+) -> PolicyEvaluationResult<Option<i64>> {
+    let (Some(spec), Some(other), Some(taken), Some(after)) = (
+        context.pool_specs.get(view.pool_id.as_str()),
+        context.pool_values.spending(&view.pool_id, !view.booked),
+        view.projected,
+        view.after,
+    ) else {
+        return Ok(None);
+    };
+    let other = project_pool_value(spec, other.bound, &other.snapshot, context.time.unix_ms)?;
+    Ok(taken
+        .checked_sub(other)
+        .filter(|less| *less > 0)
+        .and_then(|less| after.checked_sub(i64::try_from(less).ok()?)))
 }
 
 fn catalog_task<'a>(
@@ -7123,32 +7222,138 @@ fn spend_lines<'a>(
     Ok(lines)
 }
 
+/// Workflow #522 BOOK-B4a-2 fix round 1: the pools, by id, whose key's row stopped while the record
+/// it rests on is current: what a goal on one lacks is not known, where without a book the record
+/// would say it. Empty where no row is given.
+fn stopped_pools(context: &PlacementContext<'_>, facts: &EvaluationFacts) -> BTreeSet<String> {
+    let given = context.pool_values.given();
+    let now = context.time.unix_ms;
+    context
+        .pool_specs
+        .values()
+        .filter(|pool| {
+            matches!(
+                pool_book(pool, facts, given),
+                Some(GivenBookState::Stopped { .. })
+            ) && pool_record_times(pool, facts, given).is_some_and(|(observed, expiry)| {
+                observed <= now && expiry.is_none_or(|expiry| now <= expiry)
+            })
+        })
+        .map(|pool| pool.id.clone())
+        .collect()
+}
+
+/// Workflow #522 BOOK-B4a-2 fix round 1 (the coordinator's ruling on the review's M1;
+/// `contracts/scheduling/README.md`, "Task Reserves", *Turns a goal bounds*): the candidates of
+/// `ranked` but those whose dispatch would be told its turns (`run_cap`, from the reserve views and
+/// the lines `(reserves, lines)`) without the goal term it would have if the goal's pool were read:
+/// `waiting` gives the pools a goal in force covers the candidate's task on whose key's row stopped,
+/// and of them those whose gap bounds the turns
+/// (`crate::resource_targets::gap_bounds_turns`) hold it. Without the term the turns would grow from
+/// what the goal lacks to all the reserves and the lines pay for. A held one is deferred with
+/// `pool_line_held` `capped_cap_unknown` naming the first such pool, takes no part in the
+/// allocation, and asks through `asks` for the readings of all of them ([`asking_for_pools`]). One
+/// told no turns, or none to run (its reserve holds it for that), is kept.
+#[allow(clippy::too_many_arguments)]
+fn hold_unbounded_turns(
+    catalog: &CompiledCatalog,
+    facts: &EvaluationFacts,
+    context: &PlacementContext<'_>,
+    ranked: Vec<PlacementCandidate>,
+    work: &mut [TaskWork],
+    (reserves, lines): (
+        &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
+        &SpendLines<'_>,
+    ),
+    waiting: impl Fn(&PlacementCandidate, &TaskSpec) -> Vec<String>,
+    mut asks: Option<&mut Vec<AffectedCandidate>>,
+) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
+    let pools = &catalog.catalog().pools.pools;
+    let mut kept = Vec::with_capacity(ranked.len());
+    for candidate in ranked {
+        let task = catalog_task(catalog, &candidate.task_id)?;
+        let mut bounding = waiting(&candidate, task);
+        bounding.retain(|pool_id| crate::resource_targets::gap_bounds_turns(task, pools, pool_id));
+        let Some(first) = bounding
+            .first()
+            .and_then(|pool_id| context.pool_specs.get(pool_id.as_str()))
+        else {
+            kept.push(candidate);
+            continue;
+        };
+        let taking_part = lines.get(&candidate.work_index);
+        let in_effect = line_allowances(catalog, facts, context, std::slice::from_ref(&candidate))?;
+        // Only whether there is a cap to bound is read: no other task's consumption, no gap.
+        let told = crate::resource_targets::spend_values_with_lines(
+            task,
+            reserves.get(&candidate.work_index).map(Vec::as_slice),
+            |pool_id| {
+                taking_part
+                    .and_then(|views| views.iter().find(|(id, _)| *id == pool_id))
+                    .map(|(_, view)| *view)
+            },
+            |pool_id| {
+                let views = in_effect.get(&candidate.work_index).map(Vec::as_slice);
+                line_allowance_of(views, pool_id)
+            },
+            |_| 0,
+            pools,
+            |_| None,
+        );
+        if told.run_cap.is_none_or(|turns| turns == 0) {
+            kept.push(candidate);
+            continue;
+        }
+        let unknown_reason = context
+            .pool_values
+            .unknown_reason(first, facts, context.time);
+        let task_work = &mut work[candidate.work_index];
+        task_work.state = SchedulingDecisionState::Deferred;
+        task_work
+            .reasons
+            .push(capped::unknown_goal_reason(first, unknown_reason));
+        if let Some(affected) = &mut asks {
+            let unread = bounding.iter().map(String::as_str);
+            affected.extend(asking_for_pools(context, &candidate, task_work, unread));
+        }
+    }
+    Ok(kept)
+}
+
 /// Workflow #411 B16 part 2: the consumption the reserved pools' latest readings do not show yet
 /// (`crate::resource_targets::unshown_consumption`), which the reserve gate's step 3 takes and,
-/// SS-6, the allowances take too.
+/// SS-6, the allowances take too. Workflow #522 BOOK-B4a-2 fix round 1: by the readings of the
+/// pools' records, and by the rows of those a reserve reads its row's amount of.
 fn reserve_unshown<'a>(
     catalog: &'a CompiledCatalog,
     facts: &'a EvaluationFacts,
     context: &PlacementContext<'_>,
     reserves: &'a BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
-) -> PolicyEvaluationResult<crate::resource_targets::UnshownConsumption<'a>> {
-    let pools = reserves
-        .values()
-        .flatten()
-        .map(|view| view.pool_id.as_str())
-        .collect::<BTreeSet<_>>();
-    crate::resource_targets::unshown_consumption(
-        &catalog.catalog().tasks.tasks,
-        &facts.tasks,
-        &pools,
-        |pool_id| {
-            context
-                .pool_values
-                .spend(pool_id)
-                .map(|reading| reading.snapshot.observed_at_unix_ms)
-        },
-        context.amounts,
-    )
+) -> PolicyEvaluationResult<crate::resource_targets::ReserveUnshown<'a>> {
+    let by = |row: bool| {
+        let pools = reserves
+            .values()
+            .flatten()
+            .filter(|view| view.booked == row)
+            .map(|view| view.pool_id.as_str())
+            .collect::<BTreeSet<_>>();
+        crate::resource_targets::unshown_consumption(
+            &catalog.catalog().tasks.tasks,
+            &facts.tasks,
+            &pools,
+            |pool_id| {
+                context
+                    .pool_values
+                    .spending(pool_id, row)
+                    .map(|reading| reading.snapshot.observed_at_unix_ms)
+            },
+            context.amounts,
+        )
+    };
+    Ok(crate::resource_targets::ReserveUnshown {
+        records: by(false)?,
+        rows: by(true)?,
+    })
 }
 
 /// Workflow #411 B16 part 2: the reserve gate over the ranked candidates
@@ -7170,7 +7375,7 @@ fn apply_reserves(
     mut ranked: Vec<PlacementCandidate>,
     work: &mut [TaskWork],
     reserves: &BTreeMap<usize, Vec<crate::resource_targets::ReserveView>>,
-    unshown: &crate::resource_targets::UnshownConsumption<'_>,
+    unshown: &crate::resource_targets::ReserveUnshown<'_>,
     waits: &mut ListWaits,
     mut asks: Option<&mut Vec<AffectedCandidate>>,
 ) -> PolicyEvaluationResult<Vec<PlacementCandidate>> {
