@@ -35,9 +35,9 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Amounts, EvaluationTime, InstanceSnapshot, OwnWindow, PlacementContext, PredicateTruth,
-    TaskRuntimeSnapshot, dependency_served, evaluate_predicate, project_pool_value,
-    referenced_integer,
+    Amounts, EvaluationTime, GivenBookState, InstanceSnapshot, OwnWindow, PlacementContext,
+    PoolReading, PredicateTruth, TaskRuntimeSnapshot, dependency_served, evaluate_predicate,
+    project_pool_value, referenced_integer,
 };
 use crate::{
     Comparison, FactComparand, FactReference, FactValue, ObservationRef, PredicateSpec,
@@ -431,7 +431,9 @@ fn measure_condition(
             let Some(least) = least_true(*comparison, threshold) else {
                 return;
             };
-            if let Some(actual) = projected(context, pool_id, bounds) {
+            // Workflow #522 BOOK-B4a-2: a condition reads what its predicate reads.
+            let reading = context.pool_values.read(pool_id);
+            if let Some(actual) = projected(context, pool_id, reading, bounds) {
                 bounds.threshold(actual, least, consumes);
             }
         }
@@ -479,7 +481,21 @@ fn measure_condition(
                 scope: None,
             };
             if let Some(actual) = read_integer(context, fact_scope, &own_key, *max_age_ms, bounds) {
-                bounds.threshold(actual, least, consumes);
+                // Workflow #522 BOOK-B4a-2: as fresh as its record, the key itself reads what its
+                // predicate reads: its booked value, or nothing once its row stopped.
+                let row = context
+                    .facts
+                    .facts
+                    .iter()
+                    .find(|fact| fact.scope == *fact_scope && fact.fact_key == *fact_key)
+                    .and_then(|fact| context.pool_values.given().books().on(fact));
+                match row {
+                    Some(GivenBookState::InForce { value, .. }) => {
+                        bounds.threshold(i128::from(value), least, consumes);
+                    }
+                    Some(GivenBookState::Stopped { .. }) => bounds.unknown = true,
+                    None => bounds.threshold(actual, least, consumes),
+                }
             }
         }
         _ => {}
@@ -496,7 +512,9 @@ fn measure_reserve(
     let Some(consumes) = consumed(task, &reserve.pool_id, amounts, bounds) else {
         return;
     };
-    if let Some(actual) = projected(context, &reserve.pool_id, bounds) {
+    // Workflow #522 BOOK-B4a-2: a reserve reads what the reserve gate reads.
+    let reading = context.pool_values.reserve(&reserve.pool_id, &task.id);
+    if let Some(actual) = projected(context, &reserve.pool_id, reading, bounds) {
         let least = i128::from(reserve.at_least) + i128::from(consumes);
         bounds.threshold(actual, least, consumes);
     }
@@ -521,14 +539,19 @@ fn consumed(
     }
 }
 
-/// The pool's projected amount at the evaluation, as `resource_projection` reads it.
-fn projected(context: &PlacementContext<'_>, pool_id: &str, bounds: &mut Bounds) -> Option<i128> {
+/// The pool's projected amount at the evaluation, from its value `reading`.
+fn projected(
+    context: &PlacementContext<'_>,
+    pool_id: &str,
+    reading: Option<&PoolReading<'_>>,
+    bounds: &mut Bounds,
+) -> Option<i128> {
     let amount = context
         .pool_specs
         .get(pool_id)
-        .zip(context.pool_values.get(pool_id))
+        .zip(reading)
         .and_then(|(spec, reading)| {
-            project_pool_value(spec, reading.bound, reading.snapshot, context.time.unix_ms).ok()
+            project_pool_value(spec, reading.bound, &reading.snapshot, context.time.unix_ms).ok()
         });
     if amount.is_none() {
         bounds.unknown = true;

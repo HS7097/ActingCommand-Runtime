@@ -1046,5 +1046,7 @@ fn view(pool_id: &str, at_least: u64, consumes: u64, projected: Option<u64>) -> 
             .and_then(|projected| i64::try_from(i128::from(projected) - i128::from(consumes)).ok()),
         projected,
         next_change_unix_ms: None,
+        booked: false,
+        lower_after: None,
     }
 }
