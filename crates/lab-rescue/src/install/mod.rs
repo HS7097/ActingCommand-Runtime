@@ -306,6 +306,10 @@ mod gate_place_check;
 // hand back by its own code; a running short-lived helper is renamed aside, never refused.
 #[cfg(test)]
 mod gate_install_busy;
+// Test-only: LAB-DECOUPLE fix 1, a Lab command's short-lived actingd child refuses a deploy before
+// anything is paused, and one that starts later never leaves the Runtime down.
+#[cfg(test)]
+mod gate_lab_decouple;
 // Test-only: FACT-PREFIX, the configuration facts read by the keys the installer reads when the
 // root's Runtime declares `runtime-client` 27, so that a stop passes a store over one frame.
 #[cfg(test)]

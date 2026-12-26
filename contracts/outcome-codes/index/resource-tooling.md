@@ -6,27 +6,27 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `adopt_cases_left` | warning | none | 0.12.71 | active | pending | written | Workflow #463 AC-1 fix round 1 (contracts/standard-pack-authoring.md, "The cases"): actinglab standard-pack adopt took no regression case (cases.state… |
-| `adopt_refused` | error | none | 0.12.61 | active | pending | written | Workflow #464 P1 (contracts/standard-pack-authoring.md, "The checks"): actinglab standard-pack adopt refused before it wrote anything in the repository,… |
-| `adopt_template_variants_dropped` | warning | none | 0.12.139 | active | pending | written | Workflow #392 V5b (contracts/standard-pack-authoring.md, "Repeating (--replace)"; contracts/package-reference.md, "Template variants"): actinglab standard-pack… |
-| `adopt_warnings_not_split` | warning | none | 0.12.72 | active | pending | written | Workflow #463 AD-1 fix round 1 (contracts/standard-pack-authoring.md, "The warnings of other packages"): after every check of actinglab standard-pack adopt… |
+| `adopt_cases_left` | warning | none | 0.12.71 | active | settled | written | The adoption has no recording case set to take and leaves existing recorded cases or case staging entries in the checkout. |
+| `adopt_refused` | error | none | 0.12.61 | active | settled | written | Lab rejected a proposed standard pack adoption during source, decision or candidate checks. |
+| `adopt_template_variants_dropped` | warning | none | 0.12.139 | active | settled | written | The proposed replacement carries no template variants, while the existing variant directory has entries or could not be inspected. |
+| `adopt_warnings_not_split` | warning | none | 0.12.72 | active | settled | written | Lab could not separate adoption warnings by package. |
 | `adopt_write_failed` | error | none | 0.12.61 | active | pending | written | Workflow #464 P1 (contracts/standard-pack-authoring.md, "What it writes"): a write of actinglab standard-pack adopt failed: path where it stopped (a file or… |
 | `authoring_backup_rename_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: backup rename failed. |
 | `authoring_candidate_rename_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: candidate rename failed. |
 | `authoring_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: cleanup failed. |
 | `authoring_commit_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: commit cleanup failed. |
 | `authoring_committed_target_missing` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: committed target missing. |
-| `authoring_create_directory_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: create directory failed. |
-| `authoring_destination_has_no_parent` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: destination has no parent. |
+| `authoring_create_directory_failed` | error | none | 0.12.0 | active | settled | written | Applying an authoring draft failed while creating a destination file's parent directories. |
+| `authoring_destination_has_no_parent` | error | none | 0.12.0 | active | settled | written | A draft destination had no parent. |
 | `authoring_draft_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: draft empty. |
 | `authoring_failure_not_durable` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: failure not durable. |
 | `authoring_field_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: field empty. |
-| `authoring_file_create_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: file create failed. |
-| `authoring_file_sync_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: file sync failed. |
-| `authoring_file_write_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: file write failed. |
+| `authoring_file_create_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not create a new file exclusively while copying a tree or applying draft content. |
+| `authoring_file_sync_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool wrote a new file but could not confirm its contents were synced to storage. |
+| `authoring_file_write_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool created a new file but could not finish writing its contents. |
 | `authoring_hash_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: hash metadata failed. |
 | `authoring_hash_read_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: hash read failed. |
-| `authoring_hash_scope_error` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: hash scope error. |
+| `authoring_hash_scope_error` | error | none | 0.12.0 | active | settled | written | The hash walk could not strip the candidate root from an enumerated file path. |
 | `authoring_injected_rename_failure` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: injected rename failure. |
 | `authoring_journal_corrupt` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal corrupt. |
 | `authoring_journal_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal identity invalid. |
@@ -76,30 +76,30 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 | `authoring_tree_type_mismatch` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: tree type mismatch. |
 | `authoring_validation_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: validation empty. |
 | `authoring_validation_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: the candidate tree failed its validation (formerly the unregistered spelling authoring_validation_failed). |
-| `enabling_needs_authorization` | warning | none | 0.12.68 | active | pending | written | Workflow #463 S3-12 (contracts/standard-pack-authoring.md, "The trial and the two warnings"): the decision of actinglab standard-pack adopt gives the package… |
-| `not_tried` | warning | none | 0.12.68 | active | pending | written | Workflow #463 S3-12 (contracts/standard-pack-authoring.md, "The trial and the two warnings"): no passed trial of the content actinglab standard-pack adopt… |
-| `package_bundle_anchor_divergent` | warning | none | 0.12.184 | active | pending | written | Workflow #522 (contracts/package-reference.md, standard-pack cross-check; the coordinator's rulings of 12-20 on the anchors' cross-check): on page_id the… |
-| `package_bundle_applications_invalid` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: applications invalid. |
-| `package_bundle_default_package_missing` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: default package missing. |
-| `package_bundle_entry_page_unlisted` | warning | none | 0.12.0 | active | pending | written | Workflow #373 NAV-T (M-373 v1.1 §4.4, §10.1 NAV-4): a pack's entry pages are not all pages of pages.json (page_ids lists those that are not), so the Runtime… |
+| `enabling_needs_authorization` | warning | none | 0.12.68 | active | settled | written | The adoption decision selected a class other than held. |
+| `not_tried` | warning | none | 0.12.68 | active | settled | written | Lab read the trial history but found no passing record for the package content being adopted. |
+| `package_bundle_anchor_divergent` | warning | none | 0.12.184 | active | settled | written | Packages sharing a page disagree on a display anchor for the same kind of target or layout, identifier and member. |
+| `package_bundle_applications_invalid` | error | none | 0.12.0 | active | settled | written | The bundler could not read or validate the applications table. |
+| `package_bundle_default_package_missing` | error | none | 0.12.0 | active | settled | written | A server's declared default package had no matching pack for that same server in the candidate bundle. |
+| `package_bundle_entry_page_unlisted` | warning | none | 0.12.0 | active | settled | written | An admitted package names navigation entry pages missing from the root's page list. |
 | `package_bundle_index_invalid` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: index invalid. |
-| `package_bundle_interrupt_page_shadowed` | warning | none | 0.12.28 | active | pending | written | Workflow #411 B35 (contracts/package-reference.md, the standard-pack cross-check; contracts/README.md, shared interrupt pages): a package of the game root… |
-| `package_bundle_maintenance_invalid` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: maintenance invalid. |
+| `package_bundle_interrupt_page_shadowed` | warning | none | 0.12.28 | active | settled | written | A package declares a page also used by an interrupt without being a feature pack, listed handler or qualifying store-update exception. |
+| `package_bundle_maintenance_invalid` | error | none | 0.12.0 | active | settled | written | The candidate bundle failed maintenance validation against its admitted package descriptors or prerequisite chains. |
 | `package_bundle_navigation_package_invalid` | error | none | 0.12.0 | active | pending | written | Workflow #373 NAV-T (M-373 v1.1 §3.9): a package that a standard-pack root file names (the feature package of pages.json, an edge or recovery chain step of… |
-| `package_bundle_out_exists` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: out exists. |
-| `package_bundle_pack_mismatch` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: pack mismatch. |
-| `package_bundle_packs_empty` | error | none | 0.12.9 | active | pending | TBD | Workflow #411 A40: the pack table holds no pack. |
-| `package_bundle_packs_root_invalid` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: packs root invalid. |
-| `package_bundle_preprocess_divergent` | warning | none | 0.12.29 | active | pending | written | Workflow #428 CFL-2 (contracts/recognition-preprocess.md, Hand-over; contracts/selection-graph.md, Shared OCR read): an OCR target that a fixed_slots layout's… |
-| `package_bundle_realtime_consensus` | warning | none | 0.12.181 | active | pending | written | Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package… |
-| `package_bundle_realtime_model` | warning | none | 0.12.181 | active | pending | written | Realtime S1 (contracts/package-reference.md, Standard package root, realtime.json; the coordinator's rulings of 12-20, item 11): the recognize_only package… |
-| `package_bundle_remedy_invalid` | warning | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/remedies.md, contracts/package-reference.md): a package's remedy cannot be served inside its game root (remedy_problem… |
-| `package_bundle_store_tap_unlocated` | warning | none | 0.12.29 | active | pending | written | STORE-FG-1 (design-store-fg §8.1; contracts/resource-declarations.md, store update packages; contracts/package-reference.md, the standard-pack cross-check): a… |
-| `package_bundle_write_failed` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: write failed. |
-| `package_dispatch_waiting` | warning | none | 0.12.61 | active | pending | written | Workflow #464 P3 (contracts/standard-pack-schedule.md, Readiness): a pack of a game root is not dispatched yet for one readiness item: readiness_item names the… |
-| `package_readiness_unjudged` | info | none | 0.12.61 | active | pending | written | Workflow #464 P3 (contracts/standard-pack-schedule.md, Readiness): a readiness item of a pack that was not judged from what the readiness was given,… |
-| `package_status_installation_unbuilt` | error | none | 0.12.69 | active | pending | written | Workflow #463 S3-15a (contracts/standard-pack-schedule.md, "Where a pack stands"): actinglab standard-pack status was given --installation by a build that holds… |
-| `package_status_root_not_installed` | error | none | 0.12.69 | active | pending | written | Workflow #463 S3-15a (contracts/standard-pack-schedule.md, "Where a pack stands"): actinglab standard-pack status was given --installation and a --root (path,… |
+| `package_bundle_out_exists` | error | none | 0.12.0 | active | settled | written | The bundler found an existing entry at the requested output or sibling staging location. |
+| `package_bundle_pack_mismatch` | error | none | 0.12.0 | active | settled | written | An admitted pack named a different game or a server absent from the bundle's applications table. |
+| `package_bundle_packs_empty` | error | none | 0.12.9 | active | settled | written | Lab found no pack directories under the supplied root or no packs in the decoded bundle index. |
+| `package_bundle_packs_root_invalid` | error | none | 0.12.0 | active | settled | written | Lab could not enumerate a packs root containing only pack directories. |
+| `package_bundle_preprocess_divergent` | warning | none | 0.12.29 | active | settled | written | An OCR target that could use a layout's shared read has different preprocessing settings. |
+| `package_bundle_realtime_consensus` | warning | none | 0.12.181 | active | settled | written | A validated realtime recognition package declares sampling of more than one frame. |
+| `package_bundle_realtime_model` | warning | none | 0.12.181 | active | settled | written | A package referenced by a validated realtime server declaration uses recognition models. |
+| `package_bundle_remedy_invalid` | warning | none | 0.12.3 | active | settled | written | The bundle check found inconsistent remedy capabilities or provider declarations across packages. |
+| `package_bundle_store_tap_unlocated` | warning | none | 0.12.29 | active | settled | written | A declared store update operation uses a fixed tap location rather than a point located by recognition. |
+| `package_bundle_write_failed` | error | none | 0.12.0 | active | settled | written | Lab could not complete bundle output, a package loading update or related verification work files. |
+| `package_dispatch_waiting` | warning | none | 0.12.61 | active | settled | written | A package readiness check identified a blocking condition for dispatch. |
+| `package_readiness_unjudged` | info | none | 0.12.61 | active | settled | written | A readiness item lacks a verdict or is informational only. |
+| `package_status_installation_unbuilt` | error | none | 0.12.69 | active | settled | written | This Lab build cannot read installation-specific package status because it lacks the Windows rescue module. |
+| `package_status_root_not_installed` | error | none | 0.12.69 | active | settled | written | Lab could not match the requested package status root to the installation's configured game directory. |
 | `privacy_base_undeclared` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step answers it). |
 | `privacy_destination_local` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74; the slice that marks a recording's… |
 | `privacy_exempt` | warning | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "The transition list"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step… |
@@ -108,20 +108,20 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 | `privacy_unseen` | warning | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "What a rectangle cannot see"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy… |
 | `privacy_whole_frame` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step answers it). |
 | `privacy_zone_met` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74; the privacy step of a package whose… |
-| `recognition_pack_undeclared` | warning | none | 0.12.0 | active | pending | written | Workflow #384 D2-S2 (transitional warning): a pack of a bundle generated with maintenance declarations only navigates and reads (it qualifies as a recognition… |
+| `recognition_pack_undeclared` | warning | none | 0.12.0 | active | settled | written | An admitted pack qualifies for recognition but neither it nor another pack for its server is declared for recognition maintenance. |
 | `record_promote_target_exists` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused to promote: the record's target already exists. |
 | `selection_policy_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A resource conversion read a selection policy document above its size limit. |
-| `trial_authorization_missing` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "The run"): actinglab standard-pack trial was asked for its run (no --plan) of the package package_id… |
+| `trial_authorization_missing` | error | none | 0.12.65 | active | settled | written | Lab refused the trial request because the plan had no authorization reference for package_id. |
 | `trial_collect_mismatch` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "Reading the end later"): standard-pack trial --collect named the run request_id, whose facts do not show… |
 | `trial_end_uncoded` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, "The end"): the trial's run (request_id) ended failed or cancelled (run_state, the end state… |
-| `trial_end_unexpected` | warning | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "The end"): the trial's run of the package package_id ended normally on another end than the one --expect… |
+| `trial_end_unexpected` | warning | none | 0.12.65 | active | settled | written | A trial ended successfully but its business outcome did not match the expected key. |
 | `trial_end_unread` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "The end"): the read of the trial's run (request_id), as run show reads it, shows that it has not ended… |
-| `trial_irreversible_unacknowledged` | error | none | 0.12.65 | retired | pending | written | Retired (Workflow #503 TRIAL): the trial's run asks for no acknowledgement of a package the irreversible mark flags, so a marked package is sent under its… |
-| `trial_record_exists` | error | none | 0.12.64 | active | pending | written | Workflow #463 S3-10 fix round 2 (contracts/standard-pack-trial.md, "The record"): a trial record of that name, or the .part of one, is there already (path, the… |
-| `trial_record_part_left` | warning | none | 0.12.64 | active | pending | written | Workflow #463 S3-10 fix round 3 (contracts/standard-pack-trial.md, "The record"): a trial record is written and in place, but the .part its write created (path)… |
-| `trial_record_unreadable` | error | none | 0.12.64 | active | pending | written | Workflow #463 S3-10 (contracts/standard-pack-trial.md, "The record"): a file of a trial record's name (\<content12>-\<ms>.json) under… |
-| `trial_record_write_failed` | error | none | 0.12.64 | active | pending | written | Workflow #463 S3-10 (contracts/standard-pack-trial.md, "The record"): the operating system refused a step of writing a trial record (path, the file or directory… |
-| `trial_run_interrupted` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, "The end"): the read of the trial's run (request_id), as run show reads it, is… |
-| `trial_state_dir_refused` | error | none | 0.12.64 | active | pending | written | Workflow #463 S3-10 (contracts/standard-pack-trial.md, "The record"): the state directory (path) where actinglab standard-pack trial keeps its records is, or… |
-| `trial_terminal_unrecorded` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, "The end"): the read of the trial's run (request_id), as run show reads it, names its… |
-| `trial_variables_not_carried` | error | none | 0.12.65 | retired | pending | written | Retired (Workflow #463 S3-8, S3-9): a direct run carries the values --variable gives (ContainedTaskRequest.variables, runtime-client 11), so the trial's run… |
+| `trial_irreversible_unacknowledged` | error | none | 0.12.65 | retired | settled | written | Older Lab versions refused an authorized trial when the plan marked package_id irreversible and the separate acknowledgment was missing. |
+| `trial_record_exists` | error | none | 0.12.64 | active | settled | written | Lab refused to replace an existing trial record or temporary file, or found a record already associated with the run. |
+| `trial_record_part_left` | warning | none | 0.12.64 | active | settled | written | Lab placed the final trial record but could not remove its temporary file. |
+| `trial_record_unreadable` | error | none | 0.12.64 | active | settled | written | Lab could not reliably read the package's trial history. |
+| `trial_record_write_failed` | error | none | 0.12.64 | active | settled | written | Lab could not finish saving a trial record. |
+| `trial_run_interrupted` | error | none | 0.12.65 | active | settled | written | Lab found a trial run classified as interrupted without a terminal. |
+| `trial_state_dir_refused` | error | none | 0.12.64 | active | settled | written | Lab refused to keep trial records in a repository or installed root. |
+| `trial_terminal_unrecorded` | error | none | 0.12.65 | active | settled | written | The run reported a terminal, but Lab found no matching ledger event at its sequence. |
+| `trial_variables_not_carried` | error | none | 0.12.65 | retired | settled | written | Older Lab builds refused a trial with an explicit variable because direct runs could not carry supplied values. |

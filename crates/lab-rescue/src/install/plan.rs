@@ -10,7 +10,7 @@
 
 use super::adopt::verify_live;
 use super::files::{self, join_relative};
-use super::host::{Host, RunningImage};
+use super::host::{Blocked, Host, RunningImage};
 use super::journal;
 use super::manifest::{self, Build, BuildProblem, Half, Speaks};
 use super::programs::{self, Checked};
@@ -34,9 +34,9 @@ pub(crate) const STATE_ROOT_MEMBER: &str = "state_root";
 const DEFAULTS_FILE: &str = "actingd.defaults.json";
 /// The images that may be renamed aside while they run, by file name, in `tools\` and `runtime\`
 /// alike: Workflow #434 LAB-5G6 (the coordinator's ruling 5 on board #434), the Lab's MCP server
-/// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` is not one of them.
-/// Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept running, left the list
-/// with the program; no build after it carries one to replace.
+/// `actinglab-mcp.exe`, which its client keeps running. `actinglab.exe` serves no MCP client and is
+/// one of [`LAB_IMAGES`]. Workflow #434 LAB-7: `actingctl.exe`, which `actingctl mcp-serve` kept
+/// running, left the list with the program; no build after it carries one to replace.
 const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// INSTALL-BUSY (the coordinator's IH1 of 12-14): the short-lived helpers the Runtime and the Lab
 /// start, one process per command, by file name, in `tools\` and `runtime\` alike: the iOS bridge
@@ -45,6 +45,12 @@ const RENAMABLE_IMAGES: [&str; 1] = ["actinglab-mcp.exe"];
 /// on the old file; it serves no MCP, so it asks no client to reconnect. `adb.exe` is not one of
 /// them.
 const HELPER_IMAGES: [&str; 1] = ["acib.exe"];
+/// LAB-DECOUPLE (since 0.12.190; the coordinator's ruling 3 of 2026-12-26): the Lab's program and
+/// the ledger reader, by file name, in `tools\` and `runtime\` alike. One running that is not the
+/// program that plans (`renamed_own`) is renamed aside as `actinglab-mcp.exe` is and runs on to its
+/// own end on the old file, so a query, an offline check, a recording or a ledger read never keeps
+/// an install waiting. Neither serves MCP to a client that would have to reconnect.
+pub(crate) const LAB_IMAGES: [&str; 2] = ["actinglab.exe", "actingledger.exe"];
 /// #411 P49 (MCP-ENTRY review L9): the MCP entries' images (`<root>\mcp-entry\g<N>\`), one
 /// program per generation: `actingcommand-mcp-entry.exe` (`g1`) and, Workflow #434 LAB-5G6 (the
 /// coordinator's ruling of 2026-11-12 on board #434), `actingcommand-mcp-entry-g2.exe` (`g2`).
@@ -139,7 +145,8 @@ pub(crate) struct Edge {
 /// The processes under the root that matter to the plan.
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct Running {
-    /// `actingcommand-actingd.exe` under the root.
+    /// `actingcommand-actingd.exe` under the root. LAB-DECOUPLE fix 1: while an owner answers, the
+    /// owner's process and what it started; every other one is in `blocked`.
     pub(crate) runtime: Vec<RunningImage>,
     pub(crate) owner_lock_held: bool,
     /// Running `actinglab-mcp.exe` images (`RENAMABLE_IMAGES`) that are
@@ -147,8 +154,8 @@ pub(crate) struct Running {
     pub(crate) renamed: Vec<RunningImage>,
     /// Workflow #434 LAB-3 fix 1: the image of the process that plans, when it would change and
     /// is not `actingctl.exe` (the Lab's rescue module run from `<root>\tools\actinglab.exe`):
-    /// renamed aside as `actingctl.exe` is, and running on; matched by its process id, so any other
-    /// running `actinglab.exe` still blocks. Absent from `actingctl install`'s answers.
+    /// renamed aside as `actingctl.exe` is, and running on; matched by its process id: any other
+    /// running `actinglab.exe` is in `renamed_lab`. Absent from `actingctl install`'s answers.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_own: Vec<RunningImage>,
     /// INSTALL-BUSY (IH1): running short-lived helpers (`HELPER_IMAGES`) that would change: renamed
@@ -156,8 +163,16 @@ pub(crate) struct Running {
     /// `renamed`, which names the MCP servers whose clients reconnect. Absent when none runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) renamed_helpers: Vec<RunningImage>,
-    /// Running images that would change and may not be renamed (`adb.exe` among them).
-    pub(crate) blocked: Vec<RunningImage>,
+    /// LAB-DECOUPLE: the running `actinglab.exe` and `actingledger.exe` images (`LAB_IMAGES`) that
+    /// would change, but the program's own that plans: renamed aside as `actinglab-mcp.exe` is, each
+    /// running on to its own end on the old file; not in `renamed`, which names the MCP servers
+    /// whose clients reconnect. Absent when none runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) renamed_lab: Vec<RunningImage>,
+    /// Running images that would change and may not be renamed (`adb.exe` among them). LAB-DECOUPLE
+    /// fix 1: and an `actingcommand-actingd.exe` under the root that is not the Runtime that answers,
+    /// a Lab command's short-lived child, with who started it: the checks after the close count it.
+    pub(crate) blocked: Vec<Blocked>,
     /// #411 P49 (MCP-ENTRY review L9): the pids of the MCP entries running under the root
     /// (`MCP_ENTRY_IMAGES`). An image serving MCP that one of them started is switched to the
     /// live build by that entry; its client does not reconnect.
@@ -979,7 +994,17 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             .to_lowercase()
     );
     let own_pid = host.own_pid();
-    for image in images {
+    // LAB-DECOUPLE fix 1: the Runtime is the process that holds the owner lock, as the Runtime that
+    // answers names it, never known by its file name alone. With no owner, or one whose status cannot
+    // be read, every actingd counts as the Runtime, as before: a plan without `--preview` refuses it,
+    // and a composite reads the status again before it pauses anything and refuses what it finds.
+    let owner_pid = images
+        .iter()
+        .any(RunningImage::is_daemon)
+        .then(|| host.runtime().status(&state_root).ok().flatten())
+        .flatten()
+        .map(|owner| owner.pid);
+    for image in images.iter().cloned() {
         let lower = image.path.to_lowercase();
         let relative = lower
             .strip_prefix(&root_prefix)
@@ -990,7 +1015,13 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             running.mcp_entries.insert(image.pid);
         }
         if name == programs::DAEMON {
-            running.runtime.push(image);
+            let others = owner_pid
+                .is_some_and(|owner| image.pid != owner && image.parent_pid != Some(owner));
+            if others {
+                running.blocked.push(Blocked::daemon(image, &images));
+            } else {
+                running.runtime.push(image);
+            }
             continue;
         }
         let changes = files_planned.iter().any(|file| {
@@ -1008,8 +1039,12 @@ pub(crate) fn plan(host: &dyn Host, paths: &Paths, inputs: PlanInputs) -> Result
             // Workflow #434 LAB-3 fix 1: the program that plans, renamed aside as actinglab-mcp.exe
             // is (actingctl.exe was, until LAB-7).
             running.renamed_own.push(image);
+        } else if LAB_IMAGES.contains(&name.as_str()) {
+            // LAB-DECOUPLE: another run of the Lab's program or a ledger reader, renamed aside by the
+            // swap's own rename.
+            running.renamed_lab.push(image);
         } else {
-            running.blocked.push(image);
+            running.blocked.push(Blocked::image(image));
         }
     }
     let mut document = json!({
@@ -1104,10 +1139,10 @@ fn refuse(planned: Planned) -> Result<Planned, Refused> {
                 super::refusal(operation, InstallRefusal::OwnerLockHeld).path(&planned.state_root);
             return Err(Refused::Answer(planned.answer(outcome)?));
         }
-        if let Some(image) = planned.running.blocked.first() {
+        if let Some(blocked) = planned.running.blocked.first() {
             let outcome = super::refusal(operation, InstallRefusal::RunningImageBlocks)
-                .path(&image.path)
-                .pid(image.pid);
+                .path(&blocked.image.path)
+                .pid(blocked.image.pid);
             return Err(Refused::Answer(planned.answer(outcome)?));
         }
     }

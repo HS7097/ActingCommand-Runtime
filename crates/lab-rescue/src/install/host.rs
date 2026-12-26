@@ -54,6 +54,66 @@ pub(crate) struct RunningImage {
     pub(crate) parent_pid: Option<u32>,
 }
 
+impl RunningImage {
+    /// LAB-DECOUPLE fix 1: whether its image is an `actingcommand-actingd.exe`, by its file name: the
+    /// root's Runtime, or a short-lived child a Lab command runs from the same file.
+    pub(crate) fn is_daemon(&self) -> bool {
+        self.path
+            .to_ascii_lowercase()
+            .ends_with(&format!("\\{}", super::programs::DAEMON))
+    }
+}
+
+/// LAB-DECOUPLE fix 1: a running image that keeps an install waiting, as the plan's `running.blocked`
+/// and a step's `beside` name it. An `actingcommand-actingd.exe` that is not the root's Runtime (the
+/// child of a `check-config`, a `record draft`, a `diagnose`) also says who started it: the parent's
+/// process id, and its image when that process runs under the root. Any other image is named as before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Blocked {
+    #[serde(flatten)]
+    pub(crate) image: RunningImage,
+    #[serde(rename = "parent_pid", skip_serializing_if = "Option::is_none")]
+    started_by_pid: Option<u32>,
+    #[serde(rename = "parent_path", skip_serializing_if = "Option::is_none")]
+    started_by_path: Option<String>,
+}
+
+impl Blocked {
+    /// A running image that would change and may not be renamed.
+    pub(crate) fn image(image: RunningImage) -> Self {
+        Self {
+            image,
+            started_by_pid: None,
+            started_by_path: None,
+        }
+    }
+
+    /// An actingd that is not the root's Runtime, its parent looked up among `images`, the processes
+    /// under the root.
+    pub(crate) fn daemon(image: RunningImage, images: &[RunningImage]) -> Self {
+        let started_by_pid = image.parent_pid;
+        let started_by_path = images
+            .iter()
+            .find(|other| Some(other.pid) == started_by_pid)
+            .map(|parent| parent.path.clone());
+        Self {
+            image,
+            started_by_pid,
+            started_by_path,
+        }
+    }
+
+    /// Whether a Lab program running under the root started it (`actinglab.exe` or
+    /// `actinglab-mcp.exe`, also once an update renamed its file aside): never a Runtime somebody is
+    /// starting by hand.
+    pub(crate) fn started_by_lab(&self) -> bool {
+        self.started_by_path
+            .as_deref()
+            .and_then(|path| path.rsplit('\\').next())
+            .is_some_and(|name| name.to_ascii_lowercase().starts_with("actinglab"))
+    }
+}
+
 /// A program that ran to its end: its exit code and what it printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ran {
