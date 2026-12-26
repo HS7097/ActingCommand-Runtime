@@ -454,12 +454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports maintenance path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline ledger-maintenance command met a file or directory name, under a ledger or release-blobs directory, that cannot be used as a material path. It stopped while listing, before it created a backup, imported a record or restored a file.",
+      "common_causes": "An entry's name is not valid Unicode text (operation list_maintenance_material) or, outside Windows, holds a colon or a backslash (operation resolve_maintenance_material). The paths given to --backup and --target are not checked here, and a backup manifest cannot cause it: an altered one is refused first with backup_manifest_mismatch.",
+      "handling": "The outcome does not name the entry. Look for it under ledger and release-blobs in the state root and, for a command that reads a backup, under ledger in the backup. No file the Runtime writes has such a name, so find out what put it there, move that entry out of the directory and run the command again. Do not rename ledger or release files and do not edit a backup manifest."
     },
     "maintenance_path_unsafe": {
       "category": "error",
@@ -654,12 +654,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state connection poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Access to the shared state database connection was refused because an earlier panic happened while a thread held it. This access read and wrote nothing; what the panicked step had committed is not told here. A running Runtime halts when a ledger write or a state-store access meets it, and a start that meets it fails.",
+      "common_causes": "A thread of the same process panicked while it held the connection, and the lock stays unusable until that process ends. A connection that is only in use by another thread is state_connection_busy.",
+      "handling": "The operation value names the access that was refused, not the step that panicked. Find the first panic in the daemon's output and keep it with the build id for a defect report. If host_halted is true, the Runtime serves nothing more; a restart is needed in any case, because only a new process gets a usable connection. Leave a ledger-dump.jsonl in the state root alone, since the next start imports it. After the restart compare the last committed ledger records and state with the interrupted operation before you repeat it."
     },
     "state_database_config_failed": {
       "category": "error",
@@ -794,12 +794,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database sync relaxed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The shared database connection was refused: an earlier ledger batch had lowered its commit synchronization and the return to FULL was never confirmed. The ledger writer stops as well, so a running Runtime halts or exits, and a start ends.",
+      "common_causes": "The statement that restores FULL after a batch of observational records failed, often after a disk or SQLite failure had already hit the batch itself. The ledger writer meets this refusal when it reads the failed batch back before a retry; a state read or write that waited for the same connection can meet it too.",
+      "handling": "Look at ledger_write_failed in the daemon log, which names the dump file. If its cause is this code, the failure that came first was not logged: check the disk that holds the state root (free space, health, another program holding the database file). If its cause is another code, such as ledger_sqlite_failed or state_database_sync_config_failed, act on that failure and repair the disk or file behind it. This code does not say whether the failed batch was committed: leave the dump file in place, let the next start import it (records already in the ledger are skipped), and check the last ledger records before repeating any change. A new start opens the database at FULL again. If host_halted=true is reported, the running Runtime serves nothing more until that start."
     },
     "state_database_unsafe": {
       "category": "error",
@@ -934,12 +934,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state integrity key read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Opening a state database failed because its integrity key file could not be measured or read, although the path had just been seen to be a regular file. SQLite was not opened. A Runtime start ends here; an offline command, or a request that reads another state root, fails alone.",
+      "common_causes": "The account running the program may lack permission to read the file's contents, or another program may hold the file open exclusively; the earlier check looks only at the file's type and notices neither, so nothing has to change for this to happen every time. The file or its storage may also have failed or changed between the two steps.",
+      "handling": "Check runtime-state.key in the state root that was being opened: give the account that runs the program read access to it, close whatever holds it, or repair the storage, then start or run the command again. Starting again without such a change fails the same way. When operation is inspect_existing_key the size check failed; open_existing_database means the contents could not be read. Never replace, recreate or copy in another key: the stored records are valid only under the original one."
     },
     "state_integrity_key_write_failed": {
       "category": "error",
@@ -1154,10 +1154,10 @@
     "create_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: create database backup."
+      "description": "Checking that nothing, not even an empty directory, exists at the resolved backup destination before the backup creates its directory there."
     },
     "create_locked_backup_directory": {
       "owner": "runtime-database",
@@ -1210,10 +1210,10 @@
     "inspect_maintenance_target": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: inspect maintenance target."
+      "description": "Checking whether a path given to ledger maintenance exists, before resolving the path itself or only its parent: the backup root, which a backup writes and the import, dry-run and restore passes read, or the restore target."
     },
     "inspect_restore_target": {
       "owner": "runtime-database",
@@ -1226,10 +1226,10 @@
     "list_maintenance_material": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: list maintenance material."
+      "description": "Walking the ledger or release blob directory of a state, backup or restored root to list its files, refusing links and non-Unicode names; the first Runtime start on a new state root also uses it to confirm that the ledger directory is empty."
     },
     "open_backup_destination": {
       "owner": "runtime-database",
@@ -1250,10 +1250,10 @@
     "open_existing_database": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: open existing database."
+      "description": "Opening an existing state database with its integrity key, creating neither: checking the key's length, reading it, opening the file, requiring WAL mode for a writable open, judging the whole-file check when one is run, and resolving the root path."
     },
     "open_maintenance_material": {
       "owner": "runtime-database",
@@ -1330,18 +1330,18 @@
     "resolve_maintenance_target": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance target."
+      "description": "Resolving a backup root or restore target given to ledger maintenance, against the working directory, into its canonical path, or into its canonical parent plus its last name when the path does not exist yet."
     },
     "resolve_maintenance_target_parent": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: resolve maintenance target parent."
+      "description": "Resolving the parent directory of a ledger maintenance backup path or restore target that does not exist, whether it is about to be created or was supplied as input, before its final name is appended."
     },
     "restore_database_backup": {
       "owner": "runtime-database",
@@ -1426,10 +1426,10 @@
     "verify_database_backup": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: verify database backup."
+      "description": "Checking a newly written or supplied database backup: its manifest's version, ID and file list, its archived files against that list, and its integrity tag and key against the open database."
     },
     "verify_existing_database": {
       "owner": "runtime-database",

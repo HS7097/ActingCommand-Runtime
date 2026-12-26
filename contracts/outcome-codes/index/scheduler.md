@@ -6,7 +6,7 @@ column means. 14 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `destructive_state_mismatch` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease's destructive step state does not match the request. |
+| `destructive_state_mismatch` | error | none | 0.12.0 | active | settled | written | A lease already had a protected step in flight when another device write or a close asked to begin, or a finishing step did not match the one the lease records. |
 | `identifier_issuance_failed` | error | none | 0.12.0 | active | settled | written | The scheduler could not initialize its lease ID issuer or mint an ID. |
 | `invalid_connection_id` | error | none | 0.12.0 | active | settled | written | The scheduler rejected connection ID zero. |
 | `invalid_scheduler_config` | error | none | 0.12.0 | active | settled | written | The scheduler rejected a claim, handoff or renewal lifetime, a scheduler limit or generated lease data. |

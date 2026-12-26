@@ -1275,12 +1275,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports deferred append unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger was closing and a deferred record it had accepted still had no reply from the writer. Whether that record was committed is not known. The writer is still asked to write out its queue and close after this, so the record may be in the ledger all the same. In this build the only deferred record is the device diagnostic summary, which a stop or an aborted start writes last.",
+      "common_causes": "The writer thread was busy for longer than ledger_observer.writer_reply_timeout_ms, for example with a slow disk, a write it was trying again or a long read ahead of the record.",
+      "handling": "Do not write the record again. After the next start look in the ledger for the stopped owner's last runtime.lifecycle_observed with phase device_diagnostic_summary: when it is there nothing was lost, when it is not only that summary is missing. actingd reports such a stop as ledger_failure with operation close_global_ledger; this code itself shows only in the panic text of an aborted start. If it comes back, check the state root's disk and what kept the ledger writer busy."
     },
     "deferred_replies_poisoned": {
       "category": "error",
@@ -4210,12 +4210,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release baseline source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger holds two state.migrated records that both name the release baseline, so no single record fixes where the release history starts. No path in this build reports this code: a start meets the two records first in its own ledger scan and refuses with release_fact_identity_conflict.",
+      "common_causes": "This build writes the baseline record once, at the first start that finds none. A second one could only come from ledger rows taken from another copy of the state root or from a defect.",
+      "handling": "Seeing this code means an internal invariant broke. Keep the start's log and the whole state root as they are and report a Runtime defect; do not retry, do not choose one of the two records and conclude nothing else from it. A ledger that really holds two baselines shows as release_fact_identity_conflict at every start, and a restart does not clear it."
     },
     "release_ledger_source_reference_invalid": {
       "category": "fatal",
@@ -4270,12 +4270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release ledger source storage missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored release source reference needs the ledger, but the runtime database holds no ledger tables. No path in this build reports this code: a start whose database has no ledger stops earlier, with ledger_migration_required, or with ledger_schema_incomplete when only part of the ledger is there.",
+      "common_causes": "None in this build. It would mean that the ledger tables disappeared from the open database after the start had checked them.",
+      "handling": "Seeing this code means an internal invariant broke. Keep the log and the whole state root as they are and report a Runtime defect; do not retry and conclude nothing else from it. Never let a new, empty ledger stand in for the missing one: it cannot prove the stored releases."
     },
     "release_ledger_source_type_unsupported": {
       "category": "fatal",
@@ -5752,12 +5752,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports unsupported repair schema.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline read of a segment-format ledger met a repair-journal record whose schema_version is not the one this build reads. The command stopped; no ledger record and no journal line was changed.",
+      "common_causes": "A line of ledger/repair-journal.jsonl was written by a build with another record format, or was altered afterwards. This build reads only actingcommand.ledger-repair.v1 and writes no repair records itself. A line that does not decode is corrupt_repair_journal; a v1 record with a wrong length or identity is invalid_repair_record.",
+      "handling": "The same root gives the same refusal every time, so running the command again does not help. Keep the whole root as it is, segments and journal included. Do not edit or delete the line: a ledger import uses this journal to confirm that every repair finished. Find out which build last wrote the root and read it with that build; if no build wrote that version, report the line as altered. A running Runtime is not affected: it never reads this journal, and a start on a segment ledger is refused with ledger_migration_required."
     },
     "unsupported_writer_schema": {
       "category": "error",
@@ -5964,10 +5964,10 @@
     "ledger_query_selection": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.11.5",
-      "description": "Answering a query on a selected ledger read (GlobalLedger::open_selected)."
+      "description": "Check that a selective ledger read can answer a query: an opened selection needs one of its loaded event types, a newest-event query needs a named type, and neither of them nor a range read may name a view."
     },
     "acquire_writer_lock": {
       "owner": "ledger",
@@ -6012,10 +6012,10 @@
     "append_sqlite_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: append sqlite event."
+      "description": "Check that an event batch continues the writer's head sequence, take the shared SQLite connection for it, and compare the stored head row with that head before the batch's rows are inserted."
     },
     "append_transaction": {
       "owner": "ledger",
@@ -6044,10 +6044,10 @@
     "artifact_retention": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: artifact retention."
+      "description": "Check artifact retention evidence while the ledger is replayed, read or appended to, build pin release, eviction and prior-owner closure records, and hand retention commands to the ledger writer."
     },
     "begin_ledger_classification": {
       "owner": "ledger",
@@ -6076,10 +6076,10 @@
     "begin_ledger_view_upgrade": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: begin ledger view upgrade."
+      "description": "Start the immediate SQLite transaction in which a ledger writer open checks the stored ledger views and creates them when none exist."
     },
     "begin_runtime_ledger": {
       "owner": "ledger",
@@ -6204,10 +6204,10 @@
     "close_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: close writer."
+      "description": "Tell subscriptions that the ledger closed when the writer's command channel disconnected without a shutdown command, after remaining captures were drained and the store was closed."
     },
     "commit_ledger_schema": {
       "owner": "ledger",
@@ -6292,10 +6292,10 @@
     "convert_read_only_corrupt_length": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: convert read only corrupt length."
+      "description": "Convert the length of the segment suffix, from the first suspect position to the segment's end, to the byte count reported for a damaged ledger segment tail."
     },
     "convert_read_only_corrupt_offset": {
       "owner": "ledger",
@@ -6340,10 +6340,10 @@
     "count_verified_prefix_bytes": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: count verified prefix bytes."
+      "description": "Add up the segment bytes verified before the first suspect record, in the read-only metadata scan and in the later pass that restores the same records as events."
     },
     "create_identifier_issuer": {
       "owner": "ledger",
@@ -6532,10 +6532,10 @@
     "freeze_segment_import_source": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: freeze segment import source."
+      "description": "Compare the segment source's file inventories from before and after its read, to confirm that it did not change while ledger maintenance read it for verification, backup, import or restore."
     },
     "increment_read_only_sequence": {
       "owner": "ledger",
@@ -6548,10 +6548,10 @@
     "increment_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: increment sequence."
+      "description": "Compute the sequence after a given ledger position, to number new records, step through a verification scan, write or check the stored next sequence, or reset an index extent."
     },
     "initialize_ledger_schema": {
       "owner": "ledger",
@@ -6652,10 +6652,10 @@
     "inspect_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: inspect runtime ledger."
+      "description": "Check whether the Runtime database exists and which ledger format and tables it holds, when storage is classified or opened and before ledger reads by the running Runtime or offline tools."
     },
     "inspect_writer_lock": {
       "owner": "ledger",
@@ -6676,10 +6676,10 @@
     "join_cancelled_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: join cancelled writer."
+      "description": "Join the ledger writer thread when startup could not hand it the opened store, because the open failed or the thread had already ended, and tell the expected cancellation from any other exit."
     },
     "join_writer": {
       "owner": "ledger",
@@ -6716,10 +6716,10 @@
     "lock_writer_without_metadata_write": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: lock writer without metadata write."
+      "description": "Check that a writer lock path is a plain file and take its exclusive lock, before any new writer record is written, when Runtime start, owner unlock or ledger maintenance acquires the ledger."
     },
     "maintain_ledger": {
       "owner": "ledger",
@@ -6748,10 +6748,10 @@
     "open_maintenance_writer_lock": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open maintenance writer lock."
+      "description": "Open a writer lock file for reading and writing, after its path is inspected and before it is locked: the ledger's own file, or the compatibility one at the state root, when a Runtime start, an owner unlock or ledger maintenance takes the ledger. Only a start on a fresh state root may create the ledger's file here."
     },
     "open_read_only_segment": {
       "owner": "ledger",
@@ -6772,18 +6772,18 @@
     "open_runtime_evidence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open runtime evidence."
+      "description": "Check that the evidence asked for can be given (a record prefix excludes requiring artifact material) and that the ledger's stored marker says it is formal, not a candidate. Evidence openings, offline ledger reads, the read that binds a backup to its ledger and the background integrity check use it."
     },
     "open_runtime_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open runtime ledger."
+      "description": "Check that the ledger's stored marker says ready when the ledger writer opens (Runtime start, owner unlock) or ledger-maintenance verify reads a formal ledger. Also check the writer's open deadline before each step of its retention history read and its frame index fill."
     },
     "open_sqlite_candidate": {
       "owner": "ledger",
@@ -6796,10 +6796,10 @@
     "open_sqlite_ledger": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: open sqlite ledger."
+      "description": "Check that the root given for a candidate SQLite ledger holds no segment store and is the database's own root, before the candidate is opened for writing or for reading only. In this build only tests open a candidate ledger."
     },
     "open_writer_lock": {
       "owner": "ledger",
@@ -6932,10 +6932,10 @@
     "project_ledger_view_page": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: project ledger view page."
+      "description": "Handle one ledger view page, for an event query, a Lab view subscription or an offline reader: check the query, page request, cursor and snapshot, wait for the pool reader or the writer that reads it, and project the selected records with the next cursor. The switch of the pages to the writer, once no pool reader is left, is named here too."
     },
     "project_scheduling_outcomes": {
       "owner": "ledger",
@@ -6964,34 +6964,34 @@
     "query_events": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query events."
+      "description": "Read the ledger on its writer thread for the Runtime's own work: check a query and select its events, select the records that carry given artifacts, check that a frame or a run has a verified capture frame, or list the runs with records in a sequence range. A client's QueryEvents page is not read here."
     },
     "query_frame_retention": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.17",
-      "description": "The frame cleaner's ledger query on its own read-only connection: the open runs (W), the live frames' classes and actions (L), the kept frames' evidence rule (K), a moved frame's owner point and its verified row, each in a read transaction of its own, paced by ledger_observer.frame_query_steps_per_second (#422 LN-7c Q, ledger store, Frame cleaner)."
+      "description": "List live or kept artifact files, or query the ledger on a read-only connection of its own, to work out which captured frames and diagnostic JSON objects to keep, move or remove. The frame cleaner, the offline frame listing, the offline check of these queries and the count of frames a read confirmation covers use it."
     },
     "query_ledger_runs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.178",
-      "description": "A QueryRuns page read by the Runtime writer's reader pool in one read transaction at the point the writer published: the run index's coverage and the runs it chooses, then each run's own records folded as the contract's run fold folds them (Workflow #468 S4a)."
+      "description": "Handle one QueryRuns page: check the request, its cursor and the size of its window, queue it for the ledger's reader pool and read it at the page's snapshot. The run index and the link rows choose the runs; each row is built from that run's own records."
     },
     "query_ledger_view": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: query ledger view."
+      "description": "Prepare the reads of ledger view pages: open the reader pool's read-only connections, take the writer's connection when the writer reads a page itself, and set and clear the statement limit inside each page's read transaction, an offline page's included. A pool reader that ends unexpectedly, whatever it was reading, is named here too."
     },
     "query_read_only_event_page": {
       "owner": "ledger",
@@ -7036,10 +7036,10 @@
     "read_database_format": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read database format."
+      "description": "Read the ledger format number (SQLite's user_version) at a start, an opening, a read, an import or a check inside a state transaction, to compare it with the ledger tables present or with the cutover marker's state. The format preflight of a Runtime start also opens its connection here."
     },
     "read_joint_commit": {
       "owner": "ledger",
@@ -7068,10 +7068,10 @@
     "read_locked_writer_metadata": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read locked writer metadata."
+      "description": "Read the ownership history in a locked writer file and check its size and that it is whole, before its records are parsed, when a Runtime start, an owner unlock or ledger maintenance has just taken the lock. Reading the file again, within the same size limit, to copy it into a ledger backup is named here too."
     },
     "read_only_event_schema": {
       "owner": "ledger",
@@ -7092,10 +7092,10 @@
     "read_owner_file": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: read owner file."
+      "description": "Read the owner journal under the owner lock, decode its lines into records and take the latest one: when a Runtime start, offline ledger maintenance or a state root claim takes the lock, and at an owner unlock. Decoding the current journal before it is compacted is named here too."
     },
     "read_read_only_segment": {
       "owner": "ledger",
@@ -7268,10 +7268,10 @@
     "recover_sequence": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: recover sequence."
+      "description": "Check, while stored ledger history is read or verified, that sequences run without a gap through the range read or from 1 to the head, and that a row wanted by its sequence (the head, a record's predecessor, or a record a frame query picked) is there exactly once."
     },
     "recover_sqlite_sequence": {
       "owner": "ledger",
@@ -7372,10 +7372,10 @@
     "rollback_ledger_view_upgrade": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: rollback ledger view upgrade."
+      "description": "Roll back the transaction in which an opening ledger writer checks the stored ledger views and creates missing ones, after a format, view definition or head check, or the creation itself, failed in it."
     },
     "rollback_runtime_ledger": {
       "owner": "ledger",
@@ -7460,10 +7460,10 @@
     "shutdown_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: shutdown writer."
+      "description": "Shut down the ledger writer: confirm the deferred appends, send the shutdown, drain the capture queue, close the store, end the live subscriptions and wait for the writer thread to finish. A read that the closing reader pool takes from its queue and does not start is named here too."
     },
     "spawn_writer": {
       "owner": "ledger",
@@ -7516,10 +7516,10 @@
     "subscribe_events": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: subscribe events."
+      "description": "Register an event subscription with the ledger writer: send the request, wait for the reply, and get the replay boundary and the live channels, before any event is delivered. A subscription request that the Runtime refuses on a console (ui) connection, before the ledger is asked, is named here too."
     },
     "sync_writer_metadata": {
       "owner": "ledger",
@@ -7580,10 +7580,10 @@
     "validate_import_repairs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate import repairs."
+      "description": "Check that every tail repair in a segment ledger's repair journal is completed and has its recovery event among the ledger's records, while that ledger is frozen as the source of a verification, backup, import or restore. The event's content and the quarantined tail are checked next."
     },
     "validate_ingress_capacity": {
       "owner": "ledger",
@@ -7596,10 +7596,10 @@
     "validate_maintenance_writer": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: validate maintenance writer."
+      "description": "Check that the last ownership record read from a locked writer file says closed: for the state root's compatibility lock file, when there is one, each time the ledger is taken (Runtime start, owner unlock, ledger maintenance), and for the ledger's own file before its segment history is frozen or imported."
     },
     "validate_migration_completion": {
       "owner": "ledger",
@@ -7788,10 +7788,10 @@
     "verify_import_quarantine": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify import quarantine."
+      "description": "Read the quarantined tail file that a completed repair names, after the repair's recovery event matched and before the tail's length and digest are checked, while a segment ledger is frozen as the source of a verification, backup, import or restore."
     },
     "verify_import_transaction": {
       "owner": "ledger",
@@ -7812,18 +7812,18 @@
     "verify_ledger_views": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify ledger views."
+      "description": "Comparing the installed ledger views and their query indexes with the names and SQL this build declares, as the writer opens, before missing ones are created, and at the start of ledger reads such as pages, snapshots, scrub passes and maintenance checks."
     },
     "verify_recovery_event": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify recovery event."
+      "description": "Matching a completed tail repair record with its ledger recovery event, before its quarantined tail is read, when ledger maintenance freezes a segment ledger as the source of a verify, backup, import or restore pass."
     },
     "verify_release_ledger_source": {
       "owner": "ledger",
@@ -7836,26 +7836,26 @@
     "verify_repair_tail": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify repair tail."
+      "description": "Comparing a quarantined tail's length and SHA-256 with its completed tail repair record, after the recovery event is matched, when ledger maintenance freezes a segment ledger as the source of a verify, backup, import or restore pass."
     },
     "verify_sqlite_head": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite head."
+      "description": "Authenticating the ledger metadata row and checking that the head sequence and hash it names agree with the stored rows and with the head the writer holds or a reader was given, as the ledger is opened, read, scrubbed or verified."
     },
     "verify_sqlite_prefix": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger's operation or stage: verify sqlite prefix."
+      "description": "Checking, once its rows are authenticated, that a read of only the first part of a ledger reached its last sequence: the requested one or, on an imported ledger, at least that of the record that completed the import."
     },
     "verify_sqlite_record": {
       "owner": "ledger",
@@ -7892,10 +7892,10 @@
     "configure_ledger_write_policy": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Checking the write policy (attempts, waits, stall limit, probe period, dump limit) the ledger is opened with (Workflow #383 AO-1)."
+      "description": "Validating, before the ledger writer starts, its reply, read and close time limits, its history read, statement and reader limits, the number of newest records verified at opening, and its retry, stall, probe and dump policy."
     },
     "import_ledger_dump": {
       "owner": "ledger",
@@ -7916,18 +7916,18 @@
     "ledger_write_retry": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Writing one record with its configured attempts and waits (Workflow #383 AO-1, ledger observer §9.1)."
+      "description": "Trying one ledger write with its configured attempts and waits, reading it back between them, until it commits or the writer gives up. The failure record that closes a writer's dump also names this operation, whether a failed write, a stalled attempt, a full capture queue or a failed spill sealed the writer."
     },
     "ledger_scrub": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.14",
-      "description": "The paced background scrub of the Runtime's writer: a walk of the whole hash chain on its own read-only connection, in chunked read transactions, ended by the whole-file quick_check of each pass (#422 LN-9, ledger observer §15)."
+      "description": "Validating the background scrub's settings, at startup or when its rate changes, and running its thread: each pass walks the whole ledger chain in paced chunks on a read-only connection of its own and ends with a quick check of the whole database file."
     },
     "build_lab_relations": {
       "owner": "ledger",
@@ -7948,10 +7948,10 @@
     "verify_ledger_frame_refs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.16",
-      "description": "The check of the frame index ledger_frame_refs by the scrub and by ledger-maintenance verify: inside its extent, each record's rows are the ones its payload gives (#422 LN-7c R, ledger observer §11.7)."
+      "description": "Checking the frame index's stored extent and rows against the ledger: the extent alone as the writer opens, and both in a full ledger-maintenance verification and during a scrub pass, which marks an index that differs as untrusted."
     },
     "verify_frame_query": {
       "owner": "ledger",
@@ -7964,10 +7964,10 @@
     "write_ledger_frame_refs": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.16",
-      "description": "Writing a batch's frame index rows and moving the extent of ledger_frame_refs, in the batch's transaction (#422 LN-7c R, ledger observer §11.7)."
+      "description": "Writing frame index rows or the index's extent: with a ledger batch or segment import, for a new ledger, or while the writer opens and resets an untrusted index or fills in records that were stored without rows."
     },
     "build_ledger_run_facts": {
       "owner": "ledger",
@@ -7988,18 +7988,18 @@
     "write_ledger_run_facts": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "Writing a batch's run index rows and moving the extent of ledger_run_facts, in the batch's transaction under a savepoint of its own; a failure takes the rows back, the extent stays and the batch commits, and the Runtime's writer hands the first failure since the extent stopped to actingd as one run_facts=stalled line and wakes the background fill (Workflow #468 S1, S2a, ledger observer §11.9)."
+      "description": "Writing run index rows with a ledger batch, a segment import or a page of the background fill, and writing the index's extent with a batch or import, for a new ledger, or when the writer open or the fill resets the index."
     },
     "ledger_run_facts_fill": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.176",
-      "description": "The background fill of the run index ledger_run_facts on the Runtime's writer: on a read-only connection of its own it reads and authenticates a page of the records that give rows, first the gap above the extent up to the head and then those below it down to 1, and writes the page's rows with the extent moved in one short transaction on the writer's shared connection, at the scrub's rate; what it cannot do is a non-fatal finding, once per cause (Workflow #468 S2a, ledger observer §11.9)."
+      "description": "Running the background fill of the run index once the writer is open: reading pages of records without rows, writing their rows and moving the extent, after resetting the index when a scrub finds it wrong or its extent cannot be trusted."
     },
     "ledger_attempt_watch": {
       "owner": "ledger",
@@ -8012,10 +8012,10 @@
     "write_ledger_dump": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Writing every unflushed record into the dump file, then stopping fatally (Workflow #383 AO-1, ledger observer §9.2)."
+      "description": "Refusing writes, queued commands and head reads once the ledger writer has sealed itself to dump its uncommitted records, and drafting the failure record that closes the dump, which carries this location as its stage."
     },
     "configure_ledger_capture": {
       "owner": "ledger",
@@ -8044,10 +8044,10 @@
     "ledger_flush_captured": {
       "owner": "ledger",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The flush thread assembling, checking and committing the records it took from the capture queue (Workflow #383 AO-2, ledger observer §8)."
+      "description": "Assembling, checking and committing captured records in capture order, before each writer command and until the queue is empty as the ledger closes, with a gap record in place of a refused capture that no caller waits for."
     },
     "ledger_index_rows": {
       "owner": "ledger",

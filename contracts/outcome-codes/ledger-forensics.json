@@ -456,12 +456,12 @@
       "layer": "store",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics reports runtime facts source incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline runtime fact read refused because the ledger as a whole was not completely readable, even if the damage lies after the requested position. No facts are returned and nothing is written. A position beyond the verified records is answered runtime_facts_not_available instead.",
+      "common_causes": "On a segment-format ledger, a segment read came up short, or a segment holds an incomplete or corrupt record after the verified ones, for example after an interrupted write or a partial copy. An SQLite ledger does not give this code.",
+      "handling": "Run actingledger open on the same state root: latest_sequence is the last verified record, and read_complete and corrupt_tail show what is missing and in which segment. Read the facts again from a complete copy of the ledger; asking for an earlier position is refused the same way. Do not conclude from this refusal that a fact is absent or was invalidated."
     },
     "stability_artifact_too_large": {
       "category": "error",
@@ -750,10 +750,10 @@
     "project_effective_configuration": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: project effective configuration."
+      "description": "Decode a stored diagnostic that is not a task stream for the forensic export, checking its redaction state and JSON and, when it is an effective task configuration, its schema, fields and source event links."
     },
     "project_stability_artifact": {
       "owner": "ledger-forensics",
@@ -774,10 +774,10 @@
     "read_ledger_material": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: read ledger material."
+      "description": "Validate an offline material selection, check that its ledger reference stays the same across the read, and encode, size-check and write the reply, whether or not it carries the material."
     },
     "read_runtime_facts_at": {
       "owner": "ledger-forensics",
@@ -790,10 +790,10 @@
     "read_task_diagnostic": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: read task diagnostic."
+      "description": "Recognize and verify a task diagnostic stream so that stability and export reads leave it out, or read and check a bounded page of diagnostic records for task evidence."
     },
     "render_storage_snapshot": {
       "owner": "ledger-forensics",
@@ -822,10 +822,10 @@
     "task_evidence": {
       "owner": "ledger-forensics",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Ledger forensics' operation or stage: task evidence."
+      "description": "Check a task evidence request before its diagnostics are expanded: no event filter is set, and record paging is used only with this command and within its page size limit."
     },
     "validate_event_filter": {
       "owner": "ledger-forensics",

@@ -68,7 +68,7 @@ means. 294 codes.
 | `critical_payload_action_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical payload action mismatch. |
 | `critical_stable_link_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical stable link mismatch. |
 | `critical_unsupported_intent` | error | none | 0.12.0 | active | settled | written | A critical intent has the wrong event type for its operation. |
-| `deferred_append_unconfirmed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports deferred append unconfirmed. |
+| `deferred_append_unconfirmed` | error | none | 0.12.0 | active | settled | written | The ledger was closing and a deferred record it had accepted still had no reply from the writer. |
 | `deferred_replies_poisoned` | error | none | 0.12.0 | active | settled | written | The ledger could not access deferred append replies because their mutex was poisoned. |
 | `duplicate_event_id` | error | none | 0.12.0 | active | pending | TBD | The ledger reports duplicate event id. |
 | `event_serialization_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports event serialization failed. |
@@ -212,10 +212,10 @@ means. 294 codes.
 | `prior_epoch_unproven_unclassified` | error | none | 0.12.0 | active | settled | written | A prior owner without closure proof had an unclassifiable activity and disposition pair. |
 | `prior_epoch_writer_missing` | error | none | 0.12.0 | active | settled | written | A prior-owner close fact had no identifiable writer. |
 | `recovery_event_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not prepare the identifiers or sanitized record needed for capture or recovery reporting. |
-| `release_baseline_source_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release baseline source conflict. |
+| `release_baseline_source_conflict` | fatal | none | 0.12.0 | active | settled | written | The ledger holds two state.migrated records that both name the release baseline, so no single record fixes where the release history starts. |
 | `release_ledger_source_reference_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference invalid. |
 | `release_ledger_source_reference_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference mismatch. |
-| `release_ledger_source_storage_missing` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source storage missing. |
+| `release_ledger_source_storage_missing` | fatal | none | 0.12.0 | active | settled | written | A stored release source reference needs the ledger, but the runtime database holds no ledger tables. |
 | `release_ledger_source_type_unsupported` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source type unsupported. |
 | `repair_recovery_event_mismatch` | error | none | 0.12.0 | active | settled | written | The recorded recovery event did not substantiate the completed segment tail repair. |
 | `repair_recovery_event_missing` | error | none | 0.12.0 | active | settled | written | The ledger could not find the recovery event required by a completed tail repair. |
@@ -289,7 +289,7 @@ means. 294 codes.
 | `subscription_sequence_invalid` | error | none | 0.12.0 | active | settled | written | A subscription event was not the next in sequence. |
 | `subscription_timeout` | error | none | 0.12.0 | active | settled | written | The live subscription wait expired without returning another event. |
 | `unsupported_event_schema` | error | none | 0.12.0 | active | settled | written | A ledger event did not declare the supported global schema. |
-| `unsupported_repair_schema` | error | none | 0.12.0 | active | pending | TBD | The ledger reports unsupported repair schema. |
+| `unsupported_repair_schema` | error | none | 0.12.0 | active | settled | written | An offline read of a segment-format ledger met a repair-journal record whose schema_version is not the one this build reads. |
 | `unsupported_writer_schema` | error | none | 0.12.0 | active | settled | written | A decoded writer metadata record declares a schema version the ledger does not support. |
 | `writer_conflict` | error | none | 0.12.0 | active | settled | written | The operating system could not grant the ledger's exclusive writer lock immediately because it was already held. |
 | `writer_lock_unsafe` | error | none | 0.12.0 | active | settled | written | The ledger rejected an unsafe writer lock path before opening it. |
