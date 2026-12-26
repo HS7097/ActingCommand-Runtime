@@ -47,12 +47,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.15",
-      "description": "The display geometry changed after a frame was taken and before its input (Workflow #392, model 392 v1.2 §6.6): that step sends no input. Registered by DA-1; first emitted by DA-3 (stage display_input_map): under a map that is not the plain identity the host sends no input decided on a frame of another size than the frame the run's map was built for, and the run ends with it.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The decision frame and the current display map have different dimensions. The host withheld this input.",
+      "common_causes": "The supplied decision frame differs in width or height from the frame used to build the map, as can happen after a display change.",
+      "handling": "Discard the stale coordinates. Capture a fresh frame, rebuild the map and reassess the target and prior actions before choosing any new input."
     },
     "display_calibration_key_reserved": {
       "category": "error",
@@ -68,12 +68,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.184",
-      "description": "Workflow #522 C3: only the Runtime's own calibration may publish an instance's display.calibration (fact_key). Nothing was written.",
-      "common_causes": "Another writer supplied the reserved key in a facts publication.",
-      "handling": "Remove that key from the publication. Change the calibration generation to ask the next run to measure again."
+      "description": "The host rejected a fact publication containing the reserved display calibration key before writing any of its records.",
+      "common_causes": "The publication included display.calibration but did not come through the Runtime calibration writer.",
+      "handling": "Remove the reserved fact_key from the publication. To request a fresh measurement, change the calibration generation and let a run calibrate the display."
     },
     "display_calibration_record_unreadable": {
       "category": "warning",
@@ -103,34 +103,34 @@
     "display_map_build": {
       "owner": "display-adapter",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.15",
-      "description": "Building the display map of one frame: its orientation, the layout it is measured on, the scale factor and the scale space (Workflow #392 DA-1)."
+      "description": "Resolve the display base and geometry for a frame and build its scale and placement map before mapping regions or inputs."
     },
     "display_region_map": {
       "owner": "display-adapter",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.15",
-      "description": "Mapping a region of a task package into the scale frame (Workflow #392 DA-1)."
+      "description": "Place a package search region or positional box in the scale frame before recognition, tracking or a frame comparison."
     },
     "display_input_map": {
       "owner": "display-adapter",
       "layer": "kernel",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.15",
-      "description": "Mapping an input box or point of a task package to the device frame (Workflow #392 DA-1)."
+      "description": "Check the map against the decision frame and place input points and boxes across base, scale and device coordinates before dispatch."
     },
     "display_calibration": {
       "owner": "display-adapter",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.184",
-      "description": "Workflow #522 C3: resolving an instance's factor on a frame before the run records geometry."
+      "description": "Resolve a display factor from stored measurements or by locating and verifying page marks, including the host operation that records a verified measurement."
     }
   }
 }

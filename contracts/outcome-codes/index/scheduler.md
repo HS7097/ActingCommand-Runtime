@@ -7,16 +7,16 @@ column means. 14 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `destructive_state_mismatch` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease's destructive step state does not match the request. |
-| `identifier_issuance_failed` | error | none | 0.12.0 | active | pending | TBD | The scheduler could not issue a lease or request identifier. |
-| `invalid_connection_id` | error | none | 0.12.0 | active | pending | TBD | The scheduler was given a connection identifier it cannot use. |
+| `identifier_issuance_failed` | error | none | 0.12.0 | active | settled | written | The scheduler could not initialize its lease ID issuer or mint an ID. |
+| `invalid_connection_id` | error | none | 0.12.0 | active | settled | written | The scheduler rejected connection ID zero. |
 | `invalid_scheduler_config` | error | none | 0.12.0 | active | pending | TBD | The scheduler's configuration breaks a bound or relation (for example the cooldown against the heartbeat interval). |
-| `lease_expiry_overflow` | error | none | 0.12.0 | active | pending | TBD | A lease expiry or queue deadline overflowed the scheduler's monotonic clock. |
+| `lease_expiry_overflow` | error | none | 0.12.0 | active | settled | written | A cooldown, queue deadline, lease expiry or claim lifetime overflowed the scheduler's millisecond range. |
 | `lease_not_expired` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease named for an expiry-only action has not expired. |
-| `lease_queue_full` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the instance's lease queue is at its configured depth. |
-| `lease_queue_missing` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the queued lease request is not in the queue. |
-| `lease_queue_request_mismatch` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the queued lease request belongs to another request. |
-| `lease_queue_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | The scheduler's queue sequence counter overflowed. |
-| `lease_queue_timeout_invalid` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the queue timeout is outside the allowed range. |
-| `lease_step_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | The scheduler's destructive step sequence counter overflowed. |
-| `lease_transfer_not_safe` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease cannot be transferred safely in its current state. |
-| `resource_close_only` | error | none | 0.12.0 | active | pending | TBD | The scheduler refused a lease or queue operation: the lease is limited to closing its resources. |
+| `lease_queue_full` | error | none | 0.12.0 | active | settled | written | The scheduler refused another lease request or claim because the shared device queue had reached its depth limit. |
+| `lease_queue_missing` | error | none | 0.12.0 | active | settled | written | The scheduler could not find the expected lease queue entry. |
+| `lease_queue_request_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduler rejected a claim, replay or transfer whose request identity or release details conflict with the expected state. |
+| `lease_queue_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The scheduler could not allocate an arrival sequence or represent a queue position. |
+| `lease_queue_timeout_invalid` | error | none | 0.12.0 | active | settled | written | The scheduler refused a zero queue wait or one above its configured maximum before considering the lease request. |
+| `lease_step_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The scheduler could not issue a nonzero step ID for a write or resource close. |
+| `lease_transfer_not_safe` | error | none | 0.12.0 | active | settled | written | The requested operation could not proceed across a lease handoff. |
+| `resource_close_only` | error | none | 0.12.0 | active | settled | written | The scheduler refused to mix a dedicated resource-close lease with ordinary writes or reuse an existing lease for a dedicated close. |

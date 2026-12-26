@@ -18706,12 +18706,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The result: the trigger of the rule task_id of a standard-pack game root's schedule.json (path), held or not, waits on a clock (json_pointer its schedule) that fixes a time no game refresh of the file gives, so the rule is due at that time whatever the application's state, its goals or its readings (contracts/standard-pack-schedule.md \"A time a rule's trigger fixes\"; the owner's direction: the software is driven by goals, and a time is a trigger that is given, planned from a goal and its grounds, never written first; the coordinator's ruling of 12-20 on what is told). Such a clock: one reached from the trigger's root through all and any, under no not, that is an interval or an at, or a daily, weekly or monthly minute that is not an occurrence of a timeline event of the kind reset of the same file on the same clock source (its kind, zone and offsets alike; whatever the event's server and validity): a daily clock each of whose minutes a daily reset writes, a weekly or monthly clock whose minute a daily reset writes or whose weekday or day and minute a weekly or monthly reset writes, is the form of once each game day and is not told. A feedback_stop's clock is not judged. The operation: the policy crate's one function over the rule's trigger as the composer hands it to the compiler (standard_pack_fixed_clocks), one finding per such clock; a trigger that does not read as a predicate is not judged here. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records the rule's first such clock once per rule when it composes the game (the generation is activated as before) and again only after the rule has been composed without one. It names no package, so a readiness row does not carry it; the readiness answer's warnings do. The Runtime's scheduling does not change.",
-      "common_causes": "A rule written to run every N hours, or at fixed hours of the day, instead of when a reading, a pool, a completion time or another rule's end says there is something to do; a clock copied from an older rule or from an example; a daily clock meant for the game's refresh written at another minute or on another clock source than the reset event, or a file without a reset event.",
-      "handling": "Drive the rule by state instead, as contracts/standard-pack-schedule.md \"A time a rule's trigger fixes\" shows for each case: a pool's projection and lines for stamina (resource_projection with consumes), a completion time read by its package (fact_time_reached with once_per_reading), a count left read by its package (a fact on a resource. key with on_unknown probe, beside a reset event that invalidates it), another rule's end (dependency_completed with since_own_run), an event's open period (timeline_active); a rule that reads nothing and runs once each game day keeps one clock, at the reset event's minute on its clock source. A limit to some hours of the day is the user's blackout or pack schedule, not the pack's. Then check and place the bundle again."
+      "description": "A trigger clock does not qualify as a reset clock. The warning does not block schedule composition.",
+      "common_causes": "A one-time or interval clock never qualifies. For a recurring clock, at least one occurrence lacks a matching reset on the same clock source.",
+      "handling": "Check the trigger at json_pointer for task_id. Use a reading or completion condition for state-driven work, or align a reset rule with its reset event and check the schedule again."
     },
     "standard_pack_activity_profile_missing": {
       "category": "warning",
@@ -18731,12 +18731,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The result: count rules of a standard-pack game root's schedule.json (path), held or not, belong to the server server (the server of each rule's package in bundle.json), and no entry of the file's activity (json_pointer /activity) is for every server or names that server, so an instance of that server matches no activity profile: every candidate of its rules, and every reading refresh there, waits activity_profile_missing and is never dispatched, while nothing else says so (contracts/standard-pack-schedule.md \"A server without an activity profile\"; the coordinator's ruling of 12-20). The operation: the policy crate's one function over the file and the game root's registry (standard_pack_servers_without_profile), one finding per such server, in the order of each server's first rule. A warning, not a refusal: actinglab standard-pack check and package bundle --schedule list it among their warnings and check or write as before; the Runtime's scheduler workbench records it once per server when it composes the game (the generation is activated as before) and again only after the game has been composed with a profile for the server. It names no package, so a readiness row does not carry it, and no readiness item judges it; the readiness answer's warnings do. The Runtime's scheduling does not change.",
-      "common_causes": "A schedule.json written without activity, or with profiles each for another server, often after a server's packages were added to the bundle; a profile's server misspelt.",
-      "handling": "Add to the file's activity a profile for every server (no server member) or one that names this server, its window the game's day, from the reset's minute to the minute before it (contracts/scheduling-blackout.md, \"Activity profiles become bookkeeping days\"); a limit to some hours of the day is the user's blackout or pack schedule. Then check and place the bundle again."
+      "description": "The schedule has rules for a server with no applicable activity profile. The warning leaves the schedule in place but those rules lack a matching window.",
+      "common_causes": "The activity list is empty or all profiles specify other servers.",
+      "handling": "Check server and count to identify the affected rules. Add a matching or shared activity profile for the intended window and recheck the schedule before relying on dispatch."
     },
     "standard_pack_unknown_screen_time_short": {
       "category": "warning",
@@ -18756,12 +18756,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.187",
-      "description": "The package package_id of server in a standard-pack game root leads to the home page (its server's startup or return_home package in bundle.json, or a step of the recovery chain of navigation.json), the root's interrupts.json writes unknown_screen, and the package's own time, its control's timeout_ms or the default without one, is shorter than one press on a screen no page is recognised on may take from the start on an iOS handset, required_ms: unknown_screen's settle_ms, the timeout_ms of the OCR target text_target names in the server's feature package, after_press_ms and 23000 ms (the coordinator's rulings of 12-26 on the unknown screen, item 30; contracts/contained-page-observation.md \"A screen no page is recognised on\"). What is missing is their difference. A run of the package on such a handset leaves every such screen as it is (contained_task_unknown_screen_left, run_time_short); on another device a press keeps 3000 ms in place of the 23000, and a shorter package may still press. actinglab standard-pack check lists one entry in warnings per such package, in the registry's order. Nothing is refused, and package bundle does not give it.",
-      "common_causes": "A return-home or recovery chain package with a short timeout_ms, made before the root declared unknown_screen; a long settle_ms or a slow text target.",
-      "handling": "Give the package a timeout_ms of at least required_ms beside what its own steps need, or shorten settle_ms, after_press_ms or the text target's timeout_ms. A root whose instances are no iOS handset may leave it."
+      "description": "A package leading home has less time than the iOS budget for one press on an unrecognized screen. The pack check warns without refusing the package.",
+      "common_causes": "The package timeout, explicit or default, falls below the combined settling, OCR, press and observation allowance.",
+      "handling": "Compare timeout_ms with required_ms for package_id and its server. Correct the package budget or the declared timings and recheck; this finding is no evidence of a press."
     },
     "standard_pack_unknown_screen_moving_short": {
       "category": "warning",
@@ -18781,12 +18781,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.188",
-      "description": "The result: the max_ms (limit_ms) of unknown_screen in the interrupts.json of a standard-pack game root is less than the time a run on an iOS handset must have left of it to read screens that do not stand still, required_ms: three times the timeout_ms of the OCR target text_target names in the feature package package_id of server, 1000 ms, settle_ms, after_press_ms and 23000 ms (two reads a second apart, and after them one still screen that stands, is read once and pressed once; the coordinator's rulings of 12-26 on the unknown screen, items 37 and 52; contracts/contained-page-observation.md \"A screen no page is recognised on\"). What is missing is their difference. Such a run deals with still screens as before and passes over every screen that goes on moving, or whose cards take each other's place, with nothing recorded of it; another device keeps 3000 ms in place of the 23000, so a run there may still read them, for as long as it has not spent the time. The operation: the check of the member against each feature package of pages.json, by the sum the run itself holds its time to. actinglab standard-pack check lists one entry in warnings per such feature package, in the page list's order. Nothing is refused, and package bundle does not give it.",
-      "common_causes": "A max_ms set to little more than one press needs (unknown_screen_max_ms_short refuses less than that); a long settle_ms or a slow text target.",
-      "handling": "Raise max_ms to at least required_ms, better by several times as much, since every handling of the run is spent from it; or shorten settle_ms, after_press_ms or the text target's timeout_ms. A root whose instances are no iOS handset needs 20000 less."
+      "description": "The unknown-screen limit is too short for the iOS moving-screen checks and a subsequent still-screen press. The pack check warns per affected feature package.",
+      "common_causes": "The limit may cover one still-screen press but leave too little time for two extra OCR reads and their interval.",
+      "handling": "Compare limit_ms with required_ms for the named feature package. Review the overall allowance and OCR timeouts and recheck the pack before relying on moving-screen handling."
     },
     "standard_pack_booking_key_unread": {
       "category": "warning",
@@ -19044,12 +19044,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the Runtime answered a RealtimeControl under the takeover's hold: the application's mode and, for a realtime declaration, what the game root declares for its server. A declaration that answers this wrote or dropped the application's row of host.realtime_holds; an after-press answered normal captured nothing, took no lease and recorded nothing.",
-      "common_causes": "A takeover's holder declared the takeover realtime or normal, or asked what follows a press under a normal takeover.",
-      "handling": "Nothing to do; read the answer's mode and declaration."
+      "description": "The Runtime completed a control request under the takeover hold and returned its mode and any judgments. Completion alone does not mean a press was needed.",
+      "common_causes": "A declaration set or cleared realtime control, an after-press check found normal mode, or the requested judgment completed without a shortfall.",
+      "handling": "Use the returned mode and verdicts to decide the next step. Check the recorded observations for a judged action before issuing more input; do not repeat a completed step."
     },
     "invalid_realtime_control": {
       "category": "error",
@@ -19064,12 +19064,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an answer whose mode and declaration disagree (a declaration only with realtime) or whose declaration does not hold together. The Runtime denies such a request before anything is read; runtime-client refuses to send it and fails on such an answer. An alias or a hold reason that breaks its form keeps its own code (invalid_instance_alias, invalid_scheduling_pause_reason).",
-      "common_causes": "A client that built the request by hand with a step of no time or longer than ten seconds, or a peer of another build.",
-      "handling": "Send a step's run_ms within 1 to 10000, or step several times; report an answer of the wrong shape as a defect of the Runtime."
+      "description": "The contract rejected a realtime step duration or an inconsistent control answer. A rejected answer does not rule out an earlier press.",
+      "common_causes": "The step is outside 1 to 10000 ms, or the answer combines incompatible mode, declaration or judgment data.",
+      "handling": "Identify which side failed validation. Correct a bad duration before submission; for an invalid answer reconcile the hold, observations and current screen before any further input."
     },
     "invalid_live_view_request": {
       "category": "error",
@@ -19084,12 +19084,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose max_edge is outside 320 to 1280, a max_fps outside 1 to 60, or a ttl_ms outside 2000 to 30000. The Runtime denies such a request before anything is read; runtime-client refuses to send it, and its contract type names the member (LiveViewRequestInvalid::member: edge.max_edge, max_fps or ttl_ms). An alias that breaks its form keeps its own code (invalid_instance_alias).",
-      "common_causes": "A client that built the request by hand with an edge, a frame rate or a lease past its bound, or a peer of another build.",
-      "handling": "Ask for a scaled edge of 320 to 1280 pixels (or the original tier), 1 to 60 frames a second and a lease of 2000 to 30000 ms, then open the view again."
+      "description": "The contract rejected a live view's requested dimensions, frame rate or lifetime before the Runtime opened the view.",
+      "common_causes": "The scaled edge exceeds its allowed range, or the requested frame rate or lease duration is out of bounds.",
+      "handling": "Use an original edge or a scaled maximum of 320 to 1280 pixels, 1 to 60 frames per second and a lifetime of 2000 to 30000 ms. Validate the corrected request before opening."
     },
     "request_open_live_view_completed": {
       "category": "success",
@@ -19098,12 +19098,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "The console's live view, S2 (runtime-client 34, whose shapes S0 gave; contracts/live-view.md): the Runtime opened a view of the device of an OpenLiveView's application: its shared memory surface is made and named in the answer, with its source, capture backend, frame-rate cap and lease. Nothing is recorded; the frames reach the surface alone.",
-      "common_causes": "The console opened a view of a device.",
-      "handling": "Nothing to do; map the surface the answer names and renew the view about every third of its lease."
+      "description": "The Runtime opened a leased live view and returned its shared memory surface. Opening does not guarantee that a frame has arrived.",
+      "common_causes": "The device supports a view, capacity was available and the surface and writer were created.",
+      "handling": "Use the returned surface and frame cap. Check status for pauses or missing frames, renew before expiry if needed and close the view when finished."
     },
     "request_renew_live_view_completed": {
       "category": "success",
@@ -19112,12 +19112,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime renewed the lease of a view the request's connection opened; the answer says when it ends now. Nothing is recorded.",
-      "common_causes": "The console renewed an open view.",
-      "handling": "Nothing to do; renew it again before the answer's expires_at_unix_ms."
+      "description": "The Runtime reset the open view's lease from the current time using its original lifetime and returned the new expiry.",
+      "common_causes": "The view belonged to the requesting connection and was still open when renewal took effect.",
+      "handling": "Use the returned expiry for the next renewal. Check view status separately for delivery or pause conditions."
     },
     "request_close_live_view_completed": {
       "category": "success",
@@ -19126,12 +19126,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime closed a view the request's connection opened, ended closed; the answer carries the frames it wrote and left out, as its surface's header does. Nothing is recorded.",
-      "common_causes": "The console closed a view it no longer shows.",
-      "handling": "Nothing to do; unmap the surface."
+      "description": "The Runtime ended the connection's live view as closed and returned its delivered and dropped frame counts.",
+      "common_causes": "The view was open for this connection and could still be closed after the state update.",
+      "handling": "Stop renewing and release the local reader. Use the final counts to assess delivery; open another view only for a new viewing session."
     },
     "request_live_view_status_completed": {
       "category": "success",
@@ -19140,12 +19140,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime read the view a LiveViewStatus names, or every view the request's connection opened, ended ones included until that connection closes: each view's state with its pause or end, its cap and counts. Nothing is recorded.",
-      "common_causes": "The console read the state of its views.",
-      "handling": "Nothing to do; read each view's state."
+      "description": "The Runtime returned status for the named live view or listed the requesting connection's views, including retained ended views.",
+      "common_causes": "A specific ID matched an open or retained view. Without an ID the selection is limited to this connection and can be empty.",
+      "handling": "Read each view's state, pause or end reason and frame counts. Renew separately if an open view is still needed."
     },
     "realtime_not_declared": {
       "category": "error",
@@ -19162,12 +19162,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of host.realtime_holds counts under that hold. Denied (operation realtime_control); nothing is pressed. Realtime S5 fix round (0.12.182; the coordinator's rulings of 12-20 on S5, item 11): actinglab's realtime pause of an application under a normal takeover fails with it too (exit 1, alias the application, hold_reason its takeover id), after the one RealtimeControl after_press the Runtime answered with the takeover's mode; nothing was pressed. Two owners emit it, so it is the contract's (it was the runtime host's).",
-      "common_causes": "The takeover was not declared realtime, was declared normal again, or was declared under an earlier hold (a row counts only under the hold it was written under).",
-      "handling": "Declare the takeover realtime under its hold first, or press normally: a normal takeover has nothing to resume or pause."
+      "description": "The takeover has no realtime declaration for this hold. The Runtime refused resume or step, or the Lab could not pause a normal takeover.",
+      "common_causes": "No realtime entry matches both the application and the current hold, for example after a return to normal mode.",
+      "handling": "Check alias and hold_reason against the active takeover. Declare realtime control for that hold before requesting a realtime pause, resume or step."
     },
     "request_lift_task_pause_completed": {
       "category": "success",
@@ -19176,12 +19176,12 @@
       "layer": "contract",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.183",
-      "description": "A pause lifted by hand (runtime-client 36; contracts/policy-suspension.md, \"Lifting (R19)\"): the Runtime lifted the pause that held the pair a LiftTaskPause named: the answer names the paused dispatch, why it paused, its failure, the closed word of the lift and whether this request recorded it (false: an earlier request had, and its word is answered). The pair is admitted again at its next due evaluation. Workflow #378 A4: one success code per request kind.",
-      "common_causes": "The request succeeded.",
-      "handling": "Nothing to do; the result carries the answer."
+      "description": "The Runtime lifted the pause on the task and instance pair, using a new or existing release record. This does not start the task.",
+      "common_causes": "The identified pause matched the request and its release was already recorded or could be recorded now.",
+      "handling": "Check the returned pause, lift reason and whether this request recorded it. Watch the next eligibility evaluation; do not repeat the lift to force dispatch."
     }
   },
   "locations": {
@@ -19429,50 +19429,50 @@
     "realtime_control": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "Realtime S2 (runtime-client 33): a RealtimeControl, a takeover's realtime state under its hold, as the client's request and the host's handling of it name it: the hold check, the read of the game root's realtime.json and of the package it names, and the write of host.realtime_holds."
+      "description": "Check realtime support and handle a takeover's control request, from verifying the hold through a mode change, an after-press check, resume or step."
     },
     "live_view_open": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView, a live view of a device opened over the door, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
+      "description": "Open a leased view of the selected application's device, checking capture support and allocating the shared surface before returning it to the connection."
     },
     "live_view_renew": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a RenewLiveView, the renewal of a view's lease, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
+      "description": "Refresh the lease of a view opened by this connection, checking its current state before setting the new expiry from the original lifetime."
     },
     "live_view_close": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a CloseLiveView, the close of a view, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
+      "description": "Close a view opened by this connection and collect its delivered and dropped frame counts as the view ends."
     },
     "live_view_status": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "The console's live view, S0 (runtime-client 34; contracts/live-view.md): a LiveViewStatus, the read of a view's state or of the views a connection opened, as the client's request and the host's handling of it name it; S0 answered it not_implemented, and S2 (0.12.182) serves it."
+      "description": "Check device and stream conditions for live viewing and read state and counters for a named view or the connection's views, including retained ended views."
     },
     "task_pause_lift": {
       "owner": "contract",
       "layer": "contract",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.183",
-      "description": "A pause lifted by hand (runtime-client 36): a LiftTaskPause, as the client's request, the host's handling of it (the read of the pair's pause, the lift's record) and the Lab's row task lift name it, its refusal by a Lab whose install root's Runtime does not serve it included."
+      "description": "Handle a manual lift of a task and instance pause, from checking support and the paused decision through finding or writing the release and applying it."
     },
     "queue_lease": {
       "owner": "contract",

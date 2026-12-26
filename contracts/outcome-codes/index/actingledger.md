@@ -6,7 +6,7 @@ hand. The [summary](README.md) says what each column means. 4 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `ledger_view_source_incomplete` | error | none | 0.12.0 | active | pending | TBD | actingledger reports ledger view source incomplete. |
-| `output_failed` | error | none | 0.12.0 | active | pending | TBD | actingledger reports output failed. |
+| `ledger_view_source_incomplete` | error | none | 0.12.0 | active | settled | written | actingledger wrote and flushed a view page but could not confirm a complete source read. |
+| `output_failed` | error | none | 0.12.0 | active | settled | written | actingledger encountered an I/O error while writing or flushing a report or catalog listing. |
 | `stability_export_incomplete` | error | none | 0.12.0 | active | pending | TBD | actingledger reports stability export incomplete. |
-| `task_evidence_export_incomplete` | error | none | 0.12.0 | active | pending | TBD | actingledger reports task evidence export incomplete. |
+| `task_evidence_export_incomplete` | error | none | 0.12.0 | active | settled | written | actingledger wrote and flushed a task evidence report with gaps. |

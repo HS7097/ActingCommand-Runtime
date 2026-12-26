@@ -352,7 +352,7 @@ column means. 965 codes.
 | `invalid_ledger_migration` | error | none | 0.12.0 | active | settled | written | Ledger migration evidence is inconsistent with recovery or cutover. |
 | `invalid_lifecycle_failure_owner` | error | none | 0.12.0 | active | settled | written | Lifecycle failure detail appears outside a Runtime failure. |
 | `invalid_lifecycle_native_detail` | error | none | 0.12.0 | active | settled | written | Native detail on a lifecycle failure does not meet the protected-text contract. |
-| `invalid_live_view_request` | error | none | 0.12.181 | active | pending | written | The console's live view, S0 (runtime-client 34; contracts/live-view.md): an OpenLiveView whose request is past a bound the contract writes: a scaled edge whose… |
+| `invalid_live_view_request` | error | none | 0.12.181 | active | settled | written | The contract rejected a live view's requested dimensions, frame rate or lifetime before the Runtime opened the view. |
 | `invalid_machine_path` | error | none | 0.12.0 | active | settled | written | A machine path cannot be reduced to an acceptable stored basename. |
 | `invalid_maintenance_query` | error | none | 0.12.0 | active | settled | written | The maintenance query is not valid for the selected scope. |
 | `invalid_material_read_failure` | error | none | 0.12.0 | active | settled | written | A material failure code or operation is not a valid token. |
@@ -435,7 +435,7 @@ column means. 965 codes.
 | `invalid_proposal_report_facts` | error | none | 0.12.0 | active | settled | written | The report facts are not in the required canonical order. |
 | `invalid_provider_startup_record` | error | none | 0.12.0 | active | settled | written | Provider startup evidence does not match its observation kind. |
 | `invalid_query_runs` | error | none | 0.12.27 | active | settled | written | The run query or its page data failed contract checks. |
-| `invalid_realtime_control` | error | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33): a RealtimeControl request or answer of the wrong shape: a step whose run_ms is outside 1 to 10000 (MAX_REALTIME_STEP_MS), or an… |
+| `invalid_realtime_control` | error | none | 0.12.181 | active | settled | written | The contract rejected a realtime step duration or an inconsistent control answer. |
 | `invalid_receipt_outcome` | error | none | 0.12.0 | active | settled | written | The receipt outcome conflicts with the request, state or result. |
 | `invalid_recovery_ladder_phase` | error | none | 0.12.0 | active | settled | written | The recovery ladder phase or drill annotation is inconsistent. |
 | `invalid_release_resource_count` | error | none | 0.12.0 | active | settled | written | The release set contains an invalid number of resources. |
@@ -706,7 +706,7 @@ column means. 965 codes.
 | `queue_full` | error | none | 0.12.0 | active | settled | written | The lease queue cannot accept another waiting request. |
 | `queue_missing` | error | none | 0.12.0 | active | settled | written | The Runtime could not find the requested queue entry. |
 | `readonly_capability_invalid` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.181. |
-| `realtime_not_declared` | error | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33): a resume or a step of the application (alias) whose takeover under the hold (hold_reason) is normal: no row of… |
+| `realtime_not_declared` | error | none | 0.12.181 | active | settled | written | The takeover has no realtime declaration for this hold. |
 | `recognition_failed` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | The Runtime could not complete an observation, recognition or target selection. |
 | `record_application_indeterminate` | error | none | 0.12.0 | active | settled | written | The Lab could not establish a completed receipt for the recorded application action. |
 | `record_lock_failed` | error | none | 0.12.0 | active | settled | written | The Lab could not acquire the recording lock for this instance. |
@@ -730,7 +730,7 @@ column means. 965 codes.
 | `request_cancelled` | info | none | 0.12.0 | active | settled | written | The Runtime returned a cancellation result for the original work. |
 | `request_capture_sequence_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a capture sequence result. |
 | `request_clear_monitor_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed the requested monitor removal. |
-| `request_close_live_view_completed` | success | none | 0.12.182 | active | pending | written | The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime closed a view the request's connection opened, ended closed; the answer… |
+| `request_close_live_view_completed` | success | none | 0.12.182 | active | settled | written | The Runtime ended the connection's live view as closed and returned its delivered and dropped frame counts. |
 | `request_compile_proposal_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed proposal compilation. |
 | `request_configure_monitor_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the monitor configuration request. |
 | `request_configure_settings_completed` | success | none | 0.12.0 | active | settled | written | The Runtime settings operation returned a completed configuration result. |
@@ -751,13 +751,13 @@ column means. 965 codes.
 | `request_input_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned completion evidence for an input request. |
 | `request_install_transition_completed` | success | none | 0.12.0 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The request kind InstallTransition is gone, so no receipt carries this code. |
 | `request_instance_fact_snapshot_completed` | success | none | 0.12.0 | active | settled | written | The instance fact snapshot operation completed. |
-| `request_lift_task_pause_completed` | success | none | 0.12.183 | active | pending | written | A pause lifted by hand (runtime-client 36; contracts/policy-suspension.md, "Lifting (R19)"): the Runtime lifted the pause that held the pair a LiftTaskPause… |
-| `request_live_view_status_completed` | success | none | 0.12.182 | active | pending | written | The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime read the view a LiveViewStatus names, or every view the request's… |
+| `request_lift_task_pause_completed` | success | none | 0.12.183 | active | settled | written | The Runtime lifted the pause on the task and instance pair, using a new or existing release record. |
+| `request_live_view_status_completed` | success | none | 0.12.182 | active | settled | written | The Runtime returned status for the named live view or listed the requesting connection's views, including retained ended views. |
 | `request_match_diagnostic_signatures_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned diagnostic signature matching results. |
 | `request_monitor_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned its monitor registry status. |
 | `request_observe_readonly_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the requested read-only observation. |
 | `request_observed` | info | none | 0.12.0 | active | settled | written | The Runtime returned a contained-page observation. |
-| `request_open_live_view_completed` | success | none | 0.12.182 | active | pending | written | The console's live view, S2 (runtime-client 34, whose shapes S0 gave; contracts/live-view.md): the Runtime opened a view of the device of an OpenLiveView's… |
+| `request_open_live_view_completed` | success | none | 0.12.182 | active | settled | written | The Runtime opened a leased live view and returned its shared memory surface. |
 | `request_pack_schedule_view_completed` | success | none | 0.12.55 | active | settled | written | The selected instance's package schedule view was returned. |
 | `request_pause_scheduling_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the scheduling pause request. |
 | `request_performance_status_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned its performance status view. |
@@ -773,7 +773,7 @@ column means. 965 codes.
 | `request_query_runs_completed` | success | none | 0.12.179 | active | settled | written | The Runtime returned a QueryRuns page for the requested window. |
 | `request_queued` | info | none | 0.12.0 | active | settled | written | A lease request remains in the instance queue. |
 | `request_read_material_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a material read result. |
-| `request_realtime_control_completed` | success | none | 0.12.181 | active | pending | written | Realtime S2 (runtime-client 33; contracts/runtime-interface.md, RealtimeControl): the Runtime answered a RealtimeControl under the takeover's hold: the… |
+| `request_realtime_control_completed` | success | none | 0.12.181 | active | settled | written | The Runtime completed a control request under the takeover hold and returned its mode and any judgments. |
 | `request_recognize_artifact_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned a recognition result for an artifact. |
 | `request_record_agent_response_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
 | `request_record_approval_decision_completed` | success | none | 0.12.0 | retired | settled | written | Retired in 0.12.63 with the approval decision request. |
@@ -785,7 +785,7 @@ column means. 965 codes.
 | `request_release_lease_completed` | success | none | 0.12.0 | active | settled | written | The Runtime processed an explicit lease release. |
 | `request_release_player_hold_completed` | success | none | 0.12.35 | active | settled | written | Reserved success mapping for a completed ReleasePlayerHold receipt indicating the hold was released. |
 | `request_renew_lease_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed a lease renewal. |
-| `request_renew_live_view_completed` | success | none | 0.12.182 | active | pending | written | The console's live view, S2 (runtime-client 34; contracts/live-view.md): the Runtime renewed the lease of a view the request's connection opened; the answer… |
+| `request_renew_live_view_completed` | success | none | 0.12.182 | active | settled | written | The Runtime reset the open view's lease from the current time using its original lifetime and returned the new expiry. |
 | `request_resource_target_view_completed` | success | none | 0.12.0 | active | settled | written | The Runtime returned the selected resource target view. |
 | `request_resume_agent_session_completed` | success | none | 0.12.0 | retired | settled | written | Retired with the agent dispatcher in 0.12.137. |
 | `request_resume_scheduling_completed` | success | none | 0.12.0 | active | settled | written | The Runtime completed the scheduling resume request. |
@@ -901,7 +901,7 @@ column means. 965 codes.
 | `serialization_failed` | error | none | 0.12.0 | active | settled | written | A value could not be serialized into the required representation. |
 | `signature_replay_incomplete` | error | none | 0.12.0 | active | settled | written | The available records do not establish a complete diagnostic signature replay. |
 | `stale_owner_epoch` | error | none | 0.12.0 | active | settled | written | The operation refers to an earlier Runtime owner epoch. |
-| `standard_pack_activity_profile_missing` | warning | declaration_error | 0.12.181 | active | pending | written | The result: count rules of a standard-pack game root's schedule.json (path), held or not, belong to the server server (the server of each rule's package in… |
+| `standard_pack_activity_profile_missing` | warning | declaration_error | 0.12.181 | active | settled | written | The schedule has rules for a server with no applicable activity profile. |
 | `standard_pack_benefit_undeclared` | warning | declaration_error | 0.12.32 | active | settled | written | A rule evaluated by net benefit lacks a required benefit declaration. |
 | `standard_pack_booking_amount_differs` | warning | declaration_error | 0.12.189 | active | pending | written | The result: the rule task_id of a standard-pack game root, held or not, writes that one run changes the pool pool_id by effect_amount (json_pointer the amount… |
 | `standard_pack_booking_key_unread` | warning | declaration_error | 0.12.189 | active | pending | written | The result: the package package_id of server in a standard-pack game root books the key fact_key (resource_bookings; json_pointer the first booking of the key… |
@@ -921,7 +921,7 @@ column means. 965 codes.
 | `standard_pack_priority_tier_mismatch` | warning | declaration_error | 0.12.32 | active | settled | written | A rule's priority is inconsistent with the two tiers used by this schedule. |
 | `standard_pack_priority_tiers_exceeded` | warning | declaration_error | 0.12.32 | active | settled | written | The composed game schedule uses more than two distinct priority tiers. |
 | `standard_pack_root_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The standard-pack root or its assembled declarations failed a consistency check. |
-| `standard_pack_rule_clock_fixed` | warning | declaration_error | 0.12.181 | active | pending | written | The result: the trigger of the rule task_id of a standard-pack game root's schedule.json (path), held or not, waits on a clock (json_pointer its schedule) that… |
+| `standard_pack_rule_clock_fixed` | warning | declaration_error | 0.12.181 | active | settled | written | A trigger clock does not qualify as a reset clock. |
 | `standard_pack_rule_end_not_stopped` | warning | declaration_error | 0.12.168 | active | settled | written | An unbounded rule can remain eligible after its package reports a no-work end. |
 | `standard_pack_rule_maximum_not_opted_in` | warning | declaration_error | 0.12.108 | active | settled | written | A scheduled rule uses a package's maximum press without requesting dispatch parameters. |
 | `standard_pack_rule_outcome_undeclared` | error | declaration_error | 0.12.106 | active | settled | written | A schedule rule refers to an outcome that its package does not declare. |
@@ -929,8 +929,8 @@ column means. 965 codes.
 | `standard_pack_table_invalid` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table was read but failed validation. |
 | `standard_pack_table_unreadable` | error | declaration_error | 0.12.12 | active | settled | written | A standard-pack table or its directory could not be read. |
 | `standard_pack_ui_retired` | warning | declaration_error | 0.12.68 | active | settled | written | The game root still contains the retired ui.json file. |
-| `standard_pack_unknown_screen_moving_short` | warning | declaration_error | 0.12.188 | active | pending | written | The result: the max_ms (limit_ms) of unknown_screen in the interrupts.json of a standard-pack game root is less than the time a run on an iOS handset must have… |
-| `standard_pack_unknown_screen_time_short` | warning | declaration_error | 0.12.187 | active | pending | written | The package package_id of server in a standard-pack game root leads to the home page (its server's startup or return_home package in bundle.json, or a step of… |
+| `standard_pack_unknown_screen_moving_short` | warning | declaration_error | 0.12.188 | active | settled | written | The unknown-screen limit is too short for the iOS moving-screen checks and a subsequent still-screen press. |
+| `standard_pack_unknown_screen_time_short` | warning | declaration_error | 0.12.187 | active | settled | written | A package leading home has less time than the iOS budget for one press on an unrecognized screen. |
 | `state_directory_sync_failed` | error | none | 0.12.0 | active | settled | written | The state directory could not be synchronized. |
 | `state_document_changed` | error | none | 0.12.0 | active | settled | written | The stored state document changed relative to the expected baseline. |
 | `state_root_create_failed` | error | none | 0.12.0 | active | settled | written | The operation could not create the required state-root directory. |
