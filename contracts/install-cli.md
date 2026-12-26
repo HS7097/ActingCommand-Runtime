@@ -562,7 +562,8 @@ judges against.
 
 - **The hold** (`stop`, and the composite's first steps). Read from the running Runtime before
   anything changes: S0 (the owner epoch; every pause `{global, instances: [{alias, reason,
-  revision}]}`; every run-time instruction `[{config_key, value_json}]` from the program fact
+  revision, expires_at_unix_ms?}]}`, since 0.12.190 with the deadline of an instance pause that has
+  one; every run-time instruction `[{config_key, value_json}]` from the program fact
   `host.config_overrides`) is journalled in `s0`, and the hold's **deferred record** in the pause
   step's evidence (`deferred`): per instance it takes, its queued lease requests, whether a run is
   in flight (its lease), and by the Runtime's latest plan (`ScheduleExplanation` with candidates)
@@ -617,7 +618,8 @@ judges against.
   operation's result). The close step's evidence lists every ask and its answer (`asks`: each
   refused one `{accepted: false, refusal, retry_after_ms}`, then `{accepted: true}`). Just
   before `request-shutdown` S0's run-time instructions and the
-  other parties' pauses are read again and journalled (what another session set or lifted
+  other parties' pauses (since 0.12.190 each with its deadline, when it has one) are read again and
+  journalled (what another session set or lifted
   during the drains is what the start restores), and (Workflow #454, 0.12.59) whether that
   Runtime is in its root's first epoch, from its program fact `config.start`, read with the
   configuration facts (the close step's evidence `first_epoch`, "The post-start checks
@@ -886,13 +888,41 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
 | `config` | the configuration file's SHA-256 is the one the operation began with (`inputs.config_sha256`: a change during the operation fails, an edit after the adopt does not); a `state.json` hash that differs is reported (`committed_differs`), never failed | yes |
 | `indexes` | the open noted no incomplete derived index | no |
 | `one_way` | the one-way watch (S6, a later slice): `not_evaluated` | no |
+
+**A takeover that ends or begins during the operation** (since 0.12.190). A takeover's hold ends by
+itself at its deadline or when its agent hands it back ([lab-two-entries.md](lab-two-entries.md)
+§9.3), and an agent can take an application over as soon as the started Runtime answers, so either
+can fall between the close's last read of the pauses and these checks; neither is a failure of the
+start, whichever command runs the checks. S0 records with each instance pause its deadline when it
+has one (`expires_at_unix_ms` beside `alias`, `reason` and `revision`). A pause is a takeover's when
+its reason is a takeover id and its deadline exactly that id's.
+
+- **Gone.** When a registered instance no longer shows such a pause S0 holds, and shows no other in
+  its place but another takeover's, the row `pauses` does not fail for it, nothing is rolled back
+  for it, and the row, in the answer's `post_check` and the step's evidence, names it:
+  `takeovers_gone: [{alias, reason, expires_at_unix_ms, expired}]`, `expired` whether that deadline
+  had come when the row was judged (`false`: it ended before its deadline, as a hand-back ends it);
+  absent when none. Those with `expired` `false` are named at the top of the answer of `deploy` and
+  `rollback` too, beside its `steps`: `takeovers_gone_early`, absent when none.
+- **New.** A takeover's pause more than expected does not fail the row either, and the row names it:
+  `takeovers_new: [{alias, reason, expires_at_unix_ms}]`, absent when none. Only where nothing else
+  was expected: neither S0 nor the operation's hold expects a pause of that instance, or the one
+  expected is a takeover's pause of S0's that is gone. A takeover's pause in the place of a person's,
+  a recording's or the operation's own is that pause missing.
+
+Any other pause that is missing (a person's, a tool's, one with a takeover's reason and another
+deadline or none), any other pause more than expected and a missing hold of the operation's own fail
+the row as before. So does a recording's pause that `record stop` releases, or a person's that a
+`resume` lifts, between the start's readiness and these checks: a composite update is then rolled
+back, as before. An S0 an installer before 0.12.190 recorded holds no deadline, so no pause of it is
+a takeover's, and one that is gone or replaced fails the row.
 
 What S2 does not do yet (#421 deploy design §8 and decision 75 of 10-27, for a later slice): the
 owed idle wakes are not

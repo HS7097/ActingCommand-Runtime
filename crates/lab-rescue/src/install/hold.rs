@@ -52,6 +52,7 @@ use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{CauseRelation, Outcome};
 use actingcommand_contract::{MIN_SCHEDULING_PAUSE_DRAIN_TIMEOUT_MS, SchedulingPauseReason};
+use actingcommand_lab_ops::takeover::TakeoverId;
 use actingcommand_runtime_config::idle::NEVER_CLOSING_TOKENS;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -129,8 +130,8 @@ pub(crate) fn held_instances(seen: &RuntimeSeen, hold: &SchedulingPauseReason) -
 }
 
 /// S0 of a hold: the owner epoch, every pause (`{global, instances: [{alias, reason,
-/// revision}]}`) and every run-time instruction (`[{config_key, value_json}]`); the ledger head is
-/// read once the Runtime stopped.
+/// revision, expires_at_unix_ms?}]}`) and every run-time instruction (`[{config_key,
+/// value_json}]`); the ledger head is read once the Runtime stopped.
 pub(crate) fn s0_of(seen: &RuntimeSeen, config: &ConfigSeen) -> S0 {
     S0 {
         head: None,
@@ -141,21 +142,26 @@ pub(crate) fn s0_of(seen: &RuntimeSeen, config: &ConfigSeen) -> S0 {
 }
 
 /// One pause as S0 records it: the instance (none for the global pause), its reason (a pause
-/// reason name) and its revision.
+/// reason name) and its revision; DECOUPLE B-1 (since 0.12.190): and the deadline of an instance's
+/// pause that has one ([`takeovers_of`] reads it back). A guard's row carries no deadline, as before.
 #[derive(Serialize)]
 struct PauseRecord<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     alias: Option<&'a str>,
     reason: &'a SchedulingPauseReason,
     revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at_unix_ms: Option<u64>,
 }
 
 impl<'a> PauseRecord<'a> {
+    /// The record without its deadline.
     fn of(alias: Option<&'a str>, pause: &'a PauseSeen) -> Self {
         Self {
             alias,
             reason: &pause.reason,
             revision: pause.revision,
+            expires_at_unix_ms: None,
         }
     }
 }
@@ -184,10 +190,11 @@ pub(crate) fn pauses_value(seen: &RuntimeSeen) -> Value {
             .instances
             .iter()
             .filter_map(|instance| {
-                Some(PauseRecord::of(
-                    Some(instance.alias.as_str()),
-                    instance.pause.as_ref()?,
-                ))
+                let pause = instance.pause.as_ref()?;
+                Some(PauseRecord {
+                    expires_at_unix_ms: pause.expires_at_unix_ms,
+                    ..PauseRecord::of(Some(instance.alias.as_str()), pause)
+                })
             })
             .collect(),
     })
@@ -239,6 +246,33 @@ pub(crate) fn pause_reasons_of(value: &Value) -> BTreeMap<String, String> {
             ))
         })
         .collect()
+}
+
+/// DECOUPLE B-1 (since 0.12.190): the takeovers' holds among the instance pauses S0 recorded, by
+/// alias: each pause that is a takeover's by its recorded reason and deadline
+/// ([`TakeoverId::of_hold`]). A pause S0 holds without a deadline (another party's, or one an
+/// installer before 0.12.190 recorded) is none.
+pub(crate) fn takeovers_of(value: &Value) -> BTreeMap<String, TakeoverId> {
+    value
+        .get("instances")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let reason = SchedulingPauseReason::new(row.get("reason")?.as_str()?).ok()?;
+            let deadline = row.get("expires_at_unix_ms").and_then(Value::as_u64);
+            Some((
+                row.get("alias")?.as_str()?.to_owned(),
+                TakeoverId::of_hold(&reason, deadline)?,
+            ))
+        })
+        .collect()
+}
+
+/// DECOUPLE B-1 fix round 1: the takeover whose hold `pause`, as a status read shows it, is, by the
+/// same judgement as [`takeovers_of`]; `None` for any other pause.
+pub(crate) fn takeover_of(pause: &PauseSeen) -> Option<TakeoverId> {
+    TakeoverId::of_hold(&pause.reason, pause.expires_at_unix_ms)
 }
 
 /// What the hold defers, recorded before its first pause: per instance it takes, its queued
