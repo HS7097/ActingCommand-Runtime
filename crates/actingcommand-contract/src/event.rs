@@ -1059,3 +1059,8 @@ mod gate_512;
 #[cfg(test)]
 #[path = "event/gate_rc26_lifecycle.rs"]
 mod gate_rc26_lifecycle;
+
+// Ledger revision 19: the members `color_share` and `color_compare` of a task-diagnostic target row.
+#[cfg(test)]
+#[path = "event/gate_color_evidence.rs"]
+mod gate_color_evidence;

@@ -3128,7 +3128,8 @@
         "path": "optional",
         "pid": "optional",
         "owner_epoch": "optional",
-        "log": "optional"
+        "log": "optional",
+        "external_runner": "optional"
       },
       "review": "settled",
       "status": "active",
@@ -3210,7 +3211,11 @@
         "timeout_ms": "optional",
         "free_bytes": "optional",
         "limit_bytes": "optional",
-        "external_runner": "optional"
+        "external_runner": "optional",
+        "json_pointer": "optional",
+        "limit_count": "optional",
+        "expected_sha256": "optional",
+        "actual_sha256": "optional"
       },
       "review": "settled",
       "status": "active",
@@ -3864,6 +3869,30 @@
       "status": "active",
       "since": "0.12.190",
       "description": "Checking every file of the external runners a configuration registers."
+    },
+    "install_external_runner_add": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.191",
+      "description": "Registering an external runner in a configuration from its declaration file."
+    },
+    "install_external_runner_remove": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.191",
+      "description": "Taking an external runner out of a configuration."
+    },
+    "install_external_runner_update": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.191",
+      "description": "Replacing an external runner's entry in a configuration."
     }
   }
 }

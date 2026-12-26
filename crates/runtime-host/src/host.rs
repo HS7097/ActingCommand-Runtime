@@ -742,6 +742,11 @@ pub struct RuntimeHostConfig {
     /// [`RuntimeHostConfig::with_commit_sample_for_test`]).
     #[cfg(test)]
     commit_sample_for_test: Option<CommitSampleForTest>,
+    /// #503 MEM-5, test only: the physical memory an automatic start's gate reads instead of the
+    /// operating system's; without it a test build reads none and is held for none (see
+    /// [`RuntimeHostConfig::with_physical_memory_for_test`]).
+    #[cfg(test)]
+    physical_memory_for_test: Option<PhysicalMemoryForTest>,
     /// EMU-BIND fix 1 (0.12.28), test only: a Start's ADB baseline wait in place of its 30 s.
     #[cfg(test)]
     adb_baseline_wait_for_test: Option<Duration>,
@@ -830,6 +835,16 @@ pub(crate) type CommitReadForTest =
 #[cfg(test)]
 pub(crate) type CommitSampleForTest = Arc<dyn Fn() -> CommitReadForTest + Send + Sync>;
 
+/// #503 MEM-5, test only: one read of the host's physical memory, as `sample_physical_memory`
+/// answers it.
+#[cfg(test)]
+pub(crate) type PhysicalMemoryReadForTest =
+    Result<actingcommand_host_metrics::PhysicalMemorySample, actingcommand_contract::outcome::Code>;
+
+/// #503 MEM-5, test only: a scripted read of the physical memory.
+#[cfg(test)]
+pub(crate) type PhysicalMemoryForTest = Arc<dyn Fn() -> PhysicalMemoryReadForTest + Send + Sync>;
+
 impl RuntimeHostConfig {
     pub fn new(state_root: impl Into<PathBuf>, secret_fingerprint_salt: impl AsRef<[u8]>) -> Self {
         Self {
@@ -883,6 +898,8 @@ impl RuntimeHostConfig {
             network_connectivity_for_test: None,
             #[cfg(test)]
             commit_sample_for_test: None,
+            #[cfg(test)]
+            physical_memory_for_test: None,
             #[cfg(test)]
             adb_baseline_wait_for_test: None,
             #[cfg(test)]
@@ -1079,6 +1096,16 @@ impl RuntimeHostConfig {
     #[cfg(test)]
     pub(crate) fn with_commit_sample_for_test(mut self, read: CommitSampleForTest) -> Self {
         self.commit_sample_for_test = Some(read);
+        self
+    }
+
+    /// #503 MEM-5, test only: with the commit seam above, an automatic start's gate also asks the
+    /// host's physical memory, which it reads from `read`. A test build without it reads no physical
+    /// memory and holds no start for it, so every test written before starts its emulators as it
+    /// did, whatever memory the machine it runs on has left.
+    #[cfg(test)]
+    pub(crate) fn with_physical_memory_for_test(mut self, read: PhysicalMemoryForTest) -> Self {
+        self.physical_memory_for_test = Some(read);
         self
     }
 
@@ -2526,6 +2553,8 @@ impl RuntimeHost {
             network_connectivity_for_test: config.network_connectivity_for_test.clone(),
             #[cfg(test)]
             commit_sample_for_test: config.commit_sample_for_test.clone(),
+            #[cfg(test)]
+            physical_memory_for_test: config.physical_memory_for_test.clone(),
             #[cfg(test)]
             adb_baseline_wait_for_test: config.adb_baseline_wait_for_test,
             #[cfg(test)]
@@ -8433,6 +8462,9 @@ struct HostShared {
     /// #503 MEM, test only: see [`RuntimeHostConfig::with_commit_sample_for_test`].
     #[cfg(test)]
     commit_sample_for_test: Option<CommitSampleForTest>,
+    /// #503 MEM-5, test only: see [`RuntimeHostConfig::with_physical_memory_for_test`].
+    #[cfg(test)]
+    physical_memory_for_test: Option<PhysicalMemoryForTest>,
     /// EMU-BIND fix 1 (0.12.28), test only: see
     /// [`RuntimeHostConfig::with_adb_baseline_wait_for_test`].
     #[cfg(test)]

@@ -1364,7 +1364,8 @@ takes them, and refuses last: a run registered now, one prepared and waiting for
 own package names a runner the file removes or replaces is `external_runner_in_use`, `aliases` the
 instances of those runs and `keys` the runners they name (`external_runners.<runner id>`), nothing
 waited for, no run stopped and nothing changed. A runner added, and one that no registered run
-names, is changed whatever runs. Then the records a start of the file writes: `config.subsystems`,
+names, is changed whatever runs, and so is one that differs in what no run reads alone: a member
+written out at its default, or (External runners E3) its `label` and `describe`. Then the records a start of the file writes: `config.subsystems`,
 `config.selection`, `config.parameters.top_level`; the configuration in effect is replaced in one
 move, `command.validated` is recorded, and the policy driver is woken once. No instance is paused,
 no run is ended, no device is reached. A run that is prepared while the change is made reads the

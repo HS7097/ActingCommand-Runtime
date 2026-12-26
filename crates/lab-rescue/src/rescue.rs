@@ -100,6 +100,13 @@
 //!   root's configuration registers, and every file of theirs with its state now. With `--config
 //!   <file>` they read that candidate instead, which needs no root and asks no Runtime
 //!   ([`against_candidate`]).
+//! - **`external-runner add`**, **`external-runner remove <runner>`** and **`external-runner update
+//!   <runner>`** (External runners E3; `crate::install::runner_edit`,
+//!   `crate::install::runner_change`): one entry of those programs changed in the root's
+//!   configuration ([`external_runner_change`]). A running Runtime takes it without a restart, no
+//!   instance paused; what only a restart would take stops the command, which names `config
+//!   replace` of the candidate and never restarts by itself; with none running the file alone is
+//!   replaced. `--plan` writes nothing; `--config <file>` changes that candidate instead.
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -120,7 +127,7 @@ use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
     self, Answer, Face, config_swap, external_runner, instance_add, instance_change,
-    instance_device, instance_remove, place, update,
+    instance_device, instance_remove, place, runner_change, runner_edit, update,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
@@ -128,14 +135,17 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
-use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    INSTALL_SELECTION_PATH, InstanceChange, InstanceChangeKind, SchedulingPauseReason,
+};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
 use actingcommand_lab_ops::devices;
 use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
-use actingcommand_lab_ops::locate::Location;
+use actingcommand_lab_ops::locate::{self, Location};
+use actingcommand_lab_ops::packs::ROOT_CONFIG_FILE;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -153,8 +163,9 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `emulators`; Workflow #453 S7: and `vision manifest` and `vision check`; Workflow #453 S4: and
 /// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
 /// #513 B1-3b: and `instance remove`; External runners E2: and `external-runner` and
-/// `external-runner check`).
-pub const SERVED: [&str; 43] = [
+/// `external-runner check`; External runners E3: and `external-runner add`, `external-runner remove`
+/// and `external-runner update`).
+pub const SERVED: [&str; 46] = [
     "up",
     "restart",
     "down",
@@ -187,6 +198,9 @@ pub const SERVED: [&str; 43] = [
     "vision place",
     external_runner::LIST_ROW,
     external_runner::CHECK_ROW,
+    runner_edit::ADD_ROW,
+    runner_edit::REMOVE_ROW,
+    runner_edit::UPDATE_ROW,
     "watchdog install",
     "watchdog uninstall",
     "agent add",
@@ -284,7 +298,8 @@ pub(crate) fn answer_with(
     if let Some(refused) = refused_parameter(params) {
         return Answered::Line(cli_line::failure(&refused, Some(USAGE)));
     }
-    if let Some(answered) = against_candidate(name, params) {
+    let own = || -> Result<Option<PathBuf>, Outcome> { Ok(Some(context.location.config.clone())) };
+    if let Some(answered) = against_candidate(context.host, &own, name, params) {
         return answered;
     }
     // Workflow #434 LAB-5B1b: each row through its constant (`crate::rescue_reads`), which its code
@@ -327,6 +342,10 @@ pub(crate) fn answer_with(
         // External runners E2: with `--config` answered above.
         external_runner::LIST_ROW => external_runner::list_row(context),
         external_runner::CHECK_ROW => external_runner::check_row(context, params),
+        // External runners E3: the same.
+        runner_edit::ADD_ROW | runner_edit::REMOVE_ROW | runner_edit::UPDATE_ROW => {
+            external_runner_change(context, name, params)
+        }
         "watchdog install" => watchdog(context, crate::watchdog::Asked::Install),
         "watchdog uninstall" => watchdog(context, crate::watchdog::Asked::Uninstall),
         "mcp plan" => mcp_plan(context, params),
@@ -339,17 +358,25 @@ pub(crate) fn answer_with(
 /// External runners E2: the rows `external-runner` and `external-runner check` against the candidate
 /// configuration `--config` names, as `devices bind --config` reads one: neither the root's
 /// configuration nor its Runtime is read. `None` for every other row, and without the option.
-fn against_candidate(name: &str, params: &Map<String, Value>) -> Option<Answered> {
-    if ![external_runner::LIST_ROW, external_runner::CHECK_ROW].contains(&name) {
+/// External runners E3: the rows that change an entry change it in that candidate, which is never
+/// `own`, the located root's own configuration; only they ask which that is.
+fn against_candidate(
+    host: &dyn Host,
+    own: runner_edit::OwnConfig<'_>,
+    name: &str,
+    params: &Map<String, Value>,
+) -> Option<Answered> {
+    let change = runner_edit::Action::of(name);
+    if change.is_none() && ![external_runner::LIST_ROW, external_runner::CHECK_ROW].contains(&name)
+    {
         return None;
     }
     let read = rescue_reads::read_here(name, params)?;
-    let candidate = text(read, external_runner::CONFIG)?;
-    Some(Answered::Line(external_runner::against_candidate(
-        name,
-        read,
-        Path::new(candidate),
-    )))
+    let candidate = Path::new(text(read, external_runner::CONFIG)?);
+    Some(Answered::Line(match change {
+        Some(action) => runner_edit::against_candidate(host, own, action, read, candidate),
+        None => external_runner::against_candidate(name, read, candidate),
+    }))
 }
 
 /// The refusal of a name that is no row the module serves.
@@ -2396,6 +2423,7 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
                 &paths,
                 &loaded,
                 &file,
+                REMOVE,
                 Vec::new(),
                 refusal,
                 Map::new(),
@@ -2413,6 +2441,7 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
                 &paths,
                 &loaded,
                 &file,
+                REMOVE,
                 Vec::new(),
                 refusal,
                 members,
@@ -2427,17 +2456,20 @@ fn instance_remove(context: &Context<'_>, params: Params<'_>) -> Exit {
 /// anything is held or swapped: `refusal` with `members` and the steps so far, `next` naming
 /// `config replace` of the candidate `file` while the live file is still the one it was composed
 /// from (`instance_remove::way_out`); else `config_base_changed` naming the live file, `refusal`
-/// its related link, and no way out.
+/// its related link, and no way out. External runners E3: of the command `command`, whose change of
+/// an external runner stops the same way.
+#[allow(clippy::too_many_arguments)]
 fn refused_with_way_out(
     context: &Context<'_>,
     paths: &Paths,
     loaded: &Loaded,
     file: &Path,
+    command: InstallLocation,
     steps: Vec<Value>,
     refusal: Outcome,
     mut members: Map<String, Value>,
 ) -> Exit {
-    match instance_remove::way_out(paths, loaded, file) {
+    match instance_remove::way_out(paths, loaded, file, command) {
         Ok(way_out) => {
             members.extend(way_out);
             composite_exit(context, steps, refusal, members)
@@ -2503,6 +2535,7 @@ fn remove_commit(
                 paths,
                 loaded,
                 file,
+                REMOVE,
                 steps,
                 refusal,
                 Map::new(),
@@ -2846,6 +2879,218 @@ fn applied_steps(
             None => step("apply", outcome, json!({"evidence": evidence})),
         });
     }
+}
+
+/// External runners E3 (`contracts/install-cli.md`, "Changing one external runner"): the rows
+/// `external-runner add`, `external-runner remove <runner>` and `external-runner update <runner>` on
+/// the root's own configuration. The change is composed from the live file
+/// (`crate::install::runner_edit`); with `--plan` that is the answer, and nothing is written or
+/// started. Else what is registered must be what the caller looked at (`--expect`), and
+/// [`runner_commit`] puts it in place; a change that leaves the entry as it is changes nothing.
+fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>) -> Exit {
+    let Some(action) = runner_edit::Action::of(name) else {
+        return unknown_row(name);
+    };
+    let command = action.location();
+    let run = || -> Result<Exit, Outcome> {
+        let asked = runner_edit::Asked::of(action, params)?;
+        let paths = context.paths(command)?;
+        if !asked.plan {
+            journal::refuse_unfinished(command, &paths)?;
+        }
+        let loaded = plan::load(&paths, command)?;
+        let config = paths.config();
+        let live = files::read_all(&config).map_err(|cause| {
+            install::refusal(command, InstallRefusal::ConfigUnreadable)
+                .path(&config)
+                .caused_by(cause)
+        })?;
+        let mut composed = runner_edit::compose(&asked, &config, &live)?;
+        if !asked.plan {
+            asked.expects(&composed)?;
+            if let Some(bytes) = &composed.bytes {
+                return runner_commit(context, &paths, &loaded, command, &composed, bytes);
+            }
+        }
+        // The plan, or a change that leaves the entry as it is.
+        let mut warnings = Vec::new();
+        let sha256 = format!("sha256:{}", files::sha256_bytes(&live));
+        let seen = external_runner::read_in_effect(Some(context), &sha256, &mut warnings);
+        let mut members = std::mem::take(&mut composed.members);
+        if asked.plan {
+            members.extend(composed.planned());
+            // What a running Runtime would take besides, said before anyone agrees to the change.
+            members.insert(
+                runner_change::ALSO.to_owned(),
+                composed.also_takes_effect(seen.section.as_ref()),
+            );
+        } else {
+            members.insert("unchanged".to_owned(), Value::Bool(true));
+        }
+        members.insert(
+            external_runner::CONFIG.to_owned(),
+            external_runner::file_member(&config, &sha256, seen.file),
+        );
+        external_runner::with_warnings(&mut members, &warnings);
+        let done = install::done(command)
+            .path(&config)
+            .external_runner(composed.runner)
+            .installation_changed(false);
+        Ok(cli_line::success(members, &done))
+    };
+    run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// External runners E3: the commit of `composed`, whose file is `bytes`: staged beside the live one
+/// and judged by the live build's check-config, then, while a Runtime runs, by its dry run
+/// (`install::runner_change::dry_run`). What only a restart would take (a Runtime whose manifest
+/// declares less than `runtime-client` 38, `interface_edge` with that edge; a file that differs from
+/// the one in use elsewhere too, or an answer of none, `config_refused_by_target`) stops here with
+/// nothing swapped, `next` naming `config replace` of the candidate: the command never restarts a
+/// Runtime. Then one `config_replace` operation under the writer lock, only onto the live file the
+/// change was composed from: the swap and the step `apply_change`, with no hold and no pause; with no
+/// Runtime running, after the stopped rule, the swap alone, which the next start reads. Its answer
+/// has the change's members, `backup`, `runtime_running`, `applied`, the other runners that took
+/// effect with it (`also_takes_effect`, journalled with the change) and the steps `check_config`,
+/// `dry_run`, `apply` (or `swap`); an apply with no answer leaves the file, `next` naming `op
+/// resume` and `undo`.
+fn runner_commit(
+    context: &Context<'_>,
+    paths: &Paths,
+    loaded: &Loaded,
+    command: InstallLocation,
+    composed: &runner_edit::Composed,
+    bytes: &[u8],
+) -> Result<Exit, Outcome> {
+    let part = instance_add::stage(context.host, paths, bytes)?;
+    let file = paths.root.join(&part);
+    let candidate =
+        config_swap::candidate(context.host, paths, loaded, command, &file, None, None)?;
+    let mut steps = vec![step(
+        "check_config",
+        &install::done(InstallLocation::CheckConfig),
+        json!({"file": files::plain(&candidate.path), "sha256": candidate.sha256}),
+    )];
+    let stops_here = |steps: Vec<Value>, refusal: Outcome, members: Map<String, Value>| {
+        Ok(refused_with_way_out(
+            context, paths, loaded, &file, command, steps, refusal, members,
+        ))
+    };
+    let live = running(context, loaded, command)?;
+    let mut record = composed.record();
+    let mut already = false;
+    let mut warnings = Vec::new();
+    // The other runners that take effect with this one, read while the Runtime uses its own file.
+    let also = if live {
+        let base = format!("sha256:{}", candidate.live_sha256);
+        let seen = external_runner::read_in_effect(Some(context), &base, &mut warnings);
+        composed.also_takes_effect(seen.section.as_ref())
+    } else {
+        Value::Null
+    };
+    if also.as_array().is_some_and(|rows| !rows.is_empty()) {
+        record[runner_change::ALSO] = also.clone();
+    }
+    if live {
+        if !runner_change::applies(paths) {
+            let mut members = Map::new();
+            members.insert(
+                "edges".to_owned(),
+                json!([instance_change::apply_edge_at(
+                    paths,
+                    runner_change::APPLY_REVISION
+                )]),
+            );
+            let refusal = install::refusal(command, InstallRefusal::InterfaceEdge)
+                .external_runner(composed.runner.clone())
+                .count(1_u32);
+            return stops_here(steps, refusal, members);
+        }
+        match runner_change::dry_run(context.host, loaded, &candidate, &part, command) {
+            Ok(runner_change::DryRun::Applies(change)) => {
+                steps.push(step("dry_run", &install::done(command), json!(change)));
+                already = change.kind == InstanceChangeKind::Unchanged;
+            }
+            Ok(runner_change::DryRun::Stops(answer)) => {
+                steps.push(step("dry_run", &answer, Value::Null));
+                let refusal = runner_change::refused_by_target(command, &candidate.path, answer)
+                    .external_runner(composed.runner.clone());
+                return stops_here(steps, refusal, Map::new());
+            }
+            Err(refusal) => return Ok(composite_exit(context, steps, refusal, Map::new())),
+        }
+    }
+    if already {
+        record[runner_change::ALREADY] = Value::Bool(true);
+    }
+    let _lock = WriterLock::take(paths, loaded.settings.lock_wait_ms, command)?;
+    journal::refuse_unfinished(command, paths)?;
+    if let Err(refusal) = config_swap::base_unchanged(paths, &candidate, command) {
+        return Ok(composite_exit(context, steps, refusal, Map::new()));
+    }
+    if !live {
+        crate::install::launch::refuse_running(context.host, paths, &loaded.state_root, command)?;
+    }
+    let staged = config_swap::Staged {
+        part,
+        input: Some(config_swap::RUNNER_INPUT),
+        added: record,
+        bindings: None,
+        apply: live,
+    };
+    let operation = config_swap::open(
+        context.host,
+        paths,
+        loaded,
+        &candidate,
+        None,
+        Some(context.initiator),
+        Some(&staged),
+    )?;
+    let operation_id = operation.id().to_owned();
+    let ended = match update::run(operation, loaded, update::Entered::Continued) {
+        Ok(ended) => ended,
+        Err(failure) => {
+            let mut members = Map::new();
+            add_next(
+                &mut members,
+                "resume",
+                json!(["op", "resume", operation_id]),
+            );
+            add_next(&mut members, "undo", json!(["undo", operation_id]));
+            return Ok(composite_exit(context, steps, failure, members));
+        }
+    };
+    if stops(&ended) {
+        return Ok(stopped(context, steps, ended));
+    }
+    let translated = module_answer(context, ended.clone());
+    let mut result = translated.members;
+    let last = if live {
+        result.insert(
+            "evidence".to_owned(),
+            instance_change::applied(context.host, paths, &operation_id),
+        );
+        "apply"
+    } else {
+        "swap"
+    };
+    steps.push(step(last, &translated.outcome, Value::Object(result)));
+    let mut members = composed.members.clone();
+    members.insert(
+        "backup".to_owned(),
+        ended.members.get("backup").cloned().unwrap_or(Value::Null),
+    );
+    members.insert("runtime_running".to_owned(), Value::Bool(live));
+    members.insert("applied".to_owned(), Value::Bool(live && !already));
+    members.insert(runner_change::ALSO.to_owned(), also);
+    external_runner::with_warnings(&mut members, &warnings);
+    let done = install::done(command)
+        .install_operation_id(operation_id)
+        .installation_changed(true)
+        .external_runner(composed.runner.clone())
+        .link(CauseRelation::Related, ended.outcome);
+    Ok(composite_exit(context, steps, done, members))
 }
 
 /// Workflow #421 INST-5: what the pause of the added instance did: its step's outcome and result,
@@ -4225,16 +4470,42 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
     }
     // External runners E2: against a candidate no root is needed either (an installer checks one
     // before the root's configuration is there). A parameter the module refuses on every row is
-    // refused below.
-    if refused_parameter(params).is_none()
-        && let Some(answered) = against_candidate(name, params)
-    {
-        return answered;
+    // refused below. External runners E3: the root's own configuration, where the program is in
+    // one, is no candidate of the rows that change an entry.
+    if refused_parameter(params).is_none() {
+        let host = SystemHost::of(Some(initiator));
+        if let Some(answered) = against_candidate(&host, &own_configuration, name, params) {
+            return answered;
+        }
     }
     match actingcommand_lab_ops::locate::locate() {
         Ok(location) => answer(name, params, &location, initiator),
         Err(outcome) => Answered::Line(cli_line::failure(&outcome, None)),
     }
+}
+
+/// External runners E3 (`contracts/install-cli.md`, "Changing one external runner"): the
+/// configuration of the root this program runs in, which `--config` may not name; none outside any
+/// root. A root whose selection or configuration cannot be read does not say which file that is: the
+/// failure, which refuses the row, so that a file that may be the root's own is never taken for a
+/// candidate. The one root without a configuration of its own is one that has none yet (neither an
+/// install selection nor the root's file, by the program's place alone): an installer runs its
+/// program there before the first start.
+fn own_configuration() -> Result<Option<PathBuf>, Outcome> {
+    let unlocated = match locate::installed_location() {
+        Ok(location) => return Ok(location.map(|location| location.config)),
+        Err(unlocated) => unlocated,
+    };
+    let root = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|program| locate::root_of_place(&program));
+    let none_yet = root.is_some_and(|root| {
+        [ROOT_CONFIG_FILE, INSTALL_SELECTION_PATH]
+            .iter()
+            .all(|file| matches!(root.join(file).try_exists(), Ok(false)))
+    });
+    if none_yet { Ok(None) } else { Err(unlocated) }
 }
 
 /// Workflow #463 S3-15a (register §1.451; `contracts/install-cli.md`, "What the placements

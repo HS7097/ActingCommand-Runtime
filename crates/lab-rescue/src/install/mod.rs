@@ -32,10 +32,15 @@ pub(crate) mod config_swap;
 pub(crate) mod deploy;
 // External runners E2: the rescue module's `external-runner` and `external-runner check`.
 pub(crate) mod external_runner;
+// External runners E3: the rescue module's `external-runner add`, `remove` and `update`: the
+// declaration's reading, the configuration they compose, and how a running Runtime takes it.
 pub(crate) mod files;
 pub(crate) mod guards;
 pub(crate) mod hold;
 pub(crate) mod host;
+pub(crate) mod runner_change;
+pub(crate) mod runner_declaration;
+pub(crate) mod runner_edit;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
@@ -340,6 +345,10 @@ mod gate_515_catalog_preflight;
 // a temporary root and the fake host's Runtime.
 #[cfg(test)]
 mod gate_external_e2;
+// Test-only: External runners E3, the rescue rows `external-runner add`, `remove` and `update` on a
+// temporary root and the fake host's Runtime.
+#[cfg(test)]
+mod gate_external_e3;
 
 pub(crate) use host::Host;
 // Workflow #421 INST-1, watchdog row 7a″: what the watchdog and `actingctl start` read.

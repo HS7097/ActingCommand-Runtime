@@ -630,6 +630,12 @@ actingcommand_contract::outcome_locations! {
         // its state now; both read only.
         ExternalRunner => "install_external_runner",
         ExternalRunnerCheck => "install_external_runner_check",
+        // External runners E3 (since 0.12.191): the rescue module's `external-runner add`,
+        // `external-runner remove` and `external-runner update`, which change one entry of a
+        // configuration's external runners.
+        ExternalRunnerAdd => "install_external_runner_add",
+        ExternalRunnerRemove => "install_external_runner_remove",
+        ExternalRunnerUpdate => "install_external_runner_update",
     }
 }
 
@@ -765,8 +771,23 @@ actingcommand_contract::outcome_vocabulary! {
         // External runners E2 (since 0.12.190; contracts/install-cli.md, "The external runners of a
         // configuration"): the rescue module's `external-runner check` names a runner
         // (`external_runner`, when it is of an identifier's form) the configuration (`path`) does
-        // not register.
+        // not register. External runners E3: or its `external-runner remove` or `external-runner
+        // update`.
         RunnerNotRegistered => "runner_not_registered",
+        // External runners E3 (since 0.12.191; contracts/install-cli.md, "Changing one external
+        // runner"; contracts/external-runner-declaration.md), each before anything is written:
+        // `external-runner add` names a runner (`external_runner`) the configuration (`path`)
+        // registers already; the declaration (`path`) does not read or is of another shape
+        // (`json_pointer` the member at fault, the reader's failure as the cause); no file or
+        // folder is where the declaration's item (`json_pointer`) or the registered entry names one
+        // (`path` the place looked at); the declaration (`path`) matches more files (`count`) than
+        // one may (`limit_count`); the entry composed now (`actual_sha256`) is not the one
+        // `--expect` names (`expected_sha256`).
+        RunnerExists => "runner_exists",
+        RunnerDeclarationInvalid => "runner_declaration_invalid",
+        RunnerFileUnmatched => "runner_file_unmatched",
+        RunnerFilesTooMany => "runner_files_too_many",
+        RunnerEntryChanged => "runner_entry_changed",
     }
 }
 
@@ -916,7 +937,8 @@ actingcommand_contract::outcome_vocabulary! {
     /// External runners E2 (since 0.12.190; contracts/install-cli.md, "The external runners of a
     /// configuration"): whether the configuration file a row of the rescue module read is the one
     /// the running Runtime uses (vocabulary `config_in_effect`, the member `in_effect` of the
-    /// answers of `external-runner` and `external-runner check`; no value of an outcome). The word
+    /// answers of `external-runner` and `external-runner check`, and (External runners E3) of
+    /// `external-runner add`, `remove` and `update`; no value of an outcome). The word
     /// `runtime_stopped` is of this vocabulary, not actingd's code of that spelling.
     pub enum ConfigInEffect: "config_in_effect" {
         /// The running Runtime uses this file as it is now.

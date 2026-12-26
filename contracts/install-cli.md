@@ -1448,9 +1448,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     command again. The same two are named when the Runtime refuses the apply because the takeover is
     realtime (`instance_not_quiet` with `hold_reason`: `execution`, `display_layout` or
     `display_safe_area` changed), the file put back. **Every other answer**, an instance
-    added or removed so, `external_runners`, no change, a refusal and no answer among them, takes the
-    path with a restart as "The Lab's rescue module" says it; the step `dry_run` carries the
-    Runtime's answer, or its refusal and in `restart_keys` the keys it names.
+    added or removed so, `external_runners` (which the rows of "Changing one external runner" change
+    without one), no change, a refusal and no answer among them, takes the path with a restart as
+    "The Lab's rescue module" says it; the step `dry_run` carries the Runtime's answer, or its
+    refusal and in `restart_keys` the keys it names.
     A refused apply is recorded, then the file put back, then the operation's own pause handed back;
     it ends with the refusal (`instance_not_quiet` among them: ask again once what kept it is over;
     a ladder or a startup package its pause holds back keeps nothing waiting), but one refused
@@ -2628,6 +2629,110 @@ The rescue face:
     with `install_refusal` `runner_not_registered` (`path`, `external_runner`).
   - A Runtime that holds the state root and does not answer, or refuses a read, is a warning
     (`warnings`), never the row's refusal.
+  - External runners E3: a row of the list shows `label` and `describe` `{file, name, version, read,
+    cause?}` when the entry writes them
+    ([external-runner-declaration.md](external-runner-declaration.md), "Label and description").
+- **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
+  of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
+  [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
+  `irreversible`, `runtime` `optional`: `external-runner add --declaration <file> --dir
+  <name>=<absolute path>... [--id <id>]`, `external-runner update <runner> [--declaration <file>
+  --dir ...]` and `external-runner remove <runner>`. Each makes one change of `external_runners` in
+  the live file, every other value and the members' order as they were. Nothing is downloaded.
+  - **The entry.** `add` composes it from the declaration and its folders and registers it by the
+    declaration's identifier or `--id`; one that is registered already is `runner_exists`. `update`
+    with a declaration composes it again, whatever identifier the declaration has, and answers
+    `changes` `{changed, added, removed}`, paths; without one it keeps the entry (`file_list` `kept`)
+    and computes each digest it writes again from the file as it is now, a file without a digest
+    still without one and one that is gone `runner_file_unmatched`. `--dir` without `--declaration` is
+    refused (`--declaration`, `required`): the configuration keeps no folder's name, so a program
+    moved, or a new version beside the old one, is an update given its declaration again with the new
+    folders. An update that leaves the entry as it is answers `unchanged` and changes nothing.
+  - **`--plan`** (every row) writes nothing, runs no program and asks the Runtime no change. It
+    answers what the entry would be: `program`, `args` with their placeholders filled in, `files` (how
+    many), `bytes` (theirs and the program's), `files_sha256_written`, `device_access`, `max_ms`,
+    `label`, `describe`, `unchanged`, `config` as the list's, and **`entry_sha256`**: the SHA-256 of
+    the whole entry's canonical JSON (`sha256:<hex>`). From a declaration also `matched`, the files
+    each of its items matches, and `outside`, what a link led out of its folder
+    ([external-runner-declaration.md](external-runner-declaration.md), "Files", "Places and folders").
+  - **What takes effect with it.** The file may hold another runner's change that was never in effect,
+    made by hand. The Runtime takes the file whole, as a start does, so that change takes effect with
+    this one; it is not refused, since the next start would take it unasked. `--plan` and the finished
+    change name every such runner in `also_takes_effect`: rows `{runner, change, undo_takes_back}`,
+    `change` `add`, `remove` or `update` as the running Runtime sees it, `undo_takes_back` always
+    `false`: `undo` applies the file from before this change, which holds the others too, so they stay
+    in effect. `[]` when there is none; `null` when no Runtime answered (none runs, or its
+    configuration could not be read, which is a warning): the next start reads the whole file. A
+    difference elsewhere in the file is not in it: it stops the row, below.
+  - **`--expect <digest>`** is that `entry_sha256`, required by an `add` and by an `update` that
+    changes the entry ([lab-two-entries.md](lab-two-entries.md) §5): an entry lets a program run
+    beside a device, and this holds what is registered to what was looked at, its arguments and its
+    device access too. Without it the row is refused (`--expect`, `required`); when the entry composed
+    now has another, `runner_entry_changed` (`expected_sha256`, `actual_sha256`), also when the entry
+    composed now is the one registered already and nothing would change. `remove` takes none.
+  - **With a Runtime running** the change takes effect at once: no instance is paused, no run
+    stopped, nothing closed or started. The candidate is staged beside the live file, judged by
+    check-config, then by a dry run of `ApplyInstanceChange`
+    ([runtime-interface.md](runtime-interface.md), "The external runners"). Then, under the writer
+    lock and only onto the live file the change was composed from (else `config_base_changed`), one
+    `config_replace` operation with no hold, its input `external_runner` `{action, runner,
+    entry_sha256, replaced_entry_sha256, also_takes_effect?}`: `stage_file`, `swap_file`, and
+    `apply_change`, the apply and one read of the configuration facts with two checks, `config` (the
+    new file is in use) and `external_runner` (the entry in effect is the one written, or none after a
+    removal); one that fails is `post_check_failed` (`failed_checks`), the file kept. The answer has
+    `backup`, `runtime_running`, `applied`, `also_takes_effect` and the steps `check_config`,
+    `dry_run`, `apply`. A change the Runtime's configuration has already (the file held one that was
+    never in effect) swaps the file alone, `applied` `false`.
+  - **It never restarts a Runtime.** What only a restart would take stops the row with nothing
+    swapped, and `next` names `config replace` of the candidate, for a person to choose: a Runtime
+    whose manifest declares less than `runtime-client` 38 is `interface_edge` (`edges`), not asked; a
+    live file that differs from the one in use in anything else too (`not_single_instance`), or a
+    Runtime that answers it does not make the change, is `config_refused_by_target` caused by that
+    answer.
+  - **A runner in use.** A runner a registered run's package names is neither removed nor replaced:
+    the apply is refused, the file put back, and the row ends `config_refused_by_target` with the
+    runs' instances as `aliases`, caused by `external_runner_in_use`, whose `keys` name the runners
+    in use: this one, or another whose change would take effect with it. Nothing is waited for. An
+    update of `label` or `describe` alone replaces no runner and is made whatever runs.
+  - **With none running**, after the stopped rule (`owner_lock_held`, `runtime_running`,
+    `processes_unreadable`), the swap alone (steps `check_config`, `swap`); the next start reads the
+    file.
+  - **`op resume`** of an apply with no answer checks the change when the Runtime uses the new file,
+    sends the apply again when it does not, ends a refusal that was recorded, and with no Runtime
+    answering is done unchecked, `next` naming the start and the undo.
+  - **`undo`** is allowed after the apply too: made backwards, the change is gone. The file is put
+    back, and when the Runtime answering uses the change (it applied it, or started on the file) the
+    file from before is applied to it and checked; with none running the file alone. So it is after an
+    apply with no answer, whatever the Runtime shows: it may still be making the change. A runner in
+    use refuses the undo as it refuses a removal, the change standing as it did; `undo` again once the
+    runs named ended. A live file that is neither version is another hand's: `config_base_changed`,
+    nothing moved. One that is the version from before already (`backup` copied back by hand) is taken
+    as put back: the rest is done as above, and an undo refused then leaves that file and nothing
+    under way. The answer's `external_runner` is `{runner, undone, applied, also_takes_effect?}`,
+    `applied` whether a running Runtime took the file from before; the runners that took effect with
+    the change stay in effect and are named again.
+  - **How long it can be undone.** As every undo, only the newest operation's, and `up` is one: a
+    change made while no Runtime ran is undone before the `up` after it, or, when the watchdog or a
+    start without the installer started the Runtime, as long as no other operation followed.
+  - **What a removal leaves.** Only the entry goes; the last one leaves an empty section. The folder
+    the Runtime keeps for the runner's process stays, whatever is in it, and is named (`work_dir`
+    `{path, exists}`). `named_by` `{packages, unread}` names the installed packages with an external
+    step of the runner, a hint that refuses nothing: a run of one ends `external_runner_unknown`
+    before any device is reached. `unread` names what could not be read, a configured standard-pack
+    root that is not there too; a configuration that names no such root has both empty.
+  - **`--config <file>`** changes that candidate in place of the root's own configuration, as the
+    list reads one: no install root is needed, no Runtime asked and no operation journalled, so an
+    installer registers a program before the first start. The version before is kept as
+    `<file>.prev-<ms>` (`backup`); check-config is the caller's to run, as before any first start. It
+    is for a configuration no Runtime was started with yet, and for a copy: it takes no lock, journals
+    nothing and tells a Runtime nothing. The configuration of the root the program runs in is no
+    candidate (`--config`, `unusable`), and while which file that is cannot be told (the root's
+    selection or configuration does not read) no file is one, that failure the cause; a root that has
+    no configuration yet has none of its own. Another root's configuration the program knows only by
+    what is beside it: a file below the folder of an install root is refused `owner_lock_held` while
+    the owner lock of the state root it names is held (`processes_unreadable` when that cannot be
+    read). The configuration of a root whose Runtime is stopped is not told from a candidate there:
+    use that root's own program without the option.
 - **`state-root claim [--new-identity]`** (Workflow #453 S12, since 0.12.60; register §1.368;
   [state-root-installation.md](state-root-installation.md), "Handing a state root over"; the
   coordinator's rulings on board #453, not the owner's words). `writes`, `irreversible`, `runtime`
@@ -3676,6 +3781,17 @@ the fragment registers, names the command.
   `install_command_refused` takes the existing key `external_runner`; the existing
   `config_unreadable`, and `external_runner_unavailable`, the start's warning, as the check's top;
   the vocabulary `config_in_effect`, the words of the answers' `in_effect`; no code or key is new.
+- **External runners E3** (since 0.12.191; "Changing one external runner"): the locations
+  `install_external_runner_add`, `install_external_runner_remove` and
+  `install_external_runner_update`; `install_refusal` `runner_exists` (`path`, `external_runner`),
+  `runner_declaration_invalid` (`path`, `json_pointer`), `runner_file_unmatched` (`path`,
+  `json_pointer`), `runner_files_too_many` (`path`, `count`, `limit_count`) and `runner_entry_changed`
+  (`external_runner`, `expected_sha256`, `actual_sha256`), each before anything is written, and
+  `runner_not_registered` of a removal and an update too; `install_command_refused` takes the
+  existing keys `json_pointer`, `limit_count`, `expected_sha256` and `actual_sha256`, and
+  `install_command_done` `external_runner`; the existing `config_refused_by_target`,
+  `interface_edge`, `config_base_changed`, `post_check_failed`, `operation_unfinished` and the stopped
+  rule's three; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

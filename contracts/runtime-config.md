@@ -143,7 +143,7 @@ Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-l
 `external_runners` (object, default `none`, not settable: read at the assembly of a file, a
 start's or, Workflow #501 E1, an applied one's; "External runners" below), reported in `config.parameters.top_level` only for a file that names it; the
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
-`handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
+`handshake_ms` among them, and (External runners E3, revision 67) `label` and `describe`, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
 The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-level
 `frame_retention_diagnostic_max_age_days` (integer `1..=3650`, default `none`, settable, read at
@@ -1182,12 +1182,14 @@ a file that does not name it keeps its revision.
 | `emulator_control.restart_attempts` | integer `1..=100`, the most starts of one configured instance's stopped emulator by the watch within `restart_window_ms` (emu-watch R3) | `3` | yes |
 | `emulator_control.restart_window_ms` | milliseconds `60000..=86400000`, the window `restart_attempts` counts in | `1800000` | yes |
 | `emulator_control.start_commit_reserve_bytes` (#503 MEM, since 0.12.102) | integer `0..=1099511627776`, the host's available commit, in bytes, an automatic emulator start requires; `0` checks nothing | `17179869184` | yes |
-| `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing | `30000` | yes |
+| `emulator_control.start_spacing_ms` (#503 MEM, since 0.12.102) | milliseconds `0..=600000`, how long after the latest emulator Start of any kind returned an automatic start may go on, on the Runtime clock; `0` spaces nothing (the default was `30000` before 0.12.191) | `120000` | yes |
 | `emulator_control.relief_commit_bytes` (#503 MEM-R, since 0.12.105) | integer `0..=1099511627776`, the relief line, in bytes: below the lesser of it and `start_commit_reserve_bytes` for the confirm time the Runtime stops one emulator that runs nothing; `0` turns relief off | `6442450944` | yes |
 | `emulator_control.relief_confirm_ms` (#503 MEM-R, since 0.12.105) | milliseconds `0..=600000`, how long the available commit stays below the relief line at every sample before relief acts, on the Runtime clock; `0` acts at the first sample below it | `30000` | yes |
 | `emulator_control.start_ramp_ms` (#503 MEM-4, since 0.12.120) | milliseconds `0..=3600000`, how long after an emulator's Start of any kind returned the start gate still counts its share, on the Runtime clock; `0` counts none | `300000` | yes |
 | `emulator_control.start_ramp_reserve_bytes` (#503 MEM-4, since 0.12.120) | integer `0..=1099511627776`, the share, in bytes, the start gate adds to `start_commit_reserve_bytes` for each emulator of another instance than the asker's whose Start returned within `start_ramp_ms` and that no Stop has returned stopped since; `0` adds none | `6442450944` | yes |
 | `emulator_control.end_unstoppable_instance` (#503 EMU-UNSTOP, since 0.12.128) | boolean: whether a restart whose old emulator still runs at `restart_exit_wait_ms` ends the instance's one own emulator process and waits again (since 0.12.139, EMU-HANG H1, so does an automatic Stop: the idle action's `stop_emulator`), and every Stop reads the instance's processes first; `false` leaves both out | `true` | yes |
+| `emulator_control.start_memory_reserve_bytes` (#503 MEM-5, since 0.12.191) | integer `0..=1099511627776`, the host's available physical memory, in bytes, an automatic emulator start waits for, at most `start_memory_wait_ms`; `0` checks nothing | `6442450944` | yes |
+| `emulator_control.start_memory_wait_ms` (#503 MEM-5, since 0.12.191) | milliseconds `1000..=3600000`, how long at most an automatic start waits for that memory before it goes on all the same, on the Runtime clock | `600000` | yes |
 
 A value outside its range is `config_value_invalid` (`out_of_range`, with `range_min` and
 `range_max`) at start, in `check-config` and in `ConfigureSettings`; a value that is no integer is
@@ -1256,6 +1258,17 @@ an emulator started again counted once from its latest Start. Either key `0`, or
 `0`, turns the share off. Both keys are settable and read at every ask of the gate; no
 per-instance form; no cross-key rule refuses a value; `hidden` in the console's tiers, as the
 gate's. A file that names neither keeps its revision, and the defaults file's values apply.
+
+**The physical memory an automatic start waits for (#503 MEM-5, since 0.12.191; `actingd-config`
+revision 66; [emulator-control.md](emulator-control.md), "Physical memory").** An automatic emulator
+start the commit and the spacing let go on also waits while the host's available physical memory is
+below `start_memory_reserve_bytes`, for at most `start_memory_wait_ms` from when the memory first
+held it, and then goes on all the same. `start_memory_reserve_bytes` `0` turns the check off and
+reads nothing; the wait takes no `0`, so it always ends. The recovery ladder's emulator-restart rung
+and a person's, an agent's or the Lab's control are never held for it. Both keys are settable and
+read at every tick of the waiting claim; no per-instance form; no cross-key rule refuses a value;
+`hidden` in the console's tiers, as the gate's. A file that names neither keeps its revision, and
+the defaults file's values apply.
 
 **The end of an instance's own emulator process (#503 EMU-UNSTOP, since 0.12.128; `actingd-config`
 revision 43; [emulator-control.md](emulator-control.md), "Restart" and "An instance's own
@@ -3068,8 +3081,16 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
   "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
   "device_access": "lent", "capture_interval_ms": 1000,
-  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824}}}}
+  "probe": {"level": "events", "max_events": 10000, "max_bytes": 1073741824},
+  "label": "<one line, optional>",
+  "describe": {"file": "<absolute path of one of the files above>",
+               "name": "<JSON pointer>", "version": "<JSON pointer>"}}}}
 ```
+
+The Lab writes an entry from a declaration and changes one without a restart (`external-runner add`,
+`remove` and `update`, External runners E3; [install-cli.md](install-cli.md), "Changing one external
+runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
+hand all the same.
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
   defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
@@ -3135,6 +3156,13 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `max_events`, the most events one step keeps, 1 to 1000000, by default 10000; `max_bytes`, the
   most bytes one step keeps, events and images together, 1048576 to 8589934592, by default
   1073741824. Like the rest of the section it is not settable.
+- **For a person** (External runners E3, since 0.12.191, `actingd-config` 67). `label`, one line
+  of 1 to 128 bytes, is the name the runner is shown by; `describe` says where the program's own name
+  and version are read: `file`, the absolute path of the runner's program or of one of its `files`,
+  and `name` and `version`, JSON pointers into it, all three required in it. Both are optional. The
+  Runtime checks their shape, records them with the section and reads neither for a run; it never
+  opens `describe.file` for them. The Lab reads the file when it answers. A file that changes these
+  two alone in a runner replaces no runner, so its apply is not refused while a run uses it.
 - **Refusals**, at a start and in check-config, each `config_value_invalid` naming
   `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
@@ -3144,7 +3172,10 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `probe.max_bytes` out of its range `out_of_range` (with `range_min`, `range_max`); a
   `device_access` other than `lent` and `proxy` `device_access_unknown`; a `probe.level` other than
   `off`, `events` and `frames`
-  `probe_level_unknown`. Each also names the runner (`external_runner`) and, for a mistake of its
+  `probe_level_unknown`; (External runners E3) a `label` that is not one line of its length
+  `label_invalid`, a `describe.name` or `describe.version` that is no JSON pointer to a member
+  `pointer_invalid`, and a `describe.file` the runner does not register
+  `describe_file_unregistered`. Each also names the runner (`external_runner`) and, for a mistake of its
   `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
   program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
   itself the mistake, and a section of another JSON type name no runner.
@@ -3189,7 +3220,11 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
   it before going back below 0.12.165. A Runtime before 0.12.169 (Workflow #501 P2,
   `actingd-config` 51) refuses a runner whose `device_access` is `proxy` or that names
-  `capture_interval_ms`: take both out before going back below it.
+  `capture_interval_ms`: take both out before going back below it. A Runtime before 0.12.191
+  (External runners E3, `actingd-config` 67) refuses a runner that names `label` or `describe`, and
+  with it, as with each of these, the whole file: it does not start (`config_value_invalid`,
+  `member_unknown`), where a runner whose files do not pass is only set aside. Take both members out
+  of every runner before going back below it (an update from a declaration without them does).
 
 ## Facts
 

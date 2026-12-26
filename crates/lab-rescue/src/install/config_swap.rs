@@ -344,7 +344,7 @@ pub(crate) fn base_moved(operation: &Operation<'_>) -> Option<Outcome> {
 }
 
 /// Whether the file at `path` holds `sha256` (lowercase hex), or is not there when that is none.
-fn file_is(path: &Path, sha256: Option<&str>) -> bool {
+pub(crate) fn file_is(path: &Path, sha256: Option<&str>) -> bool {
     match sha256 {
         Some(sha256) => files::sha256_file(path).is_ok_and(|(actual, _)| actual == sha256),
         None => !path.exists(),
@@ -588,6 +588,9 @@ pub(crate) const REMOVED_INPUT: &str = "instance_remove";
 /// `changed_members` the Runtime's dry run named, whether the instance is held first (`quiet`) and
 /// then the hold's `pause_reason`.
 pub(crate) const CHANGED_INPUT: &str = "instance_change";
+/// External runners E3: the input of a `config_replace` journal that records the change of an
+/// external runner's entry (`super::runner_edit::Composed::record`).
+pub(crate) const RUNNER_INPUT: &str = "external_runner";
 
 /// Workflow #479 INST-H: the binding file's two steps as the journal plans them: the file and its
 /// part in their ordinary spelling, their SHA-256 (none for a file that is not there), and the
@@ -795,13 +798,12 @@ fn steps(
         };
         let swap = swap_of(true).unwrap_or(steps.len());
         let bindings_swap = swap_of(false);
-        steps.push(super::instance_change::planned(
-            candidate,
-            &staged.added,
-            swap,
-            bindings_swap,
-            kind,
-        ));
+        steps.push(if staged.input == Some(RUNNER_INPUT) {
+            // External runners E3: the change of the external runners, of no instance.
+            super::runner_change::planned(candidate, &staged.added, swap)
+        } else {
+            super::instance_change::planned(candidate, &staged.added, swap, bindings_swap, kind)
+        });
     }
     // The hold stays after the checks: the module reads `alive` first, then releases it. Workflow
     // #513 B1-3b: a removal's hold goes with the instance its apply removes. Workflow #513 B1-4: a
@@ -1013,6 +1015,45 @@ pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
         })
         .map(|step| step.n)
         .collect()
+}
+
+/// External runners E3: whether another hand put the file from before the configuration's swap step
+/// `n` of `operation` back already, as a person who copies the kept copy over the live file does: the
+/// file is that version, and the operation's own is nowhere (its part went in with the swap).
+/// [`put_back`] keeps the operation's version in its part and fails without one, whatever is run
+/// after it, so its callers ask this first; there is then nothing to put back, and nothing for
+/// [`swap_again`] to swap in.
+pub(crate) fn back_already(operation: &Operation<'_>, n: usize) -> Result<bool, Outcome> {
+    let paths = operation.paths();
+    let intent = operation.intent::<SwapIntent>(n)?;
+    Ok(!paths.step(&intent.part).exists()
+        && intent
+            .old_sha256
+            .as_deref()
+            .is_some_and(|old| file_is(&paths.step(&intent.dst), Some(old))))
+}
+
+/// External runners E3: the configuration's swap step `n` of the `config_replace` `operation` done
+/// again after [`put_back`] put it back, for an undo the running Runtime refused: the file from
+/// before the operation kept aside again, the operation's own renamed in from its part. Each half is
+/// done only while it is missing; one that leaves another file there is `build_invalid` naming it.
+pub(crate) fn swap_again(operation: &Operation<'_>, n: usize) -> Result<(), Outcome> {
+    let paths = operation.paths();
+    let command = operation.journal().kind.location();
+    let intent = operation.intent::<SwapIntent>(n)?;
+    let dst = paths.step(&intent.dst);
+    super::update::swap(
+        command,
+        &dst,
+        &paths.step(&intent.part),
+        intent.old.as_deref().map(|old| paths.step(old)),
+        || Ok(()),
+    )?;
+    if file_is(&dst, Some(intent.sha256.as_str())) {
+        Ok(())
+    } else {
+        Err(super::refusal(command, InstallRefusal::BuildInvalid).path(&dst))
+    }
 }
 
 /// Workflow #513 B1-2 fix round 1 (the coordinator's ruling 37): the configuration's swap step `n`

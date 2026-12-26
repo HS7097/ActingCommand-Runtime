@@ -1419,3 +1419,13 @@ tests = [
     "actingcommand-contract::lib::runtime::task_pause_lift::tests::task_lift_c1_the_request_and_its_answer_take_the_closed_words_only",
 ]
 incident = ["TASK-LIFT"]
+
+# gate_color_evidence: the evidence of the two color judgements (`ledger` 19; the coordinator's rulings of 12-26, question 1; contracts/component-interfaces.md, the ledger row of revision 19; contracts/task-diagnostic-stream.md, the `target` row), shape and reader only, no writer: a target row without `color_share` and `color_compare` is byte for byte the literal a Runtime of revision 18 writes and reads back to itself (c1); a row with the share, with the comparison in luma and with the one per channel reads back typed and writes the same bytes (c2); in each a member too many, a member of the other measure and a missing one are refused, and an unknown measure (c3).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::event::gate_color_evidence::color_evidence_c1_a_row_without_the_members_keeps_its_bytes",
+    "actingcommand-contract::lib::event::gate_color_evidence::color_evidence_c2_a_row_with_either_member_reads_back_typed_and_writes_the_same_bytes",
+    "actingcommand-contract::lib::event::gate_color_evidence::color_evidence_c3_a_member_too_many_or_too_few_is_refused",
+]
+incident = ["color judgements S2"]

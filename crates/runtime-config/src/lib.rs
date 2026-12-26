@@ -158,8 +158,8 @@ pub use execution::{
     InstanceExecutionFile, LoadingFile, LoadingModeConfig, ScanFile, SmoothedRetryFile,
 };
 pub use external_runners::{
-    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerFile,
-    RunnerProbe, RunnerRefusal, VerifiedRunner,
+    DeviceAccess, EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, ProbeLevel, RunnerDescription,
+    RunnerFile, RunnerProbe, RunnerRefusal, VerifiedRunner,
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
@@ -281,6 +281,11 @@ mod gate_479_tpl_allow;
 // #503 MEM-4: the start gate's two keys of the share of the emulators just started.
 #[cfg(test)]
 mod gate_503_mem4;
+
+// #503 MEM-5: the two keys of the physical memory an automatic start waits for, and the spacing's
+// default.
+#[cfg(test)]
+mod gate_503_mem5;
 
 // #503 EMU-UNSTOP: the switch of the end of an instance's own emulator process.
 #[cfg(test)]

@@ -3636,6 +3636,14 @@ tests = [
 ]
 incident = ["#501 P2"]
 
+# External runners E3 (contracts/runtime-config.md, "External runners"; actingd-config 67): a runner's optional label and describe are taken as written and kept in the section in effect, absent when left out; a label that is not one line of 1 to 128 bytes is label_invalid, a describe without a member required_missing, with another member_unknown, with a relative file path_not_absolute, with a text that is no JSON pointer pointer_invalid and with a file the runner does not register describe_file_unregistered, each naming the runner
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_501_s2::e3_a_runners_label_and_description_are_kept_as_written_and_checked",
+]
+incident = ["External runners E3"]
+
 # Who asked for the shutdown a formal close followed (contracts/runtime-watchdog.md, "Exit codes"; contracts/runtime-interface.md, "Who asked for an accepted shutdown"), on fixture state roots and logs with fixed times read by the observation status reads: a formal close whose closed owner's log holds runtime_shutdown_accepted, as the Runtime writes it, before runtime_stopped has last_shutdown with requested_at_unix_ms, request_id, source, actor, channel and via each equal to the line's and completed_at_unix_ms the close record's closed_at_unix_ms, and no other member; a request that passed no door has no channel and no via; a close record without its time gives no completed_at_unix_ms; a log without the line, or with only one that holds no envelope, gives none and no attention; a line whose source, actor, channel, via, request_id or at_unix_ms is missing or outside its words gives none and exactly one attention, watchdog_shutdown_line_unrecognised (warning; log, name); an earlier owner's log with the line and this owner's without, or no log of this owner while row 6′ reads the earlier one, gives none; a live Runtime gives none though its observation holds the line; in every case the decision's envelope is watchdog_formal_close (watchdog_alive for the live one) with its values only
 [[gate]]
 coverage = "Y"
@@ -3953,6 +3961,54 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_external_e2::external_e2_r1_the_newest_run_of_each_runner_is_the_first_that_carries_its_tag",
 ]
 incident = ["External runners E2"]
+
+# External runners E3 (since 0.12.191; contracts/external-runner-declaration.md), a declaration read against its folders, on made-up files. Names match whatever their case, exclude takes files out and names an item that took none, and the files are in the order of their relative path in lowercase, each once, the program not among them, each item's files counted (d1); the digests are of the program and every file, or of none (d2); the three placeholders become canonical absolute paths, a file that is not registered and any other brace refused (d3); four folders are taken, one of them used by an argument alone, a missing and an unused one refused by name (d4); label and describe are written with the entry and shown by a plan and by the list with the name and version read, what cannot be read said and refusing nothing (d5); 512 files are taken and 513 refused with both numbers (d6); every other mistake is runner_declaration_invalid with its place, an item that matches nothing runner_file_unmatched, a shape a start refuses caused by config_value_invalid (d7); a program, a file and an argument's folder that a junction leads out of the folder their place names are taken and named, each with its item and where it is, in the plan and in the finished add, and ** does not enter that junction and says so (d8)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d1_names_match_in_any_case_and_the_files_are_sorted_and_listed_once",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d2_the_digests_are_of_every_file_and_the_program_or_of_none",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d3_the_placeholders_become_canonical_paths_and_no_other_brace_passes",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d4_four_folders_are_taken_and_a_missing_or_unused_one_is_named",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d5_the_label_and_the_programs_own_name_and_version_are_shown",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d6_five_hundred_and_twelve_files_are_the_most",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d7_every_mistake_of_a_declaration_is_refused_with_its_place",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_d8_what_a_link_leads_out_of_its_folder_is_named_with_where_it_is",
+]
+incident = ["External runners E3"]
+
+# External runners E3 (since 0.12.191; contracts/install-cli.md, "Changing one external runner"; contracts/lab-operations.json, external-runner add, remove and update), the rescue module on a temporary root whose fake Runtime compares the file a change names with the configuration it uses; nothing is started or waited for. A plan writes nothing, runs nothing and asks nothing, and expect takes its digest alone: none, another one, and that one once a file changed are refused with nothing written (p1); a digest that is not the entry's is refused by an update that would change nothing too, of the root's configuration and of a candidate (p2). Other runners the file has otherwise than the Runtime are named, each added, removed or updated, by the plan, the finished add and its undo, which leaves them in effect (o1). With a Runtime running each change is a dry run, a swap and an apply with its two checks, no instance paused and nothing closed, every other value and the members' order as they were, and a removal names the working folder and the package that names the runner (h1); a runner in use has the file put back byte for byte, the instances named, nothing unfinished (h2); an apply with no answer is checked, sent again, or with no Runtime ended unchecked by op resume (h3); each check fails alone (h4); a runner that was only in the file is taken out of it with no apply, and put back into it with none (h5); a refusal that was recorded, the operation stopped before or after the file was put back, is ended by op resume with nothing sent or swapped again (r1). undo of an applied change puts the file back and applies it, with the Runtime stopped the file alone, and with the runner in use is refused with the change standing (u1); it applies to a Runtime that started on a change made while none ran, and never over another hand's file (u2); of an apply with no answer it applies the file from before whatever the Runtime shows, one still making the change ending on that file too (u3); the kept copy copied back by hand leaves neither an undo nor op resume unable to end (u4). A Runtime that declares runtime-client 37, and one whose configuration differs elsewhere too, stop the row with nothing swapped, held or closed and next naming config replace of the candidate (s1). With none running the file alone is swapped under the stopped rule (c1). With --config a candidate is changed without a root, the version before kept, never the root's own configuration (k1). The section in effect is read from its row of the top-level parameters' fact (v1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_p2_a_digest_that_is_not_the_entrys_is_refused_when_nothing_changes_too",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_o1_other_runners_that_take_effect_with_the_change_are_named_beforehand",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_h1_add_update_and_remove_take_effect_without_a_restart",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_h2_a_runner_in_use_has_the_file_put_back_and_its_instances_named",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_h3_an_apply_with_no_answer_is_finished_by_op_resume",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_h4_each_check_after_the_apply_fails_alone",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_h5_a_runner_that_was_never_in_effect_leaves_the_file_alone_changed",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_r1_a_refusal_that_was_recorded_is_ended_and_nothing_is_done_twice",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_u1_an_undo_puts_the_file_back_and_applies_it",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_u2_an_undo_judges_the_file_and_the_runtime_as_they_are_now",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_u3_an_undo_of_an_apply_with_no_answer_applies_the_file_from_before",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_u4_the_kept_copy_copied_back_by_hand_keeps_nothing_from_ending",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_s1_what_only_a_restart_takes_stops_and_names_config_replace",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_c1_with_no_runtime_the_file_alone_is_swapped",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_k1_a_candidate_is_changed_without_a_root_and_the_roots_own_file_is_none",
+    "actingcommand-lab-rescue::lib::install::gate_external_e3::external_e3_v1_the_section_in_effect_is_read_from_its_row_of_the_facts",
+]
+incident = ["External runners E3"]
+
+# External runners E3 (since 0.12.191; contracts/install-cli.md, "Changing one external runner"), which file --config may name, as the real actinglab finds it out where it and the MCP server enter the rescue module. Placed as tools\actinglab.exe of a made-up root it changes a candidate while the root has no configuration yet; the root's own is refused unusable by its path, in another case, by a relative path and through a junction; once that file holds what the root cannot be located by, it and any other file are refused with that failure as the cause, each file as it was. Run outside any root it refuses a root's configuration owner_lock_held while the owner lock of the state root it names is held, takes the same content outside the root meanwhile, and that file once the lock is free
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::external_runner_candidate::a_roots_own_configuration_is_no_candidate_nor_is_any_file_while_it_cannot_be_told",
+    "actingcommand-actinglab::external_runner_candidate::a_file_beside_a_runtime_that_runs_is_no_candidate_from_outside_its_root_either",
+]
+incident = ["External runners E3"]
 
 # Workflow #501 E1 (0.12.190; the coordinator's rulings of 12-26 on adding and removing external runners, under the owner's direction that it needs no restart; runtime-client 38; contracts/runtime-interface.md, "The external runners"; contracts/runtime-config.md, "External runners"): a file that differs from the configuration in use in its section external_runners alone, judged and applied through the daemon's own reader (apps/actingd/src/instance_change.rs) and backend table, on real files whose programs are a few bytes nothing starts. (1) From a file without the section, the first runner added, it replaced, a second added, the first removed, the last removed with the section, and the section named with no runner: each dry run and each apply answers the kind external_runners with no instance and the runners that differ (the section's own name when none does), a dry run leaves the configuration facts as they were, an apply records the section, the file's hash and the subsystem row, and the host closed and started from the file on disk holds the same configuration facts. (2) A runner added beside A's entry changed, beside a new entry and beside another top-level key is not_single_instance naming the section in a dry run and an apply, nothing changed; added alone it is applied. (3) The only runner's program written over since the start, so that a reading of the file finds the subsystem row external_runners off: a fixture added and then removed is still applied without a restart. (4) An Android handset's row bound again since the start: an instance added is unsupported_change naming it, a runner added is the external runners' change in a dry run and an apply's read, and once that file is taken in use an instance added to it is still refused for that row, and is an add once the row is back
 [[gate]]
