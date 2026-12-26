@@ -14,7 +14,9 @@ use crate::codes::ActingctlCode;
 use crate::watchdog::decide::LiveOwner;
 use crate::watchdog::start::{StartedProcess, StartedState, Target};
 use actingcommand_contract::outcome::{Detail, Outcome};
-use actingcommand_contract::{InstanceChange, InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{
+    InstanceChange, InstanceChangeKind, RunnerPausedTask, SchedulingPauseReason,
+};
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
 use actingcommand_runtime_client::ClientCode;
@@ -1383,6 +1385,9 @@ pub(super) struct FakeRuntime {
     /// (none by default), while there are any no runner is removed or replaced.
     pub(super) in_use: RefCell<Option<Value>>,
     pub(super) runner_users: RefCell<Vec<String>>,
+    /// External runners E4: the tasks a pause still holds, which the Runtime names to an apply that
+    /// asks for them alone (none by default).
+    pub(super) paused_tasks: RefCell<Vec<RunnerPausedTask>>,
     /// External runners E3: the change a [`FakeChange::Late`] is still making: the file as the
     /// Runtime read it, and its hash.
     late: RefCell<Option<(Value, String)>>,
@@ -1572,6 +1577,7 @@ impl FakeRuntime {
             sets_at_apply: RefCell::new(Vec::new()),
             in_use: RefCell::new(None),
             runner_users: RefCell::new(Vec::new()),
+            paused_tasks: RefCell::new(Vec::new()),
             late: RefCell::new(None),
         }
     }
@@ -1721,6 +1727,7 @@ impl FakeRuntime {
                 .get(alias)
                 .and_then(|id| serde_json::from_value(json!(id)).ok()),
             changed_members: Vec::new(),
+            paused_tasks: Vec::new(),
         }
     }
 
@@ -1807,6 +1814,7 @@ impl FakeRuntime {
             instance_alias: None,
             instance_id: None,
             changed_members,
+            paused_tasks: Vec::new(),
         })
     }
 
@@ -2454,6 +2462,17 @@ impl RuntimeLink for FakeRuntime {
         Ok(self.catalog.borrow().clone())
     }
 
+    /// External runners E4: an apply, answered as any other with the tasks of `paused_tasks` too.
+    fn apply_runner_change(
+        &self,
+        state_root: &Path,
+        config_sha256: &str,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        let mut change = self.apply_instance_change(state_root, config_sha256, None, false)?;
+        change.paused_tasks = self.paused_tasks.borrow().clone();
+        Ok(change)
+    }
+
     /// Workflow #513 B1-2: listed in `calls` as `dry run <hash>` or `apply <hash>`, answered as
     /// the next of `changes` says.
     fn apply_instance_change(
@@ -2556,6 +2575,7 @@ impl RuntimeLink for FakeRuntime {
                 instance_alias: Some(alias),
                 instance_id: serde_json::from_value(entry["instance_id"].clone()).ok(),
                 changed_members: Vec::new(),
+                paused_tasks: Vec::new(),
             })
         };
         // Fix round 1 (ruling 38): each failure taken as the module's own link takes it.
@@ -2595,6 +2615,7 @@ impl RuntimeLink for FakeRuntime {
                         .get(alias)
                         .and_then(|id| serde_json::from_value(json!(id)).ok()),
                     changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
+                    paused_tasks: Vec::new(),
                 })
             }
             FakeChange::HeldBy(alias, hold) => Err(ChangeFailed::of(
@@ -2629,6 +2650,7 @@ impl RuntimeLink for FakeRuntime {
                     } else {
                         Vec::new()
                     },
+                    paused_tasks: Vec::new(),
                 })
             }
             FakeChange::AppliedThenRefused(problem) => {

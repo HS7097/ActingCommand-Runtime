@@ -450,6 +450,7 @@ impl HostShared {
     /// every refusal is Denied `instance_change_refused` with no record, and a failure of the
     /// host's own fails the request as any request's own failure does. Workflow #513 B1-1b: an
     /// apply is `instance_add.rs`'s (Workflow #513 B1-3a: a removal's, `instance_remove.rs`'s).
+    /// External runners E4: `with_paused_tasks` is an apply's alone; a dry run answers no such task.
     pub(super) fn apply_instance_change(
         &self,
         original: &RuntimeRequest,
@@ -457,9 +458,16 @@ impl HostShared {
         config_sha256: &str,
         part: Option<&str>,
         dry_run: bool,
+        with_paused_tasks: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         if !dry_run {
-            return self.apply_instance_change_live(original, validated, config_sha256, part);
+            return self.apply_instance_change_live(
+                original,
+                validated,
+                config_sha256,
+                part,
+                with_paused_tasks,
+            );
         }
         let _gate = lock(
             &self.instance_change_gate,
@@ -658,7 +666,8 @@ impl HostShared {
     }
 }
 
-/// The answer of a judged file: its hash, its kind, the instance and the members.
+/// The answer of a judged file: its hash, its kind, the instance and the members (External runners
+/// E4: no paused task; an apply of the runners that is asked for them adds them).
 pub(super) fn instance_change(candidate: ReassembledCandidate, dry_run: bool) -> InstanceChange {
     let (instance_alias, instance_id) = match candidate.instance {
         Some((alias, instance_id)) => (Some(alias), Some(instance_id)),
@@ -671,5 +680,6 @@ pub(super) fn instance_change(candidate: ReassembledCandidate, dry_run: bool) ->
         instance_alias,
         instance_id,
         changed_members: candidate.changed_members,
+        paused_tasks: Vec::new(),
     }
 }

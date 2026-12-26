@@ -2062,6 +2062,30 @@ impl RuntimeClient {
         part: Option<&str>,
         dry_run: bool,
     ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
+        self.apply_instance_change_asking(config_sha256, part, dry_run, false)
+    }
+
+    /// External runners E4 (`runtime-client` 40): the apply of [`Self::apply_instance_change`] that
+    /// also asks for the tasks a pause of their own rule still holds over an external runner it
+    /// registered (`InstanceChange.paused_tasks`, empty when there is none). Send it only to a Runtime
+    /// whose manifest declares `runtime-client` 40 or later: one that does not know the member drops
+    /// the connection, nothing applied, which this call reports as `runtime_operation_unsupported`.
+    pub fn apply_instance_change_with_paused_tasks(
+        &self,
+        config_sha256: &str,
+    ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
+        self.apply_instance_change_asking(config_sha256, None, false, true)
+    }
+
+    /// The change of the file whose hash is `config_sha256`, the paused tasks asked for or not
+    /// (`with_paused_tasks`): an answer names some only when it was asked.
+    fn apply_instance_change_asking(
+        &self,
+        config_sha256: &str,
+        part: Option<&str>,
+        dry_run: bool,
+        with_paused_tasks: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::InstanceChange> {
         const OPERATION: Location = ClientLocation::RuntimeApplyInstanceChange.location();
         match self.send_or_dropped(
             OPERATION,
@@ -2069,12 +2093,14 @@ impl RuntimeClient {
                 config_sha256: config_sha256.to_owned(),
                 part: part.map(str::to_owned),
                 dry_run,
+                with_paused_tasks,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
                 RuntimeResult::InstanceChangeApplied { change }
                     if change.config_sha256 == config_sha256
                         && change.dry_run == dry_run
+                        && (with_paused_tasks || change.paused_tasks.is_empty())
                         && change.is_well_formed() =>
                 {
                     Ok(change)

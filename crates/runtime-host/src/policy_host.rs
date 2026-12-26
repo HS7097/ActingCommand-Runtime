@@ -8393,6 +8393,37 @@ impl PolicyHost {
         self.control.pair_pause(task_id, instance_id)
     }
 
+    /// External runners E4: each pair the decision memory holds paused
+    /// ([`PolicyControlState::held_pauses`]) whose paused run ended for want of one of the external
+    /// runners `runners` ([`crate::failure_pacing::unusable_runner`] of its execution record in the
+    /// dispatch journal), with that runner, in order of task and instance. Read, never judged: a pause
+    /// the next lift check would lift is named too.
+    pub(crate) fn pauses_over_runners(
+        &self,
+        runners: &BTreeSet<String>,
+    ) -> Vec<actingcommand_contract::RunnerPausedTask> {
+        self.control
+            .held_pauses()
+            .into_iter()
+            .filter_map(|(task_id, instance_alias, decision_id)| {
+                let execution = self
+                    .seen_dispatches
+                    .get(&decision_id)
+                    .and_then(|dispatch| dispatch.execution.as_ref())?;
+                let PolicyExecutionOutcome::Failed { failure } = &execution.outcome else {
+                    return None;
+                };
+                let runner = crate::failure_pacing::unusable_runner(&failure.outcome)
+                    .filter(|runner| runners.contains(*runner))?;
+                Some(actingcommand_contract::RunnerPausedTask {
+                    instance_alias,
+                    task_id,
+                    external_runner: runner.to_owned(),
+                })
+            })
+            .collect()
+    }
+
     /// A pause lifted by hand: the pause of the dispatch `decision_id` is lifted, its record
     /// written or found ([`PolicyControlState::note_pause_lifted`]).
     pub(crate) fn note_pause_lifted(&mut self, decision_id: &str) {

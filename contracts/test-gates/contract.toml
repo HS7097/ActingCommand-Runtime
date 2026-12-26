@@ -1248,6 +1248,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::instance_change::tests::external_e4_c1_a_change_applied_without_asking_for_paused_tasks_is_the_one_before",
+]
+incident = ["External runners E4"]
+
 # HOLD-WAIT T5 (runtime-client 24; the coordinator's ruling HW5; contracts/scheduling-pause.md, "Operations and origin gate"; contracts/runtime-config.md, install.stop.drain_timeout_ms): the Runtime takes PauseScheduling.drain_timeout_ms 1000, 600001 and 3600000 in both modes and refuses 999 and 3600001 invalid_scheduling_pause_drain_timeout, the mode's two words written as revision 12 writes them, the player hold's bound still 600000; the configuration key allows exactly the same bounds (each taken as written, one past either refused out_of_range). Adapted: runtime-client's gate_c1::gate_a_pause_waits_its_drain_plus_30_s_grace_plus_io asks the receipt wait at 1000, 600000 and 3600000 ms (drain plus 30 s grace plus IO, no shorter bound of the client's); actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([12, 24])
 [[gate]]
 coverage = "Y"

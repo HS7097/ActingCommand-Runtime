@@ -7994,3 +7994,13 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::e1_7_a_run_the_policy_dispatched_uses_its_runner",
 ]
 incident = ["#501 E1"]
+
+# External runners E4 (since 0.12.192; contracts/policy-suspension.md, "A pair whose runs keep failing", Released by its external runner; contracts/runtime-interface.md, "The external runners"), a manual clock and no sleep. On #501 E1's bench with the policy fixture's one instance, each run evaluated, admitted and settled with the outcome the kernel gives a run that ended for want of its runner: a runner registered releases the pair that waited over external_runner_unknown naming it, its failures in a row kept, and the next evaluation dispatches it before its old wait's end; a pair that waits over another runner, one that waits over another failure and one another failure paused stay exactly as they were; a task its own rule paused over the runner stays paused, the one the answer names, and a restart of the applied file holds it too (e4_8). Over external_runner_hash_mismatch: a label releases nothing, a removal releases nothing, another entry releases the pair over that runner alone, the removed one registered again the other; the evaluation after it and the first one after a restart dispatch the same task (e4_9). The memory alone: of a pair set aside and one that waits over the runner both are released, their failures in a row and against them kept, and four others (a first failure over it, which waits for nothing; another runner; another failure; a latest failure that is another) and a change that registers none leave everything as it was (pace_e4)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_those_a_rule_paused",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_waited_for_it",
+    "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone",
+]
+incident = ["External runners E4"]
