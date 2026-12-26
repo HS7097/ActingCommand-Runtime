@@ -1585,9 +1585,9 @@ is asked for the book.
     | `stopped_by` | why it is stopped | `stopped` |
 
   - `stopped_by` is a closed list. A row's own end, by its word (`end_reason`): `run_unbooked`,
-    `underflow`, `max_runs`, `takeover`, `outside_input`, `restart`. Else what keeps a row that did
-    not end from being taken as it stands: `book_unwritten` (a write of the book failed and the key
-    was not read since), `book_unreadable` (the stored book could not be read, so which runs it had
+    `underflow`, `max_runs`, `takeover`, `outside_input`, `restart`, `turns_uncounted` (Workflow #522
+    BOOK-B4b-1). Else what keeps a row that did not end from being taken as it stands:
+    `book_unwritten` (a write of the book failed and the key was not read since), `book_unreadable` (the stored book could not be read, so which runs it had
     booked is not known), `switched_off` (the switch was turned off and the key, booked before, was
     not read since) and `past_capacity` (the booked amount is past the constant capacity of a pool
     read from the key). A row that ended says its own end, whatever else holds. There is no `drift`:

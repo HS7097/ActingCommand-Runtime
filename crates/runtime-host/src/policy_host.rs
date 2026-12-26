@@ -7439,17 +7439,25 @@ impl PolicyHost {
         &self,
         context: &PolicyRunContext,
     ) -> RuntimeHostResult<Vec<OutcomeKeyReference>> {
+        Ok(self
+            .dispatched_catalog(context, HostLocation::ReadPolicyOutcomeKeys)?
+            .compiled()
+            .outcome_key_references(Some(context.catalog_task_id())))
+    }
+
+    /// The catalog pinned for `context`'s dispatch, the one it was judged by, whatever catalog is in
+    /// force now; `operation` reads it.
+    pub(crate) fn dispatched_catalog(
+        &self,
+        context: &PolicyRunContext,
+        operation: impl Into<Location>,
+    ) -> RuntimeHostResult<Arc<LoadedCatalog>> {
         self.validate_run_context(context)?;
         let loaded = self.store.load_generation(context.catalog.catalog_hash())?;
         if loaded.generation() != &context.catalog {
-            return Err(fatal(
-                HostCode::PolicyRunCatalogIdentityMismatch,
-                HostLocation::ReadPolicyOutcomeKeys,
-            ));
+            return Err(fatal(HostCode::PolicyRunCatalogIdentityMismatch, operation));
         }
-        Ok(loaded
-            .compiled()
-            .outcome_key_references(Some(context.catalog_task_id())))
+        Ok(loaded)
     }
 
     pub(crate) fn referenced_outcome_keys_for_completed_run(

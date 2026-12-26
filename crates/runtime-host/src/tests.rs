@@ -1248,6 +1248,9 @@ mod gate_522_book_b4a;
 // admission of an instance's book where it is on: what a row says of its key, a write that failed, a
 // book it cannot read, the switch turned off, the views and a restart.
 mod gate_522_book_b4a3;
+// Workflow #522 BOOK-B4b-1: turns a booking does not count are never booked as one, a catalog changed
+// under a run hides none of its task's keys, and which packages a real reading has proved.
+mod gate_522_book_b4b1;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

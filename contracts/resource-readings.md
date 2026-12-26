@@ -726,6 +726,22 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   (`ResourceBookingConfirmed`, in memory only, on the frame it finished on); a linear step that
   arrives on an ending page confirms nothing. A confirmation that does not match its frame is the
   book's alone: the run goes on, its own bookings book nothing and their rows stop.
+
+  Turns (Workflow #522 BOOK-B4b-1; the coordinator's rulings of 12-26 on B4b, question 5). A run may
+  make several turns, and a booking counts them only where each turn confirms what it counts. The
+  kernel reads from the package how it makes its turns:
+
+  | The package | A booking per confirmation | A booking per run |
+  |---|---|---|
+  | takes no number of turns: a run is one turn (a constant press count or cap is part of it) | books | books |
+  | makes them one after another: the rounds of a `loop`, or designated effects whose `max_repeats` is read from a fact | books, on an operation of the loop's body or on such an effect; on any other, not | does not book |
+  | sets the number on one page and confirms once, or cannot be told: `presses` read from a fact or `{"maximum": true}`, a select step whose policy reads a value of the dispatch, an external step's `{var:<name>}` argument | does not book | does not book |
+
+  The last two rows hold for a run that may make more than one: one its dispatch told a `run_cap`
+  other than 1 or `spend_bounded` `false`, one no policy dispatched, and every run of a package that
+  takes a number from elsewhere too (an `integer` variable, another number of the dispatch, a stored
+  fact). Any other run made one turn and books as the first row. What is not booked is never booked as
+  one turn: it stops the row ("Stopping" below, `turns_uncounted`). The declaration is not refused.
 - **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
   its changes in the order they were confirmed (a booking of the run at the run's end) on the row
   in force that rests on the record the key held before the run. A run counts once even with no
@@ -763,7 +779,13 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
   consumes or produces the key's pool with no booking of it (ruling 12) and an adjustment of a key
   with no booking whose run cannot book it ends the row in force that rests on the record the key
-  held before the run (`run_unbooked`). A run of no catalog task submitted from outside (a
+  held before the run (`run_unbooked`). Which keys its catalog task changes is read from the catalog
+  its dispatch was judged by, noted then, and from the one in force at its end (Workflow #522
+  BOOK-B4b-1), so a catalog changed while it ran hides none; when the first could not be read, the
+  run ends every row in force of a key it does not book. A run that succeeded on an outcome each
+  booking of the key lists, but made turns one of them does not count ("Counting" above), ends that
+  row `turns_uncounted` instead, and so says the ended row its own reading of the key gets ("Opening
+  a row" above). A run of no catalog task submitted from outside (a
   client's, the Lab's `run start`) ends every row in force of a key its package does not book
   (ruling 3). A run the Runtime starts itself (a startup package, a return home when idle or on a
   ladder, a ladder's other rungs) books nothing and stops nothing, as a layer of a scheduled run
@@ -824,7 +846,9 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   noted, read or written. A run of a package that books nothing on an instance that holds no book
   reads that it holds none and nothing more, but when it read a key itself it may have changed
   after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
-  still writes nothing. An input no run sent and a takeover read the
+  still writes nothing. Once books are in use, and for a run whose package books, a scheduled run's
+  dispatch reads its catalog task once in the catalog it was judged by (Workflow #522 BOOK-B4b-1). An
+  input no run sent and a takeover read the
   instance's book and stop there unless it holds a row in force (the second fix round's ruling
   16).
 - **The Lab's checks** (Workflow #522 BOOK-B6, since 0.12.190). `actinglab standard-pack check` and
@@ -870,7 +894,10 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   bookings confirmed on or before the reading's frame, at that confirmation's frame, `d_1 … d_n`
   (a booking `per` `"run"` is booked at the run's end, after every reading, and a change confirmed
   after the frame is booked on the row the reading opens, as above). When a confirmation of such a
-  run could not be counted, the expectation is unknown and nothing is compared. A key that no
+  run could not be counted, the expectation is unknown and nothing is compared; nor is it known
+  (Workflow #522 BOOK-B4b-1) when turns a booking of the key does not count ("Counting" above) may
+  have been made by the reading's frame: a booking of the run, or one whose operation was confirmed on
+  or before it. A key that no
   `ledger_fact` pool which regenerates reads must read exactly `V + d_1 + … + d_n`.
 - **A regenerating key** (the coordinator's rulings of 12-20 on B3, rulings 22 and 28; wide rather
   than a false drift): a key whose regenerating pools all have one rule (`amount` every `per_ms`)
@@ -910,6 +937,16 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   when below. The reading and the expectation are in no failure record (the reading is in its own
   fact record); the daemon's log line names the code, the operation, the instance and the key, no
   number.
+- **Proved** (Workflow #522 BOOK-B4b-1; the coordinator's rulings of 12-26 on B4b, question 4). A
+  comparison has three ends: a match, a drift, and none made, which is never a match. A match proves,
+  for the key on the instance, every package content that booked a change on the row since it opened,
+  and the content of the reading's own run when the expectation held a change of it; a run that
+  counted and booked no change proves nothing. A drift takes that back from every content that booked
+  on the row and from the reading's own (from every content of the key when who booked on the row is
+  not known). It is kept in memory alone: a start knows none, a package whose content changed is
+  another content, and a write of the book the store refused proves nothing and still takes back.
+  Nothing reads it: no evaluation, admission or view differs by it. A regenerating key matches
+  anywhere in its range, so a match of it shows less the wider the range is.
 - **Nothing of the run changes.** The readings are published, and the run's terminal, receipt and
   other records written, exactly as without a book: the comparison is planned in the book's write
   before the terminal, its warning written after it. What goes wrong on its path (a lock, a catalog

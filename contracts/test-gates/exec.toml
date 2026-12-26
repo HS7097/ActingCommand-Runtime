@@ -3140,6 +3140,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
+# Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 5; contracts/resource-readings.md, "Bookings", Counting): how a package makes the turns its run is told to make, read from its task: no number, a constant press count and a constant cap are one run; a loop's rounds by its body's operations and designated effects whose cap a fact gives by those effects, one by one; a press count a fact gives, the dialog's maximum, a select whose policy reads a value of the dispatch and an external step's variable on one page, inside a loop too; a number another value than run_cap and spend_bounded gives (a variable, a stored fact, another amount of the dispatch) is told apart from a name
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-execution-kernel::lib::contained_task::gate_506_loop::gate_522_book_b4b1::book_b4b1_k1_how_a_package_takes_its_turns",
+]
+incident = ["#522 BOOK-B4b-1"]
+
 # Workflow #453 S8 (0.12.60; register §1.355; brief rd-1114/brief-453-s7s8-vision-manifest.md; contracts/package-reference.md, the answer of actinglab standard-pack check): standard-pack check of an installed game root answers models, the union of the models its packs' recognition packs name in their OCR and NN targets, each {model_ref, model_sha256, packages}, read from the packages its cross-check admitted: three source packs, two naming one model in an OCR target each and one of them a second model, the third none, give the two models, the second's reference first by its bytes, the shared one once with both packages in package_id order; a root whose one pack has no recognition target answers models [], the member present; on the existing CFL-2 fixture (bundle.json only) the answer's bytes before models, its last member, are status, root, game, root_files, pack_count and warnings in that order, the fixture's one warning, and models names its one model with its one pack. A task source declares no NN target, so a prepared package whose recognition pack has two OCR targets of one model and an NN target of another lists both models, each once, the NN model's reference first, in the package and in the descriptor the cross-check reads
 [[gate]]
 coverage = "Y"

@@ -6,7 +6,7 @@
 //
 // - the Runtime's write reads the record, changes one row and publishes the whole book, and a
 //   second write in the same millisecond is taken;
-// - a stored record the version 1 format cannot read (a member missing, a member of another type,
+// - a stored record the format cannot read (a member missing, a member of another type,
 //   another version, two rows of one key) is no book: the next write replaces it whole and records
 //   one `resource_book_record_unreadable`, and the host goes on;
 // - a client's publication of the key, and the Runtime's ordinary path, are refused
@@ -92,6 +92,7 @@ fn booked(
         base_event: base_event.to_owned(),
         base_value,
         base_observed_at_unix_ms: BASE_OBSERVED_MS,
+        regenerated: 0,
         gains,
         losses,
         value: base_value + gains - losses,
@@ -111,6 +112,7 @@ fn held(base_event: &str, base_value: i64, as_of: u64) -> ResourceBookRow {
         base_event: base_event.to_owned(),
         base_value,
         base_observed_at_unix_ms: BASE_OBSERVED_MS,
+        regenerated: 0,
         gains: 0,
         losses: 0,
         value: base_value,
@@ -132,6 +134,7 @@ fn ended(as_of: u64) -> ResourceBookRow {
         base_event: "event-c".to_owned(),
         base_value: 40,
         base_observed_at_unix_ms: BASE_OBSERVED_MS,
+        regenerated: 0,
         gains: 10,
         losses: 0,
         value: 50,
@@ -321,7 +324,7 @@ fn book_b1_t1_the_runtime_writes_the_whole_book_and_changes_one_row() {
     host.close().expect("close the host");
 }
 
-// A stored record the version 1 format cannot read whole, as another writer could leave it, is no
+// A stored record the format cannot read whole, as another writer could leave it, is no
 // book: the read says why, and the next write takes no row of it, replaces it whole with the book it
 // writes and records one Warning `resource_book_record_unreadable` with the instance, the problem
 // and what it names, and nothing that is an amount. The host goes on: it is not latched, the
@@ -348,7 +351,7 @@ fn book_b1_t2_an_unreadable_record_is_no_book_and_the_next_write_replaces_it() {
     let mut later = header.clone();
     later.insert(
         "schema_version".to_owned(),
-        FactScalar::String("actingcommand.resource-book.v2".to_owned()),
+        FactScalar::String("actingcommand.resource-book.v3".to_owned()),
     );
     let cases = [
         (
@@ -373,7 +376,7 @@ fn book_b1_t2_an_unreadable_record_is_no_book_and_the_next_write_replaces_it() {
             ResourceBookProblem::VersionUnknown,
             None,
             None,
-            Some("actingcommand.resource-book.v2"),
+            Some("actingcommand.resource-book.v3"),
         ),
         (
             "two rows of one key",
