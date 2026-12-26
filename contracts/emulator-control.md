@@ -1455,7 +1455,7 @@ waits for the instance (read from the scheduler) records `reason: "already_runni
 the same queue and is judged against the cool-down again when it gets the key. Scheduling
 pause, shutdown or capacity denial suppresses admission (`admission_denied`); so ends a ladder that
 waits behind an instance's pause when a change of the instance's entry replaces its application
-(Workflow #513 B1-4, since 0.12.191; [runtime-interface.md](runtime-interface.md), "A change of an
+(Workflow #513 B1-4, since 0.12.192; [runtime-interface.md](runtime-interface.md), "A change of an
 entry").
 
 Workflow #489 AVAIL-1 (since 0.12.76; [scheduling/README.md](scheduling/README.md), "An

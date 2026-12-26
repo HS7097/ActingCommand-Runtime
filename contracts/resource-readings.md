@@ -793,7 +793,7 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
   below is done the same whether it is on or off.
 
-  Shown (Workflow #522 BOOK-B5-1, since 0.12.191; `runtime-client` revision 39; the coordinator's
+  Shown (Workflow #522 BOOK-B5-1, since 0.12.192; `runtime-client` revision 39; the coordinator's
   rulings of 12-26 on B5): a view of the application's pools that asks for it says beside each reading
   what the scheduler reads of its key instead: the booked amount, whether a gain no page has shown is
   in it, the reading it rests on, when it was last set and how many runs were booked, or that the key

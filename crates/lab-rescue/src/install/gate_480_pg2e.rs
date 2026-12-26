@@ -137,7 +137,7 @@
 // rows that state it (revision 25 its floor, revision 38 the range); the second asks the update from
 // the build before this one, now [18, 37], and the way back to it; the third asks the same refused
 // edge on [18, 38] (I [18, 38] in the refused row).
-// Workflow #522 BOOK-B5-1 (0.12.191; the `runtime-client` row of revision 39) raises `max` to 39 and
+// Workflow #522 BOOK-B5-1 (0.12.192; the `runtime-client` row of revision 39) raises `max` to 39 and
 // keeps the floor: this build declares [18, 39]. The first test, renamed for the range it asserts,
 // reads it and the rows that state it (revision 25 its floor, revision 39 the range); the second asks
 // the update from the build before this one, now [18, 38], and the way back to it; the third asks the

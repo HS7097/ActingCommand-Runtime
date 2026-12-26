@@ -1148,7 +1148,7 @@ it with the dry run's steps and checks. It applies one change: one emulator or f
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
 `host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
 B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
-0.12.191) one whose entry changed, as "A change of an entry" below says; anything else (no change,
+0.12.192) one whose entry changed, as "A change of an entry" below says; anything else (no change,
 an iOS handset, an Android handset the file binds to no device) is
 `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
@@ -1281,7 +1281,7 @@ store, the ledger's history and the decision memory are not touched, as a restar
 them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
 of the removed one, a fence included, comes with it.
 
-**A change of an entry** (Workflow #513 B1-4, since 0.12.191; no revision changes, no record kind
+**A change of an entry** (Workflow #513 B1-4, since 0.12.192; no revision changes, no record kind
 is new). An apply whose file differs from the configuration in use by members of one instance's
 entry, its alias and id as they were, changes the instance where it is: it stays registered, no
 other instance is paused, stopped or touched, nothing is paused globally, and what the Runtime holds
@@ -1562,7 +1562,7 @@ is asked for the book.
     pool is shown by its id.
 
   No line of the pool (trigger, stop, hard) is in a row: only the evaluation computes them.
-- **The resource book** (Workflow #522 BOOK-B5-1, since 0.12.191; `runtime-client` revision 39; the
+- **The resource book** (Workflow #522 BOOK-B5-1, since 0.12.192; `runtime-client` revision 39; the
   coordinator's rulings of 12-26 on B5). `PoolView {instance_alias, with_book: true}` also answers
   what the application's resource book ([resource-readings.md](resource-readings.md), "Bookings")
   makes the scheduler read. Without `with_book` (or with `false`) the request and its answer are byte

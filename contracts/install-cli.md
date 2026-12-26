@@ -1416,7 +1416,7 @@ restore` ([lab-operations.json](lab-operations.json)).
     (its `config.selection`); `next` names `op resume` of an unfinished operation, and `instance
     add` of the alias again of an ended one: a new instance, what the fact store keeps by the
     alias still there.
-  - **Replacing the configuration without a restart** (Workflow #513 B1-4, since 0.12.191).
+  - **Replacing the configuration without a restart** (Workflow #513 B1-4, since 0.12.192).
     `config replace <file>` and `config restore <backup>` have two paths. Once check-config passed
     the file, with a Runtime running whose manifest declares `runtime-client` 21 or later, the file
     is staged beside the live one and the Runtime is asked for its dry run (`ApplyInstanceChange`;

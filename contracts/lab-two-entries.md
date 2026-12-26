@@ -498,7 +498,7 @@ Alice's answer 4. From LAB-3, in the rescue module:
   kept build's (`install\builds\<commit>\tools\actinglab.exe`), and touches only files, the owner lock, the WMI start and the watchdog.
 - **The composites:** `deploy <tag|commit>` (stage, plan, stop with hold, apply, start, alive,
   release); `config replace <file>` (guards, stop with hold, backup kept, swap, check-config, start,
-  alive, release; never prints the file; since 0.12.191, Workflow #513 B1-4, a file that changes one
+  alive, release; never prints the file; since 0.12.192, Workflow #513 B1-4, a file that changes one
   instance's entry in what the running Runtime takes is swapped in and applied without the stop, the
   start or a hold of any other instance: [install-cli.md](install-cli.md), "Replacing the
   configuration without a restart"); `place <bundle.zip>` (plan, pause the instances bound to
