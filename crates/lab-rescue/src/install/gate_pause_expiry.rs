@@ -17,9 +17,20 @@
 // On the fake host of `fixture.rs` and its fake Runtime, whose status shows a pause with a deadline
 // as a Runtime of `runtime-client` 28 shows it on the module's connection. No device, no emulator,
 // no sleep.
+//
+// DECOUPLE B-1 (0.12.190; the coordinator's ruling 5 of 12-26; `contracts/install-cli.md`, "The
+// post-start checks (INST-2)", the row `pauses`): what a deploy's checks after the new start do with
+// a pause the close recorded (S0) that the new Runtime shows no more:
+// - a takeover's hold whose deadline came between the close and the checks, or that its agent handed
+//   back once the new Runtime was ready: the deploy is done, nothing rolled back, the row naming it
+//   in `takeovers_gone` with whether its deadline had come;
+// - any other pause, one with a takeover's reason but no deadline among them: the row fails and the
+//   deploy is rolled back;
+// - a takeover's hold still there: the row passes on equal pauses and names nothing.
+// In these the fake Runtime lifts a pause at its deadline on the fake clock (`lifts_at_deadline`).
 
 use super::fixture::{
-    BuildSpec, C1, C2, FakeHost, TAG, code, live_root, run, tree, word, write_json,
+    BuildSpec, C1, C2, FakeHost, FakeStart, TAG, code, live_root, run, tree, word, write_json,
 };
 use super::gate_421_inst5::{ADDED, add, calls, running, top_code, top_value};
 use super::gate_513_b1_3b as removal;
@@ -31,6 +42,7 @@ use crate::codes::InstallLocation;
 use crate::rescue::{self, Context};
 use actingcommand_contract::SchedulingPauseReason;
 use actingcommand_lab_ops::initiator::Initiator;
+use actingcommand_lab_ops::takeover::TAKEOVER_PREFIX;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -381,4 +393,223 @@ fn pause_expiry_an_instance_remove_is_refused_by_a_pause_with_a_deadline_on_it()
         "the configuration as it was"
     );
     assert_untouched(&host, removal::TARGET, DEADLINE);
+}
+
+/// The id of the takeover whose deadline is `deadline`, the reason of every pause it holds.
+fn takeover_id(deadline: u64) -> String {
+    format!("{TAKEOVER_PREFIX}{deadline}")
+}
+
+/// A root as [`deploy_root`] prepares it, its release a build that reads deadlines, its Runtime
+/// running `aliases` and lifting a pause at its deadline on the fake clock.
+fn taken_over_root(
+    base: &Path,
+    name: &str,
+    host: &FakeHost,
+    aliases: &[&str],
+) -> (PathBuf, PathBuf) {
+    let prepared = deploy_root(base, name, host, [2, 28]);
+    host.runtime.boot(aliases);
+    host.runtime.lifts_at_deadline.set(true);
+    prepared
+}
+
+/// The starts asked of the fake Runtime, in order, by build.
+fn spawns(host: &FakeHost) -> Vec<String> {
+    calls(host)
+        .into_iter()
+        .filter(|call| call.starts_with("spawn "))
+        .collect()
+}
+
+/// The row `pauses` of the new build's post-start checks as `line`, the answer of a deploy, lists
+/// it.
+fn pauses_row(line: &Value) -> Value {
+    line["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["step"] == "start"))
+        .and_then(|step| step["result"]["post_check"]["checks"].as_array())
+        .and_then(|checks| checks.iter().find(|row| row["id"] == "pauses"))
+        .cloned()
+        .unwrap_or_else(|| panic!("the row pauses: {line}"))
+}
+
+/// The instance pauses S0 holds in the journal of the deploy `line` answers: as its close read them
+/// just before it stopped the Runtime.
+fn s0_pauses(root: &Path, line: &Value) -> Value {
+    let id = top_value(line, "install_operation_id")
+        .as_str()
+        .unwrap_or_else(|| panic!("an operation id: {line}"));
+    let bytes = fs::read(
+        root.join("install")
+            .join("operations")
+            .join(format!("{id}.json")),
+    )
+    .expect("the journal");
+    let journal: Value = serde_json::from_slice(&bytes).expect("journal JSON");
+    journal["s0"]["pauses"]["instances"].clone()
+}
+
+/// `line` is a deploy of C2 done, C2 the one build started, and the pause of `neutral.a`, its own,
+/// handed back; nothing was asked of `neutral.b`, which the takeover held.
+#[track_caller]
+fn assert_deployed(host: &FakeHost, line: &Value, exit: u8) {
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(top_code(line), "install_command_done", "{line}");
+    assert_eq!(top_value(line, "commit_sha"), C2, "{line}");
+    assert_eq!(spawns(host), [format!("spawn {C2}")], "nothing rolled back");
+    assert_eq!(*host.runtime.build.borrow(), C2);
+    assert_eq!(host.runtime.pause_of("neutral.a"), None);
+    let asked = calls(host);
+    assert!(
+        !asked.iter().any(|call| call.contains("neutral.b")),
+        "{asked:?}"
+    );
+}
+
+// Expired on the way: the close still reads the takeover's hold, and its deadline comes while the new
+// build starts, so that its Runtime does not hold it.
+#[test]
+fn pause_expiry_a_takeover_whose_deadline_comes_during_a_deploy_does_not_roll_it_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) =
+        taken_over_root(temp.path(), "expired", &host, &["neutral.a", "neutral.b"]);
+    // A minute ahead: past everything before the close, which moves the fake clock a millisecond per
+    // read, and before the new build is ready, two minutes after its spawn.
+    let deadline = host.now_unix_ms() + 60_000;
+    let id = takeover_id(deadline);
+    host.runtime.pause_until("neutral.b", &id, deadline);
+    host.runtime
+        .starts
+        .borrow_mut()
+        .push_back(FakeStart::Ready { after_ms: 120_000 });
+
+    let (deployed, exit) = deploy(&host, &root, &release);
+
+    assert_eq!(
+        s0_pauses(&root, &deployed),
+        json!([{"alias": "neutral.b", "reason": id, "revision": 1,
+            "expires_at_unix_ms": deadline}]),
+        "the close read the hold and its deadline: {deployed}"
+    );
+    assert_eq!(host.runtime.pause_of("neutral.b"), None, "it ended itself");
+    let row = pauses_row(&deployed);
+    assert_eq!(row["result"], "pass", "{row}");
+    assert_eq!(
+        row["values"]["takeovers_gone"],
+        json!([{"alias": "neutral.b", "reason": id, "expires_at_unix_ms": deadline,
+            "expired": true}]),
+        "{row}"
+    );
+    assert_deployed(&host, &deployed, exit);
+}
+
+// Handed back on the way: the new Runtime restored the takeover's hold, and its agent hands it back
+// once that Runtime is ready, before the checks read its status.
+#[test]
+fn pause_expiry_a_takeover_handed_back_before_a_deploys_checks_does_not_roll_it_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = taken_over_root(
+        temp.path(),
+        "handed-back",
+        &host,
+        &["neutral.a", "neutral.b"],
+    );
+    let deadline = host.now_unix_ms() + 3_600_000;
+    let id = takeover_id(deadline);
+    host.runtime.pause_until("neutral.b", &id, deadline);
+    host.runtime
+        .lifted_when_ready
+        .borrow_mut()
+        .push("neutral.b".to_owned());
+
+    let (deployed, exit) = deploy(&host, &root, &release);
+
+    assert_eq!(host.runtime.pause_of("neutral.b"), None, "handed back");
+    let row = pauses_row(&deployed);
+    assert_eq!(row["result"], "pass", "{row}");
+    assert_eq!(
+        row["values"]["takeovers_gone"],
+        json!([{"alias": "neutral.b", "reason": id, "expires_at_unix_ms": deadline,
+            "expired": false}]),
+        "{row}"
+    );
+    assert_deployed(&host, &deployed, exit);
+}
+
+// Any other pause gone in the same moment rolls the deploy back as before, and is named by no
+// `takeovers_gone`: a person's, and one that has a takeover's reason but no deadline.
+#[test]
+fn pause_expiry_another_partys_pause_gone_before_a_deploys_checks_still_rolls_it_back() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = taken_over_root(
+        temp.path(),
+        "resumed",
+        &host,
+        &["neutral.a", "neutral.b", "neutral.c"],
+    );
+    let id = takeover_id(host.now_unix_ms() + 3_600_000);
+    host.runtime.pause_as("neutral.b", "operator");
+    host.runtime.pause_as("neutral.c", &id);
+    host.runtime
+        .lifted_when_ready
+        .borrow_mut()
+        .extend(["neutral.b".to_owned(), "neutral.c".to_owned()]);
+
+    let (refused, exit) = deploy(&host, &root, &release);
+
+    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(top_code(&refused), "install_command_refused", "{refused}");
+    assert_eq!(
+        top_value(&refused, "install_refusal"),
+        "deploy_rolled_back",
+        "{refused}"
+    );
+    assert_eq!(refused["failed_checks"], json!(["pauses"]), "{refused}");
+    let row = pauses_row(&refused);
+    assert_eq!(row["result"], "fail", "{row}");
+    assert_eq!(row["values"]["expected"]["neutral.b"], "operator", "{row}");
+    assert_eq!(row["values"]["expected"]["neutral.c"], json!(id), "{row}");
+    assert!(row["values"].get("takeovers_gone").is_none(), "{row}");
+    assert_eq!(
+        spawns(&host),
+        [format!("spawn {C2}"), format!("spawn {C1}")],
+        "the previous build started again"
+    );
+    assert_eq!(*host.runtime.build.borrow(), C1);
+}
+
+// Neither: the takeover's hold is restored with its deadline still ahead, and the row judges equal
+// pauses as before, naming nothing.
+#[test]
+fn pause_expiry_a_takeover_still_held_at_a_deploys_checks_is_expected_and_not_noted() {
+    let temp = TempDir::new().expect("tempdir");
+    let host = FakeHost::new(&temp.path().join("work"));
+    let (root, release) = taken_over_root(
+        temp.path(),
+        "still-held",
+        &host,
+        &["neutral.a", "neutral.b"],
+    );
+    let deadline = host.now_unix_ms() + 3_600_000;
+    let id = takeover_id(deadline);
+    host.runtime.pause_until("neutral.b", &id, deadline);
+
+    let (deployed, exit) = deploy(&host, &root, &release);
+
+    assert_eq!(
+        host.runtime.pause_of("neutral.b").as_deref(),
+        Some(id.as_str()),
+        "still held"
+    );
+    assert_eq!(host.runtime.deadline_of("neutral.b"), Some(deadline));
+    let row = pauses_row(&deployed);
+    assert_eq!(row["result"], "pass", "{row}");
+    assert_eq!(row["values"]["expected"]["neutral.b"], json!(id), "{row}");
+    assert_eq!(row["values"]["actual"], row["values"]["expected"], "{row}");
+    assert!(row["values"].get("takeovers_gone").is_none(), "{row}");
+    assert_deployed(&host, &deployed, exit);
 }

@@ -1270,6 +1270,13 @@ pub(super) struct FakeRuntime {
     /// PAUSE-EXPIRY fix round 1: the deadline, by alias, of a pause of `pauses_at_start` that has
     /// one (another tool's or an agent's hold that ends by itself); none by default.
     pub(super) deadlines_at_start: RefCell<BTreeMap<String, u64>>,
+    /// DECOUPLE B-1: whether an instance pause whose deadline the fake clock has reached is gone, as
+    /// the real Runtime lifts it while it runs and does not restore it at a start (unset by default:
+    /// a deadline is then only shown, whatever the clock).
+    pub(super) lifts_at_deadline: Cell<bool>,
+    /// DECOUPLE B-1: the aliases whose pause its owner lifts right after the next start came ready,
+    /// before anyone reads the status (an agent's hand-back, a person's resume); none by default.
+    pub(super) lifted_when_ready: RefCell<Vec<String>>,
     /// Workflow #453 S3: the aliases whose next resume the Runtime answers by holding the instance
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
@@ -1444,6 +1451,8 @@ impl FakeRuntime {
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
             deadlines_at_start: RefCell::new(BTreeMap::new()),
+            lifts_at_deadline: Cell::new(false),
+            lifted_when_ready: RefCell::new(Vec::new()),
             holds_at_release: RefCell::new(Vec::new()),
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
@@ -1622,6 +1631,25 @@ impl FakeRuntime {
             .and_then(|pause| pause.expires_at_unix_ms)
     }
 
+    /// DECOUPLE B-1: with `lifts_at_deadline`, every instance pause whose deadline the fake clock has
+    /// reached is gone.
+    fn lift_due(&self) {
+        if !self.lifts_at_deadline.get() {
+            return;
+        }
+        let now = self.clock.get();
+        for instance in self.instances.borrow_mut().iter_mut() {
+            let due = instance
+                .pause
+                .as_ref()
+                .and_then(|pause| pause.expires_at_unix_ms)
+                .is_some_and(|deadline| deadline <= now);
+            if due {
+                instance.pause = None;
+            }
+        }
+    }
+
     /// Whether `alias` has a queued request now, on the fake clock.
     fn queued(&self, alias: &str) -> bool {
         self.queued_until
@@ -1768,6 +1796,7 @@ impl RuntimeLink for FakeRuntime {
         if !self.running.get() {
             return Ok(None);
         }
+        self.lift_due();
         let owner = self.owner.borrow().clone();
         let mut instances = self.instances.borrow().clone();
         for instance in &mut instances {
@@ -2154,6 +2183,12 @@ impl RuntimeLink for FakeRuntime {
                 match deadline {
                     Some(deadline) => self.pause_until(&alias, &reason, deadline),
                     None => self.pause_as(&alias, &reason),
+                }
+            }
+            let lifted = std::mem::take(&mut *self.lifted_when_ready.borrow_mut());
+            for instance in self.instances.borrow_mut().iter_mut() {
+                if lifted.contains(&instance.alias) {
+                    instance.pause = None;
                 }
             }
             let lost = std::mem::take(&mut *self.drops_at_start.borrow_mut());

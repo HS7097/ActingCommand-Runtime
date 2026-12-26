@@ -24,7 +24,7 @@
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
-//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`) | yes |
+//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
 //! | `no_dispatch` | no dispatch on a held instance since the start | yes |
 //! | `new_keys` | each key the update adds `default`, or `explicit` where the file names it | yes |
@@ -60,6 +60,10 @@ const PHASES: [&str; 8] = [
     "index_ms",
     "import_ms",
 ];
+
+/// DECOUPLE B-1: the member of the row `pauses` that names the takeovers' holds S0 recorded and the
+/// started Runtime shows no more, `[{alias, reason, expires_at_unix_ms, expired}]`; absent when none.
+const TAKEOVERS_GONE: &str = "takeovers_gone";
 
 /// A check's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -456,9 +460,27 @@ pub(crate) fn evaluate(
                             == Some(INSTANCE_ADDED_PAUSE_REASON)
                 })
                 .collect::<Vec<_>>();
+            // DECOUPLE B-1 (since 0.12.190; the coordinator's ruling 5 of 12-26): a takeover's hold
+            // S0 recorded that a registered instance shows no more is no failure, with no other
+            // pause in its place: its deadline came while the Runtime was down or after its start,
+            // or its agent handed it back since the start came ready. The row names each in
+            // `takeovers_gone` (absent when none). Every other pause that is missing, and every
+            // extra one, fails the row as before.
+            let takeovers_gone = hold::takeovers_of(pauses)
+                .into_iter()
+                .filter(|(alias, takeover)| {
+                    running.contains(alias.as_str())
+                        && !actual.contains_key(alias)
+                        && expected.get(alias).map(String::as_str)
+                            == Some(takeover.hold_reason().as_str())
+                })
+                .collect::<Vec<_>>();
             let mut judged = expected.clone();
             for alias in &start_paused {
                 judged.insert(alias.clone(), INSTANCE_ADDED_PAUSE_REASON.to_owned());
+            }
+            for (alias, _) in &takeovers_gone {
+                judged.remove(alias);
             }
             let global_expected = pauses["global"]["reason"].as_str().map(str::to_owned);
             let global_actual = seen
@@ -469,6 +491,21 @@ pub(crate) fn evaluate(
                 "global_expected": global_expected, "global_actual": global_actual});
             if !start_paused.is_empty() {
                 values[START_PAUSED] = json!(start_paused);
+            }
+            if !takeovers_gone.is_empty() {
+                // Whether each deadline had come, on this machine's clock, which is the Runtime's.
+                let now = host.now_unix_ms();
+                values[TAKEOVERS_GONE] = takeovers_gone
+                    .iter()
+                    .map(|(alias, takeover)| {
+                        json!({
+                            "alias": alias,
+                            "reason": takeover.hold_reason(),
+                            "expires_at_unix_ms": takeover.deadline(),
+                            "expired": takeover.deadline() <= now,
+                        })
+                    })
+                    .collect();
             }
             check(
                 "pauses",
