@@ -357,6 +357,12 @@ committed) answers `runtime_code` `backend_operation_failed` where it said the c
 `runtime_halted`; a code `execution` maps itself (`capture_failed`, ...) keeps its mapping, and
 a refusal that stays Global keeps `runtime_halted`.
 
+**A recovery ladder's renewals**: a renewal of a ladder's key that the scheduler refuses is
+`Operation`, also with a code of the Global list below (`invalid_scheduler_config`,
+`lease_expiry_overflow`): it fails the ladder's step with that code and latches nothing
+([emulator-control.md](emulator-control.md), "Rungs"). A failure of the renewal's own records (the
+ledger), of a clock or of a shared lock stays `Global`.
+
 **Device and kernel failures** (ISO-2, Runtime 0.12.13; R1, R2): a failure of the execution
 kernel (the device, its session, its capture and input backends) concerns only the session's
 instance: `RuntimeHostError::execution` tags it `Instance`, of the instance it names, else of

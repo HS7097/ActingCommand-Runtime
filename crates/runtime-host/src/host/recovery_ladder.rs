@@ -80,6 +80,7 @@ use super::contained_task::{
 };
 use super::emulator_autostart::RungGate;
 use super::entry_blocks::EntryClimb;
+use super::failure_scope::{GlobalFamily, global_family};
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::{ClaimGrantSlot, HostClaim, HostClaimAdmission};
 use super::resource_fence::manual_claim;
@@ -3541,13 +3542,21 @@ impl HostShared {
     }
 
     /// Q-5: a renewal the ladder could not make fails the step with the renewal's own refusal
-    /// (`lease_expired`, `lease_missing`); the next holding check ends the climb.
+    /// (`lease_expired`, `lease_missing`); the next holding check ends the climb. LADDER-RENEW: so
+    /// does a renewal no longer than the scheduler's heartbeat bound, which is not asked for
+    /// (`renew_host_key`), and any other refusal by the scheduler, whatever its severity
+    /// (`ladder_renewal_refusal`): the step fails with its code and the Runtime does not latch.
+    /// The ladder still holds its key then, so a failed rung is climbed past, and a hold, a
+    /// recheck's probe or a rerun ends the climb as its caller says.
     fn ladder_step_renewal(
         &self,
         key: &mut HostKey,
         lease_ttl_ms: u64,
     ) -> RuntimeHostResult<Option<RungAttempt>> {
-        match self.renew_host_key(key, lease_ttl_ms) {
+        match self
+            .renew_host_key(key, lease_ttl_ms)
+            .map_err(ladder_renewal_refusal)
+        {
             Ok(()) => Ok(None),
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                 Err(*failure.error)
@@ -5526,6 +5535,24 @@ fn drill_suppressed(reason: RecoveryLadderSuppression, until_unix_ms: u64) -> Ru
             RuntimeErrorCode::RuntimeBusy,
         ),
     }
+}
+
+/// LADDER-RENEW (`contracts/runtime-outcomes.md`, "Failure scope"): the failure of a renewal of a
+/// ladder's key as the climb meets it. A refusal the scheduler counts among its failures of the
+/// whole (its codes on the Global list) is this one renewal's: the key and every other instance
+/// are as they were. It is kept with its code, operation and terminal, no longer fatal
+/// (`Operation`), so only the ladder's step fails. Any other failure (the ledger's, a clock's, a
+/// lock's, a refusal that was not fatal) is returned as it is.
+pub(super) fn ladder_renewal_refusal(failure: RequestFailure) -> RequestFailure {
+    if global_family(failure.error.code()) != Some(GlobalFamily::SchedulerInvariant) {
+        return failure;
+    }
+    let refused = RuntimeHostError::relayed_request(
+        failure.error.code(),
+        failure.error.operation(),
+        RuntimeErrorCode::InvalidRequest,
+    );
+    RequestFailure::request(refused, failure.state, failure.terminal)
 }
 
 /// #480 PG-2b fix round 1: a failure of a rung's hand-off of its owed startup run

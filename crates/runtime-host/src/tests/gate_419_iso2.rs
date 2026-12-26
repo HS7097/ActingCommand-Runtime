@@ -76,7 +76,7 @@ fn x_recovery_off(alias: &str) -> BTreeMap<String, InstanceStuckRecovery> {
 }
 
 /// The Runtime holds no fatal state and no shutdown was requested.
-fn assert_running(host: &RuntimeHost) {
+pub(super) fn assert_running(host: &RuntimeHost) {
     assert!(
         host.fatal_error().expect("runtime health").is_none(),
         "one instance's failure latched the Runtime: {:?}",
@@ -106,7 +106,12 @@ fn direct_run(host: &RuntimeHost, alias: &str, package: &str, connection: u64) -
 }
 
 /// `alias`'s direct run of `package` completes with success.
-fn assert_run_completes(host: &RuntimeHost, alias: &str, package: &str, connection: u64) {
+pub(super) fn assert_run_completes(
+    host: &RuntimeHost,
+    alias: &str,
+    package: &str,
+    connection: u64,
+) {
     let receipt = direct_run(host, alias, package, connection);
     assert_eq!(
         receipt.state(),

@@ -2562,6 +2562,8 @@ impl RuntimeHost {
             #[cfg(test)]
             rung_step_check_hook_for_test: Mutex::new(None),
             #[cfg(test)]
+            renewal_refusal_for_test: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
             #[cfg(test)]
@@ -5274,6 +5276,17 @@ impl RuntimeHost {
             HostLocation::GateRecoveryPause,
         )? = Some(hook);
         Ok(())
+    }
+
+    /// LADDER-RENEW, test builds: where a test sets the refusal the next renewal of a Runtime-held
+    /// lease meets in the scheduler's place. A handle of its own, so that a fake device can set it
+    /// between two steps of a climb.
+    #[cfg(test)]
+    pub(crate) fn renewal_refusal_for_test(
+        &self,
+    ) -> RuntimeHostResult<Arc<Mutex<Option<SchedulerError>>>> {
+        let shared = self.shared_ref(HostLocation::RenewHeldLease)?;
+        Ok(Arc::clone(&shared.renewal_refusal_for_test))
     }
 
     /// Workflow #427-A fix 1, test builds: whether a policy dispatch could go to the instance
@@ -8385,6 +8398,10 @@ struct HostShared {
     /// gate's rerun.
     #[cfg(test)]
     rung_step_check_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// LADDER-RENEW, test only: the refusal the next renewal of a Runtime-held lease meets in the
+    /// scheduler's place.
+    #[cfg(test)]
+    renewal_refusal_for_test: Arc<Mutex<Option<SchedulerError>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]
