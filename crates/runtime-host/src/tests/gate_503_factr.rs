@@ -1278,14 +1278,17 @@ fn factr_j_a_fact_that_lists_runtime_failed_is_dropped_by_the_warning_and_counte
 // declaration says [3, 17], which the row of revision 17 states; the rows of revisions 11 to 16
 // still state theirs. Workflow #515 NAMED-TAP (renamed again, the declared range moving to
 // [3, 18], one retirement in ci/retired-gates.toml): the declaration says [3, 18], which the row of
-// revision 18 states; the rows of revisions 11 to 17 still state theirs.
+// revision 18 states; the rows of revisions 11 to 17 still state theirs. The evidence of a color
+// target's share and comparison (renamed again, the declared range moving to [3, 19], one
+// retirement in ci/retired-gates.toml): the declaration says [3, 19], which the row of revision 19
+// states; the rows of revisions 11 to 18 still state theirs.
 #[test]
-fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_18() {
+fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_19() {
     let declaration: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../distribution/windows/component-interfaces.json"
     ))
     .expect("the declaration is JSON");
-    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 18]));
+    assert_eq!(declaration["speaks"]["ledger"], serde_json::json!([3, 19]));
     let rows = include_str!("../../../../contracts/component-interfaces.md")
         .lines()
         .skip_while(|line| !line.starts_with("| `ledger` |"))
@@ -1305,6 +1308,7 @@ fn factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_
     assert!(row("16").contains("declares [3, 16]"), "{}", row("16"));
     assert!(row("17").contains("declares [3, 17]"), "{}", row("17"));
     assert!(row("18").contains("declares [3, 18]"), "{}", row("18"));
+    assert!(row("19").contains("declares [3, 19]"), "{}", row("19"));
 }
 
 // Test 12 (fix round 1, review F3): a plan that holds at the publication's time and not at its

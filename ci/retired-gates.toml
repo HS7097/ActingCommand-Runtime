@@ -4580,3 +4580,12 @@ test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_fix1_a
 ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
 reason = "Its feature is removed: the input records no pressed key, since input keyevent presses and releases it in one command."
 covered_by = "None: no key can be left down by the Runtime. The reset's lift of a finger stays with actingcommand-device::lib::capture::nemu_input::gate_hs4::hs4_nemu_reset_releases_unconfirmed_contact."
+
+# The evidence of a color target's share and comparison: host.toml, the row of #503 FACT-R (ledger
+# [3, 19]).
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_18"
+ruling = "The coordinator's rulings of 12-26 on the two color judgements, question 1 (contracts/component-interfaces.md, the ledger row of revision 19: the members color_share and color_compare of a task-diagnostic target row, declared [3, 19])"
+reason = "Renamed: the name gave the range [3, 18] the build declared since Workflow #515 NAMED-TAP, while the test asserts the declaration [3, 19] (ledger max 19), so the name said a range the build no longer declares."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_19, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 19], the rows of revisions 11 to 18 still say theirs and the row of revision 19 [3, 19]."
