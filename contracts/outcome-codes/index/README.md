@@ -39,11 +39,11 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2294 |
+| `common_causes` and `handling` both written | 2353 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 1807 |
-| `settled` | 1624 |
-| `pending` | 2481 |
+| neither written (`TBD` or empty) | 1748 |
+| `settled` | 1686 |
+| `pending` | 2419 |
 | all active codes | 4105 |
 
 ## By owner
@@ -55,15 +55,15 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
 | [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
-| [artifact-store](artifact-store.md) | 78 | 78 | 3 | 0 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 20 | 18 |
 | [contract](contract.md) | 963 | 923 | 923 | 923 |
 | [device](device.md) | 40 | 40 | 39 | 37 |
 | [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 15 | 15 |
 | [lab](lab.md) | 37 | 37 | 35 | 0 |
-| [ledger](ledger.md) | 294 | 293 | 27 | 0 |
-| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 0 | 0 |
+| [ledger](ledger.md) | 294 | 293 | 40 | 14 |
+| [ledger-forensics](ledger-forensics.md) | 52 | 52 | 14 | 14 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 1 | 0 |
 | [page-detector](page-detector.md) | 2 | 2 | 2 | 1 |
@@ -73,10 +73,10 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [resource-tooling](resource-tooling.md) | 119 | 117 | 41 | 0 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
-| [runtime-database](runtime-database.md) | 51 | 51 | 2 | 0 |
+| [runtime-database](runtime-database.md) | 51 | 51 | 17 | 16 |
 | [runtime-host](runtime-host.md) | 1305 | 1219 | 429 | 47 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
 | [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4273 | 4105 | 2294 | 1624 |
+| all | 4273 | 4105 | 2353 | 1686 |
