@@ -40,6 +40,13 @@
 //!   of the key, so no other run opens a row on that reading. A recognition maintenance package's
 //!   reading is none of these and opens rows as before.
 //!
+//! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
+//!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
+//!   write holds none of what was booked: a row this run stops, and one already stopped, rests on
+//!   the run's last write of the key when that write replaced the record the row rested on, its sums
+//!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one no
+//!   run booked on holds nothing: neither follows a write.
+//!
 //! A run the host starts itself (a startup package, a return home, a ladder's rung) never comes
 //! here (the second fix round's ruling 12): it books nothing and stops nothing.
 //!
@@ -55,7 +62,10 @@
 //!   above). A key no pool that regenerates reads must read exactly that; a key one rule of
 //!   regeneration of exactly the instance's scope reads lies in a range walked forward change by
 //!   change ([`expected_range`], the coordinator's rulings of 12-20 on B3, ruling 28); a key of any
-//!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading.
+//!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading. Nor
+//!   is a key a timeline reset cleared between the row's base and the reading (Workflow #522
+//!   BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6; [`RunBooking::resets`]): the row's
+//!   value is of before the reset, so the reading neither drifts from it nor matches it.
 //! - **Drifted.** A reading outside its expectation ends the row (`drift`), resting on the reading,
 //!   so no row opens on it; the run's end tells how far outside it lay ([`BookDrift`]), never the
 //!   reading or the expectation. A later reading of the key in the same run is the next real
@@ -453,6 +463,11 @@ pub(crate) struct RunBooking {
     /// Workflow #522 BOOK-B3 (ruling 22): how each key of `readings` is compared, as the catalog in
     /// force says; a key not here is not compared.
     pub(crate) rules: BTreeMap<String, BookRule>,
+    /// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 6): when a timeline reset
+    /// of the catalog in force last cleared each key of `readings`, at or before its reading's
+    /// frame; a key not here was cleared by none. A row whose base was observed at or before that
+    /// instant is not compared.
+    pub(crate) resets: BTreeMap<String, u64>,
 }
 
 impl RunBooking {
@@ -483,7 +498,9 @@ impl RunBooking {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookWrite {
     /// The write's word in its snapshot id: `booked` when a run booked a key, else the reason of
-    /// the first row it stopped; `None` when no row changed (only `unwritten` is to be told).
+    /// the first row it stopped, else (Workflow #522 BOOK-B4a-1) of the first row stopped before it
+    /// that it moved to its own write of the key; `None` when no row changed (only `unwritten` is to
+    /// be told).
     pub(crate) write: Option<ResourceBookWrite>,
     /// The keys whose row ended `underflow`, each with the runs its row had booked: a Warning
     /// `resource_book_underflow` each.
@@ -644,7 +661,9 @@ pub(crate) fn drift_of(reading: i64, (lower, upper): (i128, i128)) -> Option<i64
 /// reading of `fact_key` compared with the stored row `row`, when it is in force and rests on the
 /// record the reading replaced: on a mismatch, the row ended `drift` (by the run) resting on the
 /// reading, so no row opens on it, what the warning names, and whether a later reading of the run
-/// superseded it. `None` when it matches or is not compared: no such reading or row, no rule of
+/// superseded it. `None` when it matches or is not compared: no such reading or row, a timeline
+/// reset of the key between the row's base and the reading (Workflow #522 BOOK-B4a-1; as an
+/// evaluation judges it, a base observed at the reset's very millisecond is before it), no rule of
 /// the key, a reading that is no integer, a confirmation of the run that could not be counted.
 fn reconciled(
     run: &RunBooking,
@@ -656,6 +675,13 @@ fn reconciled(
     let row = row.filter(|row| {
         row.state == ResourceBookState::InForce && row.base_event == reading.replaced
     })?;
+    if run
+        .resets
+        .get(fact_key)
+        .is_some_and(|reset| row.base_observed_at_unix_ms <= *reset)
+    {
+        return None;
+    }
     let rule = *run.rules.get(fact_key)?;
     let value = reading.value?;
     let changes = expected_changes(run, declared, reading.observed_at_unix_ms)?;
@@ -697,6 +723,40 @@ fn ended(
         }),
         ..row.clone()
     }
+}
+
+/// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 3): the event of the run's
+/// last write of the key (`trail`) when the run's adjustments wrote over the record `row` rests on,
+/// which a stopped row then rests on: that record holds nothing of what was booked on the row. `None`
+/// when the run wrote nothing over it (no write, a reading of its own, a write on another record, a
+/// write whose event has no text), for a row no run booked on, whose record is good as it is, and
+/// for one that ended `drift`, which rests on a real reading.
+fn written_over<'a>(row: &ResourceBookRow, trail: Option<&'a KeyTrail>) -> Option<&'a str> {
+    let trail = trail?;
+    let TrailRoot::PreRun(replaced) = &trail.root else {
+        return None;
+    };
+    let drifted = row
+        .end
+        .as_ref()
+        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
+    (*replaced == row.base_event && row.runs > 0 && !drifted && !trail.last_event.is_empty())
+        .then_some(trail.last_event.as_str())
+}
+
+/// [`ended`] by the run `by`, resting on the run's last write of the key when that replaced the
+/// record the row rested on ([`written_over`]).
+fn ended_by_run(
+    row: &ResourceBookRow,
+    trail: Option<&KeyTrail>,
+    reason: ResourceBookEndReason,
+    by: Option<&str>,
+) -> ResourceBookRow {
+    let mut ended = ended(row, reason, by);
+    if let Some(event) = written_over(row, trail) {
+        ended.base_event = event.to_owned();
+    }
+    ended
 }
 
 /// A new row in force of no run yet: it rests on `base_event` and its base is the reading of
@@ -805,6 +865,9 @@ enum KeyOutcome {
     Booked(ResourceBookRow),
     Stopped(ResourceBookRow, ResourceBookEndReason),
     Underflow(ResourceBookRow, u32),
+    /// Workflow #522 BOOK-B4a-1: a row stopped before the run, for the reason it names, moved to the
+    /// run's last write of the key ([`written_over`]); nothing else of it changed.
+    Followed(ResourceBookRow, ResourceBookEndReason),
 }
 
 /// Plans a run's end on `book` (see the module documentation), with `bases` the active record of
@@ -822,6 +885,7 @@ pub(crate) fn book_run(
         return None;
     }
     let mut write = None;
+    let mut followed = None;
     let mut underflows = Vec::new();
     let mut unwritten = Vec::new();
     let mut drifts = Vec::new();
@@ -841,6 +905,14 @@ pub(crate) fn book_run(
                     ResourceBookWrite::Stopped(ResourceBookEndReason::Underflow),
                 )
             }
+            KeyOutcome::Followed(row, reason) => {
+                if book.set_row(&fact_key, row).is_ok() {
+                    followed = followed.or(Some(ResourceBookWrite::Stopped(reason)));
+                } else {
+                    unwritten.push(fact_key);
+                }
+                continue;
+            }
         };
         if book.set_row(&fact_key, row).is_err() {
             unwritten.push(fact_key);
@@ -854,6 +926,8 @@ pub(crate) fn book_run(
             (kept, _) => kept,
         };
     }
+    // A write that only moved stopped rows is named by the reason of the first of them.
+    let write = write.or(followed);
     (write.is_some() || !unwritten.is_empty() || !drifts.is_empty()).then_some(BookWrite {
         write,
         underflows,
@@ -1009,7 +1083,7 @@ fn book_key(
             let runs = row.runs.saturating_add(1);
             if !new && most_runs.is_some_and(|most| runs > most) {
                 return Some(KeyOutcome::Stopped(
-                    ended(&row, ResourceBookEndReason::MaxRuns, by),
+                    ended_by_run(&row, trail, ResourceBookEndReason::MaxRuns, by),
                     ResourceBookEndReason::MaxRuns,
                 ));
             }
@@ -1017,7 +1091,7 @@ fn book_key(
             else {
                 let runs = row.runs;
                 return Some(KeyOutcome::Underflow(
-                    ended(&row, ResourceBookEndReason::Underflow, by),
+                    ended_by_run(&row, trail, ResourceBookEndReason::Underflow, by),
                     runs,
                 ));
             };
@@ -1068,13 +1142,27 @@ fn book_key(
     }
     // Not booked: the row in force on the record the key held before the run ends; a run of no
     // catalog task ends every row in force of a key it does not book (ruling 3).
-    let ends = row.filter(|row| {
-        rests(row)
-            || (run.any_key && declared.is_empty() && row.state == ResourceBookState::InForce)
-    })?;
-    Some(KeyOutcome::Stopped(
-        ended(ends, ResourceBookEndReason::RunUnbooked, by),
-        ResourceBookEndReason::RunUnbooked,
+    let row = row?;
+    if rests(row) || (run.any_key && declared.is_empty() && row.state == ResourceBookState::InForce)
+    {
+        return Some(KeyOutcome::Stopped(
+            ended_by_run(row, trail, ResourceBookEndReason::RunUnbooked, by),
+            ResourceBookEndReason::RunUnbooked,
+        ));
+    }
+    // Workflow #522 BOOK-B4a-1: a row stopped before the run goes where the run's writes took the
+    // record it rests on, whatever the run's end.
+    let end = row
+        .end
+        .as_ref()
+        .filter(|_| row.state == ResourceBookState::Ended)?;
+    let base_event = written_over(row, trail)?.to_owned();
+    Some(KeyOutcome::Followed(
+        ResourceBookRow {
+            base_event,
+            ..row.clone()
+        },
+        end.reason,
     ))
 }
 
