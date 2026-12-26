@@ -4666,6 +4666,9 @@
         },
         "lines_invalid": {
           "description": "The lines read at the evaluation break their rules: the stop line not above the hard line, or a line above the capacity or below 0 (stop_line, hard_line, pool_capacity)."
+        },
+        "goal_pool_book_stopped": {
+          "description": "No line of a pool it consumes: a goal on a pool it produces (pool_id) bounds the turns its dispatch would be told, and the row of that pool's key in the instance's resource book (session.book) stopped, so what the goal lacks is not known; it waits for a reading of the key (fact_key, unknown_reason), which it asks for in the same round (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Task Reserves\"). A capped round passes it and goes on without it."
         }
       }
     },

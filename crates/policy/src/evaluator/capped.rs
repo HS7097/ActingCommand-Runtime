@@ -42,7 +42,8 @@
 //!   candidate at all the episode waits for its next round.
 //! - **Only what can be dispatched now** (SS-2h fix 1; Alice 17:37, 「只加入现在空闲且能被调度/执行的
 //!   任务进入排序」). (a) A round lists the candidates of the evaluation, past every gate the policy
-//!   judges before the order. (b) The gates judged after it (the reserve gate, and the Runtime's
+//!   judges before the order. (b) The gates judged after it (the reserve gate, Workflow #522
+//!   BOOK-B4a-2's wait for the stopped pool of a goal that bounds the turns, and the Runtime's
 //!   admission with its budgets, windows and holds, which the evaluator learns only at admission):
 //!   a block candidate one of them refuses for its own sake is passed for the round with that
 //!   gate's code ([`settle`]); the plan goes on without it, so the next one is tried, and in later
@@ -919,7 +920,10 @@ pub(super) fn plan(
 /// that gate's reason, so the round's plan goes on without it and the round ends once none is left.
 /// None is passed on an instance a whole-instance hold holds (`whole_instance_held`, of a task and
 /// an instance: nothing could be dispatched there), nor one whose dispatch only waits (`waits`, the
-/// Runtime's random delay), one a chain step goes before, or one the pools' lines hold.
+/// Runtime's random delay), one a chain step goes before, or one the pools' lines hold. Workflow #522
+/// BOOK-B4a-2 fix round 2: one held for the pool of a goal that bounds its turns
+/// ([`unknown_goal_reason`]) is passed as one its reserve holds: no line of the round's pool holds it,
+/// and only a reading of the goal's pool lets it go on.
 pub(super) fn settle(
     memory: &mut CappedMemory,
     work: &[TaskWork],
@@ -948,7 +952,7 @@ pub(super) fn settle(
             let Some(reason) = entry.reasons.last() else {
                 continue;
             };
-            if reason.outcome.is(PolicyCode::PoolLineHeld)
+            if (reason.outcome.is(PolicyCode::PoolLineHeld) && !waits_for_goal_pool(reason))
                 || reason.outcome.is(PolicyCode::PolicyChainHandoverWaiting)
                 || waits.iter().any(|code| reason.outcome.is(*code))
             {
@@ -1995,10 +1999,22 @@ fn unknown_lines_reason(
     fact_key: Option<&str>,
     unknown_reason: Option<UnknownReason>,
 ) -> DecisionReason {
+    let hold = PoolLineHold::CappedCapUnknown;
+    unknown_pool_reason(hold, pool_id, fact_key, unknown_reason)
+}
+
+/// `pool_line_held` `hold` for a value that is not known: the pool, and the fact that gives none with
+/// why, when a fact does.
+fn unknown_pool_reason(
+    hold: PoolLineHold,
+    pool_id: &str,
+    fact_key: Option<&str>,
+    unknown_reason: Option<UnknownReason>,
+) -> DecisionReason {
     let mut outcome = Outcome::new(PolicyCode::PoolLineHeld)
-        .pool_line_hold(PoolLineHold::CappedCapUnknown)
+        .pool_line_hold(hold)
         .pool_id(pool_id);
-    let mut detail = format!("pool_line_hold=capped_cap_unknown pool_id={pool_id}");
+    let mut detail = format!("pool_line_hold={} pool_id={pool_id}", hold.as_str());
     if let Some(fact_key) = fact_key {
         outcome = outcome.fact_key(fact_key);
         detail.push_str(&format!(" fact_key={fact_key}"));
@@ -2013,9 +2029,10 @@ fn unknown_lines_reason(
     reason_with(outcome, detail)
 }
 
-/// Workflow #522 BOOK-B4a-2 fix round 1: `pool_line_held` `capped_cap_unknown` of a candidate that
-/// waits because the turns its dispatch is told are bounded by what a goal lacks on `pool`, whose
-/// amount is unknown for `unknown_reason` ([`super::hold_unbounded_turns`]).
+/// Workflow #522 BOOK-B4a-2 fix round 1: `pool_line_held` of a candidate that waits because the turns
+/// its dispatch is told are bounded by what a goal lacks on `pool`, whose key's row stopped, so its
+/// amount is unknown for `unknown_reason` ([`super::hold_unbounded_turns`]); fix round 2: a value of
+/// its own, `goal_pool_book_stopped`, which [`settle`] tells from the holds of the pools' lines.
 pub(super) fn unknown_goal_reason(
     pool: &PoolSpec,
     unknown_reason: Option<UnknownReason>,
@@ -2026,10 +2043,20 @@ pub(super) fn unknown_goal_reason(
         }
         ObservationRef::Outcome { .. } => None,
     };
-    let mut said = unknown_lines_reason(&pool.id, fact_key, unknown_reason);
+    let hold = PoolLineHold::GoalPoolBookStopped;
+    let mut said = unknown_pool_reason(hold, &pool.id, fact_key, unknown_reason);
     said.detail
         .push_str("; a goal on the pool bounds the turns the run is told");
     said
+}
+
+/// Workflow #522 BOOK-B4a-2 fix round 2: whether `reason` is [`unknown_goal_reason`]'s.
+fn waits_for_goal_pool(reason: &DecisionReason) -> bool {
+    reason
+        .outcome
+        .value("pool_line_hold")
+        .and_then(serde_json::Value::as_str)
+        == Some(PoolLineHold::GoalPoolBookStopped.as_str())
 }
 
 /// `pool_line_held` `lines_invalid` of the lines read `(stop, hard, trigger)`; SCHED-C1c: with

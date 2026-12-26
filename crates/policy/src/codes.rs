@@ -512,6 +512,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// The lines read at the evaluation break their rules: the stop line not above the hard
         /// line, or a line above the capacity or below 0.
         LinesInvalid => "lines_invalid",
+        /// Workflow #522 BOOK-B4a-2: no line of a pool it consumes. A goal on a pool it produces
+        /// (`pool_id`) bounds the turns its dispatch would be told, and the row of that pool's key
+        /// in the instance's resource book stopped, so what the goal lacks is not known until the
+        /// key is read.
+        GoalPoolBookStopped => "goal_pool_book_stopped",
     }
 }
 // ---- SS-2h: end ----

@@ -2137,7 +2137,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a"]
 
-# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a run_cap a goal bounds is the one a reading of the row's value gives; with the goal's pool's row stopped the candidate is held, pool_line_held capped_cap_unknown on that pool, its reading asked for in the same round, and runs once it is read; a candidate the goal bounds no turns of is told what it is told without a book
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a run_cap a goal bounds is the one a reading of the row's value gives; with the goal's pool's row stopped the candidate is held, pool_line_held goal_pool_book_stopped on that pool, its reading asked for in the same round, and runs once it is read; a candidate the goal bounds no turns of is told what it is told without a book
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2150,5 +2150,13 @@ incident = ["#522 BOOK-B4a"]
 coverage = "Y"
 tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::t16_a_key_written_back_unchanged_under_a_stopped_row_is_no_progress",
+]
+incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-2 (the coordinator's rulings of 12-26; contracts/scheduling/README.md), the evaluator reading the resource books it is given: a capped round passes a candidate held with goal_pool_book_stopped: while the goal's pool stays unread the pool's other consumer is dispatched by the order round after round, and the held one goes first again once the pool is read
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t17_a_candidate_waiting_for_its_goal_s_pool_holds_no_capped_round",
 ]
 incident = ["#522 BOOK-B4a"]

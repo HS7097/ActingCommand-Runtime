@@ -1339,7 +1339,7 @@ fn t15_turns_a_goal_bounds_wait_for_its_pool_once_its_row_stopped() {
         assert_values(
             reason(decision(&evaluation, "task_a", A), PolicyCode::PoolLineHeld),
             &[
-                ("pool_line_hold", json!("capped_cap_unknown")),
+                ("pool_line_hold", json!("goal_pool_book_stopped")),
                 ("pool_id", json!(GOAL)),
                 ("fact_key", json!(GOAL_KEY)),
                 ("unknown_reason", json!("fact_stale")),
@@ -1420,6 +1420,65 @@ fn t16_a_key_written_back_unchanged_under_a_stopped_row_is_no_progress() {
             "{written}"
         );
     }
+}
+
+// t17 (fix round 2; the second review's point on the capped round). A candidate that waits for its
+// goal's pool takes no part in a capped round, as one its reserve holds. Two tasks spend 20 a run of
+// the capped pool, its stop line 500; `task_a`, of the higher value, is first in the round's order and
+// has its turns bounded by a goal on a pool whose row stopped. The maintenance package, whose run a
+// minute before each round left that pool unread, waits for its interval, so nothing reads it. Round
+// after round `task_a` is held, naming the goal's pool, and `task_b`, second in the order, is
+// dispatched by it: each time in a new round, since the one before is over once `task_b` ran.
+// Waited for, `task_a` would be the head of the first round for good, and `task_b` held behind it
+// after one run. Once the goal's pool is read `task_a` goes first.
+#[test]
+fn t17_a_candidate_waiting_for_its_goal_s_pool_holds_no_capped_round() {
+    let spending = |id: &str, value: i64| {
+        let mut task = judged_of(value, id, hourly(), json!([consume(CAPPED, 20)]));
+        if id == "task_a" {
+            task["produces"] = json!([produce(GOAL, 10)]);
+        }
+        task
+    };
+    let mut world = World::new(vec![
+        spending("task_a", 2_000_000),
+        spending("task_b", 1_000_000),
+    ])
+    .with_goals(vec![goal("stock", GOAL, 300)]);
+    world.read(GOAL_KEY, 290);
+    world.book(GOAL_KEY, stopped());
+    let mut capped = CappedMemory::default();
+    for run in 0_i64..3 {
+        // What the latest run left is read before the next round.
+        world.read_at(CAPPED_KEY, 900 - 20 * run, world.now - 5 * MINUTE_MS);
+        world
+            .tasks
+            .push(ran(FACT_REFRESH_TASK_ID, world.now - MINUTE_MS));
+        let evaluation = world.evaluate_in(&mut capped, &NoProgressGuards::default());
+        assert_eq!(
+            dispatched(&evaluation),
+            [("task_b", A)],
+            "run {run}: {evaluation:#?}"
+        );
+        let spent = &reason(decision(&evaluation, "task_b", A), PolicyCode::CappedSpend).outcome;
+        assert_eq!(spent.value("capped_round"), Some(&json!(run + 1)));
+        assert_eq!(spent.value("capped_rank"), Some(&json!(2)));
+        assert_values(
+            reason(decision(&evaluation, "task_a", A), PolicyCode::PoolLineHeld),
+            &[
+                ("pool_line_hold", json!("goal_pool_book_stopped")),
+                ("pool_id", json!(GOAL)),
+                ("fact_key", json!(GOAL_KEY)),
+                ("unknown_reason", json!("fact_stale")),
+            ],
+        );
+        world.tasks = vec![ran("task_b", world.now)];
+        world.now += HOUR_MS;
+    }
+    world.read_at(CAPPED_KEY, 840, world.now - 5 * MINUTE_MS);
+    world.read_at(GOAL_KEY, 290, world.now - 5 * MINUTE_MS);
+    let read = world.evaluate_in(&mut capped, &NoProgressGuards::default());
+    assert_eq!(dispatched(&read), [("task_a", A)], "{read:#?}");
 }
 
 // ---- The spread of t3 ----
@@ -1608,6 +1667,16 @@ impl World {
     /// One round now by the Runtime's entry under `guards`, with no capped episode under way, the
     /// fact refresh on, every candidate admitted.
     fn evaluate_under(&self, guards: &NoProgressGuards) -> PolicyEvaluation {
+        self.evaluate_in(&mut CappedMemory::default(), guards)
+    }
+
+    /// [`Self::evaluate_under`] with `capped` the Runtime's memory of the capped episodes, which the
+    /// round reads and updates.
+    fn evaluate_in(
+        &self,
+        capped: &mut CappedMemory,
+        guards: &NoProgressGuards,
+    ) -> PolicyEvaluation {
         let mut left_out = LeftOutFacts::default();
         left_out.give_pool_readings(self.given());
         left_out.give_record_needs(self.record_needs());
@@ -1630,7 +1699,7 @@ impl World {
             &OwedReruns::default(),
             &holds,
             guards,
-            &mut CappedMemory::default(),
+            capped,
             &InstancePoolLines::default(),
             &left_out,
             |_, _, _| Ok(false),

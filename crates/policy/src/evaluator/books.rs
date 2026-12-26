@@ -13,10 +13,12 @@
 //!   book, and the row's spendable value less the consumption dispatched since the row was last set
 //!   (`super::PoolValues::spend`; a reserve counts the other tasks' dispatches alone, so it takes its
 //!   own lower one, `super::PoolValues::reserve`). So every gate of a hard line, a reserve or a spend
-//!   line reads an amount no higher than without the book, and every decision to spend made with it
-//!   is one the rules without a book make on a reading of exactly the row's spendable value. Which
-//!   candidates pass, their turns and the total spent may still differ from what they would be
-//!   without the book (the contract's "Pool lines", *What a book keeps*).
+//!   line reads an amount no higher than without the book. A trigger, a goal's gap and a need's
+//!   holding read the booked value, a gain only booked included, so whether a candidate comes up and
+//!   how many turns its goal still lacks may differ from what the spendable value would give; what it
+//!   spends is still bounded by those gates, each by its own amount. Which candidates pass, their
+//!   turns and the total spent may differ from what they would be without the book too (the
+//!   contract's "Pool lines", *What a book keeps*).
 //! - **Stopped.** The key is unknown, `fact_stale`, for every reader, and its reading is asked for
 //!   as an unknown key's is. A candidate whose turns the gap of a goal on such a pool would bound
 //!   waits for that reading (`super::hold_unbounded_turns`).

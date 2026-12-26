@@ -1889,9 +1889,10 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   produces a pool on which a goal in force covering it would give the goal term of that `run_cap`, is
   not admitted while that pool's key's row is stopped on a record still fresh: what the goal lacks is
   not known, and without its term the turns would be all the reserves and the lines pay for. It is
-  deferred with `pool_line_held` `capped_cap_unknown` (`pool_id` the goal's pool, `fact_key`,
+  deferred with `pool_line_held` `goal_pool_book_stopped` (`pool_id` the goal's pool, `fact_key`,
   `unknown_reason` `fact_stale`) before the reserve gate, so it takes no room there, and asks for the
-  pool's reading in the same round; once read, it goes on as before. A candidate told no `run_cap`,
+  pool's reading in the same round; a capped round passes it and goes on without it ("Capped spending
+  order", *Passed*); once read, it goes on as before. A candidate told no `run_cap`,
   and a goal's pool unknown for any other reason, are as without a book.
 - **Scored again after the refresh.** The other task of such a pair waits while the pool's
   latest reading predates the winner's dispatch (case 3), and is scored again on the first
@@ -3376,11 +3377,15 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   kept.
 - **What a book keeps, and what it does not** (Workflow #522 BOOK-B4a-2, the coordinator's ruling after
   its review). Kept: the amount every gate of a hard line, a reserve or a spend line reads is never
-  above the one it would read without the book; and every decision to spend made with a book is one
-  the rules without a book would make on a reading of exactly the row's spendable value. So counted
-  from that amount no dispatch takes a pool below the hard line or the reserve it is held to. Not
-  kept: which candidates pass, how many turns they are told and how much is spent in all may differ
-  from what they would be without the book, and may be more.
+  above the one it would read without the book. So counted from that amount no dispatch takes a pool
+  below the hard line or the reserve it is held to. A trigger, a goal's gap and a holding read the
+  booked value, a gain only booked included, so whether a candidate comes up, and how many turns its
+  goal still lacks, may differ from what the row's spendable value would give: with a goal of 300 on
+  a pool booked at 300, 240 of it spendable, the goal is met and a producer of 10 a run is told the 15
+  turns its own reserve pays for, where 240 would give 6. What it spends is still bounded by the
+  gates above, each by the amount it reads. Not kept: which candidates pass, how many turns they are
+  told and how much is spent in all may differ from what they would be without the book, and may be
+  more.
   - *A capped round.* Its stop line is no floor. A lower amount may be at or below the stop line
     where the reading alone would begin or go on with an episode; the pool's consumers are then
     judged as below the trigger line, each down to the hard line, one the round would have held
@@ -3397,7 +3402,11 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
 - **Before an instance's books are put in use** (Workflow #522 BOOK-B4a-2; the switch's slice adds to
   this list). Look through the instance's catalog for tasks whose trigger is their only brake: each
   that consumes a pool whose key is booked, writes no reserve on it, and is held by no line of the
-  pool nor one a person set there. Give each a reserve, or the pool its lines, first.
+  pool nor one a person set there. Give each a reserve, or the pool its lines, first. And check that
+  the instance's recognition maintenance package marks every key that is booked ("Fact Refresh"): a
+  candidate whose turns a goal bounds is held once the row of the goal's pool stops ("Task Reserves",
+  *Turns a goal bounds*), and of a key that package cannot read it stays held until the key's record
+  expires.
 - **Below the cap** (SCHED-C1c, since 0.12.53: below the trigger line, while no episode is under way) a judged candidate that would pass the net-benefit gate (a positive `B`, or
   released in the zero tier) and whose run would leave `r − ⌈C/1000⌉ < H` is not dispatched:
   deferred with `pool_line_held` (info; `pool_line_hold` `would_cross_hard_line`, `pool_id`,
@@ -3667,7 +3676,9 @@ without a valuation is untouched.
     that `FactRefreshInputs::instance_holds` carries, or UPD-1's hold): nothing could be dispatched
     there, and the round waits; one whose dispatch only waits (the Runtime's random delay, the
     chain handover's `successor_wait_codes`); one a chain step goes before; one the pools' lines
-    hold.
+    hold. Workflow #522 BOOK-B4a-2: one held with `goal_pool_book_stopped` ("Task Reserves", *Turns a
+    goal bounds*) is held by no line of the round's pool and is passed, `gate_code`
+    `pool_line_held`.
   - **Fallbacks.** So that the next one is tried at once, the block goes on, after its planned
     candidates, with what the round would plan once every candidate of the block before is passed,
     taken the same way (candidates now, until one would end below `H`), again while one is added.

@@ -7276,9 +7276,10 @@ fn stopped_pools(context: &PlacementContext<'_>, facts: &EvaluationFacts) -> BTr
 /// and of them those whose gap bounds the turns
 /// (`crate::resource_targets::gap_bounds_turns`) hold it. Without the term the turns would grow from
 /// what the goal lacks to all the reserves and the lines pay for. A held one is deferred with
-/// `pool_line_held` `capped_cap_unknown` naming the first such pool, takes no part in the
-/// allocation, and asks through `asks` for the readings of all of them ([`asking_for_pools`]). One
-/// told no turns, or none to run (its reserve holds it for that), is kept.
+/// `pool_line_held` `goal_pool_book_stopped` naming the first such pool, takes no part in the
+/// allocation, nor, fix round 2, in the rest of a capped round that offered it ([`capped::settle`]),
+/// and asks through `asks` for the readings of all of them ([`asking_for_pools`]). One told no turns,
+/// or none to run (its reserve holds it for that), is kept.
 #[allow(clippy::too_many_arguments)]
 fn hold_unbounded_turns(
     catalog: &CompiledCatalog,
