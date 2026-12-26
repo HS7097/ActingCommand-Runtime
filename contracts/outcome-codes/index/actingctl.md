@@ -71,13 +71,13 @@ column means. 217 codes.
 | `instances_discovered` | success | none | 0.12.0 | active | settled | written | actinglab discover: the Runtime ran one emulator instance discovery and listed the instances; count is how many. |
 | `job_capacity_exhausted` | error | none | 0.12.0 | active | settled | written | The MCP service had no free capacity for the requested job or child worker. |
 | `job_start_failed` | error | none | 0.12.0 | active | settled | written | The MCP service could not create a thread for a job or for retiring a child. |
-| `lab_live_view_surface_unreadable` | error | none | 0.12.183 | active | pending | written | The console's live view, the Lab's probe (the coordinator's rulings of 12-20 on the probe, items 10 to 12; contracts/lab-two-entries.md section 9.3, "A live… |
+| `lab_live_view_surface_unreadable` | error | none | 0.12.183 | active | settled | written | The Runtime opened a live view for alias, but the Lab probe could not open or read its shared surface. |
 | `lab_operation_completed` | success | none | 0.12.47 | active | settled | written | The Lab command completed on a path that reports the common operation success outcome. |
 | `lab_process_failed` | error | none | 0.12.0 | active | settled | written | The Lab child could not be used to complete the call or supply a valid answer. |
 | `lab_process_timeout` | error | none | 0.12.0 | active | settled | written | The caller did not obtain the Lab child's answer within the allowed wait. |
-| `lab_realtime_hold_borrowed` | error | none | 0.12.182 | active | pending | written | Realtime S4 (the coordinator's rulings of 12-20; contracts/lab-two-entries.md section 9.3, "Taking an application over"): the result: takeover --mode realtime… |
-| `lab_realtime_status_unread` | warning | none | 0.12.182 | active | pending | written | Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, "Taking an application over"): the result: a press of the… |
-| `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | pending | written | Realtime S5 (the coordinator's rulings of 12-20 on S5; contracts/lab-two-entries.md section 9.3, "Taking an application over"): the result: realtime pause,… |
+| `lab_realtime_hold_borrowed` | error | none | 0.12.182 | active | settled | written | Lab refused realtime takeover because the named application already had an indefinite pause. |
+| `lab_realtime_status_unread` | warning | none | 0.12.182 | active | settled | written | Lab could not read status before a press that was or may have been sent. |
+| `lab_realtime_takeover_missing` | error | none | 0.12.182 | active | settled | written | Lab found no matching takeover hold in the status of alias and sent no realtime pause, resume or step request. |
 | `lab_tool_failed` | error | none | 0.12.0 | active | settled | written | The Lab child returned an error envelope for the requested tool operation. |
 | `lab_tool_option_disabled` | error | none | 0.12.0 | retired | settled | written | Retired in 0.12.180. |
 | `lab_tool_unavailable` | error | none | 0.12.0 | active | settled | written | The draft operation could not locate the required Lab program in the selected installation. |
@@ -127,8 +127,8 @@ column means. 217 codes.
 | `resource_targets_document_too_large` | error | none | 0.12.0 | active | settled | written | The resource-target policy passed to the Lab targets operation exceeds the document bound. |
 | `resource_targets_file_invalid` | error | none | 0.12.0 | active | settled | written | The resource-target policy could not be read within the file reader's size and UTF-8 requirements. |
 | `run_evidence_reported` | success | none | 0.12.0 | active | settled | written | The Lab returned one page of evidence from the selected contained run. |
-| `run_index_coverage_changed` | error | none | 0.12.181 | active | pending | written | A later page of a question the Runtime's run index answered was refused because the index no longer covers the question's window whole, or (the coordinator's… |
-| `run_index_not_covering` | warning | none | 0.12.181 | active | pending | written | A run reader's answer was read the old way, run by run, because the Runtime's run index does not answer its question (Workflow #468 S5, the coordinator's ruling… |
+| `run_index_coverage_changed` | error | none | 0.12.181 | active | settled | written | Lab stopped an indexed run query because a later page could no longer provide full coverage. |
+| `run_index_not_covering` | warning | none | 0.12.181 | active | settled | written | Lab used the run listing instead of the index for this query. |
 | `run_list_reported` | success | none | 0.12.0 | active | settled | written | The Lab produced one page of the requested run listing. |
 | `run_unknown` | error | none | 0.12.0 | active | settled | written | The caller could not resolve a run in the required scope. |
 | `runtime_config_reported` | success | none | 0.12.0 | active | settled | written | The Lab produced the selected configuration view from Runtime facts. |

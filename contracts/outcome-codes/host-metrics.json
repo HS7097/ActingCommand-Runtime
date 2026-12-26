@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Host performance sampling is not supported on this platform.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "This build cannot supply the requested Windows performance sampler or memory measurement on this platform.",
+      "common_causes": "The host is running the non-Windows implementation of a sampling entry point.",
+      "handling": "Keep the reading unavailable. Use a supported Windows host for the measurement before relying on a performance or memory threshold."
     },
     "performance_process_snapshot_failed": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the process snapshot could not be taken.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows did not provide the process snapshot needed for a performance scan or a search by image name.",
+      "common_causes": "The process snapshot call returned an invalid handle before the first entry could be read.",
+      "handling": "Check whether the host can create a process snapshot. Obtain a complete scan before using process load or inferring that an image is absent."
     },
     "performance_process_structure_invalid": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the process enumeration stopped before its end.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows could not read the first process entry or stopped the snapshot walk before its normal end.",
+      "common_causes": "The first read failed, or advancing the enumeration failed for a reason other than end of list.",
+      "handling": "Check process enumeration on the host and obtain a complete new snapshot. Do not use partial results as an empty list or a valid load sample."
     },
     "performance_pdh_open_failed": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the performance counter query could not be opened.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Windows sampler could not open a performance counter query to initialize host monitoring.",
+      "common_causes": "The PDH open call returned an error or no usable handle.",
+      "handling": "Check access to Windows performance counters and query creation. Restore a working sampler before using its readings for load decisions."
     },
     "performance_pdh_seed_failed": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the first collection of the performance counter query failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Windows sampler opened its counter query but could not collect the initial readings needed to start monitoring.",
+      "common_causes": "The first PDH collection failed after the sampler tried to register CPU, disk and GPU counters.",
+      "handling": "Check initial counter collection on the host. Reinitialize monitoring after resolving the fault and use a fresh baseline before interpreting rates."
     },
     "performance_system_counter_invalid": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the system CPU times did not advance consistently.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host CPU counters showed no advance in total time or more idle time than total time, so the sampler rejected the interval.",
+      "common_causes": "The cumulative total stayed flat or fell, or the idle and total counters advanced inconsistently.",
+      "handling": "Check the sampling interval and successive system times. Wait for a valid positive total delta before using CPU load; do not infer zero use."
     },
     "performance_system_times_failed": {
       "category": "error",
@@ -154,12 +154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the system CPU times could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows could not supply the idle, kernel and user times needed for the host CPU baseline or the next interval.",
+      "common_causes": "The system time counter call failed before the sampler could compare readings.",
+      "handling": "Check availability of the Windows system time counters. Require a valid baseline and subsequent reading before using CPU load."
     },
     "performance_memory_structure_invalid": {
       "category": "error",
@@ -194,12 +194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host performance sample failed: the physical memory status, or (Workflow #407 PERF-READ) the Runtime process's own memory counters, could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows supplied no usable physical memory, commit or current process memory reading for the requested sample.",
+      "common_causes": "The memory query failed, or a system query returned a zero total for the requested resource.",
+      "handling": "Check which memory source failed. Obtain valid byte counts before judging available capacity or process use; do not substitute zero."
     },
     "process_id_reserved": {
       "category": "error",
@@ -214,12 +214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: the process id is reserved.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Windows process probe rejected the reserved process ID zero before opening a process. Liveness is unknown.",
+      "common_causes": "The supplied ID was zero, possibly from an uninitialized identity record.",
+      "handling": "Verify the process identity at its source and use a valid nonzero ID. Do not release ownership based on this probe."
     },
     "process_query_refused": {
       "category": "error",
@@ -234,12 +234,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: the operating system refused the limited query.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows denied limited query access to the process, leaving its liveness and creation time unknown.",
+      "common_causes": "The current context could not obtain the requested access to this process.",
+      "handling": "Check the process identity and permitted query context. Require independent confirmation of exit or replacement before treating an owner as gone."
     },
     "process_open_failed": {
       "category": "error",
@@ -254,12 +254,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: the process could not be opened.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Windows could not open the process for a liveness check, with no specific indication of absence or access denial.",
+      "common_causes": "The limited query returned no handle and an unclassified open error.",
+      "handling": "Verify the process ID and host query facilities. Obtain a conclusive identity check before reclaiming ownership."
     },
     "process_exit_code_unavailable": {
       "category": "error",
@@ -274,12 +274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: its exit code could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Windows probe opened the process but could not read its exit status. It could not establish whether the process was still active.",
+      "common_causes": "The exit status query failed on the acquired handle.",
+      "handling": "Check whether the process can still be queried. Confirm identity and liveness before treating an owner as active or released."
     },
     "process_times_unavailable": {
       "category": "error",
@@ -294,12 +294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: its creation time could not be read.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The process appeared active, but Windows did not return the process times needed to verify its creation time.",
+      "common_causes": "The timing query failed after an active exit status was read.",
+      "handling": "Require a fresh process identity check including creation time. Do not rely on the ID alone or infer that the earlier owner exited."
     },
     "process_creation_time_invalid": {
       "category": "error",
@@ -314,12 +314,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A process probe could not decide whether the process runs: its creation time is not a valid time.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Windows process probe read a creation time at or before the Unix epoch and could not verify process identity.",
+      "common_causes": "The process appeared active but the returned creation timestamp was outside the accepted range.",
+      "handling": "Check the creation timestamp in Windows 100-nanosecond units. Require a time later than the Unix epoch before matching a process to its recorded owner."
     },
     "process_probe_unsupported": {
       "category": "error",
@@ -334,94 +334,94 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Process probes are not supported on this platform.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "This platform lacks the Windows process probe needed to check a process identity or list processes by image name.",
+      "common_causes": "The caller requested process discovery or a creation timestamp from a non-Windows build.",
+      "handling": "Use a supported host to verify identity or obtain a process list. Do not interpret an unavailable probe as an exit or an empty list."
     }
   },
   "locations": {
     "resolve_capacity_target": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Resolving a capacity target path to its nearest existing ancestor."
+      "description": "Locate the capacity target or its nearest existing ancestor on Windows before opening it for volume identification."
     },
     "canonicalize_capacity_target": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Opening a capacity target to resolve its final path."
+      "description": "Open the existing capacity target or ancestor to resolve its final location through a Windows handle before reading the volume name."
     },
     "identify_capacity_volume": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Identifying the volume of a capacity target by its GUID root."
+      "description": "Identify the target's volume by its final Windows volume GUID root before grouping targets and querying available bytes."
     },
     "process_memory_priority_set": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Setting the calling process's own memory priority with SetProcessInformation(ProcessMemoryPriority) (RB-2, actingd's start)."
+      "description": "Apply the configured memory priority to the current Windows process before reading back its effective level."
     },
     "process_memory_priority_read": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Reading the calling process's own memory priority back with GetProcessInformation(ProcessMemoryPriority) (RB-2, actingd's start)."
+      "description": "Read the current process's memory priority after attempting to set it and before comparing the observed and requested levels."
     },
     "process_io_priority_set": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Setting the calling process's own I/O priority hint with ntdll's NtSetInformationProcess(ProcessIoPriority), resolved at run time (RB-2, actingd's start); the status is raw_code."
+      "description": "Resolve the Windows setter and request the configured I/O priority for the current process before reading it back."
     },
     "process_io_priority_read": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Reading the calling process's own I/O priority hint back with ntdll's NtQueryInformationProcess(ProcessIoPriority), resolved at run time (RB-2, actingd's start); the status is raw_code."
+      "description": "Resolve the Windows query and read the current process's effective I/O priority after the change attempt for comparison with the requested level."
     },
     "process_stdout_inheritance_clear": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Making the calling process's own standard output handle not inheritable with SetHandleInformation(HANDLE_FLAG_INHERIT, 0) (WD-MT, Workflow #421, actingd's start), so no child process keeps actingd's log open; since 0.12.73 (#398 DB-3) also at the start of every other program of the workspace that starts a child, so no descendant keeps open the pipe its caller reads its output from."
+      "description": "Clear inheritance on the current process's standard output handle, when present, before launching child processes."
     },
     "process_stderr_inheritance_clear": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.28",
-      "description": "Making the calling process's own standard error handle not inheritable with SetHandleInformation(HANDLE_FLAG_INHERIT, 0) (WD-MT, Workflow #421, actingd's start), so no child process keeps actingd's log open; since 0.12.73 (#398 DB-3) also at the start of every other program of the workspace that starts a child, so no descendant keeps open the pipe its caller reads its errors from."
+      "description": "Clear inheritance on the current process's standard error handle, when present, before a child can inherit the diagnostic stream."
     },
     "process_stdin_inheritance_clear": {
       "owner": "host-metrics",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.73",
-      "description": "Making the calling process's own standard input handle not inheritable with SetHandleInformation(HANDLE_FLAG_INHERIT, 0) (#398 DB-3), at the start of every program of the workspace that starts a child but actingd, so no descendant keeps open the read end of the pipe its caller writes its input into (an MCP server's and an MCP entry's requests)."
+      "description": "Clear inheritance on the current process's standard input handle, when present, before processing the output handles for child launches."
     }
   }
 }
