@@ -32,6 +32,7 @@ These files are versioned data and protocol contracts between the runtime decisi
 - `server-keys.md` — persisted server variant key policy.
 - `actinglab-dry-run.md` — the global actinglab `--dry-run`: each command's declared mode (preview, refused, no_effect, mixed), the `dry_run_unsupported` refusal, the preview shapes and the registered bootstrap and transient writes.
 - `primitive-service.md` — language-neutral execution-layer boundary for Rust or other worker implementations.
+- `external-runner-declaration.md` — the declaration file of an external runner (External runners E3): which files of the program matter, named below folders the caller gives, and how the Lab makes of it the entry of the configuration's `external_runners`.
 - `external-proxy.md` — the line protocol between the Runtime and an external runner over its standard streams (Workflow #501 P1, interface `external-proxy`): frames, the handshake both forms share, the closed set of requests and their answers, the device's raw frame and its coordinates, the one-way probe messages and the refusals.
 - `actingd-check-config.md` — side-effect-free `actingd check-config` configuration validation and its result schema.
 - `agent-wake.md` — the Runtime's messages to registered channels (Workflow #432): the optional `agent_wake` section and its refusals, the first triggers, rules and guards, the fixed message and its limit, the body file, the channel registry and the delivery states.

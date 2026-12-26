@@ -451,8 +451,9 @@ fn own_files(root: &Path, ms: u64) -> BTreeSet<String> {
         .collect()
 }
 
-/// Makes `link` a junction to `target` (mklink takes plain paths, not the canonical form).
-fn junction(link: &Path, target: &Path) {
+/// Makes `link` a junction to `target` (mklink takes plain paths, not the canonical form); the gate of
+/// External runners E3 makes its own with it.
+pub(super) fn junction(link: &Path, target: &Path) {
     let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(link)

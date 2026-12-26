@@ -185,11 +185,13 @@ pub(crate) fn compose(paths: &Paths, loaded: &Loaded, asked: &Asked) -> Result<C
 /// (`next.config_replace`, the rescue row's words). Fix round 1 (the coordinator's ruling 101): the
 /// candidate holds only for the live file it was composed from (as `loaded` read it), so the way out
 /// is named only while the live file is still that one; else `config_base_changed` naming it, and
-/// no way out.
+/// no way out. External runners E3: the refusal is the command `command`'s (a change of an external
+/// runner that needs a restart names the same way out).
 pub(crate) fn way_out(
     paths: &Paths,
     loaded: &Loaded,
     candidate: &Path,
+    command: InstallLocation,
 ) -> Result<Map<String, Value>, Outcome> {
     let live = paths.config();
     let base = loaded
@@ -197,7 +199,7 @@ pub(crate) fn way_out(
         .strip_prefix("sha256:")
         .unwrap_or(&loaded.config_sha256);
     if !files::sha256_file(&live).is_ok_and(|(sha256, _)| sha256 == base) {
-        return Err(super::refusal(REMOVE, InstallRefusal::ConfigBaseChanged).path(&live));
+        return Err(super::refusal(command, InstallRefusal::ConfigBaseChanged).path(&live));
     }
     let mut members = Map::new();
     members.insert(

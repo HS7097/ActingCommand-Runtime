@@ -598,6 +598,18 @@ impl<'h> Operation<'h> {
         Ok(now)
     }
 
+    /// External runners E3: takes back an undo that began, put its files back as they were before it
+    /// and is refused: its record goes, and `current.json` is retired again when the operation had
+    /// ended, so that the operation stands as it did (one that had not ended stays unfinished).
+    pub(crate) fn withdraw_undo(&mut self) -> Result<(), Outcome> {
+        self.journal.undo = None;
+        self.write()?;
+        if self.journal.finished() {
+            retire_current(&self.paths, self.host.now_unix_ms())?;
+        }
+        Ok(())
+    }
+
     /// Ends an undo: the journal records it (and `result` when the operation had none), and
     /// `current.json` is renamed `current.json.finished-<ms>`. A failure on the way is
     /// `install_operation_interrupted`: `current.json` stays, and `resume` finishes the rename.

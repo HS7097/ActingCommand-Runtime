@@ -58,7 +58,9 @@
 use super::instance_change::instance_change;
 use super::*;
 use crate::codes::InstanceChangeProblem;
-use actingcommand_runtime_config::{ConfigFailure, EXTERNAL_RUNNERS, EffectiveConfig};
+use actingcommand_runtime_config::{
+    ConfigFailure, EXTERNAL_RUNNERS, EffectiveConfig, ExternalRunner,
+};
 
 impl HostShared {
     /// Workflow #501 E1 (module documentation): notes on the control of a run the external runners
@@ -236,7 +238,8 @@ impl HostShared {
 
 /// The runners of the configuration in effect (`current`) that the one over the file (`over`)
 /// removes or replaces: those it has not, or has with another entry as a run reads it (a member
-/// written out at its default is the same entry).
+/// written out at its default is the same entry; External runners E3: so is one that differs in what
+/// a person is shown alone, `label` and `describe`, which no run reads).
 fn gone_runners(
     current: &EffectiveConfig,
     over: &EffectiveConfig,
@@ -246,9 +249,18 @@ fn gone_runners(
         .external_runners()?
         .runners()
         .iter()
-        .filter(|runner| after.get(&runner.id) != Some(*runner))
+        .filter(|runner| after.get(&runner.id).map(as_run) != Some(as_run(runner)))
         .map(|runner| runner.id.clone())
         .collect())
+}
+
+/// External runners E3: `runner` as a run reads it, without what a person is shown.
+fn as_run(runner: &ExternalRunner) -> ExternalRunner {
+    ExternalRunner {
+        label: None,
+        describe: None,
+        ..runner.clone()
+    }
 }
 
 /// Workflow #501 E1, tests only.

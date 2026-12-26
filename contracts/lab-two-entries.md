@@ -420,12 +420,22 @@ One string, compared byte for byte (UTF-8), from a closed list of six (Alice's a
   INST-5: its first slice commits the configuration it composes, as `config replace` does),
   `place`, `pack remove`, `pack restore`, `unlock`, `state-root claim` (Workflow #453 S12: it
   hands a state root over to this installation, the old record kept), `vision place` (Workflow
-  #453 S9: it replaces a vision root's files, the replaced ones kept), `kept clear` and
+  #453 S9: it replaces a vision root's files, the replaced ones kept), `external-runner add`,
+  `external-runner remove` and `external-runner update` (External runners E3: they change which
+  programs may run beside a device), `kept clear` and
   `resource import-mpe` (the last two reserved).
 - **The rule:** record the initiator (section 4.3), nothing more. No parameter, no second
   confirmation, no plan id carried back by the caller. A plan id is still computed and journalled,
   and an operation still applies only the plan it computed under the writer lock. MCP marks these
   tools `destructiveHint`, and the table's `disruptive` rows too (section 9.1, LAB-5A).
+- **One exception** (External runners E3; the coordinator's ruling of 2026-12-26):
+  `external-runner add`, and an `external-runner update` that changes the entry, take `--expect
+  <digest>`, the `entry_sha256` their `--plan` answers, and are refused without it. It is no second
+  confirmation and no plan id: like `config replace --sha` it says which one is meant, here the whole
+  entry (the program, its files, its arguments, its device access) composed from files that may have
+  changed since a person looked. It keeps a program nobody looked at from being registered by
+  mistake; it is no protection against a caller who wants to, since `config replace` puts any file in
+  place. No other operation takes such a parameter on this ground.
 - **Gone from the rescue module** (LAB-3; `actingctl install` keeps its revision-1 face unchanged
   until LAB-7 deletes it, so the console of today keeps working):
   - `--plan <id>` for apply: `deploy`, `rollback`, `config file commit`, `pack remove` and

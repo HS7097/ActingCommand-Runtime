@@ -1,0 +1,131 @@
+# The declaration of an external runner
+
+External runners E3, since 0.12.191; the coordinator's rulings of 2026-12-26 on adding and removing
+external runners. Code: `crates/lab-rescue/src/install/runner_declaration.rs`.
+
+An external runner is a program an external step of a package may run on this machine
+([runtime-config.md](runtime-config.md), "External runners"). Its entry in the configuration holds
+absolute paths and digests, which are this machine's. A **declaration** says the same without them:
+which files of the program matter, named below folders whose places it does not know. It is a small
+JSON file written by whoever supplies the program's adapter and kept with it, not in this
+repository. The Lab's `external-runner add` and `external-runner update`
+([install-cli.md](install-cli.md), "Changing one external runner") read it against the folders the
+caller names and compose the entry. Nothing is downloaded: every folder is already on the machine.
+
+```json
+{
+  "schema_version": "actingcommand.external-runner-declaration.v1",
+  "id": "engine_a",
+  "label": "Engine A",
+  "program": "host:runner.exe",
+  "files": ["adapter:start.txt", "adapter:parts/*.txt", "engine:lib/**/*.bin", "engine:about.json"],
+  "exclude": ["engine:lib/samples/**/*"],
+  "args": ["--start", "{file:adapter:start.txt}", "--engine", "{dir:engine}"],
+  "digests": "files",
+  "max_ms": 900000,
+  "device_access": "lent",
+  "describe": {"file": "engine:about.json", "name": "/name", "version": "/version"}
+}
+```
+
+with `--dir host=<absolute path> --dir adapter=<absolute path> --dir engine=<absolute path>`.
+
+## Members
+
+| Member | | What it is |
+|---|---|---|
+| `schema_version` | required | as above |
+| `id` | required | the runner's identifier, 1 to 32 bytes of `a-z`, `0-9` and `_`; `--id` registers it by another |
+| `program` | required | the place of the executable |
+| `files` | optional | the places of the files the program reads as code or configuration, `*` and `**` allowed |
+| `exclude` | optional | places, written as in `files`, of files to leave out |
+| `args` | optional | the fixed arguments put before the ones a package gives |
+| `digests` | optional | `files` (the default) or `none` |
+| `max_ms`, `handshake_ms`, `device_access`, `capture_interval_ms`, `probe` | as in the entry | taken into the entry as written; `max_ms` and `device_access` are required there |
+| `label` | optional | the name a person is shown, one line |
+| `describe` | optional | where the program's own name and version are read: `file`, a place, and `name` and `version`, JSON pointers into it |
+
+Any other member is refused, and so are a member given twice and a number that is no integer.
+
+## Places and folders
+
+- **A place** is `<folder>:<relative path>`. The folder's name has an identifier's form and stands
+  for the folder `--dir <name>=<absolute path>` gives. With one folder alone the name may be left
+  out. The relative path is written with `/`; an empty component, `.`, `..`, `\` and the characters
+  no Windows file name holds are refused.
+- **As many folders as the declaration uses**, each given once. One it uses and nobody gave refuses
+  the command (`actingctl_usage_invalid`, `argument` `--dir <name>`, `required`), and one given that
+  it never uses too (`unusable`). A folder only an argument uses is used.
+- **Canonical paths.** Every folder and every file is resolved, so the entry holds its canonical
+  absolute path: a link to a folder is registered as the folder it leads to now.
+- **What a link leads out of its folder** is taken, since an installation may be made with links, and
+  is named: `outside` in the answer of `--plan` and of the finished change, a row `{item, place,
+  path}` for each program, file or folder that is not below the folder its place names, `item` the
+  JSON pointer of the declaration's item (`/program`, `/files/2`, `/args/0`, `/describe/file`) and
+  `path` where it is. No such member when there is none.
+
+## Files
+
+- **`*`** stands for any characters, none included, in the last component alone. **`**`** stands for
+  any number of folders, none included; at most once in a place and never last (`lib/**/*` is every
+  file below `lib`). `program`, `describe.file` and the placeholders take neither.
+- **Names match whatever their case**, as the file system finds them.
+- **What is listed**: every file an item of `files` matches, less every file an item of `exclude`
+  matches, less the program, each once. An item of `files` that matches nothing, what is excluded
+  counted, is refused; an item of `exclude` that takes nothing out is named in the answer
+  (`exclude_unmatched`).
+- **How many each item matches** is in the answer: `matched` `{files, exclude}`, each a row `{item,
+  count}` for each item in the declaration's order, `count` the files the item of `files` matches
+  (before `exclude`, and before a file two items match is listed once) or the item of `exclude` takes
+  out.
+- **Their order** is that of their relative path in lowercase with `/`, then of their folder's name.
+  A refusal and a check that name a file by its place (`external_runner_file`: 0 the program, n the
+  n-th entry of `files`) count in it.
+- **At most 512** (the program not counted). A declaration lists code and configuration, never the
+  images, models or data the program works on: those are updated freely, and a registered file that
+  is updated keeps the program from running until its entry is updated too.
+- **Links.** `**` enters no link to a folder; it, a link that leads nowhere and a name that is not
+  UTF-8 are named in the answer (`passed_over`, each `{place, why}`, `why` `link` or
+  `name_not_utf8`). A component written out that is a link to a folder is entered, after `**` too, and
+  a link to a file is that file.
+
+## Digests
+
+With `digests` `files` the SHA-256 of the program and of every file listed is computed and written
+into the entry. With `none` none is written, the program's neither, and the Runtime only checks that
+each file is there.
+
+## Arguments
+
+Three placeholders are filled in, anywhere in an argument, each with a canonical absolute path:
+
+| Placeholder | |
+|---|---|
+| `{dir:<name>}` | the folder |
+| `{dir:<name>:<relative folder>}` | a folder below it, which must be there |
+| `{file:<name>:<relative file>}` | a file the entry registers: its program or one of its files |
+
+Every other `{` or `}` is refused; there is no way to write one. The placeholders a package's own
+arguments use ([linear-steps.md](linear-steps.md), "External steps") are filled in by the Runtime at
+each run and have no place here.
+
+## Label and description
+
+`label` and `describe` go into the entry (`describe.file` as its path), so that a list can say what
+each runner is without the declaration at hand. No run reads them. The Lab reads the two texts
+`describe` points to each time it answers, from the file as it is then; a text or a number of at most
+256 bytes is shown. What cannot be read is said (`read` `false`, the text `null`, the file's failure
+as `cause`) and refuses nothing.
+
+## Refusals
+
+Each before anything is written, `install_command_refused` with its `install_refusal`:
+
+| `install_refusal` | |
+|---|---|
+| `runner_declaration_invalid` | the file does not read or is not of this format: `path`, `json_pointer` the member at fault. The entry's own shape is judged by the reader a start uses: then the pointer is empty and the cause is its `config_value_invalid` |
+| `runner_file_unmatched` | nothing is where an item names a file or a folder: `path` the place looked at, `json_pointer` the item |
+| `runner_files_too_many` | more than 512 files: `count`, `limit_count` |
+
+A folder that cannot be listed or a file that cannot be read is the operating system's failure, with
+its `path`.

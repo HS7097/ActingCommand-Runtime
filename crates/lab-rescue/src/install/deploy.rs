@@ -279,6 +279,10 @@ pub(crate) fn step(
         StepKind::VisionFile => super::vision::file_step(operation, n),
         // Workflow #513 B1-2: the apply of the rescue module's `instance add` without a restart.
         // Workflow #513 B1-3b: and of its `instance remove`, whose hand-back notes its failure.
+        // External runners E3: and of a change of the external runners, of no instance.
+        StepKind::ApplyChange if super::runner_change::of_runner(operation.journal()) => {
+            super::runner_change::apply_step(operation, n, loaded)
+        }
         StepKind::ApplyChange => super::instance_change::apply_step(operation, n, loaded, notes),
         // #503 INST-KEEP: the end of an update that succeeded.
         StepKind::Prune => super::keep::step(operation, n),

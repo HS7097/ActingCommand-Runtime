@@ -196,21 +196,31 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // but once its apply was sent, or while a Runtime runs on its new file already, it is refused
     // whatever runs, its `next` the way on (`instance_change::way_back`); before, the pause its hold
     // set on its target is handed back once the file is (`removal`: its Runtime's state root).
+    // External runners E3: a change of an external runner is undone under the same lock, whether a
+    // Runtime applied it or it was made while none ran: the file put back and, when the answering
+    // Runtime uses the change or was sent it, applied (`runner_change::undo_applies`, `reapply` its
+    // Runtime's state root); a file another hand put there, and a Runtime that takes no such change, refuse it.
     let mut removal = None;
+    let mut reapply = None;
+    let runner = kind == OperationKind::ConfigReplace
+        && super::runner_change::of_runner(operation.journal());
     let _hot_lock = if kind == OperationKind::ConfigReplace
-        && super::instance_change::is_hot(operation.journal())
+        && (runner || super::instance_change::is_hot(operation.journal()))
     {
         let (state_root, lock_wait_ms) =
             super::config_swap::stopped_target(&paths, &operation, UNDO)?;
         let lock = WriterLock::take(&paths, lock_wait_ms, UNDO)?;
         operation = Operation::load(host, &paths, operation_id, UNDO)?;
-        if let Err(refusal) = super::instance_change::undo_allowed(&operation, &state_root) {
+        if runner {
+            if super::runner_change::undo_applies(&operation, &state_root)? {
+                reapply = Some(state_root);
+            }
+        } else if let Err(refusal) = super::instance_change::undo_allowed(&operation, &state_root) {
             return match super::instance_change::way_back(&operation, &refusal) {
                 Some(next) => Answer::new(refusal).with("next", next),
                 None => Err(refusal),
             };
-        }
-        if super::instance_change::removes(operation.journal()) {
+        } else if super::instance_change::removes(operation.journal()) {
             removal = Some(state_root);
         }
         Some(lock)
@@ -287,7 +297,7 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     let cold = (kind == OperationKind::PackPlace && super::place::is_cold(&operation))
         || kind == OperationKind::VisionPlace;
     let cold_config =
-        kind == OperationKind::ConfigReplace && super::config_swap::is_cold(&operation);
+        kind == OperationKind::ConfigReplace && !runner && super::config_swap::is_cold(&operation);
     // Workflow #463 S3-18: the plan form judges what the undo judges before its first write, in
     // the same order, but takes no writer lock: it writes nothing, as no plan form does. Then the
     // refusal `begin_undo` would give before its write.
@@ -332,6 +342,11 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         face.initiator(),
         scheduling.as_ref().map(UndoneScheduling::record),
     )?;
+    // External runners E3: the file from before the change put back and applied, before any step is
+    // recorded undone: a runner in use refuses the undo, the change standing as it did.
+    if let Some(state_root) = &reapply {
+        super::runner_change::undo_applied(&mut operation, state_root)?;
+    }
     let mut kept = Vec::new();
     let steps = operation.journal().steps.clone();
     let previous = operation.journal().previous.clone();
@@ -390,6 +405,7 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         None => Map::new(),
     };
     let operation_id = operation.id().to_owned();
+    let runner_record = runner.then(|| super::runner_change::undone(operation.journal()));
     // Workflow #463 S3-18: and the warnings of what the undo of a placement changes of scheduling.
     if let Some(undone) = &scheduling {
         notes.extend(undone.notes());
@@ -406,6 +422,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         .with("kept", kept)?;
     for (member, value) in handed {
         answer = answer.with(&member, value)?;
+    }
+    if let Some(record) = runner_record {
+        answer = answer.with(super::config_swap::RUNNER_INPUT, record)?;
     }
     match &scheduling {
         Some(undone) => answer.with("schedule_changes", undone.value()),
