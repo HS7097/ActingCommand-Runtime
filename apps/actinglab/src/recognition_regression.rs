@@ -635,8 +635,8 @@ impl Tally {
 }
 
 /// The score the evaluation reports for its target's kind, in milli: a template's match score
-/// and threshold, a colour's distance and its limit, an OCR read's confidence, a classifier's
-/// selected score; `None` for a kind without one.
+/// and threshold, a colour's distance and its limit, a colour share and the least one asked, an OCR
+/// read's confidence, a classifier's selected score; `None` for a kind without one.
 fn score(evaluation: &TargetEvaluation) -> Option<Value> {
     let milli = |value: f32| (f64::from(value) * 1000.0).round() as i64;
     let mut score = Map::new();
@@ -657,6 +657,11 @@ fn score(evaluation: &TargetEvaluation) -> Option<Value> {
                 "max_distance_milli".to_owned(),
                 json!(milli(color.max_distance)),
             );
+        }
+        TargetKind::ColorShare => {
+            let share = evaluation.color_share.as_deref()?;
+            score.insert("share_milli".to_owned(), json!(share.share_milli));
+            score.insert("min_milli".to_owned(), json!(share.min_milli));
         }
         TargetKind::Ocr => {
             let confidence = evaluation.ocr.as_ref()?.confidence?;

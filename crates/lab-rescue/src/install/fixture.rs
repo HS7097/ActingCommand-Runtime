@@ -1371,6 +1371,16 @@ pub(super) struct FakeRuntime {
     /// run found in a window read whole), and every such read, in order: the runners asked about.
     pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
     pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
+    /// External runners E3: the configuration the Runtime uses, whole (none by default: a change is
+    /// judged of the instances alone, as before). With one, the file a change names is compared with
+    /// it as the Runtime compares them ([`FakeRuntime::runners_changed`]), and the configuration
+    /// facts carry its section `external_runners`; and the aliases of the runs that use a runner
+    /// (none by default), while there are any no runner is removed or replaced.
+    pub(super) in_use: RefCell<Option<Value>>,
+    pub(super) runner_users: RefCell<Vec<String>>,
+    /// External runners E3: the change a [`FakeChange::Late`] is still making: the file as the
+    /// Runtime read it, and its hash.
+    late: RefCell<Option<(Value, String)>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1417,6 +1427,10 @@ pub(super) enum FakeChange {
     /// No answer settles the request (the connection fails after it was sent); with `applied` the
     /// apply took effect first.
     Lost { applied: bool },
+    /// External runners E3: no answer settles the request, and the Runtime, which read the file, is
+    /// still making the change: it shows the configuration from before, and the change takes effect
+    /// before it judges the next request, or when the test says so ([`FakeRuntime::settle`]).
+    Late,
     /// Fix round 1: a Runtime that does not know the request (the client's
     /// `runtime_operation_unsupported`: the connection dropped before the receipt, the same owner
     /// answering again).
@@ -1439,6 +1453,19 @@ fn change_refused(problem: &str) -> Outcome {
         "code": "instance_change_refused",
         "category": "error",
         "values": {"instance_change_problem": problem},
+    }))
+    .expect("a received outcome")
+    .into_outcome()
+}
+
+/// External runners E3: the Runtime's refusal of a change that removes or replaces a runner runs of
+/// the instances `aliases` use.
+fn runner_in_use(aliases: &[String]) -> Outcome {
+    serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
+        "schema_version": "actingcommand.outcome.v1",
+        "code": "instance_change_refused",
+        "category": "error",
+        "values": {"instance_change_problem": "external_runner_in_use", "aliases": aliases},
     }))
     .expect("a received outcome")
     .into_outcome()
@@ -1509,6 +1536,19 @@ impl FakeRuntime {
             config_reads: RefCell::new(Vec::new()),
             external_runs: RefCell::new(None),
             external_runs_asked: RefCell::new(Vec::new()),
+            in_use: RefCell::new(None),
+            runner_users: RefCell::new(Vec::new()),
+            late: RefCell::new(None),
+        }
+    }
+
+    /// External runners E3: the change a [`FakeChange::Late`] was making takes effect, if there is
+    /// one: the file it read is the configuration in use.
+    pub(super) fn settle(&self) {
+        let late = self.late.borrow_mut().take();
+        if let Some((file, config_sha256)) = late {
+            *self.in_use.borrow_mut() = Some(file);
+            *self.selection.borrow_mut() = Some(config_sha256);
         }
     }
 
@@ -1648,6 +1688,92 @@ impl FakeRuntime {
                 .and_then(|id| serde_json::from_value(json!(id)).ok()),
             changed_members: Vec::new(),
         }
+    }
+
+    /// External runners E3: the change `file` (its hash `config_sha256`) makes of the configuration
+    /// in use, `in_use`, as the Runtime judges it: only the section `external_runners` may differ
+    /// (`not_single_instance` otherwise). An apply of no change is `unsupported_change`, and one that
+    /// removes or replaces a runner (its `label` and `describe` no part of what is replaced) while a
+    /// run uses one `external_runner_in_use` with those runs' instances; any other takes the file in
+    /// use and records it as `config.selection`, but for what `skip` names ([`Skip::Registration`]:
+    /// the file's section).
+    fn runners_changed(
+        &self,
+        in_use: &Value,
+        file: Value,
+        config_sha256: &str,
+        dry_run: bool,
+        skip: Skip,
+    ) -> Result<InstanceChange, ChangeFailed> {
+        const SECTION: &str = "external_runners";
+        let rest = |document: &Value| {
+            let mut document = document.clone();
+            if let Some(members) = document.as_object_mut() {
+                members.shift_remove(SECTION);
+            }
+            document
+        };
+        let entries = |document: &Value| {
+            document
+                .get(SECTION)
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        if rest(in_use) != rest(&file) {
+            return Err(ChangeFailed::Refused(change_refused("not_single_instance")));
+        }
+        let unchanged = *in_use == file;
+        let (was, is) = (entries(in_use), entries(&file));
+        let mut changed_members = was
+            .keys()
+            .chain(is.keys())
+            .filter(|id| was.get(*id) != is.get(*id))
+            .map(|id| format!("{SECTION}.{id}"))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if changed_members.is_empty() && !unchanged {
+            changed_members.push(SECTION.to_owned());
+        }
+        if !dry_run {
+            if unchanged {
+                return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
+            }
+            let users = self.runner_users.borrow().clone();
+            let as_run = |entry: &Value| {
+                let mut entry = entry.clone();
+                if let Some(members) = entry.as_object_mut() {
+                    members.shift_remove("label");
+                    members.shift_remove("describe");
+                }
+                entry
+            };
+            let gone = was
+                .iter()
+                .any(|(id, entry)| is.get(id).map(as_run) != Some(as_run(entry)));
+            if gone && !users.is_empty() {
+                return Err(ChangeFailed::Refused(runner_in_use(&users)));
+            }
+            if skip != Skip::Registration {
+                *self.in_use.borrow_mut() = Some(file);
+            }
+            if skip != Skip::Selection {
+                *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+            }
+        }
+        Ok(InstanceChange {
+            dry_run,
+            config_sha256: config_sha256.to_owned(),
+            kind: if unchanged {
+                InstanceChangeKind::Unchanged
+            } else {
+                InstanceChangeKind::ExternalRunners
+            },
+            instance_alias: None,
+            instance_id: None,
+            changed_members,
+        })
     }
 
     /// The pause reason of `alias`, if paused.
@@ -1940,6 +2066,11 @@ impl RuntimeLink for FakeRuntime {
             selection: self.selection.borrow().clone(),
             links: self.links.borrow().clone(),
             paused: Some(paused),
+            external_runners: self
+                .in_use
+                .borrow()
+                .as_ref()
+                .and_then(|config| config.get("external_runners").cloned()),
         })
     }
 
@@ -2305,6 +2436,8 @@ impl RuntimeLink for FakeRuntime {
         self.calls
             .borrow_mut()
             .push(format!("{word} {config_sha256}"));
+        // One change at a time: the one still being made first.
+        self.settle();
         let root = self.change_root.borrow().clone();
         let next = self.changes.borrow_mut().pop_front();
         let answer = match (next, &root) {
@@ -2322,6 +2455,11 @@ impl RuntimeLink for FakeRuntime {
                 return Err(ChangeFailed::Refused(change_refused("config_changed")));
             }
             let config: Value = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+            // External runners E3: against the configuration in use, when the test gave one.
+            let in_use = self.in_use.borrow().clone();
+            if let Some(in_use) = in_use {
+                return self.runners_changed(&in_use, config, config_sha256, dry_run, skip);
+            }
             let entry = config["instances"]
                 .as_array()
                 .and_then(|entries| entries.last())
@@ -2399,6 +2537,13 @@ impl RuntimeLink for FakeRuntime {
                 if applied {
                     judged(Skip::Nothing)?;
                 }
+                Err(ChangeFailed::of(false, refused(), dry_run))
+            }
+            FakeChange::Late => {
+                let root = root.as_ref().expect("a root whose file the Runtime reads");
+                let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+                let file = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+                *self.late.borrow_mut() = Some((file, config_sha256.to_owned()));
                 Err(ChangeFailed::of(false, refused(), dry_run))
             }
             FakeChange::Unsupported => Err(ChangeFailed::of(

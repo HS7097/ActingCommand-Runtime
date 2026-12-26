@@ -7,8 +7,8 @@
 //!
 //! - **The key.** One top-level key, [`EXTERNAL_RUNNERS`]: an object of runner identifiers (1 to
 //!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{program, sha256?, files?,
-//!   args?, max_ms, handshake_ms?, device_access, capture_interval_ms?, probe?}`, an entry of
-//!   `files` `{path, sha256?}` (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host
+//!   args?, max_ms, handshake_ms?, device_access, capture_interval_ms?, probe?, label?, describe?}`,
+//!   an entry of `files` `{path, sha256?}` (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host
 //!   waits for the program's reply to its greeting, 1000 to 600000, by default 30000; Workflow
 //!   #501 P2: `device_access` `lent` or `proxy`, and `capture_interval_ms`, the shortest time
 //!   between two frames a `proxy` program's run takes for it, 200 to 10000, by default 1000; a
@@ -20,6 +20,11 @@
 //!   file is applied while it runs (`ApplyInstanceChange` of a file that changes this section
 //!   alone), so no instruction can add a program. No member names a working directory; the Runtime
 //!   fixes it.
+//! - **What a person is shown** (External runners E3, `actingd-config` revision 67): `label`, one
+//!   line of 1 to [`MAX_RUNNER_LABEL_BYTES`] bytes, and `describe` `{file, name, version}`
+//!   ([`RunnerDescription`]), where the program's own name and version are read: one of the
+//!   runner's files, of JSON, and two JSON pointers into it. The Runtime checks their shape, keeps
+//!   them with the entry and reads neither for a run; the Lab shows them.
 //! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
 //!   host keeps of what the program reports during one external step and the most one step keeps:
 //!   `level` `off`, `events` or `frames` (the events and the images), by default `events`;
@@ -39,7 +44,10 @@
 //!   `capture_interval_ms`, `probe.max_events` or `probe.max_bytes` outside its bounds,
 //!   `out_of_range` (with the range); a `device_access` other than `lent` and `proxy`
 //!   `device_access_unknown`; a `probe.level` other than `off`, `events` and `frames`
-//!   `probe_level_unknown`. A member `probe` does not take is `member_unknown`, as one a runner
+//!   `probe_level_unknown`; a `label` that is not one line of its length `label_invalid`; a
+//!   `describe.name` or `.version` that is no JSON pointer `pointer_invalid`, and a
+//!   `describe.file` that is neither the runner's program nor one of its `files`
+//!   `describe_file_unregistered`. A member `probe` does not take is `member_unknown`, as one a runner
 //!   or a file does not take. Every refusal but `runner_id_invalid` (whose identifier no token can
 //!   carry) and one of the whole section's type names the runner (`external_runner`) and, for a
 //!   mistake of its program or of an entry of `files`, the file by its place
@@ -98,6 +106,11 @@ pub const DEVICE_ACCESS_LENT: &str = "lent";
 /// every frame and sends every input it asks for, through its own capture and input.
 pub const DEVICE_ACCESS_PROXY: &str = "proxy";
 
+/// External runners E3: the longest `label`, in bytes. Schema.
+pub const MAX_RUNNER_LABEL_BYTES: usize = 128;
+/// External runners E3: the longest JSON pointer of `describe`, in bytes. Schema.
+const MAX_POINTER_BYTES: usize = 256;
+
 /// The members of one runner.
 const PROGRAM: &str = "program";
 const SHA256: &str = "sha256";
@@ -110,7 +123,10 @@ const PROBE: &str = "probe";
 const HANDSHAKE_MS: &str = "handshake_ms";
 /// Workflow #501 P2: the shortest time between two frames a proxy program's run takes for it.
 const CAPTURE_INTERVAL_MS: &str = "capture_interval_ms";
-const RUNNER_MEMBERS: [&str; 9] = [
+/// External runners E3: what a person is shown.
+const LABEL: &str = "label";
+const DESCRIBE: &str = "describe";
+const RUNNER_MEMBERS: [&str; 11] = [
     PROGRAM,
     SHA256,
     FILES,
@@ -120,6 +136,8 @@ const RUNNER_MEMBERS: [&str; 9] = [
     DEVICE_ACCESS,
     CAPTURE_INTERVAL_MS,
     PROBE,
+    LABEL,
+    DESCRIBE,
 ];
 /// The members of one entry of `files`.
 const PATH: &str = "path";
@@ -129,6 +147,11 @@ const LEVEL: &str = "level";
 const MAX_EVENTS: &str = "max_events";
 const MAX_BYTES: &str = "max_bytes";
 const PROBE_MEMBERS: [&str; 3] = [LEVEL, MAX_EVENTS, MAX_BYTES];
+/// External runners E3: the members of a runner's `describe`, each required.
+const DESCRIBE_FILE: &str = "file";
+const DESCRIBE_NAME: &str = "name";
+const DESCRIBE_VERSION: &str = "version";
+const DESCRIBE_MEMBERS: [&str; 3] = [DESCRIBE_FILE, DESCRIBE_NAME, DESCRIBE_VERSION];
 
 /// `max_ms`'s range, as a refusal reports it.
 const MAX_MS_RANGE: KeyRange = KeyRange::Integer {
@@ -179,7 +202,10 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 // members; a file that does not name it keeps its revision. Interface anchor `actingd-config`
 // revision 51 (Workflow #501 P2): a runner's `device_access` `proxy` and its member
 // `capture_interval_ms`, which a Runtime before it refuses (`device_access_unknown`,
-// `member_unknown`); a file that names neither keeps its revision.
+// `member_unknown`); a file that names neither keeps its revision. Interface anchor
+// `actingd-config` revision 67 (External runners E3): a runner's members `label` and `describe`,
+// which a Runtime before it refuses (`member_unknown`); a file that names neither keeps its
+// revision.
 pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
     name: KeyName::Exact(EXTERNAL_RUNNERS),
     file_path: FilePath::Key,
@@ -319,6 +345,16 @@ pub struct RunnerFile {
     pub sha256: Option<String>,
 }
 
+/// External runners E3: where a runner's program says its own name and version (`describe`): one of
+/// the runner's registered files, of JSON, and two JSON pointers into it. Nothing here reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerDescription {
+    pub file: PathBuf,
+    /// The JSON pointers of the name and of the version.
+    pub name: String,
+    pub version: String,
+}
+
 /// One external runner as the section declares it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalRunner {
@@ -342,6 +378,11 @@ pub struct ExternalRunner {
     pub capture_interval_ms: u64,
     /// What the host keeps of what the program reports during one step.
     pub probe: RunnerProbe,
+    /// External runners E3: the name a person is shown, when written; no run reads it.
+    pub label: Option<String>,
+    /// External runners E3: where the program's own name and version are read, when written; no
+    /// run reads it.
+    pub describe: Option<RunnerDescription>,
 }
 
 /// The `external_runners` section in effect, its runners in identifier order; empty for a
@@ -619,6 +660,68 @@ fn probe(value: Option<&Value>) -> Result<RunnerProbe, ConfigFailure> {
     })
 }
 
+/// External runners E3: a runner's `label`, when written: one line of 1 to
+/// [`MAX_RUNNER_LABEL_BYTES`] bytes.
+fn label(value: Option<&Value>) -> Result<Option<String>, ConfigFailure> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let label = text(value)?;
+    let one_line = !label.trim().is_empty()
+        && label.len() <= MAX_RUNNER_LABEL_BYTES
+        && !label.chars().any(char::is_control);
+    if one_line {
+        Ok(Some(label.to_owned()))
+    } else {
+        Err(invalid(ConfigValueProblem::LabelInvalid))
+    }
+}
+
+/// External runners E3: whether `pointer` is a JSON pointer to a member (RFC 6901: `/` before each
+/// of its parts, `~` only in `~0` and `~1`) of at most [`MAX_POINTER_BYTES`] bytes.
+fn pointer_valid(pointer: &str) -> bool {
+    pointer.starts_with('/')
+        && pointer.len() <= MAX_POINTER_BYTES
+        && !pointer.chars().any(char::is_control)
+        && pointer
+            .split('~')
+            .skip(1)
+            .all(|rest| rest.starts_with(['0', '1']))
+}
+
+/// External runners E3: a runner's `describe`, when written, its file one of `registered` (the
+/// runner's program and files).
+fn describe(
+    value: Option<&Value>,
+    registered: &[&RunnerFile],
+) -> Result<Option<RunnerDescription>, ConfigFailure> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let members = object(value, &DESCRIBE_MEMBERS)?;
+    let file = Path::new(text(required(members, DESCRIBE_FILE)?)?);
+    if !file.is_absolute() {
+        return Err(invalid(ConfigValueProblem::PathNotAbsolute));
+    }
+    let pointer = |name: &str| {
+        let pointer = text(required(members, name)?)?;
+        if pointer_valid(pointer) {
+            Ok(pointer.to_owned())
+        } else {
+            Err(invalid(ConfigValueProblem::PointerInvalid))
+        }
+    };
+    let (name, version) = (pointer(DESCRIBE_NAME)?, pointer(DESCRIBE_VERSION)?);
+    if !registered.iter().any(|known| known.path == file) {
+        return Err(invalid(ConfigValueProblem::DescribeFileUnregistered));
+    }
+    Ok(Some(RunnerDescription {
+        file: file.to_path_buf(),
+        name,
+        version,
+    }))
+}
+
 /// A refusal of runner `id`'s shape naming the runner and, for a mistake of its program (0) or of
 /// the n-th entry of its `files` (n), the file by its place, never by its path (fix round 2 of the
 /// review: with several runners, the refusal says which one and where).
@@ -668,6 +771,9 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
         .read(members.get(CAPTURE_INTERVAL_MS))
         .map_err(of_runner(id, None))?;
     let probe = probe(members.get(PROBE)).map_err(of_runner(id, None))?;
+    let label = label(members.get(LABEL)).map_err(of_runner(id, None))?;
+    let registered = std::iter::once(&program).chain(&files).collect::<Vec<_>>();
+    let describe = describe(members.get(DESCRIBE), &registered).map_err(of_runner(id, None))?;
     Ok(ExternalRunner {
         id: id.to_owned(),
         program,
@@ -678,6 +784,8 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
         device_access,
         capture_interval_ms,
         probe,
+        label,
+        describe,
     })
 }
 

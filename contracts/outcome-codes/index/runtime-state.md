@@ -13,7 +13,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `approval_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store's general projection write refused the approval namespace, which only the approval path may write. |
 | `approval_projection_position_mismatch` | error | none | 0.12.0 | active | settled | written | After an approval row was written, the row handed back did not carry the decision and ledger position just written. |
 | `approval_projection_rollback_failed` | error | none | 0.12.0 | active | settled | written | Rebuilding the stored approval rows failed, and SQLite then refused the rollback as well. |
-| `approval_projection_source_unproven` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports approval projection source unproven. |
+| `approval_projection_source_unproven` | error | none | 0.12.0 | active | settled | written | A stored approval row matches no approval decision in the ledger at its recorded position, so the Runtime refused to rebuild its approval rows from the ledger. |
 | `approval_projection_transaction_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed while the Runtime was rebuilding its stored approval rows from the approval decisions in the ledger. |
 | `catalog_migration_identity_invalid` | error | none | 0.12.0 | active | settled | written | The state store was asked for the catalog document behind a migration record of another state key and refused without reading anything. |
 | `catalog_state_owner_required` | error | none | 0.12.0 | active | settled | written | A general state document write, migration or rollback refused the key of the active policy catalog, which only the catalog's own path may change. |
@@ -32,7 +32,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `fact_tombstone_projection_changed` | error | none | 0.12.0 | active | settled | written | A stored fact tombstone was not the row the state store had read just before, either when it was writing an invalidation or when it rechecked the tombstone. |
 | `fact_tombstone_projection_source_unproven` | error | none | 0.12.0 | active | settled | written | While preparing a fact invalidation, the state store found a tombstone already stored for the same scope, key and source snapshot. |
 | `planning_projection_owner_required` | error | none | 0.12.0 | active | settled | written | The state store refused a general projection write into the planning signal or detection quota namespace and wrote nothing. |
-| `policy_detection_quota_projection_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports policy detection quota projection conflict. |
+| `policy_detection_quota_projection_conflict` | error | none | 0.12.0 | active | settled | written | A planning signal that carries a detection budget does not fit the stored quota row of its instance and window, so the signal was not stored. |
 | `policy_detection_quota_projection_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the detection quota row for a budget-bearing signal. |
 | `policy_detection_quota_projection_invalid` | error | none | 0.12.0 | active | settled | written | A stored detection quota entry could not be decoded, or names another schema, instance or window than the one asked for, so the usage already spent in that… |
 | `policy_planning_checkpoint_encode_failed` | error | none | 0.12.0 | active | settled | written | Planning could not encode the checkpoint for the new ledger position. |
@@ -71,14 +71,14 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_baseline_active_mismatch` | fatal | none | 0.12.0 | active | settled | written | Startup found that the frozen release baseline names another active release than the newest pointer among its own records, so the Runtime refused to start, as… |
 | `release_baseline_changed` | error | none | 0.12.0 | active | settled | written | The release freeze recheck found a different snapshot or generation digest. |
 | `release_baseline_digest_mismatch` | fatal | none | 0.12.0 | active | settled | written | Startup recomputed the digest over the frozen release baseline's records and got another value than the one stored when the baseline was made, so the Runtime… |
-| `release_baseline_member_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
+| `release_baseline_member_conflict` | fatal | none | 0.12.0 | active | settled | written | Startup found a record of the frozen release baseline that does not fit the other stored release data, so the Runtime refused to start. |
 | `release_baseline_member_limit` | fatal | none | 0.12.0 | active | settled | written | The start refused a state database with more than 16384 release records, counted live or declared by the frozen release baseline. |
 | `release_baseline_member_size_invalid` | fatal | none | 0.12.0 | active | settled | written | The start refused a release manifest over 1 MiB or a release transition over 64 KiB stored in the state database. |
-| `release_baseline_members_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
+| `release_baseline_members_missing` | fatal | none | 0.12.0 | active | settled | written | The start found a different number of frozen release member entries than the release baseline declares, and refused. |
 | `release_baseline_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not answer the row-count or row-size check made before the stored release rows are read together. |
 | `release_boundary_already_present` | fatal | none | 0.12.0 | active | settled | written | The start found records of the release baseline but not the baseline document itself, and refused. |
 | `release_boundary_fact_mismatch` | fatal | none | 0.12.0 | active | settled | written | The ledger event offered for the release baseline did not carry the migration derived from that baseline. |
-| `release_boundary_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
+| `release_boundary_history_conflict` | fatal | none | 0.12.0 | active | settled | written | The start found that the release baseline document is not the single first revision it must be, and refused. |
 | `release_boundary_migration_conflict` | fatal | none | 0.12.0 | active | settled | written | The start found that the migration records of the release baseline do not agree with the baseline document, and refused. |
 | `release_boundary_migration_invalid` | error | none | 0.12.0 | active | settled | written | The release boundary migration builder rejected its generated fields. |
 | `release_boundary_migration_mismatch` | error | none | 0.12.0 | active | settled | written | The migration returned during a release freeze differed from the prepared one. |
@@ -102,7 +102,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_legacy_member_unknown` | error | none | 0.12.0 | active | settled | written | A guard against recovering the ledger fact of a release member that is a pointer or is not in the frozen release baseline. |
 | `release_manifest_encode_failed` | error | none | 0.12.0 | active | settled | written | Legacy release staging could not encode the validated manifest after processing its artifacts. |
 | `release_manifest_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Legacy staging checks whether the manifest digest agrees with the release identifier. |
-| `release_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest invalid. |
+| `release_manifest_invalid` | error | none | 0.12.0 | active | settled | written | A release manifest did not decode or broke the release-set contract: a stored one, or, at operation stage_release, one offered for staging. |
 | `release_pointer_changed` | error | none | 0.12.0 | active | settled | written | A release switch was refused because the current release or its pointer revision no longer matched the switch's preview. |
 | `release_pointer_history_conflict` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the stored release pointer history is not one unbroken chain, or one of its revisions disagrees with the release transition… |
 | `release_pointer_history_missing` | fatal | none | 0.12.0 | active | settled | written | The state store cannot be opened because the current release pointer names a revision that the release pointer history does not hold. |
@@ -121,7 +121,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_rollback_without_active` | error | none | 0.12.0 | active | settled | written | A release rollback was refused at its preview because no release was active, so there was nothing to roll back from. |
 | `release_source_already_bound` | error | none | 0.12.0 | active | settled | written | Legacy release application found an existing source for a member prepared without one. |
 | `release_source_effect_mismatch` | fatal | none | 0.12.0 | active | settled | written | A ledger event offered as the record of a stored release or switch does not say that its effect was performed, so the start would be refused. |
-| `release_source_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
+| `release_source_fact_mismatch` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the stored link between a release record and its ledger event does not fit that record, although the event itself was found and… |
 | `release_source_fact_missing` | fatal | none | 0.12.0 | active | settled | written | While linking the baseline's releases to the ledger, the start holds a verified link for one of them but was given no ledger event for it, so it would be… |
 | `release_source_identity_conflict` | fatal | none | 0.12.0 | active | settled | written | The start is refused because the ledger holds a release event for a stored release or switch whose link names a different event. |
 | `release_source_origin_invalid` | fatal | none | 0.12.0 | active | settled | written | The start is refused because a release event in the ledger does not name the Runtime as its source, module and actor, so it cannot stand as the record of a… |
@@ -139,9 +139,9 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_transition_history_conflict` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release transition that contradicts the other release records, so the Runtime refused to start. |
 | `release_transition_identity_conflict` | error | none | 0.12.0 | active | settled | written | A switch of the active release set found a stored transition with its own ID but different data, and stopped before changing the pointer. |
 | `release_transition_integrity_mismatch` | fatal | none | 0.12.0 | active | settled | written | A stored release transition does not fit its row: its ID differs from the row's key, or the row's keyed integrity tag does not match its bytes. |
-| `release_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition invalid. |
+| `release_transition_invalid` | error | none | 0.12.0 | active | settled | written | A release transition did not decode or broke its field rules: a stored one, or the data of a release switch being prepared. |
 | `release_transition_manifest_changed` | error | none | 0.12.0 | active | settled | written | The target manifest digest differs from the transition preview. |
-| `release_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
+| `release_transition_missing` | fatal | none | 0.12.0 | active | settled | written | A start found a release switch recorded in the ledger (release.activated or release.rolled_back) that has no row in release_transitions, so the Runtime refused… |
 | `release_transition_pointer_missing` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release transition whose pointer revision has no row in release_pointer_history, so the Runtime refused to start. |
 | `release_transition_query_failed` | error | none | 0.12.0 | active | settled | written | SQLite refused a read of the stored release transitions: the full listing could not be prepared or started, or the lookup of one transition by its ID failed. |
 | `release_transition_read_failed` | error | none | 0.12.0 | active | settled | written | SQLite failed to deliver a row while the state store was listing the stored release transitions, so the whole list was discarded. |

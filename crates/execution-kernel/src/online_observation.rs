@@ -2034,8 +2034,10 @@ fn target_geometry(
                     RecognitionTarget::Ocr(target) => (&target.id, target.click),
                     RecognitionTarget::Nn(target) => (&target.id, target.click),
                     RecognitionTarget::ClickOnly(target) => (&target.id, Some(target.click)),
-                    // A digest verifies a place and a composite is a check; neither is clicked.
+                    // A digest or a share verifies a place and a composite is a check; none is
+                    // clicked.
                     RecognitionTarget::ColorDigest(target) => (&target.id, None),
+                    RecognitionTarget::ColorShare(target) => (&target.id, None),
                     RecognitionTarget::Composite(target) => (&target.id, None),
                     // Workflow #396 REC-6: a value test compares read values; it is not clicked.
                     RecognitionTarget::ValueTest(target) => (&target.id, None),

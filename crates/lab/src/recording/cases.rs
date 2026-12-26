@@ -1170,8 +1170,9 @@ fn reading_declarations(
 /// digest checks, at their `from`), then each colour digest's region, whose `cells` keep its
 /// colours cell by cell (up to 32 by 32 cells, five bits a channel). No
 /// other kind of target keeps a pixel of a frame: a colour probe and a template's colour check
-/// keep one mean colour of their region, an OCR target the texts it expects, an NN target its
-/// labels, and a check, a value test and a click-only target nothing of a frame.
+/// keep one mean colour of their region, a colour share the few colours it counts, an OCR target
+/// the texts it expects, an NN target its labels, and a check, a value test and a click-only target
+/// nothing of a frame.
 fn kept_pictures(plan: &Plan, pack: &RecognitionPack) -> LabResult<Vec<(String, PackRect)>> {
     let mut kept = Vec::new();
     // The template marks whose crops the package carries (`Plan::template_assets`).
@@ -1264,6 +1265,7 @@ fn target_id(target: &RecognitionTarget) -> &str {
         RecognitionTarget::Ocr(target) => &target.id,
         RecognitionTarget::Nn(target) => &target.id,
         RecognitionTarget::ColorDigest(target) => &target.id,
+        RecognitionTarget::ColorShare(target) => &target.id,
         RecognitionTarget::Composite(target) => &target.id,
         RecognitionTarget::ValueTest(target) => &target.id,
     }

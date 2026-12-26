@@ -313,6 +313,8 @@ actingcommand_contract::outcome_vocabulary! {
         Color => "color",
         /// A colour digest's region.
         ColorDigest => "color_digest",
+        /// A colour share's region.
+        ColorShare => "color_share",
         /// An OCR target's region.
         Ocr => "ocr",
         /// An NN target's region.

@@ -24,6 +24,49 @@ fn roi_comparison_rejects_continuously_changing_roi() {
     }
 }
 
+// `package` 58: a colour share is compared by its share (10 thousandths) and its region's median (2
+// levels a channel), so an area that still changes is not taken as still.
+#[test]
+fn roi_comparison_reads_a_colour_shares_numbers() {
+    let share = |share_milli: u32, median: [u8; 3]| {
+        let mut evaluation = TargetEvaluation::not_evaluated(
+            "tab/on",
+            actingcommand_recognition_pack::TargetKind::ColorShare,
+        );
+        evaluation.passed = true;
+        evaluation.color_share = Some(Box::new(
+            actingcommand_contract::TaskDiagnosticColorShareData {
+                region: actingcommand_contract::OcrRegionRect {
+                    x: 0,
+                    y: 0,
+                    width: 40,
+                    height: 25,
+                },
+                pixels: 1000,
+                near_pixels: u64::from(share_milli),
+                share_milli,
+                min_milli: 700,
+                colors: vec![[250, 210, 60]],
+                tolerance: 16,
+                median,
+            },
+        ));
+        evaluation
+    };
+    let baseline = share(800, [250, 210, 60]);
+    for (current, stable) in [
+        (share(810, [252, 208, 60]), true),
+        (share(811, [250, 210, 60]), false),
+        (share(800, [250, 213, 60]), false),
+    ] {
+        assert_eq!(
+            target_evaluations_stable_for_wait(&baseline, &current),
+            stable,
+            "{current:?}"
+        );
+    }
+}
+
 #[test]
 fn roi_comparison_resets_when_target_fails() {
     let baseline = color_target_evaluation("target/button", [0, 0, 0], true);

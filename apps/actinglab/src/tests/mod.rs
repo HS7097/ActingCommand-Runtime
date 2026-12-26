@@ -401,9 +401,13 @@ mod gate_realtime_s1;
 #[path = "gate_522_c2a.rs"]
 mod gate_522_c2a;
 // The owner's direction of 12-25: the revision table counts `unknown_screen` of a root's
-// `interrupts.json` as `package` 57, this build declares [3, 57], and `resource validate` reads it.
+// `interrupts.json` as `package` 57, this build's range holds it, and `resource validate` reads it.
 #[path = "gate_unknown_screen_s1.rs"]
 mod gate_unknown_screen_s1;
+// The share of an area's pixels near a few colors: the revision table counts `share` of a task file's
+// color probe as `package` 58, and this build declares [3, 58].
+#[path = "gate_color_share.rs"]
+mod gate_color_share;
 // Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
 // one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
 // that changed between its pages is answered with its warning.

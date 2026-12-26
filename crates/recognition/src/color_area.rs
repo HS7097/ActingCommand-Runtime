@@ -19,19 +19,25 @@
 //! Everything is integer arithmetic over the set of the area's pixels, so the same pixels always give
 //! the same answer, in whatever order they lie. An area is read as every region of a scene is: one that
 //! does not lie in the frame is refused, never clipped. Nothing here locates anything, and nothing
-//! here reads a package: no declaration uses it yet.
+//! here reads a package: a declaration of a share (`share` of a color probe,
+//! `contracts/resource-declarations.md`, "A share of an area's pixels") is held to one rule,
+//! [`ShareRule`], by the declaration gate and by the recognition pack alike.
 
 use crate::preprocess::{Preprocess, PreprocessError, PreprocessStep, keeps_color};
 use crate::{Bounds, RecognitionError, Rect, Scene, validate_rect};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::ops::RangeInclusive;
 
 /// The largest tolerance: a wider one takes in other colors than the one meant. A thing whose color
 /// drifts by more is not told by its share.
 pub const MAX_NEAR_TOLERANCE: u8 = 32;
 /// How many colors [`main_colors`] gives at most.
 pub const MAIN_COLORS: usize = 3;
+/// The share a declaration may ask at least, in thousandths: 0 would pass on every frame, and 1000
+/// is lost by one pixel of any area.
+pub const MIN_SHARE_MILLI: RangeInclusive<u32> = 1..=999;
 /// The eight ways an area is moved by a pixel, `(across, down)`.
 pub const ONE_PIXEL_WAYS: [(i32, i32); 8] = [
     (-1, -1),
@@ -135,6 +141,93 @@ impl NearColors {
             share.near_pixels += u64::from(keeps_color(pixel, &self.colors, self.tolerance));
         }
         Ok(share)
+    }
+}
+
+/// Why a declared share is refused ([`ShareRule::new`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareRuleError {
+    /// Its colors or its tolerance are refused ([`NearColors::new`]).
+    Near(ColorAreaError),
+    /// The least share asked is not one of [`MIN_SHARE_MILLI`].
+    MinMilliOutOfRange { min_milli: u32 },
+    /// The least share asked is lost by one pixel: an area of this size holds at most `limit_milli`
+    /// of a thing that lies a pixel off ([`share_holds_a_pixel`]). The area is too small for the
+    /// share, or the share too high for the area.
+    LostByAPixel { min_milli: u32, limit_milli: u32 },
+}
+
+impl fmt::Display for ShareRuleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Near(error) => write!(formatter, "{error}"),
+            Self::MinMilliOutOfRange { min_milli } => write!(
+                formatter,
+                "a least share is {} to {} thousandths, not {min_milli}",
+                MIN_SHARE_MILLI.start(),
+                MIN_SHARE_MILLI.end()
+            ),
+            Self::LostByAPixel {
+                min_milli,
+                limit_milli,
+            } => write!(
+                formatter,
+                "a least share of {min_milli} thousandths is lost by one pixel: an area of this size holds {limit_milli}"
+            ),
+        }
+    }
+}
+
+impl Error for ShareRuleError {}
+
+/// The share a declaration asks of an area: at least `min_milli` thousandths of its pixels near one
+/// of the colors. The one rule of such a declaration, wherever it is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareRule {
+    near: NearColors,
+    min_milli: u32,
+}
+
+/// What [`ShareRule::measure`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasuredShare {
+    pub share: AreaShare,
+    /// The area's per-channel median ([`median`]).
+    pub median: [u8; 3],
+    /// Whether the share is at least the one asked.
+    pub passed: bool,
+}
+
+impl ShareRule {
+    /// The rule of an area of `width` x `height`: colors and a tolerance [`NearColors`] takes, a
+    /// least share of [`MIN_SHARE_MILLI`], and one the area still holds a pixel off.
+    pub fn new(
+        colors: Vec<[u8; 3]>,
+        tolerance: u8,
+        min_milli: u32,
+        (width, height): (u32, u32),
+    ) -> Result<Self, ShareRuleError> {
+        let near = NearColors::new(colors, tolerance).map_err(ShareRuleError::Near)?;
+        if !MIN_SHARE_MILLI.contains(&min_milli) {
+            return Err(ShareRuleError::MinMilliOutOfRange { min_milli });
+        }
+        if !share_holds_a_pixel(width, height, min_milli) {
+            return Err(ShareRuleError::LostByAPixel {
+                min_milli,
+                limit_milli: one_pixel_share_milli(width, height),
+            });
+        }
+        Ok(Self { near, min_milli })
+    }
+
+    /// `region` of `scene` by this rule.
+    pub fn measure(&self, scene: &Scene, region: Rect) -> ColorAreaResult<MeasuredShare> {
+        let share = self.near.share(scene, region)?;
+        Ok(MeasuredShare {
+            share,
+            median: median(scene, region)?,
+            passed: share.share_milli() >= self.min_milli,
+        })
     }
 }
 

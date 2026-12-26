@@ -427,7 +427,7 @@ fn resolve_target(
                 reason: NotEvaluatedReason::DynamicTarget,
             }
         }
-        // A digest or composite is evaluated like a color target and, having no template match,
+        // A digest, a share or a composite is evaluated like a color target and, having no template match,
         // gives no geometry. Workflow #396 LAB-3: so is an OCR target, with the Runtime's OCR
         // provider; a composite with an OCR member is refused without an OCR model. Workflow
         // #396 REC-6: a value test is evaluated likewise. #411 Lab L6: so is an NN target, with
@@ -435,6 +435,7 @@ fn resolve_target(
         TargetKind::Template
         | TargetKind::Color
         | TargetKind::ColorDigest
+        | TargetKind::ColorShare
         | TargetKind::Composite
         | TargetKind::ValueTest
         | TargetKind::Ocr

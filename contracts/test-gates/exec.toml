@@ -6396,3 +6396,32 @@ tests = [
     "actingcommand-execution-kernel::lib::session::gate_515_s2a::s2a_an_open_the_capture_backend_made_itself_is_kept",
 ]
 incident = ["#515 S2a"]
+
+# The share of an area's pixels near a few colors (`package` 58, `ledger` 19; the coordinator's rulings of 12-26 on the two color judgements; contracts/resource-declarations.md, "a share of an area's pixels"; frames and packages made in the tests, no clock but the run's scripted one). The one rule of a declared share refuses colors and a tolerance keep_colors would refuse, a least share outside 1 to 999 and one a pixel loses (3x12 and 6x6 at 700, 40x20 at 927), and passes from the least share on. The recognition pack: a glyph over a fifth of the block and the block a pixel off fail its mean color and not its share (800 and 914 thousandths), 39 added to every channel is not near (0, the median the shifted color), the evaluation carries its numbers passed or not and no failure, no other evaluation gains a member; an older schema, an unknown member and what the rule refuses are refused, and so is a color's region past the coordinate space, in 0.6 and 0.7 (before, its evaluation failed on a frame of base pixels and read what was left of it on a translated one); a fixed slot reads the verdict and the thousandths, a feature at an offset, a feature's consensus, a target consensus and a click do not; the read regions list it by its kind. The source: each row of the contract's table at its pointer with its reason, a loading page takes none, a color's region past the space refused in task schemas 0.3, 0.6 and 0.9, the derived pack at 0.7 with the share after the older kinds and a task without one as the literal it derived before, a guard's color_probe, a slot and a field list's start and end take the kind. The kernel: four pictures drawn at 1334x750 and brought to 1280x720 by the frame gate get the verdict of the base's own frame; on a 1560x720 frame under a declaration by height, a translation, a region in the middle third, one in the last and one with the anchor `top_right` are read 140, 280 and 280 columns further with the numbers and the verdict of the base's own frame, what stands at the places they are not moved to turning that verdict; one run holds it in a page's required, any_of, optional and forbidden, a check, a guard, a `when`, target_present and target_gone, and the step that waits for it to be gone waits two frames and ends on the third; not passed it is a definite non-match, its region named; a field list's conditions take it at admission and no digest; `recognize` answers its numbers. The Lab's `wait --stable` compares its share and median, and the task diagnostic's row carries them, passed or not, no other row a new member.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-recognition::lib::color_area::tests::a_declared_share_is_refused_when_one_pixel_loses_it_and_passes_from_its_least_on",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p1_a_glyph_over_a_fifth_and_a_pixel_off_fail_a_mean_and_not_a_share",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p2_a_shift_of_39_on_every_channel_is_not_near",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p3_no_other_evaluation_gains_a_member",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p4_the_reader_holds_a_share_to_its_schema_its_members_and_its_rule",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p5_a_colors_region_past_the_coordinate_space_is_refused_when_the_pack_is_read",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p6_a_slot_reads_it_and_an_offset_a_consensus_and_a_click_do_not",
+    "actingcommand-recognition-pack::lib::gate_color_share::color_share_p7_the_read_regions_list_it_by_its_kind",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d1_the_gate_refuses_each_row_of_the_table_at_its_pointer",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d2_a_loading_page_takes_none",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d3_a_colors_region_past_the_coordinate_space_is_refused_in_every_schema",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d4_the_pack_carries_the_share_at_schema_0_7_and_a_task_without_one_as_before",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d5_a_guard_and_a_slot_take_the_kind_and_an_offset_does_not",
+    "actingcommand-pack-containment::lib::source::gate_color_share::color_share_d6_a_field_lists_start_and_end_take_the_kind",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k1_a_1334x750_frame_gives_the_verdict_of_the_bases_own",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k2_one_run_holds_it_in_every_place_and_waits_until_it_is_gone",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k3_one_that_does_not_pass_is_a_definite_non_match",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k4_a_field_lists_start_and_end_take_it_and_no_digest",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k5_recognize_answers_its_numbers_and_no_other_target_gains_a_member",
+    "actingcommand-execution-kernel::lib::contained_task::gate_color_share::color_share_k6_on_a_translated_frame_it_is_read_where_the_frame_moves_its_thing",
+    "actingcommand-lab::lib::lab_run::tests::roi_comparison_reads_a_colour_shares_numbers",
+    "actingcommand-runtime-host::lib::host::task_diagnostic::tests::a_colour_share_row_carries_its_numbers_whether_it_passed_or_not",
+]
+incident = ["color judgements S3a"]

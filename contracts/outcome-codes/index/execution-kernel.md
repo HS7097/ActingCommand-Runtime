@@ -112,7 +112,7 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `contained_task_resource_reading_passed_over` | info | none | 0.12.90 | active | settled | written | A read_list step that declares others: pass_over finished its scan and notes in count how many list positions it passed over, 0 included. |
 | `contained_task_resource_reading_unresolved` | warning | none | 0.12.0 | active | settled | written | The task could not establish a usable reading or adjustment amount. |
 | `contained_task_return_home_entry_unmatched` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | After the return-home fallback, the dependent task's required entry page was not confirmed in time. |
-| `contained_task_sampling_invalid` | error | declaration_error | 0.12.0 | active | pending | TBD | A contained task operation's input sampling declaration is invalid. |
+| `contained_task_sampling_invalid` | error | declaration_error | 0.12.0 | active | settled | written | The kernel could not draw a point in an input box, record how it was drawn, or split a path drag's time over its segments. |
 | `contained_task_select_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A select step, or an expect_identity that reads its choice back, breaks a rule about its layout, scan, confirmation or empty end. |
 | `contained_task_select_policy_invalid` | error | declaration_error | 0.12.0 | active | settled | written | A select step's selection policy document failed its own rules. |
 | `contained_task_select_policy_mismatch` | error | declaration_error | 0.12.0 | active | settled | written | A select step's policy is valid on its own but does not suit the step's candidate layout, usually in how it treats an unknown value. |
@@ -149,7 +149,7 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `execution_session_closed` | error | none | 0.12.0 | active | settled | written | The selected execution session was closed or had no command sender for this operation. |
 | `execution_session_generation_exhausted` | error | none | 0.12.0 | active | settled | written | The kernel could not open a new session because its 64-bit session counter was at its maximum. |
 | `execution_session_panicked` | error | none | 0.12.0 | active | settled | written | An execution session worker panicked. |
-| `execution_session_response_lost` | error | none | 0.12.0 | active | pending | TBD | The execution session's reply channel closed before the reply arrived. |
+| `execution_session_response_lost` | error | none | 0.12.0 | active | settled | written | One instance's session worker took a command, but ended or dropped the reply channel before it answered. |
 | `execution_session_spawn_failed` | error | none | 0.12.0 | active | settled | written | The operating system refused the worker thread of a new execution session, so no session was opened for the instance. |
 | `execution_session_state_poisoned` | error | none | 0.12.0 | active | settled | written | The execution session's state lock was poisoned, preventing safe command or cleanup handling. |
 | `execution_session_unavailable` | error | none | 0.12.0 | active | settled | written | The execution session could not deliver a command to its worker because the command channel was disconnected. |
@@ -205,7 +205,7 @@ it by hand. The [summary](README.md) says what each column means. 227 codes.
 | `run_transition_invalid` | error | none | 0.12.0 | active | settled | written | The run's state machine refused a transition that the kernel asked of it in the state it was in. |
 | `schema_mismatch` | error | none | 0.12.0 | active | settled | written | The instance's stored environment detection result names a schema version other than env-detect-result.v1, so the Lab does not use it. |
 | `scope_mismatch` | error | none | 0.12.0 | active | settled | written | The instance's stored environment detection result was recorded for another game or server than the command names, so the Lab does not use it. |
-| `select_page_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | pending | TBD | A select dry run's frame is not the step's page. |
+| `select_page_mismatch` | error | pack_logic_mismatch | 0.12.0 | active | settled | written | An offline check of a select step or list reading found that a saved frame it judged does not show the page the step starts from. |
 | `selection_confirmation_capture_failed` | error | environment_fault | 0.12.0 | active | settled | written | After a select step had decided, an operation of the Runtime itself failed before the choice was confirmed, and the chosen candidate was not tapped. |
 | `selection_decision_mismatch` | error | pack_logic_mismatch | 0.12.10 | active | settled | written | The confirmation frame of a single-frame select step did not lead to the decision it was to confirm, so the step ended without a tap. |
 | `selection_evaluation_failed` | error | none | 0.12.0 | active | settled | written | A select step's policy could not be evaluated, or its decision could not be put into a record. |

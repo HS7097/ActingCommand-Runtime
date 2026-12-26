@@ -176,13 +176,15 @@ frame–display check below.
 - Workflow #522 S4b (0.12.170; `package` 49): a package declares a box's anchor on the recognition
   side. A recognition target with a box of its own (a task file's `anchors[]`, `verify_templates[]`,
   `color_probes[]` or `ocr_targets[]` entry whose `region` is of the mode `rect`; a recognition
-  pack's `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
+  pack's `template`, `color`, `color_digest`, `color_share`, `ocr` or `nn` target whose `region` is
+  four numbers)
   may write `display_anchor`, one of the nine words above, and so may its `color_check` given as a
   rectangle, which without one of its own takes its target's
   ([resource-declarations.md](resource-declarations.md), "A box's display anchor"). Recognition
   places each such box with its anchor by S4a's placements: a search hint (a template's search
   region, a region a text is located in) moved whole and never grown, a positional box (a colour
-  probe, a colour digest, a colour check, a plain text area, an NN region) wholly inside the scale
+  probe, a colour digest, a colour share, a colour check, a plain text area, an NN region) wholly
+  inside the scale
   frame or `outside_frame` (section 8, "A declared anchor"). A box without the member and every
   box under the identity and a pure scale are placed as before, byte for byte; from Workflow #522
   S4c a target's `click` and every input that follows the target (section 10, "Found boxes") take
@@ -250,8 +252,8 @@ compared as a still-frames region takes its layout's.
 What each region of a package is (DA-2b-A), as recognition reads it on a translated frame's scale
 frame. A recognition pack: a template's search region, the region of an OCR target that locates
 its text (`locate`) and a candidate layout's shared read's region are search hints; a colour
-probe, a colour digest, a template's colour check given as a rectangle, a plain OCR text area, an
-NN target's region, a fixed slot's `rect` and (from Workflow #392 DA-2b-S fix round 1) a candidate
+probe, a colour digest, a colour share, a template's colour check given as a rectangle, a plain OCR
+text area, an NN target's region, a fixed slot's `rect` and (from Workflow #392 DA-2b-S fix round 1) a candidate
 layout's `readable_band` are positional. The kernel's own: a stability region and a still-frames
 region are positional. Kept as they are: lengths and offsets (a `template_relative` region, the
 insets, top offset, height and least width of a region between two templates, whose bounds are its
@@ -1737,7 +1739,7 @@ as a translation, section 8, "Translations").
   `suppress_overlaps` with an overlap of 0); above one the mark is `repeated`: its best place is
   answered and it takes no part in the reading. Its colour check, its luma floor and its declared
   uniqueness are no part of the measurement. A mark that is no template (a colour, a colour digest,
-  an OCR or NN target, a check, a value test) and a template this build cannot evaluate are listed
+  a colour share, an OCR or NN target, a check, a value test) and a template this build cannot evaluate are listed
   in `not_probed` with their rule, their kind and their declared rectangle in the base (null where
   they declare none).
 - **The base place** (fix round 1). A package keeps a template mark's search box and its image,
@@ -1928,7 +1930,8 @@ records and recognises nothing; no code is added and no interface revision moves
 - **The boxes of a page**: each recognition target the page names (`required`, `any_of`,
   `optional`, `forbidden`), those its candidate layouts search or read (a layout's `anchor`, its
   slots' targets) and those a check or a value test among them reads, each once: a template's
-  search region and its rectangular colour check, a colour probe, a colour digest, an OCR target's
+  search region and its rectangular colour check, a colour probe, a colour digest, a colour share
+  (`color_share`), an OCR target's
   text area or the region it locates its text in, an NN target's region, and the `click` of a
   colour, OCR, NN or click-only target; each candidate layout of the page, its slots' rectangles
   and clicks, its readable band and its shared read's region; each operation whose `from` names the

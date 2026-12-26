@@ -9581,7 +9581,7 @@
           "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2)."
         },
         "path_not_absolute": {
-          "description": "An external runner's program, or a path of its files, that is not absolute (Workflow #501 S2)."
+          "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2)."
         },
         "sha256_invalid": {
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
@@ -9590,10 +9590,19 @@
           "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
         },
         "member_unknown": {
-          "description": "A member an external runner, an entry of its files or its probe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
+          "description": "A member an external runner, an entry of its files, its probe or (External runners E3) its describe does not take; work_dir among them, since the Runtime fixes the working directory (Workflow #501 S2)."
         },
         "probe_level_unknown": {
           "description": "An external runner's probe.level that is not off, events or frames (Workflow #501 S2)."
+        },
+        "label_invalid": {
+          "description": "An external runner's label that is not one line of 1 to 128 bytes: empty or blank, longer, or with a control character (External runners E3, since 0.12.191)."
+        },
+        "pointer_invalid": {
+          "description": "An external runner's describe.name or describe.version that is not a JSON pointer to a member: it does not begin with /, holds a ~ that is not of ~0 or ~1 or a control character, or is longer than 256 bytes (External runners E3, since 0.12.191)."
+        },
+        "describe_file_unregistered": {
+          "description": "An external runner's describe.file that is neither its program nor one of its files, so that nothing checks it (External runners E3, since 0.12.191)."
         },
         "emulator_required": {
           "description": "A note, never a refusal: an entry of live_view.display_stream.instances whose application is on a handset or is a simulation, which has no emulator."
@@ -10268,7 +10277,7 @@
           "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names no target of the package's recognition pack; json_pointer /operations/<i>/expect_after/<list>/<j>."
         },
         "expect_target_kind": {
-          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that is not judged on one frame: no template or colour target (located text, a value test, a check, an OCR, model or digest target), or one under target consensus; json_pointer /operations/<i>/expect_after/<list>/<j>."
+          "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that is not judged on one frame: no template, colour or colour share target (located text, a value test, a check, an OCR, model or digest target), or one under target consensus; json_pointer /operations/<i>/expect_after/<list>/<j>."
         },
         "expect_target_unreachable": {
           "description": "ACT-4 (since 0.12.37): an entry of an operation's expect_after.target_present or target_gone names a target that stands in the rules (required, any_of, optional, forbidden) of neither the operation's from page nor one of its destinations, directly or as a member of a check there; json_pointer /operations/<i>/expect_after/<list>/<j>."
@@ -10428,13 +10437,13 @@
           "description": "The configuration's install section breaks its rules (config_value_invalid is the link)."
         },
         "config_refused_by_target": {
-          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link."
+          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link. The rescue module's instance add, instance remove and (External runners E3, since 0.12.191) external-runner add, update and remove, and the undo of such a change, answer it too when the running Runtime refuses the change (instance_change_refused the link, its instance_change_problem why; aliases the instances whose runs use the runner): the file is back as it was, and an undo refused leaves the change standing. Operation: end or wait for the runs named and run the command again; where next names config replace, only a restart takes the change."
         },
         "check_config_unanswered": {
           "description": "check-config of a build could not be run or answered no report, or was still running at install.child.check_config_timeout_ms: then it is left running (pid, config_key the key) and has no cause link."
         },
         "config_base_changed": {
-          "description": "The configuration candidate was built on a live file that has changed since (INST-3). Workflow #513 B1-2 fix round 1 (since 0.12.132): also the rescue module's instance add, under the writer lock before any operation opens, when the live file (path) is no longer the one its candidate was composed from. Result: nothing held, swapped or journalled; the candidate stays. Operation: run instance add again. Workflow #513 B1-3b (since 0.12.139): also the rescue module's instance remove, in the pause step of its operation once its one instance is held, before any file moves (operation install_config_replace): its pause handed back, nothing swapped, the operation ended; run instance remove again. Fix round 1: and instance remove refused for a removal that needs a restart, where it would name config replace of its candidate, when the live file is no longer the one the candidate was composed from: the refusal it would have given is the related link, and no way out is named (the candidate holds only for that file); run instance remove again."
+          "description": "The configuration candidate was built on a live file that has changed since (INST-3). Workflow #513 B1-2 fix round 1 (since 0.12.132): also the rescue module's instance add, under the writer lock before any operation opens, when the live file (path) is no longer the one its candidate was composed from. Result: nothing held, swapped or journalled; the candidate stays. Operation: run instance add again. Workflow #513 B1-3b (since 0.12.139): also the rescue module's instance remove, in the pause step of its operation once its one instance is held, before any file moves (operation install_config_replace): its pause handed back, nothing swapped, the operation ended; run instance remove again. Fix round 1: and instance remove refused for a removal that needs a restart, where it would name config replace of its candidate, when the live file is no longer the one the candidate was composed from: the refusal it would have given is the related link, and no way out is named (the candidate holds only for that file); run instance remove again. External runners E3 (since 0.12.191): also external-runner add, update and remove, before any operation opens or, with --config, when the candidate changed while it was composed (run the command again), and the undo of such a change when the live file is neither the change's nor the one from before it: nothing moved; another hand's file is that hand's to keep or to put back, then undo again."
         },
         "lab_options_locked": {
           "description": "config set may not write a Lab option (config_key); only config lab-options writes them (INST-3)."
@@ -10569,7 +10578,22 @@
           "description": "A config_replace operation with a hold (the Lab's rescue module's config replace and config restore, and instance add and instance device on their restart path) returned by itself to the configuration it replaced (contracts/install-cli.md, \"The return to the replaced configuration\"): the new file's start ended without readiness (not start_timeout, whose process is left running), the swapped files were put back in the reverse of the order they were swapped in and the Runtime started on the replaced file; the build is the same, so no rollback gate was judged. install_operation_id names the operation; the caused_by link is the new start's runtime_start_failed (path its log, the start path's own code its cause). Result: the replaced files in place and a Runtime started on them; when the return's checks passed its hold was released and scheduling resumed, otherwise the hold stays (post_check_mismatch noted, next names release-hold); the result's rollback says where it stands; the command still reports this refusal. Operation: read the new start's log and fix the configuration, then run the command again. A return whose own start ends too answers that start's runtime_start_failed, and one with a file that cannot be put back install_operation_interrupted caused by swap_not_reversed. (Workflow #515 START-ROLLBACK fix round 1)"
         },
         "runner_not_registered": {
-          "description": "The Lab's rescue module's external-runner check names a runner the configuration it reads (path: the root's own file, or the candidate --config names) does not register (contracts/install-cli.md, \"The external runners of a configuration\"). external_runner is the name asked for, left out when it is not of an identifier's form (1 to 32 of a-z, 0-9 and _). Nothing was checked; external-runner lists the names there are. (External runners E2, since 0.12.190)"
+          "description": "The Lab's rescue module's external-runner check, and (External runners E3) its external-runner remove and external-runner update, name a runner the configuration it reads (path: the root's own file, or the candidate --config names) does not register (contracts/install-cli.md, \"The external runners of a configuration\"). external_runner is the name asked for, left out when it is not of an identifier's form (1 to 32 of a-z, 0-9 and _). Nothing was checked or written; external-runner lists the names there are. (External runners E2, since 0.12.190)"
+        },
+        "runner_exists": {
+          "description": "The Lab's rescue module's external-runner add names a runner (external_runner: --id, or the declaration's own identifier) the configuration (path) registers already (contracts/install-cli.md, \"Changing one external runner\"). Result: nothing written. Operation: external-runner update to replace that entry, or --id for another identifier beside it. (External runners E3, since 0.12.191)"
+        },
+        "runner_declaration_invalid": {
+          "description": "The declaration file (path) external-runner add or external-runner update was given does not read, or is not of the format (contracts/external-runner-declaration.md): json_pointer names the member at fault (empty for the whole document; absent when the file does not read), and the caused_by link is the reader's failure, or the configuration's own refusal of the entry it would register (config_value_invalid with its config_value_problem). Result: nothing written. Operation: correct the declaration there and run --plan again. (External runners E3, since 0.12.191)"
+        },
+        "runner_file_unmatched": {
+          "description": "Nothing is where a file or folder is named: an item of the declaration (json_pointer) matches no file below its folder, a folder or file its arguments name is not there, or, for an external-runner update without a declaration, a registered file is gone; path is the place looked at (contracts/external-runner-declaration.md). Result: nothing written. Operation: correct the folder given or the item, or give the update a declaration that lists the files there are. (External runners E3, since 0.12.191)"
+        },
+        "runner_files_too_many": {
+          "description": "The declaration (path) matches more files (count) than an external runner may register (limit_count), what it excludes and its program not counted (contracts/external-runner-declaration.md). Result: nothing written, no file hashed. Operation: list what the program reads as code or configuration, never its resources. (External runners E3, since 0.12.191)"
+        },
+        "runner_entry_changed": {
+          "description": "The entry external-runner add or external-runner update would register now (actual_sha256) is not the one its --expect names (expected_sha256), the entry_sha256 a --plan answered: the declaration, a folder, a file or a parameter changed since (contracts/install-cli.md, \"Changing one external runner\"). Result: nothing written. Operation: run --plan again, look at what it answers, and give its digest. (External runners E3, since 0.12.191)"
         }
       }
     },
@@ -12553,7 +12577,7 @@
     },
     "privacy_rect_kind": {
       "description": "The library uses privacy_rect_kind to identify a package read region or regression scene rectangle. No command in this build reports these privacy findings.",
-      "review": "settled",
+      "review": "pending",
       "source": {
         "file": "crates/resource-tooling/src/codes.rs",
         "enum": "PrivacyRectKind"
@@ -12570,6 +12594,9 @@
         },
         "color_digest": {
           "description": "The region supplies a color digest."
+        },
+        "color_share": {
+          "description": "The region is the area of a color probe that asks for a share of near pixels (since package 58)."
         },
         "ocr": {
           "description": "The region belongs to an OCR target not used as a layout feature."
@@ -13258,7 +13285,7 @@
       }
     },
     "config_in_effect": {
-      "description": "Whether the configuration file a row of the Lab's rescue module read is the one the running Runtime uses, the member in_effect of the answers of external-runner and external-runner check (External runners E2, contracts/install-cli.md \"The external runners of a configuration\", since 0.12.190).",
+      "description": "Whether the configuration file a row of the Lab's rescue module read is the one the running Runtime uses, the member in_effect of the answers of external-runner and external-runner check, and of external-runner add, remove and update (External runners E2, contracts/install-cli.md \"The external runners of a configuration\", since 0.12.190).",
       "review": "pending",
       "source": {
         "file": "crates/lab-ops/src/codes.rs",

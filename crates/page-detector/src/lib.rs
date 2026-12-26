@@ -525,6 +525,7 @@ impl PageDetector {
                     | TargetKind::Ocr
                     | TargetKind::Nn
                     | TargetKind::ColorDigest
+                    | TargetKind::ColorShare
                     | TargetKind::Composite
                     | TargetKind::ValueTest => {}
                     TargetKind::ClickOnly => {

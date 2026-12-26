@@ -279,6 +279,7 @@ fn value_test_evaluation(
         ocr: None,
         nn: None,
         color_digest: None,
+        color_share: None,
         composite: None,
         value_test: Some(Box::new(ValueTestEvaluation {
             data: TaskDiagnosticValueTestData {

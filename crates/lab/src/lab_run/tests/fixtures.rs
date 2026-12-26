@@ -126,6 +126,7 @@ fn color_target_evaluation(id: &str, mean: [u8; 3], passed: bool) -> TargetEvalu
         ocr: None,
         nn: None,
         color_digest: None,
+        color_share: None,
         composite: None,
             sample_evaluations: Vec::new(),
             sampling: None,

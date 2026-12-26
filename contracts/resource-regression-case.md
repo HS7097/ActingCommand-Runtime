@@ -143,7 +143,7 @@ directory that is not there is `package_missing`, any other refusal `package_ref
    case the Runtime writes holds it (#463 S2-10): it
    pastes, on a black canvas (`[0, 0, 0]`) of the recording's size, the regions the recognition
    targets of the case's own page read, as the admitted package declares them (a template's search
-   region and its colour check's, a colour or colour digest probe's region, an OCR or NN target's
+   region and its colour check's, a colour, colour digest or colour share probe's region, an OCR or NN target's
    region; a check, a value test and a click-only target none of their own; [lab-recording.md](lab-recording.md),
    "Regression cases written with the package"), where they are in the frame, each rectangle once with the targets of that page that read it as its
    `content`. #482 CROP (0.12.110): only the targets of the case's page (those it requires, holds

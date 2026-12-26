@@ -1050,10 +1050,10 @@
     "bound_maintenance": {
       "owner": "runtime-database",
       "layer": "store",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database's operation or stage: bound maintenance."
+      "description": "Checking the bytes and file count of one step against the limits of a ledger maintenance pass, or of the ledger open at Runtime startup or owner unlock, and that the one deadline set for that whole pass or open has not passed, before the work continues."
     },
     "close_backup_database": {
       "owner": "runtime-database",

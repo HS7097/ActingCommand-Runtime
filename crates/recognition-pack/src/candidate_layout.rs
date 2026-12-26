@@ -1942,6 +1942,7 @@ impl SceneEvaluation<'_> {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -2140,6 +2141,7 @@ impl SceneEvaluation<'_> {
             })),
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -3487,8 +3489,8 @@ fn passed_confidence(evaluation: &TargetEvaluation, confidence: Option<i64>) -> 
 }
 
 /// The backend's own confidence in integer milli: the template score, the OCR confidence and
-/// the selected NN score; none for color, color digest and composite targets, and none when
-/// the OCR or NN result carries none.
+/// the selected NN score; none for color, color digest, color share and composite targets, and none
+/// when the OCR or NN result carries none.
 fn confidence_milli(
     evaluation: &TargetEvaluation,
 ) -> Result<Option<i64>, CandidateProjectionFailure> {
@@ -3496,7 +3498,10 @@ fn confidence_milli(
         TargetKind::Template => template_score_milli(evaluation).map(Some),
         TargetKind::Ocr => ocr_confidence_milli(evaluation),
         TargetKind::Nn => nn_score_milli(evaluation),
-        TargetKind::Color | TargetKind::ColorDigest | TargetKind::Composite => Ok(None),
+        TargetKind::Color
+        | TargetKind::ColorDigest
+        | TargetKind::ColorShare
+        | TargetKind::Composite => Ok(None),
         TargetKind::ClickOnly | TargetKind::ValueTest => Err(
             CandidateProjectionFailure::unmeasurable(evaluation, "cannot be evaluated"),
         ),
@@ -3504,7 +3509,8 @@ fn confidence_milli(
 }
 
 /// `measure_milli`: template `floor(score*1000)`, color `floor(distance*1000)`, color digest
-/// `mean_milli`, OCR the shared confidence conversion and NN `floor(selected_score*1000)`.
+/// `mean_milli`, color share `share_milli` (the larger the nearer, unlike the two before it), OCR
+/// the shared confidence conversion and NN `floor(selected_score*1000)`.
 fn measure_milli(evaluation: &TargetEvaluation) -> Result<Option<i64>, CandidateProjectionFailure> {
     match evaluation.kind {
         TargetKind::Template => template_score_milli(evaluation).map(Some),
@@ -3519,6 +3525,12 @@ fn measure_milli(evaluation: &TargetEvaluation) -> Result<Option<i64>, Candidate
                 CandidateProjectionFailure::unmeasurable(evaluation, "carries no digest evidence")
             })?;
             Ok(Some(i64::from(digest.mean_milli)))
+        }
+        TargetKind::ColorShare => {
+            let share = evaluation.color_share.as_deref().ok_or_else(|| {
+                CandidateProjectionFailure::unmeasurable(evaluation, "carries no share evidence")
+            })?;
+            Ok(Some(i64::from(share.share_milli)))
         }
         TargetKind::Ocr => ocr_confidence_milli(evaluation),
         TargetKind::Nn => nn_score_milli(evaluation),
@@ -4461,6 +4473,7 @@ fn validate_placed_feature(
         Some(RecognitionTarget::Color(_) | RecognitionTarget::ColorDigest(_)) => {}
         Some(
             RecognitionTarget::Nn(_)
+            | RecognitionTarget::ColorShare(_)
             | RecognitionTarget::Composite(_)
             | RecognitionTarget::ClickOnly(_)
             | RecognitionTarget::ValueTest(_),
