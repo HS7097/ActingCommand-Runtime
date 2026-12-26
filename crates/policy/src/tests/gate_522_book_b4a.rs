@@ -1299,11 +1299,19 @@ fn t14_a_reserve_takes_the_lower_amount_by_its_own_count() {
 // goal's pool, whose reading is asked for in the same round, and runs again once it is read. Nothing
 // else waits: a task the goal bounds no turns of (it spends nothing, it produces nothing of the
 // goal's pool, or a pool with a value of its own beside it) runs, told what it is told without a book,
-// and one its reserve holds is held by the reserve.
+// and one its reserve holds is held by the reserve. `task_p`, never due, produces the goal's pool in
+// every catalog here, so the goal is accepted whatever `task_a` produces: one on a pool no task
+// produces is refused.
 #[test]
 fn t15_turns_a_goal_bounds_wait_for_its_pool_once_its_row_stopped() {
     let aimed = |task: Value, stock: i64| {
-        let mut world = World::new(vec![task]).with_goals(vec![goal("stock", GOAL, 300)]);
+        let source = rule(
+            "task_p",
+            read_at_least(NEVER_KEY, 1),
+            json!([]),
+            json!([produce(GOAL, 10)]),
+        );
+        let mut world = World::new(vec![task, source]).with_goals(vec![goal("stock", GOAL, 300)]);
         world.read(STOCK_KEY, stock);
         world.read(LINED_KEY, 400);
         world.read(GOAL_KEY, 290);
