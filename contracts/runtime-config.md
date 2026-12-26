@@ -616,6 +616,7 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.evaluation.retry_ms` (ISO-PE, #419) | milliseconds `1..=3600000` | `15000` |
 | `scheduling.evaluation.escalate_after` (ISO-PE, #419) | integer `1..=4294967295` | `3` |
 | `scheduling.no_progress.enabled` (SS-4, since 0.12.34) | boolean | `true` |
+| `scheduling.resource_book.enabled` (Workflow #522 BOOK-B4a-3, since 0.12.190) | boolean | `false` |
 | `scheduling.task_held.enabled` (Workflow #438 HELD-1, since 0.12.56) | boolean | `true` |
 | `scheduling.task_held.after_ms` (Workflow #438 HELD-1, since 0.12.56) | milliseconds `60000..=86400000` | `1800000` |
 | `scheduling.device_group.switch_failure_cooldown_ms` (Workflow #437 MAPP-2b, since 0.12.60) | milliseconds `1..=3600000` | `300000` |
@@ -730,6 +731,31 @@ or the section's. The host reads it for every instance of the snapshot at every 
 cycle, so an instruction takes effect at the next one. `false` on an instance: the evaluation of
 its pairs is the one before SS-4, the guard captures nothing for it and forgets what it kept for
 it, so turning the key off and on again releases every guard of the instance.
+
+**Resource books (Workflow #522 BOOK-B4a-3, since 0.12.190; `actingd-config` revision 65,
+[component-interfaces.md](component-interfaces.md)).** `scheduling.resource_book.enabled` (boolean,
+default `false`), in the file the `scheduling` section's `resource_book` member, says whether the
+scheduler reads an instance's resource book ([resource-readings.md](resource-readings.md),
+"Bookings"; [instance-fact-store.md](instance-fact-store.md), "Projection into the evaluation"). It is
+also per instance, `instance.<instance id>.scheduling.resource_book.enabled`, in the file the entry's
+`scheduling.resource_book` member, default `section:scheduling.resource_book.enabled`; both are
+settable. `EffectiveConfig::resource_book_enabled(instance_id)` returns the value in effect, the
+instance's own or the section's, read for every instance of the snapshot at every evaluated policy
+cycle and every policy admission. The book is written the same either way. With `false` no book is
+read, and every evaluation, admission, record and identity is the one before the key.
+
+*Turned on*, the rows in force count from the next evaluation, and each key whose row had stopped on
+its current record is read once first. What to check before turning it on for an instance:
+[scheduling/README.md](scheduling/README.md), "Before an instance's books are put in use".
+
+*Turned off by an instruction* (`ConfigureSettings`, the Lab's `config set`), the record of a key says
+nothing of what was booked on it since, and may say more than there is: each key a run had booked on
+stays unknown until it is read once, asked for as any unknown key is, and after that nothing of the
+book is read. What keeps it so is held in memory. **Turn it off by an instruction, never by editing the
+file while the Runtime is stopped**: a start that finds the switch off does not know which keys were
+booked, and takes each record as it stands. The same holds for a key not yet read when the Runtime
+stops after the instruction. A pool's line or reserve may then let that key be spent twice, until its
+reading expires at the latest.
 
 **Held records (Workflow #438 HELD-1, since 0.12.56; `actingd-config` revision 29,
 [component-interfaces.md](component-interfaces.md); [v012-register.md](v012-register.md) §1.327).**

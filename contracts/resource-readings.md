@@ -694,8 +694,8 @@ Workflow #522 BOOK-B2 (since 0.12.182; `package` revision 54; the owner's plan f
 coordinator's rulings of 12-20). A package whose spending and gaining are fixed declares what a run
 that succeeded changed, and the Runtime books it on the instance's resource book `session.book`
 ([instance-fact-store.md](instance-fact-store.md), "Resource book facts"), never on the reading key
-itself. Only booked in this revision: no reader of an evaluation, a spending gate or the scheduler
-reads the book.
+itself. The scheduler reads the book of an instance only while `scheduling.resource_book.enabled` is on
+for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the scheduler* below).
 
 ```json
 "resource_bookings": [
@@ -781,6 +781,17 @@ reads the book.
   already stopped before it, rests on the run's last write of the key (`base_event`), whatever the
   run's end, and nothing else of it changes. A row that ended `drift` rests on a real reading and a
   row with `runs` 0 holds nothing: neither goes with a write.
+  A run after a timeline reset of the key, before the key's next reading, books nothing on a row
+  based at or before the reset, nor opens one on such a reading (Workflow #522 BOOK-B4a-3; the reset
+  as "Not compared" below judges it, by the run's end): what the row holds is of before the reset, so
+  the row ends `run_unbooked`, and a step it could not take is no `underflow`.
+- **Read by the scheduler** (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's rulings of
+  12-26). Where `scheduling.resource_book.enabled` is on, an evaluation and the admission of its
+  intents read a key at its row's booked value, the spending gates at what they may count on, and a
+  key whose row stopped after it booked as unknown, which asks for its reading
+  ([instance-fact-store.md](instance-fact-store.md), "What a row says to an evaluation";
+  [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
+  below is done the same whether it is on or off.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
   the book holds only what was booked, never an amount or a bound the package declared. Nothing of
   the book's path changes a run's terminal, its records or its readings: a write it cannot make
@@ -791,9 +802,10 @@ reads the book.
   names an amount. A clock that cannot be read when a package that books is first prepared is a
   Warning `resource_book_unwritten` too: books stay out of use, that run books nothing, and the
   next preparation of a package that books tries again (the second fix round's ruling 15). A row
-  whose stop could not be written stays in force in the store: a reader that uses the book (a
-  later slice) takes a Warning `resource_book_unwritten` of a stop as that row's end (the second
-  fix round's ruling 18). A stored book the format cannot read is told once: the first path that
+  whose stop could not be written stays in force in the store, so the scheduler takes no row of the
+  instance after any `resource_book_unwritten` until its key is read again (the second fix round's
+  ruling 18; [instance-fact-store.md](instance-fact-store.md), "What a row cannot be trusted for"). A
+  stored book the format cannot read is told once: the first path that
   meets it (a run's end, a stop, the start) replaces it whole by the book it writes, an empty one
   when it writes nothing else, with one Warning `resource_book_record_unreadable` (the second fix
   round's ruling 14).
@@ -840,7 +852,7 @@ no reading and are never compared, and a reading that follows the run's own writ
 in that run (an adjustment's) replaces that write, not the row's record: it is not compared. The
 record a reading replaces is read once before the run's first record is published, not in the hold
 of the reading's own publication: a client's publication of the same key between the two may pair
-the reading with the wrong row (rare, and only booked, never used, in this revision; the
+the reading with the wrong row (rare, and it tells or misses a drift, changing no reading; the
 coordinator's rulings of 12-20 on B3, ruling 32).
 
 - **Expectation.** The row's value `V`; when the run books the key itself, each change of its
@@ -898,7 +910,8 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   each of those keys whose row is in force, the key's record: nothing more where no such row is in
   force. The catalog is read only for a run whose first record of such a key is a reading, and the
   clock only for such a key's capacity read from its fact or for a key a reset of the catalog
-  names.
+  names. Workflow #522 BOOK-B4a-3: a run that books or adjusts a key reads the catalog's resets for it
+  once too ("Stopping" above), the clock only for a key one of them names.
 
 ## Scheduling connection
 

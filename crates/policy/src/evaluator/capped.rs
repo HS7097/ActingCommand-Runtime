@@ -2059,6 +2059,21 @@ fn waits_for_goal_pool(reason: &DecisionReason) -> bool {
         == Some(PoolLineHold::GoalPoolBookStopped.as_str())
 }
 
+/// Workflow #522 BOOK-B4a-3: whether `reason` holds a candidate its capped round passed because it
+/// waited for the pool of a goal ([`unknown_goal_reason`]), the one hold of the pools' lines a round
+/// passes a candidate for ([`settle`]).
+pub(super) fn passed_for_goal_pool(reason: &DecisionReason) -> bool {
+    let text = |key: &str| {
+        reason
+            .outcome
+            .value(key)
+            .and_then(serde_json::Value::as_str)
+    };
+    reason.outcome.is(PolicyCode::PoolLineHeld)
+        && text("pool_line_hold") == Some(PoolLineHold::CappedNotDispatchable.as_str())
+        && text("gate_code") == Some(PolicyCode::PoolLineHeld.code().as_str())
+}
+
 /// `pool_line_held` `lines_invalid` of the lines read `(stop, hard, trigger)`; SCHED-C1c: with
 /// `trigger_line` when the pool writes one; SCHED-C1e: with `lines_source`.
 fn invalid_lines_reason(

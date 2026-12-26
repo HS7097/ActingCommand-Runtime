@@ -5,8 +5,9 @@
 //! book `session.book` (B1's record): a run's end, by its package's `resource_bookings`, and an
 //! event outside a run that stops the book (a start, a takeover, an input no run sent). The plan is
 //! pure: the host reads the book and each key's active record in one hold of the fact write gate
-//! and publishes what the plan wrote (`host/resource_book.rs`). Only booked, never used: no reader
-//! of an evaluation reads the book in this slice, and no reading key is ever written by it.
+//! and publishes what the plan wrote (`host/resource_book.rs`). No reading key is ever written by
+//! it. Only an instance whose switch `scheduling.resource_book.enabled` is on has its book read by an
+//! evaluation (Workflow #522 BOOK-B4a-3), row by row as [`row_state`] says.
 //!
 //! A run's end, key by key (every key it books, every key its end published, every key its
 //! adjustments or its dispatch's catalog task may change, and, for a run of no catalog task, every
@@ -46,6 +47,11 @@
 //!   the run's last write of the key when that write replaced the record the row rested on, its sums
 //!   as they were ([`written_over`]). A row that ended `drift` rests on a real reading and one no
 //!   run booked on holds nothing: neither follows a write.
+//! - **Cleared** (Workflow #522 BOOK-B4a-3). A timeline reset of the key takes its reading out of
+//!   every evaluation while the store still holds the record, and a run may change the key before
+//!   the next reading. What the row holds is of before the reset, so nothing is booked on it, nor on
+//!   a new row based before it ([`RunBooking::cleared`]): the row ends `run_unbooked` as for any key a
+//!   run changed and did not book, and no step of it is an `underflow`.
 //!
 //! A run the host starts itself (a startup package, a return home, a ladder's rung) never comes
 //! here (the second fix round's ruling 12): it books nothing and stops nothing.
@@ -78,8 +84,8 @@ use actingcommand_contract::{
     ResourceBookWrite, ResourceBookingDeclaration,
 };
 use actingcommand_policy::{
-    CompiledCatalog, EvaluationTime, ObservationRef, ObservedFact, PoolProjection, PoolSpec,
-    PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
+    CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact, PoolProjection,
+    PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -468,6 +474,11 @@ pub(crate) struct RunBooking {
     /// frame; a key not here was cleared by none. A row whose base was observed at or before that
     /// instant is not compared.
     pub(crate) resets: BTreeMap<String, u64>,
+    /// Workflow #522 BOOK-B4a-3: when a timeline reset of the catalog in force last cleared each key
+    /// the run books or adjusts, by the run's end; a key not here was cleared by none. A reading
+    /// observed at or before that instant holds nothing the run can book on, as an evaluation takes
+    /// it as gone.
+    pub(crate) cleared: BTreeMap<String, u64>,
 }
 
 impl RunBooking {
@@ -1011,6 +1022,12 @@ fn book_key(
     let rests = |row: &ResourceBookRow| {
         row.state == ResourceBookState::InForce && before == Some(row.base_event.as_str())
     };
+    // Workflow #522 BOOK-B4a-3: a reading a timeline reset cleared since holds nothing to book on.
+    let cleared = |observed_at_unix_ms: u64| {
+        run.cleared
+            .get(fact_key)
+            .is_some_and(|reset| observed_at_unix_ms <= *reset)
+    };
     let adjusted = trail.is_some_and(|trail| !trail.changes.is_empty());
     let books = current
         && run.outcome_key.as_deref().is_some_and(|outcome_key| {
@@ -1036,6 +1053,7 @@ fn book_key(
             ) => value
                 .filter(|_| {
                     !declared.is_empty()
+                        && !cleared(*observed_at_unix_ms)
                         && opens(
                             base,
                             *observed_at_unix_ms,
@@ -1052,12 +1070,15 @@ fn book_key(
                         )
                     })
                 }),
-            (_, Some(row)) if rests(row) => Some((row.clone(), false, None)),
+            (_, Some(row)) if rests(row) => {
+                (!cleared(row.base_observed_at_unix_ms)).then(|| (row.clone(), false, None))
+            }
             // A new row on the key's record from before the run (rulings 2 and 6): a real reading
             // nothing moved after, not expired, no row resting on it yet, and no write of the run.
             (None, row) if !declared.is_empty() => base
                 .filter(|base| {
                     base.reading
+                        && !cleared(base.observed_at_unix_ms)
                         && row.is_none_or(|row| row.base_event != base.event)
                         && opens(
                             Some(base),
@@ -1164,6 +1185,74 @@ fn book_key(
         },
         end.reason,
     ))
+}
+
+/// Workflow #522 BOOK-B4a-3 (the coordinator's rulings of 12-26; `contracts/instance-fact-store.md`,
+/// "Resource book facts"): what the row `row` of a key says of `record`, the key's active record, to
+/// an evaluation of an instance whose books are in use. `None` reads the record as without a book:
+///
+/// - the row rests on another record: a newer reading, or a write it does not follow;
+/// - no run booked on it (it only keeps other runs from opening a row on the record), or it is
+///   `held`: the record is good as it is;
+/// - it ended `drift`: it rests on the real reading that did not match it.
+///
+/// A row in force gives its booked value; one that ended for any other reason, and one whose numbers
+/// are no amounts, give a key whose amount is not known. A row what it holds of cannot be trusted is
+/// not asked ([`awaits_reading`]).
+pub(crate) fn row_state(row: &ResourceBookRow, record: &BookBase) -> Option<GivenBookState> {
+    if !row_counts(row) || row.base_event != record.event {
+        return None;
+    }
+    let stopped = GivenBookState::Stopped {
+        as_of_unix_ms: row.as_of_unix_ms,
+    };
+    if row.state != ResourceBookState::InForce {
+        return Some(stopped);
+    }
+    let amount = |value: i64| u64::try_from(value).ok();
+    let numbers = (
+        record.value.and_then(amount),
+        amount(row.base_value),
+        amount(row.losses),
+        amount(row.value),
+    );
+    Some(match numbers {
+        (Some(held), Some(base), Some(losses), Some(value)) => {
+            GivenBookState::in_force(held, base, losses, value, row.as_of_unix_ms)
+        }
+        _ => stopped,
+    })
+}
+
+/// Workflow #522 BOOK-B4a-3: whether the key of `row` still waits for a reading at `now_unix_ms`
+/// because neither the row nor `record`, the key's active record, can be taken as it stands since
+/// `since_unix_ms`: a write of the book failed then, or the instance's switch was turned off. It
+/// waits when runs had booked on the row on a reading observed by then. It does not once a real
+/// reading replaced the record the row rests on, nor once the record expired (it is unknown as it
+/// is). A record that is no real reading and that the row does not rest on is a run's write the row
+/// did not follow, or has yet to: it holds no more of what was booked than the one before.
+pub(crate) fn awaits_reading(
+    row: &ResourceBookRow,
+    record: &BookBase,
+    since_unix_ms: u64,
+    now_unix_ms: u64,
+) -> bool {
+    row_counts(row)
+        && row.base_observed_at_unix_ms <= since_unix_ms
+        && record
+            .expires_at_unix_ms
+            .is_none_or(|expires_at| now_unix_ms <= expires_at)
+        && (row.base_event == record.event || !record.reading)
+}
+
+/// Whether `row` can say anything its record does not: a run booked on it, and it is neither `held`
+/// nor ended `drift` ([`row_state`]).
+fn row_counts(row: &ResourceBookRow) -> bool {
+    let drifted = row
+        .end
+        .as_ref()
+        .is_some_and(|end| end.reason == ResourceBookEndReason::Drift);
+    row.runs > 0 && row.state != ResourceBookState::Held && !drifted
 }
 
 /// Plans an event outside a run that stops the book: each row in force ends with `reason` (by

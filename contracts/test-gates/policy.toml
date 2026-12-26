@@ -2160,3 +2160,11 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::t17_a_candidate_waiting_for_its_goal_s_pool_holds_no_capped_round",
 ]
 incident = ["#522 BOOK-B4a"]
+
+# Workflow #522 BOOK-B4a-3 (contracts/scheduling/README.md, "Capped spending order", "Passed"): while a capped round that passed a candidate for its goal's stopped pool goes on, another member waiting at another pool's line, the passed one says goal_pool_book_stopped after capped_not_dispatchable and asks for the pool's reading at each evaluation, and the maintenance package is dispatched for it; the round itself is unchanged
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::t18_a_candidate_its_round_passed_for_its_goal_s_pool_goes_on_asking_for_it",
+]
+incident = ["#522 BOOK-B4a"]

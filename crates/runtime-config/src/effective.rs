@@ -947,6 +947,17 @@ impl EffectiveConfig {
         )
     }
 
+    /// Workflow #522 BOOK-B4a-3: whether an evaluation reads the resource book of the instance
+    /// whose registry id is `instance_id`: its own
+    /// `instance.<instance_id>.scheduling.resource_book.enabled` when the configuration carries it,
+    /// otherwise the section's `scheduling.resource_book.enabled`.
+    pub fn resource_book_enabled(&self, instance_id: &str) -> Result<bool, ConfigFailure> {
+        scheduling::instance_resource_book_enabled(
+            &|key: &str| self.value_or_shipped(key),
+            instance_id,
+        )
+    }
+
     /// Workflow #438 HELD-1 (register §1.322 HELD-R8): the held-record keys in effect for the
     /// instance whose registry id is `instance_id`: each of `enabled` and `after_ms` its own
     /// `instance.<instance_id>.scheduling.task_held.<member>` when the configuration carries it,

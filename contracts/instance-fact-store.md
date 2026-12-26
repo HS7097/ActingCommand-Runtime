@@ -525,6 +525,25 @@ byte for byte as before. Since 0.12.181 (Workflow #522 BOOK-B1) the projection a
 `session.book` record ("Resource book facts"), so its facts and their `fact_snapshot_id` are the same
 with a book and without it.
 
+**The resource books (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's rulings of 12-26).**
+For each instance whose `scheduling.resource_book.enabled` is on ([runtime-config.md](runtime-config.md),
+"Resource books"; off by default), the host reads `session.book` in the hold of the fact write gate the
+facts are projected in, and hands the evaluation what each row says of its key's current record,
+beside the facts and never among them ("Resource book facts", "What a row says to an evaluation";
+[scheduling/README.md](scheduling/README.md), "Fact Refresh"). Two callers ask for them, the
+evaluation and the admission of its intents. Every other reader of these inputs (the pools' view, the
+goal page, the targetable pools, the input identity of a position, the forward projection, the
+strategy report) is given the records alone.
+
+- *Identity.* With a book given, the inputs' `fact_snapshot_id` is hashed once more with what each
+  such instance's book gives, and an intent's instance view holds that of its own instance. So a run
+  booked, a row stopped or the switch turned between an evaluation and an admission refuses that
+  instance's intent `policy_facts_stale`; another instance's view holds nothing of that book, and its
+  intent is admitted.
+- *Off.* No book is read, nothing is handed over and nothing more is hashed: the inputs, their
+  identity, every decision and every record are those without a book, byte for byte, whatever the
+  books hold.
+
 ## Policy input authority
 
 `validate_policy_input_authority` compares the registered alias set with the
@@ -1499,7 +1518,9 @@ E ([scheduling/README.md](scheduling/README.md), "Settlement Feedback And Eligib
 
 The owner's plan for v1.0.0 books what a run that succeeded gained and spent, so that fewer readings
 are needed; the coordinator's rulings of 12-20 set the shape. "Writers" below names the paths that
-write it; no evaluation reads it, so every evaluation is as without one.
+write it. Since 0.12.190 the evaluations of an instance whose `scheduling.resource_book.enabled` is on
+(off by default) read it ("Projection into the evaluation"); every other evaluation is as without
+one.
 
 | Key | Value | Scope |
 | --- | --- | --- |
@@ -1529,13 +1550,37 @@ write it; no evaluation reads it, so every evaluation is as without one.
   `resource_book_key_reserved` (`fact_key`), nothing appended.
 - **Load and projection.** An ordinary tagged record, which the start loads with every other one.
   It is never a fact of an evaluation or of a forward projection ("Left out of the projection"),
-  and the instance fact read shows it as it is.
+  whatever the switch, and the instance fact read shows it as it is.
+- **What a row says to an evaluation** (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's
+  rulings of 12-26), where the instance's switch is on. A row counts only while its `base_event` is
+  the event of the key's active record and `runs` is 1 or more. `in_force`: the key holds `value`,
+  and a spending gate counts on `max(<the record's value>, base_value) - losses`, both from `as_of`.
+  `ended` for any reason but `drift`: the key is not known (`fact_stale`) until it is read. `ended`
+  `drift`, `held`, no `runs`, or another record: the record is read as without a book. The record's
+  own expiry, age and resets bound all of it, so a book never makes a reading last longer.
+- **What a row cannot be trusted for** (Workflow #522 BOOK-B4a-3). Held in memory, and noted whether
+  the switch is on or off; each such key is not known until a newer real reading of it:
+  - *a write that failed.* After a `resource_book_unwritten` every row of the instance that runs had
+    booked on, based on a reading observed by then, counts as stopped, on a record an adjustment has
+    written over the one it rests on too: the stored row may be the one that write would have
+    stopped, booked on or moved;
+  - *a book that cannot be read.* Which keys it had booked is not known, so every record of the
+    instance the Runtime published from a package's reading, or an adjustment of one, is not known
+    until a real reading observed after that book was written. It stops no evaluation and concerns
+    no other instance;
+  - *the switch turned off* by an instruction ([runtime-config.md](runtime-config.md), "Resource
+    books").
+
+  A start forgets all three. It ends every row in force, so of the first only a key an adjustment
+  wrote after the failed write is taken as its record says before it is read; so is, of the other two,
+  every key not read when the Runtime stopped. Each says too much until its record expires at the
+  latest.
 - **Writers** (Workflow #522 BOOK-B2, since 0.12.182). A run's end by its package's
   `resource_bookings` and its adjustments (`resource_book:booked:<run>`, or the reason of the row
   it stopped), the start (`restart`, every book the store holds), a client's pause of the instance
   (`takeover`) and every input no run sent on it (`outside_input`), each through the write above
-  ([resource-readings.md](resource-readings.md), "Bookings"). Only booked: no evaluation reads the
-  book yet. A row's `base_event` is the record it rests on now: the reading it opened on, or the
+  ([resource-readings.md](resource-readings.md), "Bookings"), the same whether the instance's switch
+  is on or off. A row's `base_event` is the record it rests on now: the reading it opened on, or the
   latest adjustment write of the key whose change it booked (the coordinator's rulings of 12-20,
   rulings 1 and 5), or, on an `ended` row with `runs` 1 or more that did not end `drift`, the latest
   adjustment write that replaced the record it rested on, whose change it did not book (Workflow
