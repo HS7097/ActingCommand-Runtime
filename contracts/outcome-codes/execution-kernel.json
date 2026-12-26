@@ -186,7 +186,7 @@
       "ladder_class": "none",
       "owner": "execution-kernel",
       "layer": "kernel",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -2343,7 +2343,7 @@
       "ladder_class": "environment_fault",
       "owner": "execution-kernel",
       "layer": "kernel",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "pack_operation_id": "required",
         "external_runner": "required",
@@ -2412,7 +2412,7 @@
       "ladder_class": "environment_fault",
       "owner": "execution-kernel",
       "layer": "kernel",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "pack_operation_id": "required",
         "external_runner": "required",
