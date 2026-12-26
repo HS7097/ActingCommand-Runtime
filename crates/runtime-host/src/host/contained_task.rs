@@ -366,6 +366,12 @@ impl RunObjectForTest<'_, '_> {
         answer.map_err(|failure| self.answered(&failure))
     }
 
+    /// Workflow #526 standby: asks the run to stop at its next checkpoint, as a person's instance
+    /// pause asks a run that outlived its drain timeout; whether this call set the reason.
+    pub(crate) fn ask_to_pause(&self) -> bool {
+        self.run.control.request_pause_cancel()
+    }
+
     /// What the run ends with when its kernel returns a success
     /// (`RuntimeContainedTask::settle_breach`).
     pub(crate) fn settle_success(&mut self) -> Result<(), AnsweredForTest> {

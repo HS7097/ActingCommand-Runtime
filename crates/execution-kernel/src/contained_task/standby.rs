@@ -11,15 +11,18 @@
 //! registers it with the use `standby`; what a package leaves out proves nothing of what it does),
 //! and then everything that says otherwise refuses it: what every run the host starts itself is
 //! refused for, a post-admission reading, a designated effect, an application effect, an
-//! irreversible capability, a consumption the root registers, each of the package and of every
-//! package that runs before it; and a page it may end on that no work gets home from.
+//! irreversible capability, a counted press, a select step, a consumption or a production the root
+//! registers, a rule that runs it as business, each of the package and of every package that runs
+//! before it; and a page it may end on that no work gets home from. A package that only walks may
+//! be refused so: it is written another way, and nothing that spends or claims gets by.
 
 use super::{PreparedContainedTask, linear};
 use crate::codes::StandbyProblem;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    SchedulingOutcomeDeclaration, StandardPackCatalog, StandardPackNavigation, StandardPackPages,
-    StandardPackRegistry, StandardPackSchedule, standard_pack_consumed_pool,
+    CatalogSide, SchedulingOutcomeDeclaration, StandardPackCatalog, StandardPackNavigation,
+    StandardPackPages, StandardPackRegistry, StandardPackSchedule, standard_pack_registered_pool,
+    standard_pack_runs_as_business,
 };
 use std::collections::{BTreeSet, VecDeque};
 
@@ -40,7 +43,7 @@ pub struct StandbyRoot<'a> {
 
 /// Why a package may not be a standby package: the rule, the package it was found on (the package
 /// itself, or one that runs before it), the page it may end on that no work gets home from, and the
-/// pool it is registered to consume.
+/// pool it is registered to consume or produce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandbyRefusal {
     pub problem: StandbyProblem,
@@ -110,9 +113,10 @@ impl PreparedContainedTask {
     /// it may, else the first rule it breaks, in this order. The root registers it
     /// ([`standby_registration_refusal`]); neither it nor any package of `layers`, the packages its
     /// prerequisite chain runs before it (a return-home layer among them is passed over: it is what
-    /// an idle instance runs today), breaks a rule of its own ([`Self::standby_incompatibility`]) or
-    /// is registered to consume a pool; and every page its run may end on is one work gets home
-    /// from.
+    /// an idle instance runs today), breaks a rule of its own ([`Self::standby_incompatibility`]),
+    /// is registered to consume a pool or to produce one, or is run as business
+    /// ([`standard_pack_runs_as_business`]); and every page its run may end on is one work gets
+    /// home from.
     pub fn standby_refusal(
         &self,
         layers: &[PreparedContainedTask],
@@ -134,11 +138,21 @@ impl PreparedContainedTask {
             if let Some(problem) = package.standby_incompatibility() {
                 return Some(StandbyRefusal::new(problem, label));
             }
-            if let Some(pool_id) = standard_pack_consumed_pool(root.schedule, root.catalog, label) {
-                return Some(StandbyRefusal {
-                    pool_id: Some(pool_id),
-                    ..StandbyRefusal::new(StandbyProblem::ConsumesPool, label)
-                });
+            for (side, problem) in [
+                (CatalogSide::Consumes, StandbyProblem::ConsumesPool),
+                (CatalogSide::Produces, StandbyProblem::ProducesPool),
+            ] {
+                if let Some(pool_id) =
+                    standard_pack_registered_pool(root.schedule, root.catalog, label, side)
+                {
+                    return Some(StandbyRefusal {
+                        pool_id: Some(pool_id),
+                        ..StandbyRefusal::new(problem, label)
+                    });
+                }
+            }
+            if standard_pack_runs_as_business(root.schedule, root.catalog, label) {
+                return Some(StandbyRefusal::new(StandbyProblem::BusinessRule, label));
             }
         }
         let Some(home) = root.return_home else {
@@ -160,9 +174,10 @@ impl PreparedContainedTask {
 
     /// The rules a standby package keeps that its own declarations settle: it is a package the host
     /// may start itself ([`Self::startup_incompatibility`]), reads no fields after admission, names
-    /// no designated effect, starts, restarts or stops no application, and marks no capability
-    /// `irreversible`. The first broken one; `None` when it keeps them all. `package bundle` holds a
-    /// package registered with the use `standby` to them
+    /// no designated effect, starts, restarts or stops no application, marks no capability
+    /// `irreversible`, declares no counted press (`presses`, whatever its count is read from) and
+    /// has no select step. The first broken one; `None` when it keeps them all. `package bundle`
+    /// holds a package registered with the use `standby` to them
     /// ([`crate::TaskPackageDescriptor::use_incompatibility`]).
     pub fn standby_incompatibility(&self) -> Option<StandbyProblem> {
         if let Some(word) = self.startup_incompatibility() {
@@ -189,11 +204,24 @@ impl PreparedContainedTask {
         if self.has_application_effect() {
             return Some(StandbyProblem::ApplicationEffect);
         }
-        self.control
+        if self
+            .control
             .provides
             .iter()
             .any(|provided| provided.irreversible())
-            .then_some(StandbyProblem::Irreversible)
+        {
+            return Some(StandbyProblem::Irreversible);
+        }
+        if self
+            .program
+            .operations
+            .iter()
+            .any(|operation| operation.presses.is_some())
+        {
+            return Some(StandbyProblem::Presses);
+        }
+        self.has_select_steps()
+            .then_some(StandbyProblem::SelectStep)
     }
 
     /// Every page a run of the package may end on, without the game prefix, each once: its target

@@ -66,10 +66,12 @@ impl StandbyUnfit {
         Self { refusal, cause }
     }
 
-    /// `error`, the configuration's refusal of the value `package_id`, with the rule it breaks.
+    /// `error`, the configuration's refusal of the value `package_id`, its own values kept, with the
+    /// rule it breaks.
     pub(super) fn explain(self, error: RuntimeHostError, package_id: &str) -> RuntimeHostError {
         let Self { refusal, cause } = self;
-        let error = error.with_outcome_values(|outcome| refusal.with_values(outcome, package_id));
+        let error =
+            error.with_more_outcome_values(|outcome| refusal.with_values(outcome, package_id));
         match cause {
             Some(cause) => error.with_caused_by(cause),
             None => error,
@@ -78,7 +80,8 @@ impl StandbyUnfit {
 }
 
 /// A game root as a standby package is judged by it: the files its readers read, `schedule.json` and
-/// `pack-catalog.json` for what the root registers that a package consumes.
+/// `pack-catalog.json` for what the root registers that a package consumes and produces and whether
+/// it runs the package as business.
 struct StandbyFiles {
     root: GameRoot,
     schedule: Option<StandardPackSchedule>,
@@ -362,8 +365,9 @@ impl HostShared {
         )
     }
 
-    /// The game root of `game` with the two files that register what its packages consume, read
-    /// now; `None` without a standard-pack root or a root of the game.
+    /// The game root of `game` with the two files that register what its packages consume and produce
+    /// and which of them run as business, read now; `None` without a standard-pack root or a root of
+    /// the game.
     fn read_standby_files(&self, game: &str) -> Result<Option<StandbyFiles>, RootFailure> {
         let Some(root) = self.standard_packs.root() else {
             return Ok(None);

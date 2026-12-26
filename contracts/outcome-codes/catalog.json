@@ -12895,8 +12895,20 @@
         "irreversible": {
           "description": "It marks a capability it provides irreversible."
         },
+        "presses": {
+          "description": "A step of it presses one control a declared number of times (presses), whether the count is a number or is read from a fact or a variable: that is how a quantity is set. A plain click walks."
+        },
+        "select_step": {
+          "description": "A step of it chooses a candidate by a policy and presses it (select). A plain click walks."
+        },
         "consumes_pool": {
           "description": "The game root registers that a run of it consumes a pool (pool_id): a rule of schedule.json that runs it, or its entry of pack-catalog.json."
+        },
+        "produces_pool": {
+          "description": "The game root registers that a run of it produces a pool (pool_id), so it claims something: a rule of schedule.json that runs it, or its entry of pack-catalog.json."
+        },
+        "business_rule": {
+          "description": "The game root runs it as business: a rule of schedule.json that does not declare itself maintenance names it (a later step of a chain too, whose consumption is written on the chain's head alone), or its entry of pack-catalog.json gives a run of it a value or a mark. A standby package is a package of its own."
         },
         "return_home_undeclared": {
           "description": "The game root registers no return-home package for the server, so no page is known to lead home."

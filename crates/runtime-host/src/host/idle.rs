@@ -268,8 +268,8 @@
 //!   and the `package_id`. The conditions, the key's second look, the deadline and the one rest per
 //!   stretch are the rest's own. One that may not be a standby package any more sends nothing; it,
 //!   and one whose run did not complete, is set aside: one `instance_idle_standby_set_aside`, and
-//!   the next check rests the instance at home. Without the key nothing here reads or records
-//!   anything else than before.
+//!   the next check rests the instance at home. One whose run a person's pause stopped is not.
+//!   Without the key nothing here reads or records anything else than before.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -284,6 +284,7 @@ use super::*;
 use crate::codes::{
     HostCode, HostLocation, IdleCode, IdleHold, IdleLocation, IdleWakeCause, ReliefCause,
 };
+use crate::error::spelled;
 use crate::idle_action::{
     FailedStopHold, HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep,
     IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION,
@@ -630,6 +631,18 @@ struct MemberCheck {
     rest: MemberRest,
     held: Option<MemberHeld>,
     told_by_other: bool,
+}
+
+/// Workflow #526 standby: how a rest on the standby package ended (`HostShared::carry_out_standby`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StandbyEnd {
+    /// Its run completed: the instance is left on the package's last screen.
+    Left,
+    /// A person's pause stopped its run (`contained_task_paused`, which only that pause's drain
+    /// sets): the package failed nothing.
+    Paused,
+    /// Its run did not complete, or it was not run.
+    Failed,
 }
 
 /// Workflow #526 standby: `instance_idle_standby_set_aside` for `alias`, told at `operation`: the
@@ -2573,7 +2586,10 @@ impl HostShared {
     /// recorded as every host run's failure; a package that may not be a standby package now is not
     /// run and nothing is sent (`standby_request`, then the run's own preparation,
     /// `judge_standby_run`). Either sets it aside (`IdlePlanner::standby_failed`): one
-    /// `instance_idle_standby_set_aside`, and the next check rests the instance at home.
+    /// `instance_idle_standby_set_aside`, and the next check rests the instance at home. A run a
+    /// person's pause stopped ([`StandbyEnd::Paused`]) sets nothing aside
+    /// (`IdlePlanner::standby_paused`): its own records stand, and the instance rests by the package
+    /// again once it is free.
     fn carry_out_standby(
         &self,
         pending: &PendingIdleAction,
@@ -2609,25 +2625,36 @@ impl HostShared {
                     standby: Some(std::sync::Arc::clone(&judgement)),
                 };
                 self.run_package_on_key(&package, &mut key, None)
-                    .map(|ran| ran.is_ok())
+                    .map(|ran| match ran {
+                        Ok(_) => StandbyEnd::Left,
+                        Err(code)
+                            if spelled(code, &[RuntimeErrorCode::ContainedTaskPaused.code()]) =>
+                        {
+                            StandbyEnd::Paused
+                        }
+                        Err(_) => StandbyEnd::Failed,
+                    })
             }
             Ok(Err(refusal)) => {
                 judgement.refuse(refusal);
-                Ok(false)
+                Ok(StandbyEnd::Failed)
             }
             Err(error) => Err(error),
         };
-        let left = matches!(ran, Ok(true));
+        let end = ran.as_ref().copied().unwrap_or(StandbyEnd::Failed);
         let released = self.release_host_key(&key);
         let now = self.runtime_clock_sample();
         let mut set_aside = None;
-        let kept = self.end_idle_action(pending, |planner| match &now {
-            _ if left => planner.standby_left(alias, acts.saturating_add(1)),
-            Ok(now) => set_aside = planner.standby_failed(alias, now.unix_ms),
-            Err(_) => planner.finished(alias, IdleEnd::NotPerformed),
+        let kept = self.end_idle_action(pending, |planner| match (end, &now) {
+            (StandbyEnd::Left, _) => planner.standby_left(alias, acts.saturating_add(1)),
+            (StandbyEnd::Paused, _) => planner.standby_paused(alias),
+            (StandbyEnd::Failed, Ok(now)) => {
+                set_aside = planner.standby_failed(alias, now.unix_ms);
+            }
+            (StandbyEnd::Failed, Err(_)) => planner.finished(alias, IdleEnd::NotPerformed),
         });
         let kept = match now {
-            Err(error) if !left => kept.and(Err(error)),
+            Err(error) if end == StandbyEnd::Failed => kept.and(Err(error)),
             _ => kept,
         };
         let ended = self.contain_idle_ends(pending.instance_id, released, kept, Some(&links));
@@ -2643,7 +2670,7 @@ impl HostShared {
         ran?;
         match ended {
             Some(ended) => ended,
-            None if left => self.record_idle(
+            None if end == StandbyEnd::Left => self.record_idle(
                 links,
                 idle_outcome(
                     alias,

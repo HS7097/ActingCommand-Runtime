@@ -704,7 +704,11 @@ D2-S2: the standard package's recognition maintenance package,
 [resource-readings.md](resource-readings.md), "Recognition maintenance packages") and, since
 `package` 59, `standby` (Workflow #526 standby: a package an idle instance of the server may be left
 on the last screen of, [runtime-config.md](runtime-config.md), "The standby package"; it only walks,
-and `package bundle` refuses one whose own declarations say otherwise). The use
+and `package bundle` refuses one whose own declarations say otherwise; it is a package of its own,
+never one a business rule runs, since the use makes it maintenance-role for the composer too).
+**Do not write `standby` in a standard pack before every Runtime that reads it is 0.12.192 or later**:
+an earlier one refuses the whole `bundle.json` over the word (`malformed`), and every package of that
+game with it. The use
 `prerequisite` is retired (Workflow #373 NAV-3a, M-373 §3.8): every pack of a bundle is a
 prerequisite package of its game's registry ("Standard package root" below), so no
 declaration names one. An entry that still names it is an unknown use and is refused, with no

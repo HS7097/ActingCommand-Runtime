@@ -2371,7 +2371,6 @@ impl AppliedConfigFacts {
     }
 }
 
-/// The `host.config_overrides` fact of these rows; its observation time is set when recorded.
 /// Workflow #526 standby: `error`, the configuration's refusal of `changes`, with the rule its
 /// package breaks (`standby_problem`) when it refuses a standby package `unfit` holds; any other
 /// refusal as it is.
@@ -2402,6 +2401,7 @@ fn explain_standby(
     }
 }
 
+/// The `host.config_overrides` fact of these rows; its observation time is set when recorded.
 fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecord {
     RuntimeFactRecord {
         scope: RuntimeFactScope::Runtime,

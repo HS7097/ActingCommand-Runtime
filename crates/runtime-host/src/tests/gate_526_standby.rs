@@ -109,6 +109,12 @@ impl Planned {
         self.acts += 1;
         self.planner.standby_failed(NODE, now)
     }
+
+    /// A person's pause stopped the run of the rest on the standby package, its run one act.
+    fn paused(&mut self) {
+        self.acts += 1;
+        self.planner.standby_paused(NODE);
+    }
 }
 
 fn on(package_id: &str) -> Option<Option<String>> {
@@ -251,6 +257,51 @@ fn sb_p3_another_package_named_is_rested_on_at_the_next_check() {
     planned.acts += 1;
     planned.planner.finished(NODE, IdleEnd::Done);
     assert_eq!(planned.check(None, T0 + 6 * MINUTE_MS, false), None);
+}
+
+// A run a person's pause stopped is no failure: the next check rests by the package again, and a row
+// of failures before it goes on from where it was. What ends the row by hand is the key: the same
+// package named while the key still holds it stays held back, cleared and named again it is tried at
+// once.
+#[test]
+fn sb_p4_a_pause_leaves_a_row_of_failures_as_it_was_and_a_cleared_key_ends_it() {
+    let mut planned = Planned::default();
+    assert_eq!(planned.check(Some(STANDBY), T0, false), on(STANDBY));
+    planned.paused();
+    assert!(!planned.planner.rested(NODE), "left nowhere known");
+    let mut now = T0 + MINUTE_MS;
+    assert_eq!(
+        planned.check(Some(STANDBY), now, false),
+        on(STANDBY),
+        "nothing set aside"
+    );
+    assert_eq!(planned.failed(now).map(|aside| aside.failures), Some(1));
+    now += HOLD_MS + 1;
+    assert_eq!(planned.check(Some(STANDBY), now, false), on(STANDBY));
+    planned.paused();
+    now += MINUTE_MS;
+    assert_eq!(planned.check(Some(STANDBY), now, false), on(STANDBY));
+    assert_eq!(
+        planned
+            .failed(now)
+            .map(|aside| (aside.failures, aside.next_eligible_unix_ms)),
+        Some((2, now + 2 * HOLD_MS)),
+        "the row's second failure"
+    );
+
+    assert_eq!(
+        planned.check(Some(STANDBY), now + 1_000, false),
+        HOME,
+        "still named, held back"
+    );
+    planned.acts += 1;
+    planned.planner.finished(NODE, IdleEnd::Done);
+    assert_eq!(planned.check(None, now + 2_000, false), None);
+    assert_eq!(
+        planned.check(Some(STANDBY), now + 3_000, false),
+        on(STANDBY),
+        "cleared and named again"
+    );
 }
 
 // ---- The host.
@@ -808,6 +859,46 @@ fn sb_h5_a_failed_standby_package_rests_at_home_until_it_is_tried_again() {
     bench.close();
 }
 
+// h11: the standby package's run, stopped at its first checkpoint as a person's pause stops a run
+// that outlived its drain timeout, ends `contained_task_paused` before any input. That is no failure
+// of the package: nothing is set aside, no rest is recorded, and the next check rests X by the same
+// package, not at home.
+#[test]
+fn sb_h11_a_run_a_persons_pause_stopped_sets_nothing_aside() {
+    let bench = Bench::new(Some(STANDBY));
+    bench.show(MENU, DONE);
+    bench
+        .host
+        .before_run_kernel_for_test(X_ALIAS, |run| {
+            assert!(run.ask_to_pause(), "the pause stops this run");
+        })
+        .expect("the pause of X's next run");
+    let before = head(&bench.host);
+    bench.check();
+    bench.await_rest(1);
+    assert!(
+        all_events(&bench.host).iter().any(|event| {
+            event.sequence() > before
+                && event.links().instance_id() == Some(&bench.x)
+                && event
+                    .payload()
+                    .outcome()
+                    .is_some_and(|outcome| outcome.is(RuntimeErrorCode::ContainedTaskPaused))
+        }),
+        "the run's own end is recorded"
+    );
+    assert_eq!(bench.inputs(), 0);
+    assert!(set_aside(&bench.host, bench.x, before).is_empty());
+    assert!(bench.outcomes(before).is_empty(), "no rest taken");
+    assert!(!bench.rested());
+
+    bench.check();
+    bench.await_rest(2);
+    assert_eq!(bench.outcomes(before), [standby_record()]);
+    assert!(set_aside(&bench.host, bench.x, before).is_empty());
+    bench.close();
+}
+
 /// What a placement changed in a game root below its base, by the rule the package breaks then.
 type Change = (&'static str, fn(&Path));
 
@@ -861,6 +952,10 @@ fn sb_c2_an_instruction_names_only_a_package_that_may_be_one_and_a_restart_keeps
             text(outcome, "config_value_problem"),
             Some("standby_package_unfit")
         );
+        assert!(
+            text(outcome, "config_key").is_some_and(|key| key.ends_with("idle.standby_package")),
+            "the refusal names its key: {outcome:?}"
+        );
         assert_eq!(text(outcome, "standby_problem"), Some(problem));
         assert_eq!(
             bench.host.standby_for_test(X_ALIAS).expect("in effect").0,
@@ -881,12 +976,11 @@ fn sb_c2_an_instruction_names_only_a_package_that_may_be_one_and_a_restart_keeps
         root,
         clock,
         host,
-        state,
         x,
         ..
     } = bench;
     host.close().expect("close the host");
-    let host = start_x(&root, &clock, x, &state, "return_home", Some(packs));
+    let host = start_x(&root, &clock, x, &x_state(), "return_home", Some(packs));
     assert_eq!(
         host.standby_for_test(X_ALIAS).expect("in effect").0,
         Some(STANDBY.to_owned()),

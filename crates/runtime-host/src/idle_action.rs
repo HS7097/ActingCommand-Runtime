@@ -1649,6 +1649,23 @@ impl IdlePlanner {
         })
     }
 
+    /// Workflow #526 standby: a person's pause stopped the run of the rest of `alias` on its standby
+    /// package, which failed nothing: the instance is active again, nowhere known, its idle stretch
+    /// begun anew, and a hold or a row of failures of the package stays as it was, so that it is
+    /// rested on again once the instance is free. Nothing changes for a rest at home or no rest
+    /// under way.
+    pub(crate) fn standby_paused(&mut self, alias: &str) {
+        let Some(entry) = self.instances.get_mut(alias) else {
+            return;
+        };
+        if entry.phase != Phase::Resting || entry.standby.resting_on.take().is_none() {
+            return;
+        }
+        entry.phase = Phase::Active;
+        entry.standby.left_on = None;
+        entry.rest_watch = RestWatch::new();
+    }
+
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per
     /// `interval_ms`. A due check is counted.
     pub(crate) fn sweep_due(&mut self, now_ms: u64, interval_ms: u64) -> bool {

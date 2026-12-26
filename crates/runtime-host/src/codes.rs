@@ -4063,8 +4063,8 @@ actingcommand_contract::outcome_codes! {
         /// hold's end (`next_eligible_unix_ms`: 10 minutes from this failure, doubled for each
         /// failure in a row before it, at most two hours; `attempts`, the failures in a row), and
         /// the instance rests at home meanwhile. Once per failure (`operation` `run_idle_action`,
-        /// or `check_idle_instances` for a rest whose claim could not be queued). Keys `alias`,
-        /// `package_id`, `standby_problem`, `attempts`, `next_eligible_unix_ms`. A
+        /// or `check_idle_instances` for a rest whose claim could not be queued), never for a run a
+        /// person's pause stopped. Keys `alias`, `package_id`, `standby_problem`, `attempts`, `next_eligible_unix_ms`. A
         /// `device_state_observed` record under the instance and the same report line.
         StandbySetAside => "instance_idle_standby_set_aside": warning / none,
     }

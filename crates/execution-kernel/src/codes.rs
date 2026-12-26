@@ -739,8 +739,19 @@ actingcommand_contract::outcome_vocabulary! {
         ApplicationEffect => "application_effect",
         /// It marks a capability it provides `irreversible`.
         Irreversible => "irreversible",
+        /// It presses one control a declared number of times (`presses`, a number or one read from
+        /// a fact), as a quantity is set.
+        Presses => "presses",
+        /// It chooses a candidate by a policy and presses it (`select`).
+        SelectStep => "select_step",
         /// The game root registers that a run of it consumes a pool (`pool_id`).
         ConsumesPool => "consumes_pool",
+        /// The game root registers that a run of it produces a pool (`pool_id`): it claims.
+        ProducesPool => "produces_pool",
+        /// The game root runs it as business: a rule of `schedule.json` that does not declare
+        /// itself maintenance names it, a later step of a chain too, or its entry of
+        /// `pack-catalog.json` gives a run of it a value or a mark.
+        BusinessRule => "business_rule",
         /// The game root registers no return-home package for the server, so no page is known to
         /// lead home.
         ReturnHomeUndeclared => "return_home_undeclared",

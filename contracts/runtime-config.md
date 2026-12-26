@@ -2277,12 +2277,18 @@ server may have several. Registered, it must still only walk: it is refused when
 prerequisite chain runs before it, is one no run the Runtime starts itself may be (a store update,
 readings, adjustments, bookings, a list reading, field lists, a loop, a block gone through again, a
 press of a maximum, an external step), reads fields after admission, names a designated operation or
-effect set, starts, restarts or stops the application, marks a capability `irreversible`, or is
-registered to consume a pool (`schedule.json`, `pack-catalog.json`); and when a page it may end on is
+effect set, starts, restarts or stops the application, marks a capability `irreversible`, presses a
+control a declared number of times (`presses`, whatever the count is read from), has a select step, is
+registered to consume a pool or to produce one (`schedule.json`, `pack-catalog.json`), or is run as
+business (a rule of `schedule.json` that does not declare `maintenance` names it, a later step of a
+chain too, or its entry of `pack-catalog.json` has a value or a mark); and when a page it may end on is
 neither one the return-home package declares and does not list as an error page, nor one of
 `pages.json` from which `navigation.json` leads to the home page over the server's packages. Pages are
 compared by their ids alone. `standby_problem` names the first rule it breaks, `page_id` the page and
-`pool_id` the pool, `blocking_package_id` the package before it that breaks it.
+`pool_id` the pool, `blocking_package_id` the package before it that breaks it. The rules may refuse a
+package that would only walk; write it with plain clicks, as a package of its own. **Register none
+while a Runtime before 0.12.192 may read the game root**: that Runtime refuses the whole `bundle.json`
+over the word, and with it every package of the game.
 
 The rule is asked twice. An instruction that names a package it refuses is `config_value_invalid`
 (`standby_package_unfit`) and changes nothing; the file's value and one a start restores are kept
@@ -2290,16 +2296,19 @@ unasked. And before each run of it, on the package about to run: one that may no
 package any more is not run, and nothing is sent.
 
 **Not again.** The instance counts as rested for as long as its device was not acted on since. An act
-is the begin of any run, reconnect, self-check, emulator control or ladder on the device, an input or
-an application command no run sent, and a client's pause and resume (a global resume is one on every
-instance). Looking is none: an observation, a monitor's probe or the emulator watch's read ends the
-idle stretch, as before, but runs nothing again. Another package named is rested by at the next check,
-and with the key cleared the instance goes home. A start knows of no rest and rests once more.
+is the begin of any run, reconnect, self-check, emulator control or ladder on the device, the
+preparation of a handset's connection that came back, an input or an application command no run sent,
+and a client's pause and resume (a global resume is one on every instance). Looking is none: an
+observation, a monitor's probe or the emulator watch's read ends the idle stretch, as before, but runs
+nothing again. Another package named is rested by at the next check, and with the key cleared the
+instance goes home. A start knows of no rest and rests once more.
 
 **When it does not complete**, or may not be one any more, it is set aside: one
 `instance_idle_standby_set_aside` warning, and the next check rests the instance at home. It is tried
 again after 10 minutes, doubled for each failure in a row, at most two hours; its completion, another
-package named and a start end the row.
+package named, the key cleared and a start end the row. The same package named again while the key
+still holds it does not. A run a person's pause stopped is no failure of the package: nothing is set
+aside, the row stays as it was, and once the pause is lifted the instance rests by the package again.
 
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 

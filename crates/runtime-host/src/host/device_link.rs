@@ -1437,7 +1437,9 @@ impl HostShared {
     /// A granted restore claim on the handset's worker: today's connection preparation on the
     /// claim's key, then the key's release (to the ladder a failed preparation admitted, by
     /// `preparation_backend`), then the machine hears whether it passed. Only a fatal failure
-    /// is returned.
+    /// is returned. Workflow #526 standby: the preparation begins no activity, so it notes itself
+    /// on the device (`HostShared::note_device_acted`), whatever its end: while the link was down
+    /// nobody saw what became of the screen a standby package left it on.
     pub(super) fn run_link_restore(
         &self,
         pending: &PendingLinkRestore,
@@ -1453,6 +1455,7 @@ impl HostShared {
         let links = self
             .events
             .request_links(&validated, Some(pending.instance_id), None, None);
+        self.note_device_acted(pending.instance_id)?;
         let instance_guard = self
             .instance_guard(pending.instance_id)
             .map_err(|failure| *failure.error)?;

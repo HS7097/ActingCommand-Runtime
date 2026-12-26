@@ -170,6 +170,41 @@ struct Files {
     catalog: Option<StandardPackCatalog>,
 }
 
+/// A root whose `pack-catalog.json`, of the version `version`, holds the entries `packs`.
+fn cataloged(version: &str, packs: Value) -> Files {
+    let document = json!({
+        "schema_version": format!("actingcommand.pack-catalog.{version}"),
+        "game": "neutral",
+        "packs": packs
+    });
+    Files {
+        catalog: Some(
+            parse_standard_pack_catalog_alone(
+                &serde_json::to_vec(&document).expect("catalog JSON"),
+                "neutral",
+            )
+            .expect("the catalog reads"),
+        ),
+        ..Files::default()
+    }
+}
+
+/// A root whose `schedule.json` holds the rules `rules`.
+fn scheduled(rules: Value) -> Files {
+    let document = json!({
+        "schema_version": "actingcommand.schedule.v1",
+        "rules": rules,
+        "pools": [{"id": "neutral.pool"}]
+    });
+    Files {
+        schedule: Some(
+            parse_standard_pack_schedule(&serde_json::to_vec(&document).expect("schedule JSON"))
+                .expect("the schedule reads"),
+        ),
+        ..Files::default()
+    }
+}
+
 /// The judgement of `package` behind `layers`, in a root that registers it and holds `files`.
 fn judged(
     package: &PreparedContainedTask,
@@ -258,8 +293,9 @@ fn sb_k1_only_a_registered_package_that_only_walks_may_be_one() {
     );
 }
 
-// Each rule of the package's own refuses with a word of its own. What a run the host starts itself
-// is refused for keeps its word here, each in the vocabulary.
+// Each rule of the package's own refuses with a word of its own, a counted press whatever its count
+// is read from. What a run the host starts itself is refused for keeps its word here, each in the
+// vocabulary.
 #[test]
 fn sb_k1_each_rule_a_package_breaks_has_its_own_word() {
     let operation = |member: &str, value: Value| {
@@ -272,7 +308,7 @@ fn sb_k1_each_rule_a_package_breaks_has_its_own_word() {
         change(&mut package);
         judged(&package, &[], &Files::default())
     };
-    let cases: [(StandbyProblem, Change<'_>); 13] = [
+    let cases: [(StandbyProblem, Change<'_>); 16] = [
         (StandbyProblem::StoreUpdate, &|package| {
             package.control.store_update = Some(actingcommand_contract::StoreUpdateDeclaration {
                 store_application_id: "neutral.store".to_owned(),
@@ -347,6 +383,22 @@ fn sb_k1_each_rule_a_package_breaks_has_its_own_word() {
             }]))
             .expect("provides");
         }),
+        (StandbyProblem::Presses, &|package| {
+            package.program.operations = operation("presses", json!(3));
+        }),
+        // A count read from a variable, whose default a run the host starts itself presses.
+        (StandbyProblem::Presses, &|package| {
+            package.program.operations = operation(
+                "presses",
+                json!({"fact_key": "session.dispatch.parameter.times", "minus": 1}),
+            );
+        }),
+        (StandbyProblem::SelectStep, &|package| {
+            package.program.operations = operation(
+                "select",
+                json!({"layout_id": "choices", "policy": {"path": "policies/choices.json"}}),
+            );
+        }),
     ];
     for (problem, change) in cases {
         assert_eq!(changed(change), word(problem), "{problem}");
@@ -369,15 +421,20 @@ fn sb_k1_each_rule_a_package_breaks_has_its_own_word() {
             "{refused}"
         );
     }
-    let restarting = package(STANDBY, "home", "rest", |_, task| {
+    // Its run may begin on `rest`, so admission asks a mapping of that end without the effect too.
+    let doing = package(STANDBY, "home", "rest", |_, task| {
         task["scheduling_outcome"] = json!({
             "designated_operation": "go",
-            "mappings": [{"outcome_key": "done", "effect": "designated_effect_completed",
-                          "terminal_pages": ["rest"]}]
+            "mappings": [
+                {"outcome_key": "done", "effect": "designated_effect_completed",
+                 "terminal_pages": ["rest"]},
+                {"outcome_key": "there_already", "effect": "no_designated_effect",
+                 "terminal_pages": ["rest"]}
+            ]
         });
     });
     assert_eq!(
-        restarting
+        doing
             .package_descriptor()
             .use_incompatibility(MaintenanceUse::Standby),
         Some("designated_operation"),
@@ -390,38 +447,17 @@ fn sb_k1_each_rule_a_package_breaks_has_its_own_word() {
 // same rules, the refusal naming that package. The return-home package among the layers is not.
 #[test]
 fn sb_k1_a_registered_consumption_and_a_layer_that_does_something_are_refused() {
-    let consuming = |package_id: &str| Files {
-        catalog: Some(
-            parse_standard_pack_catalog_alone(
-                &serde_json::to_vec(&json!({
-                    "schema_version": "actingcommand.pack-catalog.v1",
-                    "game": "neutral",
-                    "packs": [{"package_id": package_id,
-                               "consumes": [{"pool_id": "neutral.pool"}],
-                               "produces": []}]
-                }))
-                .expect("catalog JSON"),
-                "neutral",
-            )
-            .expect("the catalog reads"),
-        ),
-        ..Files::default()
+    let consuming = |package_id: &str| {
+        cataloged(
+            "v1",
+            json!([{"package_id": package_id, "consumes": [{"pool_id": "neutral.pool"}],
+                    "produces": []}]),
+        )
     };
-    let scheduled = Files {
-        schedule: Some(
-            parse_standard_pack_schedule(
-                &serde_json::to_vec(&json!({
-                    "schema_version": "actingcommand.schedule.v1",
-                    "rules": [{"id": "rule.one", "package_id": STANDBY,
-                               "consumes": [{"pool_id": "neutral.pool", "amount": 1}]}],
-                    "pools": [{"id": "neutral.pool"}]
-                }))
-                .expect("schedule JSON"),
-            )
-            .expect("the schedule reads"),
-        ),
-        ..Files::default()
-    };
+    let by_rule = scheduled(json!([
+        {"id": "rule.one", "package_id": STANDBY,
+         "consumes": [{"pool_id": "neutral.pool", "amount": 1}]}
+    ]));
     let pool = Some("neutral.pool".to_owned());
     let expected = |package_id: &str| {
         Some((
@@ -436,7 +472,7 @@ fn sb_k1_a_registered_consumption_and_a_layer_that_does_something_are_refused() 
         judged(&walking, &[], &consuming(STANDBY)),
         expected(STANDBY)
     );
-    assert_eq!(judged(&walking, &[], &scheduled), expected(STANDBY));
+    assert_eq!(judged(&walking, &[], &by_rule), expected(STANDBY));
     assert_eq!(judged(&walking, &[], &consuming(OTHER)), None);
 
     let layer = package(LAYER, "side", "home", |_, _| {});
@@ -464,6 +500,92 @@ fn sb_k1_a_registered_consumption_and_a_layer_that_does_something_are_refused() 
         judged(&walking, &[return_home()], &consuming(HOME)),
         None,
         "the return-home package is what an idle instance runs today"
+    );
+}
+
+// A business package registered as a standby package by mistake is refused although nothing it
+// declares itself says so. What the root registers a run produces, a claim that consumes nothing,
+// refuses it from either file, naming the pool. So does every rule that runs it as business: one
+// with a value, a later step of a chain, whose consumption stands at its head alone, and a value
+// its entry of a version 2 `pack-catalog.json` gives it. A rule that declares itself maintenance
+// and one of another package do not. A package that runs before it is held to both.
+#[test]
+fn sb_k1_a_registered_production_and_a_business_rule_are_refused() {
+    let walking = walking();
+    let pool = Some("neutral.pool".to_owned());
+    for (files, from) in [
+        (
+            cataloged(
+                "v1",
+                json!([{"package_id": STANDBY, "consumes": [],
+                        "produces": [{"pool_id": "neutral.pool"}]}]),
+            ),
+            "pack-catalog.json",
+        ),
+        (
+            scheduled(json!([
+                {"id": "rule.one", "package_id": STANDBY,
+                 "produces": [{"pool_id": "neutral.pool", "amount": 1}]}
+            ])),
+            "schedule.json",
+        ),
+    ] {
+        assert_eq!(
+            judged(&walking, &[], &files),
+            Some((
+                StandbyProblem::ProducesPool,
+                STANDBY.to_owned(),
+                None,
+                pool.clone()
+            )),
+            "{from}"
+        );
+    }
+
+    let valued = scheduled(json!([
+        {"id": "rule.one", "package_id": STANDBY, "fixed_value_milli": 1000}
+    ]));
+    let later_step = scheduled(json!([
+        {"id": "rule.head", "package_id": OTHER, "fixed_value_milli": 1000,
+         "consumes": [{"pool_id": "neutral.pool", "amount": 1}]},
+        {"id": "rule.step", "package_id": STANDBY,
+         "trigger": {"kind": "dependency_completed", "task_id": "rule.head",
+                     "terminal_states": ["succeeded"], "since_own_run": true}}
+    ]));
+    let valued_entry = cataloged(
+        "v2",
+        json!([{"package_id": STANDBY, "consumes": [], "produces": [],
+                "value": {"milli": 1000}}]),
+    );
+    for (files, what) in [
+        (valued, "a rule with a value"),
+        (later_step, "a later step of a chain"),
+        (valued_entry, "an entry with a value"),
+    ] {
+        assert_eq!(
+            judged(&walking, &[], &files),
+            word(StandbyProblem::BusinessRule),
+            "{what}"
+        );
+    }
+    for (rules, what) in [
+        (
+            json!([{"id": "rule.one", "package_id": STANDBY, "maintenance": true}]),
+            "a maintenance rule",
+        ),
+        (
+            json!([{"id": "rule.one", "package_id": OTHER, "fixed_value_milli": 1000}]),
+            "another package's rule",
+        ),
+    ] {
+        assert_eq!(judged(&walking, &[], &scheduled(rules)), None, "{what}");
+    }
+
+    let layer = package(LAYER, "side", "home", |_, _| {});
+    let layer_rule = scheduled(json!([{"id": "rule.one", "package_id": LAYER}]));
+    assert_eq!(
+        judged(&walking, &[layer], &layer_rule),
+        Some((StandbyProblem::BusinessRule, LAYER.to_owned(), None, None))
     );
 }
 
