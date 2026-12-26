@@ -25,11 +25,12 @@ use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_SUBSYSTEMS_FACT_KEY, ConfigParameter, ConfigParameterSource,
     ConfigSettingChange, ConfigSubsystem, FactScalar, InstanceChangeKind,
     MAX_CONFIG_SETTING_CHANGES, MAX_RUNTIME_FACT_RECORD_FIELDS, MAX_RUNTIME_FACT_RECORD_ROWS,
-    RuntimeConfigManifest, RuntimeFactScope,
+    MAX_RUNTIME_FACT_SNAPSHOT_BYTES, RuntimeConfigManifest, RuntimeFactScope,
 };
 use actingcommand_runtime_config::{
-    DefaultsFile, STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, ValueType, annotate_settable,
-    find_row, instance_key, mechanism_rows, render_parameters, scalar_json,
+    DefaultsFile, EXTERNAL_RUNNERS, STUCK_RECOVERY, STUCK_RECOVERY_COOLDOWN_SECS, ValueType,
+    annotate_settable, canonical_json, find_row, instance_key, mechanism_rows, render_parameters,
+    scalar_json,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -421,5 +422,136 @@ fn preflight_p2_a_dry_run_whose_records_a_start_could_not_write_is_refused() {
         Some(&json!(MAX_RUNTIME_FACT_RECORD_FIELDS))
     );
     assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close the host");
+}
+
+/// p3: a manifest of the instances `ids` whose `external_runners` holds one runner with one
+/// argument of `argument` bytes.
+fn runner_manifest(root: &TempDir, ids: &[InstanceId], argument: usize) -> RuntimeConfigManifest {
+    let mut manifest = manifest_of(ids, narrow());
+    let section = json!({"neutral_runner": {
+        "program": root.path().join("neutral.exe"),
+        "args": ["x".repeat(argument)],
+        "max_ms": 1_000,
+        "device_access": "lent",
+    }});
+    manifest.parameters.push(ConfigParameter {
+        key: EXTERNAL_RUNNERS.to_owned(),
+        value: FactScalar::String(canonical_json(&section)),
+        source: ConfigParameterSource::Explicit,
+        settable: false,
+    });
+    manifest
+}
+
+/// p3: a host of the instances `ids` over `manifest`, on the manual clock at `at_unix_ms`.
+fn start_over(
+    root: &TempDir,
+    ids: &[InstanceId],
+    manifest: RuntimeConfigManifest,
+    at_unix_ms: u64,
+) -> RuntimeHostResult<RuntimeHost> {
+    RuntimeHost::start(
+        config(root)
+            .with_config_manifest(manifest)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(at_unix_ms, 0))),
+        Arc::new(FakeProvider::from_entries(
+            RUNNING
+                .into_iter()
+                .zip(ids.iter().copied())
+                .map(|(alias, id)| (alias.to_owned(), id, Arc::new(FakeState::default())))
+                .collect::<Vec<_>>(),
+        )),
+    )
+}
+
+#[test]
+fn preflight_p3_today_a_start_takes_a_record_the_first_seal_stops_the_runtime_over() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id()];
+    let manifest = runner_manifest(&root, &ids, MAX_RUNTIME_FACT_SNAPSHOT_BYTES);
+    let host = start_over(&root, &ids, manifest, START_MS).expect("the host starts today");
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    let error = host
+        .append_runtime_fact_snapshot_for_test()
+        .expect_err("the seal a minute on");
+    assert_eq!(error.code(), "runtime_fact_snapshot_payload_too_large");
+    assert!(error.is_fatal(), "{error:?}");
+    assert!(host.fatal_error().expect("runtime health").is_some());
+}
+
+/// p4: the subsystems of both manifests, enough that their rows with [`long`] outcomes pass one
+/// snapshot part's bytes together (asserted by the refusal).
+const MANY: usize = 50;
+
+/// p4: [`MANY`] subsystems, each with `outcome`.
+fn many(outcome: &Outcome) -> Vec<ConfigSubsystem> {
+    (0..MANY)
+        .map(|index| ConfigSubsystem {
+            name: format!("{SUBSYSTEM}_{index:02}"),
+            enabled: true,
+            outcome: outcome.clone(),
+        })
+        .collect()
+}
+
+/// p4: the subsystem's code carrying twelve path values of a thousand bytes each (its values are
+/// not compared with the subsystem in use).
+fn long() -> Outcome {
+    let values = key_table()
+        .iter()
+        .filter(|spec| matches!(spec.kind, KeyKind::Path))
+        .take(12)
+        .map(|spec| (spec.name.to_owned(), json!("x".repeat(1_000))))
+        .collect::<serde_json::Map<_, _>>();
+    assert_eq!(values.len(), 12);
+    serde_json::from_value(json!({
+        "code": SUBSYSTEM_CODE,
+        "category": "info",
+        "values": values,
+    }))
+    .expect("a received outcome")
+}
+
+#[test]
+fn preflight_p4_today_a_dry_run_answers_a_record_no_snapshot_part_carries() {
+    let root = TempDir::new().expect("tempdir");
+    let ids = [instance_id(), instance_id()];
+    let added = instance_id();
+    let over = |ids: &[InstanceId], outcome: &Outcome| RuntimeConfigManifest {
+        subsystems: many(outcome),
+        ..manifest_of(ids, narrow())
+    };
+    let reader = Arc::new(Scripted {
+        answer: Mutex::new(Some(ReassembledCandidate {
+            config_sha256: SHA256.to_owned(),
+            kind: InstanceChangeKind::Add,
+            instance: Some((ADDED.to_owned(), added)),
+            changed_members: Vec::new(),
+            manifest: over(&[ids[0], ids[1], added], &long()),
+            discovery_bound: BTreeSet::new(),
+            added_binding: None,
+        })),
+    });
+    let host = RuntimeHost::start(
+        config(&root)
+            .with_config_manifest(over(&ids, &narrow()))
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(START_MS, 0)))
+            .with_instance_reassembler(reader),
+        Arc::new(FakeProvider::from_entries(
+            RUNNING
+                .into_iter()
+                .zip(ids)
+                .map(|(alias, id)| (alias.to_owned(), id, Arc::new(FakeState::default())))
+                .collect::<Vec<_>>(),
+        )),
+    )
+    .expect("the host starts");
+    let (receipt, outcome) = dry_run(&host, 5_172);
+    assert_eq!(
+        receipt.state(),
+        RuntimeReceiptState::Completed,
+        "{outcome:?}"
+    );
     host.close().expect("close the host");
 }

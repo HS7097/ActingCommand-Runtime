@@ -25,8 +25,9 @@ use super::*;
 use actingcommand_contract::{
     CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY, CONFIG_START_FACT_KEY, ConfigParameter,
     ConfigParameterSource, ConfigSettingChange, EventActor, EventSource, FactScalar, FactValue,
-    IdentifierIssuer, InstallConfigPurpose, MAX_RUNTIME_FACT_RECORD_ROWS, RuntimeConfigManifest,
-    RuntimeFactScope, config_instance_parameters_fact_key,
+    IdentifierIssuer, InstallConfigPurpose, MAX_RUNTIME_FACT_RECORD_ROWS,
+    MAX_RUNTIME_FACT_SNAPSHOT_BYTES, RuntimeConfigManifest, RuntimeFactScope, RuntimeFactSnapshot,
+    config_instance_parameters_fact_key,
 };
 use actingcommand_runtime_client::{RuntimeChannel, RuntimeClient, RuntimeClientConfig};
 use actingcommand_runtime_config::scheduling::INSTANCE_BLACKOUT;
@@ -36,7 +37,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// c1: the instance whose rows the hand-built manifests hold.
@@ -390,4 +391,91 @@ fn preflight_c3_check_config_checks_the_records_a_start_of_the_file_and_instruct
         "written by the start but not checked: {unchecked:?}; checked but not written by the \
          start: {unwritten:?}"
     );
+}
+
+/// c4: how many files the runner of the configuration names: with a digest each, more than one
+/// snapshot part carries, in a file under the configuration's own size bound.
+const RUNNER_FILES: usize = 3_500;
+
+/// c4, c5: the configuration file of one bare instance whose `external_runners` is `runner`, and
+/// an instructions file of no rows, both written into `root`.
+fn runner_files(root: &TempDir, id: &str, runner: &Value) -> (PathBuf, PathBuf) {
+    let state_root = root.path().join("state");
+    fs::create_dir_all(&state_root).expect("the state root");
+    let path = root.path().join("actingd.config.json");
+    let document = json!({
+        "schema_version": CONFIG_SCHEMA_VERSION,
+        "state_root": state_root,
+        "bind_host": "127.0.0.1",
+        "bind_port": 0,
+        "secret_fingerprint_salt": "0123456789abcdef",
+        "instances": [bare_entry("neutral.c4", id)],
+        "external_runners": {"neutral_runner": runner},
+    });
+    fs::write(&path, serde_json::to_vec(&document).expect("the JSON")).expect("the file");
+    let instructions = root.path().join("instructions.json");
+    let rows = json!({"schema": INSTRUCTIONS_SCHEMA, "rows": []});
+    fs::write(&instructions, serde_json::to_vec(&rows).expect("the JSON")).expect("the rows");
+    (path, instructions)
+}
+
+/// c4, c5: check-config of `path`, with `--instructions` when a file is given.
+fn checked(path: &Path, instructions: Option<&Path>) -> Result<(), Outcome> {
+    let mut arguments = vec![
+        OsString::from("check-config"),
+        OsString::from("--config"),
+        path.as_os_str().to_owned(),
+    ];
+    if let Some(instructions) = instructions {
+        arguments.push(OsString::from("--instructions"));
+        arguments.push(instructions.as_os_str().to_owned());
+    }
+    crate::check_config::run(arguments)
+        .map(|_| ())
+        .map_err(|error| error.outcome())
+}
+
+/// c4: a runner that names [`RUNNER_FILES`] files with a digest each; none of them is there.
+fn runner_of_many_files(root: &TempDir) -> Value {
+    let folder = root.path().join("neutral");
+    let files = (0..RUNNER_FILES)
+        .map(|index| {
+            json!({"path": folder.join(format!("part_{index:04}.bin")), "sha256": "a".repeat(64)})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "program": folder.join("neutral.exe"),
+        "files": files,
+        "max_ms": 1_000,
+        "device_access": "lent",
+    })
+}
+
+#[test]
+fn preflight_c4_today_check_config_passes_a_section_no_snapshot_part_carries() {
+    let root = TempDir::new().expect("tempdir");
+    let (path, instructions) = runner_files(&root, &instance_id(), &runner_of_many_files(&root));
+    for instructions in [None, Some(instructions.as_path())] {
+        checked(&path, instructions).unwrap_or_else(|refused| panic!("{refused}"));
+    }
+    let host = started(&path);
+    let sealed = host.runtime_fact_snapshot().expect("the Runtime's facts");
+    let record = sealed
+        .records
+        .iter()
+        .find(|record| record.key == "config.parameters.top_level")
+        .expect("the record of the top level")
+        .clone();
+    assert_eq!(record.validate(), Ok(()));
+    let part = RuntimeFactSnapshot {
+        records: vec![record],
+        ..sealed
+    };
+    let refused = part.validate_for_append().expect_err("the seal");
+    assert_eq!(
+        refused.code().as_str(),
+        "runtime_fact_snapshot_payload_too_large"
+    );
+    assert!(serde_json::to_vec(&part).expect("the JSON").len() > MAX_RUNTIME_FACT_SNAPSHOT_BYTES);
+    host.close().expect("close the host");
 }
