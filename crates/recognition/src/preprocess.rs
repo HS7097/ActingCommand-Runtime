@@ -423,7 +423,9 @@ fn keep(region: &RgbImage, keeps: impl Fn([u8; 3]) -> bool) -> Vec<u8> {
         .collect()
 }
 
-fn keeps_color(pixel: [u8; 3], colors: &[[u8; 3]], tolerance: u8) -> bool {
+/// Whether `pixel` is within `tolerance` of one of `colors` on each of R, G and B: what `keep_colors`
+/// keeps, and what [`crate::color_area`] counts as near.
+pub(crate) fn keeps_color(pixel: [u8; 3], colors: &[[u8; 3]], tolerance: u8) -> bool {
     colors.iter().any(|color| {
         pixel
             .iter()

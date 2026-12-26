@@ -132,7 +132,9 @@ pub(crate) fn instructions(budget_s: u64) -> String {
 /// The offline trial of an unknown screen (`UNKNOWN-SCREEN-S4`): its row `unknown-screen probe`
 /// (`ac_unknown_screen_probe`), through a `serve` child, its answer never exported
 /// (`after_child::NEVER_EXPORTED`).
-pub(crate) const ACTINGLAB_SLICES: [&str; 31] = [
+/// The colors of a rectangle (`COLOR-PROBE`): its row `color probe` (`ac_color_probe`), through a
+/// `serve` child.
+pub(crate) const ACTINGLAB_SLICES: [&str; 32] = [
     "392-DAL0",
     "463-RC1",
     "463-S2-13",
@@ -148,6 +150,7 @@ pub(crate) const ACTINGLAB_SLICES: [&str; 31] = [
     "517-LOOK2",
     "517-TAKEOVER",
     "522-C",
+    "COLOR-PROBE",
     "LAB-1",
     "LAB-1b",
     "LAB-2",

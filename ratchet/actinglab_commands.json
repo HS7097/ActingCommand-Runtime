@@ -3,7 +3,7 @@
   "source": "apps/actinglab/src/**/*.rs",
   "dispatch_function": "execute",
   "denominator_kind": "top_level_dispatch_arm",
-  "dispatch_arm_count": 50,
+  "dispatch_arm_count": 51,
   "dispatch_arms": [
     "help",
     "version",
@@ -51,12 +51,13 @@
     "standard-pack <subcommand>",
     "layout <subcommand>",
     "unknown-screen <subcommand>",
+    "color <subcommand>",
     "realtime <subcommand>",
     "runtime <subcommand>",
     "session <subcommand>",
     "run <subcommand>"
   ],
-  "command_count": 118,
+  "command_count": 119,
   "commands": [
     "help",
     "version",
@@ -151,6 +152,7 @@
     "layout probe",
     "layout boxes",
     "unknown-screen probe",
+    "color probe",
     "realtime pause",
     "realtime resume",
     "realtime step",

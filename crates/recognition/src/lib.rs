@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod codes;
+// How much of an area is near a color, and how two areas differ (`contracts/actinglab-capabilities.md`,
+// "Colors of an area").
+pub mod color_area;
 pub mod color_digest;
 // Workflow #396 REC-2; REC-7 masks; REC-5 scaled templates.
 mod exact_score;
