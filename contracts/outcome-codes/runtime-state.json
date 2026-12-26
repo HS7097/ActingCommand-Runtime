@@ -3062,7 +3062,7 @@
       "handling": "TBD"
     },
     "state_migration_content_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",

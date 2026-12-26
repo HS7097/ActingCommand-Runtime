@@ -159,7 +159,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `state_history_read_failed` | error | none | 0.12.0 | active | settled | written | The state validation scan could not read a document history row. |
 | `state_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state history write failed. |
 | `state_key_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state key invalid. |
-| `state_migration_content_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration content conflict. |
+| `state_migration_content_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration content conflict. |
 | `state_migration_encode_failed` | error | none | 0.12.0 | active | settled | written | The state store could not encode the validated migration record as JSON. |
 | `state_migration_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration identity conflict. |
 | `state_migration_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state migration integrity mismatch. |

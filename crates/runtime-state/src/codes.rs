@@ -162,7 +162,7 @@ actingcommand_contract::outcome_codes! {
         StateHistoryReadFailed => "state_history_read_failed": error / none,
         StateHistoryWriteFailed => "state_history_write_failed": error / none,
         StateKeyInvalid => "state_key_invalid": error / none,
-        StateMigrationContentConflict => "state_migration_content_conflict": error / none,
+        StateMigrationContentConflict => "state_migration_content_conflict": fatal / none,
         StateMigrationEncodeFailed => "state_migration_encode_failed": error / none,
         StateMigrationIdentityConflict => "state_migration_identity_conflict": error / none,
         StateMigrationIntegrityMismatch => "state_migration_integrity_mismatch": error / none,
