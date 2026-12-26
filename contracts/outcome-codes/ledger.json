@@ -1267,7 +1267,7 @@
       "ladder_class": "none",
       "owner": "ledger",
       "layer": "store",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",

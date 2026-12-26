@@ -439,6 +439,7 @@
       "uncertain": false,
       "values": {
         "artifact_id": "required",
+        "entry": "optional",
         "io_kind": "optional",
         "os_error": "optional",
         "operation": "optional",
@@ -509,6 +510,7 @@
       "uncertain": false,
       "values": {
         "artifact_id": "required",
+        "entry": "optional",
         "io_kind": "optional",
         "os_error": "optional",
         "operation": "optional",
@@ -529,7 +531,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -559,7 +561,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -6751,7 +6753,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6791,7 +6793,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6811,7 +6813,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -6839,7 +6841,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -6859,7 +6861,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "adb_port_present": "optional",
         "android_started": "optional",
@@ -7991,7 +7993,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -11601,7 +11603,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -17394,7 +17396,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -19485,7 +19487,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "operation": "optional",
         "runtime_code": "optional",
@@ -24310,7 +24312,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "optional",
         "file": "optional",
@@ -25961,7 +25963,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "ios_input_problem": "required",
         "acib_problem": "optional",
@@ -26622,7 +26624,7 @@
       "ladder_class": "environment_fault",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "pack_operation_id": "required",
         "external_runner": "required",
@@ -27021,7 +27023,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "required",
         "count": "required"
@@ -27065,7 +27067,7 @@
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
-      "uncertain": false,
+      "uncertain": true,
       "values": {
         "alias": "required",
         "realtime_press": "required",

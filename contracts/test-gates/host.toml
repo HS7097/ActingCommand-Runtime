@@ -7165,6 +7165,15 @@ tests = [
 ]
 incident = ["DIAG-EVICT"]
 
+# gate_378_kept_entry (Workflow #378, the value tables of two frame cleaner codes; contracts/ledger-store.md, "Frame cleaner"): on real files, a confirmed kept frame whose file cannot be removed warns frame_retention_remove_failed, and one removed whose use lock another program holds without delete sharing warns frame_retention_lock_remove_failed, each once; the record form of each, which a test build checks against the embedded catalog, holds the kept folder relative to the state root as entry
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_kept_frame_that_cannot_be_removed_is_recorded_with_its_folder",
+    "actingcommand-runtime-host::lib::host::frame_retention::tests::gate_378_kept_entry::kept_entry_a_use_lock_left_after_a_kept_frame_is_recorded_with_its_folder",
+]
+incident = ["#378"]
+
 # Workflow #515 INSTANCE-FACTS (the coordinator's work order of 12-16; runtime-client 29; contracts/runtime-config.md, "Records"; contracts/runtime-fact-store.md, "Configuration manifest"; contracts/component-interfaces.md, the runtime-client row of revision 29), the configuration and the host: twelve instances rendered over the shipped defaults file pass their checks and their manifest's, their rows together past a record's bound, each instance's fact its own rows alone within it (c1); a key of one instance is checked with the instance section whole and records that instance's fact alone, exactly the fact whose rows changed (c2); a section key that is the default of every instance's key records the section's fact and every instance's, another key of the section the section's alone (c3); a start of eleven instances, each with two keys whose default is none in its entry and an instruction on a third, over a ledger holding the one config.parameters.instance of a build before the split, restores the instructions, ends its configuration stage, records each instance's own fact with its own rows (the instruction's among them) within the bound, their rows together past it, and records the old fact empty (h1); an instruction on one instance's key records that instance's fact alone between its command's receipt and validation, one on the section key that is every instance's default the section's and every instance's (h2); a record list past its bound, through the host's one writer, is refused runtime_fact_record_list_too_large with operation record_runtime_fact, fact_key, count 257 and limit_count 256, and nothing is recorded (h3). The HS-1 assembly test, renamed for the fact sections it asserts (each device instance's rows its own fact section instance.<instance id>, none the instance section whole; its retirement in ci/retired-gates.toml)
 [[gate]]
 coverage = "Y"
