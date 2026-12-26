@@ -598,7 +598,8 @@ no registration names them until the owner registers a client with the second en
 placing that entry in `<root>\mcp-entry\g2\` stays the manual step above; no installer code writes
 under `<root>\mcp-entry\`. A running `actinglab-mcp.exe` never blocks a deploy that replaces its
 file: it is renamed aside by its file name ([install-cli.md](install-cli.md), "Running
-images"); a running `actinglab.exe` other than the process that plans still blocks.
+images"); nor, since 0.12.190, does a running `actinglab.exe`, the process that plans or another,
+or a running `actingledger.exe`: each runs on to its end on its old file.
 
 ### 8.2 `actinglab serve --stdio`
 
@@ -1208,7 +1209,8 @@ sentence fails that test.
       its `limit_count` the children's limit. A child idle for `--child-idle <seconds>` (0 to 600,
       default 10; 0: at once after its answer) is ended by closing its input, by a thread of the
       server's, without waiting for the next call (ruling 5: a resident server keeps no idle
-      child, which would block a deploy). Both options are refused as `--jobs` is: outside the
+      child; one no longer blocks a deploy since 0.12.190, but would answer from the build before
+      it). Both options are refused as `--jobs` is: outside the
       range, no whole number, twice, without a value, and beside `--list-tools`.
     - *The answer.* The child's envelope (section 8.2): its `line` (a JSON object, as every line
       `serve` answers; since the slice's second part an envelope whose `line` is none is no

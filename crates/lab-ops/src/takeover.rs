@@ -197,7 +197,17 @@ impl TakeoverId {
     /// Realtime S5: the takeover whose hold `pause` is: a reason that is a takeover id
     /// ([`Self::parse`]) and exactly that id's deadline; `None` for any other pause.
     pub fn of_pause(pause: &InstancePauseState) -> Option<Self> {
-        Self::parse(pause.pause_reason.as_str()).filter(|id| id.holds(pause))
+        Self::of_hold(&pause.pause_reason, pause.expires_at_unix_ms)
+    }
+
+    /// DECOUPLE B-1 (since 0.12.190): [`Self::of_pause`] of a pause known by its reason and its
+    /// deadline alone, as an installer's journal records one: a reason that is a takeover id and
+    /// exactly that id's deadline; `None` for any other pause, one without a deadline included.
+    pub fn of_hold(
+        reason: &SchedulingPauseReason,
+        expires_at_unix_ms: Option<u64>,
+    ) -> Option<Self> {
+        Self::parse(reason.as_str()).filter(|id| Some(id.deadline) == expires_at_unix_ms)
     }
 
     /// Realtime S5: the takeover id, the reason of every pause the takeover holds, which a
