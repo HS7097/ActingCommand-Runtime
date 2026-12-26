@@ -10,7 +10,9 @@
 //! (`runtime-client` revision 38): the answer may also be that no instance's part differs and only
 //! the section `external_runners` does. Workflow #513 B1-4 (no revision changes): how a Runtime takes
 //! each member of a changed entry ([`instance_member_change`]), the one list the Runtime, the
-//! daemon's reader of the file and the Lab read.
+//! daemon's reader of the file and the Lab read. External runners E4 (`runtime-client` revision 40):
+//! an apply asked for them also answers the tasks a pause still holds over a runner it registered
+//! ([`RunnerPausedTask`]).
 
 use crate::InstanceId;
 use serde::{Deserialize, Serialize};
@@ -95,7 +97,8 @@ const EXTERNAL_RUNNERS_MEMBER: &str = "external_runners";
 /// differs, in that order, each name once. Workflow #501 E1: for `external_runners`, no instance,
 /// and each runner added, removed or changed as `external_runners.<runner id>`, in identifier
 /// order, or `external_runners` alone when no runner differs (the section named, even empty, by
-/// one file only).
+/// one file only). External runners E4 (`runtime-client` 40): `paused_tasks`, only in the answer of
+/// an apply of that kind that asked for them (`with_paused_tasks`) and only when there are any.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceChange {
@@ -108,14 +111,35 @@ pub struct InstanceChange {
     pub instance_id: Option<InstanceId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed_members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paused_tasks: Vec<RunnerPausedTask>,
+}
+
+/// External runners E4 (`contracts/policy-suspension.md`, "A pair whose runs keep failing", *Released
+/// by its external runner*): a task its own rule holds paused on an application since a run that ended
+/// because `external_runner` was not registered, or a file of it was not the registered one, named
+/// once an apply registered that runner, new or with another entry. The apply lifts no pause: a changed
+/// package does, or a person (`LiftTaskPause`, which takes the same task and application).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerPausedTask {
+    pub instance_alias: String,
+    pub task_id: String,
+    pub external_runner: String,
 }
 
 impl InstanceChange {
     /// Whether the answer holds together: `unchanged` names no instance and no member; `add` and
     /// `remove` name the instance (its alias and id) and no member; `change` names the instance
     /// and at least one member, each once; Workflow #501 E1: `external_runners` names no instance
-    /// and at least one member, each once and each of that section.
+    /// and at least one member, each once and each of that section; External runners E4: only an
+    /// apply of that kind names paused tasks.
     pub fn is_well_formed(&self) -> bool {
+        if !self.paused_tasks.is_empty()
+            && (self.dry_run || self.kind != InstanceChangeKind::ExternalRunners)
+        {
+            return false;
+        }
         let names_instance = self.instance_alias.is_some() && self.instance_id.is_some();
         let members_unique = self
             .changed_members
@@ -167,4 +191,84 @@ fn of_external_runners(member: &str) -> bool {
         .is_some_and(|rest| {
             rest.is_empty() || rest.strip_prefix('.').is_some_and(|id| !id.is_empty())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RuntimeOperation;
+
+    // External runners E4 (`runtime-client` 40). Without `with_paused_tasks` the request and the
+    // answer are the bytes of revision 39, and one that writes `false` reads back as one without it.
+    // Asked, the request carries `true` and the answer each task still paused, and both read back as
+    // they were. A dry run, and a change of another kind, that names a paused task does not hold
+    // together.
+    #[test]
+    fn external_e4_c1_a_change_applied_without_asking_for_paused_tasks_is_the_one_before() {
+        let request = |with_paused_tasks: bool| RuntimeOperation::ApplyInstanceChange {
+            config_sha256: "sha256:00".to_owned(),
+            part: None,
+            dry_run: false,
+            with_paused_tasks,
+        };
+        let text = |request: &RuntimeOperation| serde_json::to_string(request).expect("a request");
+        let before =
+            r#"{"operation":"apply_instance_change","config_sha256":"sha256:00","dry_run":false}"#;
+        assert_eq!(text(&request(false)), before);
+        let spelled = before.replace('}', r#","with_paused_tasks":false}"#);
+        let asked = before.replace('}', r#","with_paused_tasks":true}"#);
+        assert_eq!(text(&request(true)), asked);
+        for (written, asks) in [
+            (before, false),
+            (spelled.as_str(), false),
+            (asked.as_str(), true),
+        ] {
+            let read: RuntimeOperation = serde_json::from_str(written).expect("it reads back");
+            assert!(read == request(asks), "{written}");
+        }
+
+        let mut change = InstanceChange {
+            dry_run: false,
+            config_sha256: "sha256:00".to_owned(),
+            kind: InstanceChangeKind::ExternalRunners,
+            instance_alias: None,
+            instance_id: None,
+            changed_members: vec!["external_runners.neutral_one".to_owned()],
+            paused_tasks: Vec::new(),
+        };
+        let unasked = concat!(
+            r#"{"dry_run":false,"config_sha256":"sha256:00","kind":"external_runners","#,
+            r#""changed_members":["external_runners.neutral_one"]}"#
+        );
+        assert_eq!(serde_json::to_string(&change).expect("an answer"), unasked);
+        assert!(change.is_well_formed());
+
+        change.paused_tasks.push(RunnerPausedTask {
+            instance_alias: "node.a".to_owned(),
+            task_id: "neutral.task".to_owned(),
+            external_runner: "neutral_one".to_owned(),
+        });
+        assert!(change.is_well_formed());
+        let named = concat!(
+            r#","paused_tasks":[{"instance_alias":"node.a","task_id":"neutral.task","#,
+            r#""external_runner":"neutral_one"}]}"#
+        );
+        let answered = serde_json::to_string(&change).expect("an answer");
+        assert_eq!(answered, unasked.replace('}', named));
+        assert_eq!(
+            serde_json::from_str::<InstanceChange>(&answered).expect("it reads back"),
+            change
+        );
+        let judged = InstanceChange {
+            dry_run: true,
+            ..change.clone()
+        };
+        assert!(!judged.is_well_formed());
+        let added = InstanceChange {
+            kind: InstanceChangeKind::Unchanged,
+            changed_members: Vec::new(),
+            ..change
+        };
+        assert!(!added.is_well_formed());
+    }
 }

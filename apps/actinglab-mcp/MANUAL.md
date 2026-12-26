@@ -1161,6 +1161,9 @@ naming this file.
   instances use a program this would remove or replace (the cause's `keys` name it: this one, or one of
   `also_takes_effect`): nothing changed, try again once they ended or were stopped. `ac_undo` of the
   operation takes the change back, in the running Runtime too, while no other operation followed.
+  Tasks that only waited because the program was missing run again by themselves; `paused_tasks` in the
+  answer (0.12.192) names those their own rule keeps paused over it: tell the person, who may have them
+  lifted with `ac_task_lift`.
 
 ## 9 Deploy and rollback
 

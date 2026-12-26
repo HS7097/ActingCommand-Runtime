@@ -472,6 +472,7 @@ fn apply(
             config_sha256: config_sha256.to_owned(),
             part: part.map(str::to_owned),
             dry_run: false,
+            with_paused_tasks: false,
         },
     )
 }
@@ -543,6 +544,7 @@ fn assert_c_added(receipt: &RuntimeReceipt, ids: [InstanceId; 3]) {
                 instance_alias: Some(C.to_owned()),
                 instance_id: Some(ids[2]),
                 changed_members: Vec::new(),
+                paused_tasks: Vec::new(),
             },
         })
     );

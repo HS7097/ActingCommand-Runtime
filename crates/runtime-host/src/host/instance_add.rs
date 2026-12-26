@@ -181,13 +181,15 @@ impl HostShared {
     /// `instance_change_refused` with its `command.rejected` and changes nothing; a completed apply
     /// answers the change (`dry_run` false) with `command.validated` as its terminal. Workflow
     /// #513 B1-3a: the file read, a removal goes on as `instance_remove.rs` says, under the same
-    /// command and the same gate.
+    /// command and the same gate. External runners E4: `with_paused_tasks`, which only a change of the
+    /// external runners answers (`runner_change.rs`).
     pub(super) fn apply_instance_change_live(
         &self,
         original: &RuntimeRequest,
         validated: &ValidatedRuntimeRequest<'_>,
         config_sha256: &str,
         part: Option<&str>,
+        with_paused_tasks: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         let links = self.append_scoped_client_command_intent(
             original,
@@ -213,7 +215,7 @@ impl HostShared {
         }
         // Workflow #501 E1: a change of no instance, which no backend table takes part in.
         if applied.candidate.kind == InstanceChangeKind::ExternalRunners {
-            return self.apply_external_runners(links, applied, config_sha256);
+            return self.apply_external_runners(links, applied, config_sha256, with_paused_tasks);
         }
         let plan = match self.plan_added_instance(applied, registry)? {
             Ok(plan) => plan,

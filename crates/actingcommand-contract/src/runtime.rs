@@ -229,7 +229,11 @@ pub use task_pause_lift::*;
 // stays 18, declared [18, 38]. Revision 39 (Workflow #522 BOOK-B5-1, since 0.12.191): the request
 // member `PoolView.with_book` and the answer members `PoolView.book_in_use` and `PoolViewRow.book`
 // (`pool_view.rs`), which only a view that asks for the book sends and gets (a view without it is
-// byte for byte that of 38, its answer too); `min` stays 18, declared [18, 39].
+// byte for byte that of 38, its answer too); `min` stays 18, declared [18, 39]. Revision 40 (External
+// runners E4, since 0.12.192): the request member `ApplyInstanceChange.with_paused_tasks` and the
+// answer member `InstanceChange.paused_tasks` (`instance_change.rs`), which only an apply that asks
+// for the tasks a pause still holds sends and gets (a request without it is byte for byte that of 39,
+// its answer too); `min` stays 18, declared [18, 40].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4869,12 +4873,19 @@ pub enum RuntimeOperation {
     /// `part` names (a file name beside the configuration file, of the form the Lab writes its
     /// candidates in; never a path), whose sha256 must be `config_sha256` (`sha256:` and 64
     /// lowercase hexadecimal digits); nothing is recorded and nothing changes. Without `dry_run`
-    /// the change is applied, which a Runtime that applies no change refuses.
+    /// the change is applied, which a Runtime that applies no change refuses. External runners E4
+    /// (`runtime-client` 40): `with_paused_tasks` also asks an apply of the external runners for the
+    /// tasks a pause of their own rule still holds over a runner it registered
+    /// ([`RunnerPausedTask`]); of a dry run and of any other change it asks nothing. Absent (false),
+    /// the request serializes, and the change answers, byte for byte as under revision 39. A client
+    /// sends it only to a Runtime whose manifest declares `runtime-client` 40 or later.
     ApplyInstanceChange {
         config_sha256: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<String>,
         dry_run: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_paused_tasks: bool,
     },
     // Workflow #392 (since 0.12.137; `runtime-client` 22; `display_rule.rs`): the rule a frame of a
     // size is judged under on an instance, a read no client of revision 21 sends.

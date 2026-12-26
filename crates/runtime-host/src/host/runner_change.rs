@@ -4,8 +4,9 @@
 //! runs", "The external runners"): the apply of an `ApplyInstanceChange` (`dry_run` false) whose
 //! file differs from the configuration in use in the section `external_runners` alone. The programs
 //! an external step may run on this machine are added, removed or replaced without a restart. Nothing
-//! else of the Runtime is touched: no instance is paused or held, no run is stopped or waited for,
-//! no device is reached, the policy's lock is not taken (no evaluation reads the section).
+//! else of the Runtime is touched but the pairs that waited for a runner (below): no instance is
+//! paused or held, no run is stopped or waited for, no device is reached, and the policy's lock is not
+//! taken to make the change (no evaluation reads the section).
 //!
 //! - **Why the configuration in effect is all there is to replace.** A run reads its runners from it
 //!   at each use (`HostShared::external_runners_in_effect`: the question before any of its layers,
@@ -46,18 +47,32 @@
 //!   From the first record on a failure is the Runtime's own (fatal): it stops, and its next start
 //!   reads the same file, which was in place before the apply was asked, and reaches the state the
 //!   apply would have left, whichever of the records was written.
+//! - **The pairs that waited for a runner** (External runners E4; `contracts/policy-suspension.md`, "A
+//!   pair whose runs keep failing", *Released by its external runner*). A run whose package names a
+//!   runner that is not registered, or whose files are not the registered ones, ends for want of it,
+//!   and its pair waits longer each time and may be set aside for its window. Once the change is in
+//!   effect, and before it is answered, the pairs that wait so over a runner the file registers, new
+//!   or with another entry as a run reads it, are released (`failure_pairs.rs`,
+//!   `HostShared::release_pairs_of_runners`), so the evaluation this change wakes may dispatch them. A
+//!   removal releases nothing: only the runners the file has are looked at. A pair its own rule paused
+//!   over such a failure stays paused: the answer names it when the request asks (`paused_tasks`),
+//!   for a person to lift. Neither is recorded, as no release of a pair is; both memories are read
+//!   after the configuration's gate is let go. A run that read the section before the change and is
+//!   settled after the release sets its pair's wait as any failure does.
 //! - **Lock order**: `instance_change_gate` -> the configuration's gate -> `runner_change_gate` ->
 //!   each of these, let go before the next is taken: the contained runs and the registered set (the
 //!   look); for each record the Runtime's facts, then `fact_write_gate` with what every append takes
 //!   under it (the ledger's writer, the Runtime's facts, the instance fact store, the counters of
 //!   the written record); the configuration in effect; and, as its readers are told, the scheduler
 //!   and the registered set (the configuration's checks), the recovery ladder's section and the
-//!   stability counter. Never the policy's lock. A run takes `runner_change_gate` holding nothing
-//!   else, so no path takes the two the other way round.
+//!   stability counter. A run takes `runner_change_gate` holding nothing else, so no path takes the
+//!   two the other way round. External runners E4: the pairs' lock and then the policy's, each alone,
+//!   under `instance_change_gate` only, as an addition takes the policy's.
 
 use super::instance_change::instance_change;
 use super::*;
 use crate::codes::InstanceChangeProblem;
+use actingcommand_contract::InstanceChange;
 use actingcommand_runtime_config::{
     ConfigFailure, EXTERNAL_RUNNERS, EffectiveConfig, ExternalRunner,
 };
@@ -89,12 +104,14 @@ impl HostShared {
     /// the file the apply read (`applied`), under the command's `links` and the instance change gate
     /// the caller holds. A refusal is Denied `instance_change_refused` with its `command.rejected`
     /// and changes nothing; a completed apply answers the change (`dry_run` false) with
-    /// `command.validated` as its terminal.
+    /// `command.validated` as its terminal, and, External runners E4, the tasks a pause still holds
+    /// over a runner it registered when `with_paused_tasks`.
     pub(super) fn apply_external_runners(
         &self,
         links: EventLinksDraft,
         applied: AppliedConfiguration,
         config_sha256: &str,
+        with_paused_tasks: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         let AppliedConfiguration {
             candidate, host, ..
@@ -128,14 +145,18 @@ impl HostShared {
         }
         // Both sections passed the whole-section check, so one that does not read now is the
         // Runtime's own failure, never the file's.
-        let gone = gone_runners(&checked.current, &checked.over).map_err(|failure| {
+        let unread = |failure: ConfigFailure| {
             RuntimeHostError::fatal(
                 failure.failure_code(),
                 HostLocation::ApplyInstanceChange,
                 RuntimeErrorCode::RuntimeHalted,
             )
             .with_outcome_values(|outcome| failure.with_values(outcome))
-        })?;
+        };
+        // The runners the file removes or replaces, and (External runners E4) those it registers, new
+        // or with another entry.
+        let gone = runners_not_in(&checked.current, &checked.over).map_err(unread)?;
+        let registered = runners_not_in(&checked.over, &checked.current).map_err(unread)?;
         // The last refusal; held until the file's section is in effect (module documentation).
         let runner_gate = lock(&self.runner_change_gate, HostLocation::ApplyInstanceChange)?;
         if let Some(refused) = self.runners_in_use(&gone)? {
@@ -169,6 +190,14 @@ impl HostShared {
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Adopted)?;
         drop(config_gate);
+        // External runners E4 (module documentation): before the answer and the wake below.
+        self.release_pairs_of_runners(&registered)?;
+        let paused_tasks = if with_paused_tasks {
+            lock(self.policy()?, HostLocation::ApplyInstanceChange)?
+                .pauses_over_runners(&registered)
+        } else {
+            Vec::new()
+        };
         let event = self.append_event(
             EventSeverity::Info,
             EventSource::Runtime,
@@ -188,7 +217,10 @@ impl HostShared {
             state: RuntimeReceiptState::Completed,
             terminal: Some(terminal(&event)),
             result: RuntimeResult::InstanceChangeApplied {
-                change: instance_change(candidate, false),
+                change: InstanceChange {
+                    paused_tasks,
+                    ..instance_change(candidate, false)
+                },
             },
             failure_outcome: None,
         })
@@ -236,20 +268,21 @@ impl HostShared {
     }
 }
 
-/// The runners of the configuration in effect (`current`) that the one over the file (`over`)
-/// removes or replaces: those it has not, or has with another entry as a run reads it (a member
-/// written out at its default is the same entry; External runners E3: so is one that differs in what
-/// a person is shown alone, `label` and `describe`, which no run reads).
-fn gone_runners(
-    current: &EffectiveConfig,
-    over: &EffectiveConfig,
+/// The runners of `config` that `other` has not, or has with another entry as a run reads it (a
+/// member written out at its default is the same entry; External runners E3: so is one that differs in
+/// what a person is shown alone, `label` and `describe`, which no run reads). Of the configuration in
+/// effect against the one over the file: the runners the file removes or replaces; the other way
+/// round (External runners E4), those it registers, new or with another entry.
+fn runners_not_in(
+    config: &EffectiveConfig,
+    other: &EffectiveConfig,
 ) -> Result<BTreeSet<String>, ConfigFailure> {
-    let after = over.external_runners()?;
-    Ok(current
+    let others = other.external_runners()?;
+    Ok(config
         .external_runners()?
         .runners()
         .iter()
-        .filter(|runner| after.get(&runner.id).map(as_run) != Some(as_run(runner)))
+        .filter(|runner| others.get(&runner.id).map(as_run) != Some(as_run(runner)))
         .map(|runner| runner.id.clone())
         .collect())
 }

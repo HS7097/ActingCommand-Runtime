@@ -254,6 +254,7 @@ fn dry_run(host: &RuntimeHost) -> (RuntimeReceipt, Option<Outcome>, RequestId) {
             config_sha256: REMOVED.to_owned(),
             part: Some(PART.to_owned()),
             dry_run: true,
+            with_paused_tasks: false,
         },
     )
 }
@@ -276,6 +277,7 @@ fn assert_removed(receipt: &RuntimeReceipt, ids: [InstanceId; 3], at: usize, dry
                 instance_alias: Some(IN_FILE[at].to_owned()),
                 instance_id: Some(ids[at]),
                 changed_members: Vec::new(),
+                paused_tasks: Vec::new(),
             },
         })
     );

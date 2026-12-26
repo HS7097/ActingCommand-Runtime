@@ -11,7 +11,9 @@
 //! pair. SETASIDE-KEEP: a catalogue that becomes active and the scheduler workbench's check that
 //! finds a game's packages changed release the pairs they may have changed and drop those whose
 //! task is gone, at the places that do so to ENTRY-A's ([`HostShared::change_failure_pairs`]); a
-//! released pair keeps its evidence. The owner's ruling on this slice: the situation has its
+//! released pair keeps its evidence. External runners E4: a change of the external runners that
+//! registers one, new or with another entry, releases the pairs that failed for want of it
+//! ([`HostShared::release_pairs_of_runners`]). The owner's ruling on this slice: the situation has its
 //! code, which says the result and the operation that follows. So each failure that sets a wait
 //! (the second in a row and every later one) writes one record under the instance, with the wait's
 //! code and values (`instance_task_failure_waiting`), at that settlement; a failure that sets the
@@ -183,6 +185,21 @@ impl HostShared {
         Ok(())
     }
 
+    /// External runners E4 (`runner_change.rs`): the external runners `runners` were registered, new
+    /// or with another entry: the pairs of every instance that wait, or are set aside, over a run that
+    /// ended for want of one of them are released with their evidence, as a changed package releases
+    /// its game's, and as there nothing is recorded of it; no other pair is touched. No pair of
+    /// ENTRY-A's waits over such a failure, whose code's class (`declaration_error`) is none of an
+    /// entry's.
+    pub(super) fn release_pairs_of_runners(
+        &self,
+        runners: &BTreeSet<String>,
+    ) -> RuntimeHostResult<()> {
+        lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
+            .release_of_runners(runners);
+        Ok(())
+    }
+
     /// One record of the pairs of `instance_id`, `outcome`: the wait a failure set
     /// (`instance_task_failure_waiting`, its category info) or a pair set aside
     /// (`instance_task_failure_set_aside_reported`, a warning), as a `runtime.failed` record under
@@ -269,6 +286,7 @@ impl HostShared {
                     actingcommand_contract::codes::SharedCode::ContainedTaskPageUnknown,
                 )),
                 observed_at_unix_ms: latest_unix_ms,
+                runner: None,
                 in_a_row,
                 until_unix_ms,
                 succeeded: 0,

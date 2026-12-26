@@ -234,6 +234,7 @@ fn dry_run_of(
             config_sha256: config_sha256.to_owned(),
             part: part.map(str::to_owned),
             dry_run,
+            with_paused_tasks: false,
         },
     );
     assert_eq!(
@@ -345,6 +346,7 @@ fn b1_1a_1_a_change_of_one_instance_is_answered_and_nothing_is_recorded_or_chang
                     instance_alias: instance.map(|(alias, _)| alias.to_owned()),
                     instance_id: instance.map(|(_, id)| id),
                     changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
+                    paused_tasks: Vec::new(),
                 },
             })
         );
