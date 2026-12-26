@@ -2733,9 +2733,9 @@
       "layer": "kernel",
       "uncertain": false,
       "values": {
-        "attempts": "required",
-        "timeout_ms": "required",
-        "stage": "required",
+        "attempts": "optional",
+        "timeout_ms": "optional",
+        "stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2841,8 +2841,9 @@
       "layer": "kernel",
       "uncertain": false,
       "values": {
-        "attempts": "required",
-        "timeout_ms": "required",
+        "attempts": "optional",
+        "timeout_ms": "optional",
+        "stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -2863,18 +2864,19 @@
       "layer": "kernel",
       "uncertain": false,
       "values": {
+        "stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A later frame of a select step or list reading could not be combined with its first frame, so the step ended before a tap or a published list. Either a further sample of one layout showed another recognized page, or a sample or scan frame differed in size, display map or input geometry. A scan may already have moved the list. In a Lab observation the code is only a candidate_projection_failure row and the observation is returned as partial.",
-      "common_causes": "The page changed between the samples of one layout, or the display size, orientation or mapping changed between two captures. In a Lab observation, also a further frame on which page recognition failed or did not give exactly the observed page, even if the screen itself did not change.",
-      "handling": "For a run, compare the step's captures and page recognitions. If the page was still changing, the pack author waits for it before the step; if the geometry changed, restore a stable display size and orientation. Check where a scan left the list and what earlier steps did before another run, which must read the candidates again. For a Lab observation, observe again on a still screen; if the row returns, check the recognition of the package's pages."
+      "description": "The page or frame geometry changed between candidate samples.",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "selection_state_unavailable": {
       "category": "error",
@@ -2963,18 +2965,19 @@
       "layer": "kernel",
       "uncertain": false,
       "values": {
+        "stage": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "A later frame of a select step or list reading was not recognized as the step's page: it showed another page, or none. The frame was taken by a scan, to confirm a choice or an end without a tap, or, when no page was recognized, as a further sample of a layout. The step ended before its tap or before its list was published; a scan may already have moved the list.",
-      "common_causes": "The screen changed or something covered it between the frames, for example while an earlier input was still taking effect, or the page's own targets did not pass on that frame. In an offline replay, the saved sequence may hold a frame of another page at that place.",
-      "handling": "Compare the frame's page recognition with the page the step starts from; the failure detail names the page seen where there is one. If the screen was still changing, the pack author waits for the page before the step; if it was the right page, fix its targets. Before another run, check the current page, the list's position and what earlier steps did, then select or read the list again instead of using the old choice. For a replay, correct the frame sequence."
+      "description": "A select step's confirmation frame shows another page: a selected candidate's confirmation frame, or (EMPTY-CONFIRM) the frame that confirms the end a single-frame select decided on its one frame (on_empty, a passed-over end or a linear loop's exit).",
+      "common_causes": "TBD",
+      "handling": "TBD"
     },
     "selection_projection_mismatch": {
       "category": "error",

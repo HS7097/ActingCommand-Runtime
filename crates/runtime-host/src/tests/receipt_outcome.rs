@@ -282,9 +282,10 @@ fn a4_a_failed_material_read_carries_the_host_failure_on_top() {
 }
 
 /// Part B M1: a direct run that the kernel ends with a code whose catalog entry requires values
-/// the kernel's task error cannot carry (`recognition_sample_deadline_exceeded`: `attempts`,
-/// `timeout_ms`, `stage`) is relayed by its spelling, as the host relays every contained-task
-/// failure of a direct run (`RunContainedTask`, `backend_operation_failed`). Its Failed receipt
+/// the kernel's task error does not carry (`recognition_sample_budget_insufficient`: `required_ms`,
+/// `remaining_ms`, as a prerequisite package's failure reaches the run by its code alone) is relayed
+/// by its spelling, as the host relays every contained-task failure of a direct run
+/// (`RunContainedTask`, `backend_operation_failed`). Its Failed receipt
 /// carries that code on top, the outcome its record carries plus the receipt's values, builds
 /// without a debug panic, and reads back from its IPC frame as written.
 #[test]
@@ -299,7 +300,7 @@ fn a4_a_relayed_kernel_failure_tops_its_failed_receipt_without_its_values() {
         ),
     );
     let error = RuntimeHostError::relayed_request(
-        actingcommand_execution_kernel::ExecutionKernelCode::RecognitionSampleDeadlineExceeded
+        actingcommand_execution_kernel::ExecutionKernelCode::RecognitionSampleBudgetInsufficient
             .as_str(),
         actingcommand_contract::codes::ContractLocation::RunContainedTask.as_str(),
         RuntimeErrorCode::BackendOperationFailed,
@@ -319,7 +320,7 @@ fn a4_a_relayed_kernel_failure_tops_its_failed_receipt_without_its_values() {
     assert_eq!(receipt.state(), RuntimeReceiptState::Failed);
     assert_eq!(
         receipt.outcome().code().as_str(),
-        "recognition_sample_deadline_exceeded"
+        "recognition_sample_budget_insufficient"
     );
     assert_eq!(receipt.outcome().category(), Category::Error);
     assert_eq!(

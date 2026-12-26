@@ -1145,6 +1145,15 @@ reading. Before
 trigger or a regenerating pool's cost term happened to ask for its key, and one read from rows of a
 list only when the list's own rule came round.
 
+Workflow #522 BOOK-B4a-2: in an evaluation given the instance's resource book
+([scheduling/README.md](scheduling/README.md), "Fact Refresh") a target's inventory and a need's
+holding on a key whose row is in force are its booked value (`goal_records_need` then ends with
+`held_source=book`), and on a key whose row stopped they are pending as a pool so left unread is,
+asked for the same way; a producer whose turns the goal would bound waits for that reading too
+([scheduling/README.md](scheduling/README.md), "Task Reserves", *Turns a goal bounds, its pool's row
+stopped*). A target on a `static_snapshot` pool, the target view and the targetable lists read a
+stopped key's record as before.
+
 ## Needs computed from the records
 
 Workflow #455 RR3 (since 0.12.95; register §1.538; the coordinator's rulings of 11-28, on the

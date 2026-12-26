@@ -2673,7 +2673,8 @@
         "fact_key": "required",
         "reading_value": "optional",
         "reading_digest": "optional",
-        "observed_at_unix_ms": "optional"
+        "observed_at_unix_ms": "optional",
+        "pool_amount_source": "optional"
       },
       "description": "The basis of a held pair's latest dispatch, one record per fact its admission read, ordered by scope and key, at most 32: the key and the reading the admission read (reading_value or reading_digest, and observed_at_unix_ms when it was observed), none when the key had no reading (SS-4)."
     },
@@ -2928,6 +2929,10 @@
     "consumption_source": {
       "type": "vocab:consumption_source",
       "description": "Where the amount of a task's consumption of a pool read from a fact comes from in an evaluation: the fact's usable record of the instance, or the entry's fallback (#428 SCHED-C1f1, contracts/scheduling/README.md \"A run's consumption read from a fact\")."
+    },
+    "pool_amount_source": {
+      "type": "vocab:pool_amount_source",
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record: book, the row in force of the pool's key in the instance's resource book. Absent for the record's reading (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\")."
     },
     "state_problem": {
       "type": "vocab:state_problem",
@@ -4636,7 +4641,7 @@
     },
     "pool_line_hold": {
       "description": "The pool_line_hold on pool_line_held explains a scheduling restriction on a pool consumer or the end of a capped spending episode.",
-      "review": "settled",
+      "review": "pending",
       "tokens": {
         "would_cross_hard_line": {
           "description": "Outside a capped round, subtracting this run's consumption would leave less than the hard line."
@@ -4661,6 +4666,9 @@
         },
         "lines_invalid": {
           "description": "The evaluated lines violate the required order: 0 <= hard line < stop line <= trigger line <= capacity."
+        },
+        "goal_pool_book_stopped": {
+          "description": "No line of a pool it consumes: a goal on a pool it produces (pool_id) bounds the turns its dispatch would be told, and the row of that pool's key in the instance's resource book (session.book) stopped, so what the goal lacks is not known; it waits for a reading of the key (fact_key, unknown_reason), which it asks for in the same round (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Task Reserves\"). A capped round passes it and goes on without it."
         }
       }
     },
@@ -4688,6 +4696,15 @@
         },
         "fallback": {
           "description": "The evaluator uses the declared fallback because the fact is missing, expired, invalidated or unusable."
+        }
+      }
+    },
+    "pool_amount_source": {
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record, a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
+      "review": "pending",
+      "tokens": {
+        "book": {
+          "description": "The row in force of the pool's key in the instance's resource book (session.book): what the runs that succeeded since the reading booked is counted. On a spending gate it is the reading without the gains no page showed, taken where it leaves less than the reading of the pool's record does; in a basis reading, the booked value."
         }
       }
     },
