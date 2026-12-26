@@ -6669,7 +6669,7 @@
       "handling": "TBD"
     },
     "eligible_since_unknown": {
-      "category": "error",
+      "category": "info",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -9265,7 +9265,7 @@
     },
     "lab_arrival_page_absent": {
       "category": "error",
-      "ladder_class": "pack_logic_mismatch",
+      "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
       "uncertain": false,
@@ -10289,7 +10289,7 @@
       "handling": "TBD"
     },
     "monitor_import_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -10309,7 +10309,7 @@
       "handling": "TBD"
     },
     "monitor_import_source_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -10349,7 +10349,7 @@
       "handling": "TBD"
     },
     "monitor_journal_too_large": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -19684,7 +19684,7 @@
       "handling": "TBD"
     },
     "scheduling_pause_fact_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
