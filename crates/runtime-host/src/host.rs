@@ -395,6 +395,9 @@ pub use standard_pack_schedule::{
 pub(crate) use standard_pack_schedule::{
     DECLARATION_METADATA_FAILS_FOR_TEST, REFUSALS_NAME_UNCOMPOSED_FOR_TEST,
 };
+// Workflow #526 standby: an idle instance's standby package, judged as it is named and before each
+// run of it.
+mod standby;
 mod startup_package;
 mod state_control;
 // Workflow #429 R-6: `StopInstanceRun`, a client's direct run stopped and reset by the Runtime.
@@ -2549,6 +2552,8 @@ impl RuntimeHost {
             idle_action_finished_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             idle_rest_on_key_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            standby_identities_for_test: Mutex::default(),
             #[cfg(test)]
             network_connectivity_for_test: config.network_connectivity_for_test.clone(),
             #[cfg(test)]
@@ -6281,6 +6286,35 @@ impl RuntimeHost {
         instance_alias: &str,
         request: ContainedTaskRequest,
     ) -> RuntimeHostResult<(HostClaimForTest, Result<RuntimeResult, RuntimeHostError>)> {
+        self.run_host_package_for_test(
+            instance_alias,
+            request,
+            startup_package::HostPackageRun::StartupPackage,
+        )
+    }
+
+    /// Workflow #526 standby: [`Self::run_package_on_held_claim_for_test`] of a run of the
+    /// instance's standby package, not judged.
+    #[cfg(test)]
+    pub(crate) fn run_standby_package_on_held_claim_for_test(
+        &self,
+        instance_alias: &str,
+        request: ContainedTaskRequest,
+    ) -> RuntimeHostResult<(HostClaimForTest, Result<RuntimeResult, RuntimeHostError>)> {
+        self.run_host_package_for_test(
+            instance_alias,
+            request,
+            startup_package::HostPackageRun::IdleStandby,
+        )
+    }
+
+    #[cfg(test)]
+    fn run_host_package_for_test(
+        &self,
+        instance_alias: &str,
+        request: ContainedTaskRequest,
+        run: startup_package::HostPackageRun,
+    ) -> RuntimeHostResult<(HostClaimForTest, Result<RuntimeResult, RuntimeHostError>)> {
         let claim = self.request_host_claim_for_test(instance_alias, ClaimKind::StartupPackage)?;
         let token = claim.granted.clone().ok_or_else(|| {
             RuntimeHostError::fatal(
@@ -6305,9 +6339,10 @@ impl RuntimeHost {
                 .mint_causation_id()
                 .map_err(|_| runtime_identifier_error())?,
             control_request_id: claim.request.request_id(),
-            run: startup_package::HostPackageRun::StartupPackage,
+            run,
             recovery_rung: false,
             configured_return_home: None,
+            standby: None,
         };
         let result = shared
             .prepare_package_run(&pending, token.holder_id())
@@ -8457,6 +8492,10 @@ struct HostShared {
     /// there again.
     #[cfg(test)]
     idle_rest_on_key_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Workflow #526 standby, tests: the game and the server the policy names, by alias, for a host
+    /// started without policy inputs.
+    #[cfg(test)]
+    standby_identities_for_test: Mutex<BTreeMap<String, (String, String)>>,
     #[cfg(test)]
     network_connectivity_for_test: Option<NetworkConnectivityForTest>,
     /// #503 MEM, test only: see [`RuntimeHostConfig::with_commit_sample_for_test`].

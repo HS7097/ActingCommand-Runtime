@@ -4060,3 +4060,11 @@ tests = [
     "actingcommand-actinglab::bin:actinglab::tests::gate_color_share::color_share_r1_the_member_needs_package_58_and_a_pack_without_it_keeps_its_revision",
 ]
 incident = ["color judgements S3a"]
+
+# gate_526_standby, the tools (Workflow #526 standby; contracts/component-interfaces.md, the package row 59): a bundle.json that registers a standby package needs package 59, by its maintenance uses alone; one that registers none keeps its revision, and this build declares [3, 59]
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_526_standby::sb_r1_a_registered_standby_package_needs_package_59",
+]
+incident = ["#526 standby"]

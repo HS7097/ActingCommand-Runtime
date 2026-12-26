@@ -102,6 +102,12 @@ mod final_state;
 mod loading;
 // Workflow #390 OUT-2: the caps of a designated effect set.
 mod designated_effects;
+// Workflow #526 standby: whether a package may be an instance's standby package.
+mod standby;
+pub use standby::{StandbyRefusal, StandbyRoot, standby_registration_refusal};
+// Workflow #526 standby: the kernel's gates of the standby package's rules.
+#[cfg(test)]
+mod gate_526_standby;
 // #412 Lab B-3 S1: one declared operation run as the kernel runs it.
 mod declared_operation;
 mod linear;

@@ -641,7 +641,7 @@ pub fn validate_standard_pack_schedule_references(
 }
 
 /// The maintenance-role packages of one game root (§3.1 (a)): the bundle's `maintenance[]`
-/// entries (startup, return home, recognition), every `navigation.json` edge and recovery chain
+/// entries (startup, return home, recognition, standby), every `navigation.json` edge and recovery chain
 /// package, every `interrupts.json` handler and `then.run` package, and the `pages.json` feature
 /// packages.
 pub fn standard_pack_maintenance_packages(

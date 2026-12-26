@@ -2253,6 +2253,63 @@ waits for a reading does), while on an active instance a reading due, or one wit
 `idle.min_gap_ms`, keeps it from the action as a task does. The daily limit and the other gates of
 R_I are unchanged.
 
+### The standby package
+
+Workflow #526 standby, since 0.12.192 (`actingd-config` revision 68). An instance may name a package
+it rests by in place of its game's return-home package:
+
+| Key | Type | Default | Settable |
+|---|---|---|---|
+| `instance.<instance id>.idle.standby_package` | a `package_id` of 1 to 128 bytes, never a path (`out_of_range`); in the file the entry's `idle.standby_package`; the section `idle` has no such member and refuses it | none: the return-home package | yes; read at every idle check |
+
+Wherever the instance would rest at home (`idle.action` `return_home`, or the rest of `auto`), the
+rest runs that package instead, once, under the rest's own conditions, threshold and deadline, and
+leaves the instance on its last screen: one `instance_idle_action` (`run_idle_action`) with
+`idle_action` `standby` and the `package_id`. No value of `idle.action` changes with it, and an action
+that closes something is not a rest. Work that comes while it runs waits for it, as for a rest at
+home. On a handset it wakes, unlocks and holds nothing, as a rest at home; on a screen no page is
+recognised on nothing is pressed for it (`unknown_screen` is for a run on its way home). Of a device
+group of several the member in front rests by its own standby package.
+
+**Which package.** The game root registers it: an entry of `bundle.json` `maintenance` for the
+instance's server whose `uses` holds `standby` ([package-reference.md](package-reference.md)); a
+server may have several. Registered, it must still only walk: it is refused when it, or a package its
+prerequisite chain runs before it, is one no run the Runtime starts itself may be (a store update,
+readings, adjustments, bookings, a list reading, field lists, a loop, a block gone through again, a
+press of a maximum, an external step), reads fields after admission, names a designated operation or
+effect set, starts, restarts or stops the application, marks a capability `irreversible`, presses a
+control a declared number of times (`presses`, whatever the count is read from), has a select step, is
+registered to consume a pool or to produce one (`schedule.json`, `pack-catalog.json`), or is run as
+business (a rule of `schedule.json` that does not declare `maintenance` names it, a later step of a
+chain too, or its entry of `pack-catalog.json` has a value or a mark); and when a page it may end on is
+neither one the return-home package declares and does not list as an error page, nor one of
+`pages.json` from which `navigation.json` leads to the home page over the server's packages. Pages are
+compared by their ids alone. `standby_problem` names the first rule it breaks, `page_id` the page and
+`pool_id` the pool, `blocking_package_id` the package before it that breaks it. The rules may refuse a
+package that would only walk; write it with plain clicks, as a package of its own. **Register none
+while a Runtime before 0.12.192 may read the game root**: that Runtime refuses the whole `bundle.json`
+over the word, and with it every package of the game.
+
+The rule is asked twice. An instruction that names a package it refuses is `config_value_invalid`
+(`standby_package_unfit`) and changes nothing; the file's value and one a start restores are kept
+unasked. And before each run of it, on the package about to run: one that may not be a standby
+package any more is not run, and nothing is sent.
+
+**Not again.** The instance counts as rested for as long as its device was not acted on since. An act
+is the begin of any run, reconnect, self-check, emulator control or ladder on the device, the
+preparation of a handset's connection that came back, an input or an application command no run sent,
+and a client's pause and resume (a global resume is one on every instance). Looking is none: an
+observation, a monitor's probe or the emulator watch's read ends the idle stretch, as before, but runs
+nothing again. Another package named is rested by at the next check, and with the key cleared the
+instance goes home. A start knows of no rest and rests once more.
+
+**When it does not complete**, or may not be one any more, it is set aside: one
+`instance_idle_standby_set_aside` warning, and the next check rests the instance at home. It is tried
+again after 10 minutes, doubled for each failure in a row, at most two hours; its completion, another
+package named, the key cleared and a start end the row. The same package named again while the key
+still holds it does not. A run a person's pause stopped is no failure of the package: nothing is set
+aside, the row stays as it was, and once the pause is lifted the instance rests by the package again.
+
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 
 Workflow #392 DA-4b-D (Alice's ruling 69 of 2026-10-26: 「只有安全区适配不做，但是需要留出来声明式的安全区接口，
@@ -3458,6 +3515,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.start_emulator` | daily | yes (Workflow #429 R-3, since 0.12.39; a discovery-bound instance only) | whether the Runtime starts and watches the instance's emulator automatically (the daemon start, the emulator watch's restart, IDLE-1's wake); `daily`, not `advanced`, which holds its eight |
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
 | `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
+| `instance.<instance id>.idle.standby_package` | daily | yes (Workflow #526 standby, since 0.12.192) | the package an idle instance rests by in place of the return-home package ("The standby package") |
 | `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |

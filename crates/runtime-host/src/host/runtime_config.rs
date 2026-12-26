@@ -384,11 +384,15 @@ impl HostShared {
             EventAction::RuntimeAction,
             None,
         )?;
+        // Workflow #526 standby: whether each standby package the instruction names may be one,
+        // judged before the gate is taken, since it reads packages.
+        let mut unfit = self.standby_instructions(changes)?;
         // #428 SCHED-C1e: an instruction's pool lines name only pools the active generation gives
         // the instance with a declared valuation; a start's restore asks no such thing.
         let context = self
             .config_check()?
-            .with_valued_pools(self.valued_pools_context()?);
+            .with_valued_pools(self.valued_pools_context()?)
+            .with_standby_refused(unfit.keys().cloned().collect());
         let gate = lock(
             &self.config_override_gate,
             ConfigHostLocation::ConfigureSettings,
@@ -432,6 +436,7 @@ impl HostShared {
                 return Err(RequestFailure::poison_without_terminal(error));
             }
             Err(error) => {
+                let error = explain_standby(error, changes, &mut unfit);
                 return Err(self.refuse_settings(links, error, RuntimeReceiptState::Denied));
             }
         };
@@ -2363,6 +2368,36 @@ impl AppliedConfigFacts {
     /// written.
     pub(super) fn refusal(&self) -> Option<Outcome> {
         self.records().find_map(RuntimeFactRecord::refusal)
+    }
+}
+
+/// Workflow #526 standby: `error`, the configuration's refusal of `changes`, with the rule its
+/// package breaks (`standby_problem`) when it refuses a standby package `unfit` holds; any other
+/// refusal as it is.
+fn explain_standby(
+    error: RuntimeHostError,
+    changes: &[ConfigSettingChange],
+    unfit: &mut BTreeMap<String, super::standby::StandbyUnfit>,
+) -> RuntimeHostError {
+    let refused = {
+        let outcome = error.outcome();
+        let text = |key: &str| outcome.value(key).and_then(serde_json::Value::as_str);
+        (text("config_value_problem")
+            == Some(actingcommand_runtime_config::ConfigValueProblem::StandbyPackageUnfit.as_str()))
+        .then(|| text("config_key").map(str::to_owned))
+        .flatten()
+    };
+    let Some(key) = refused else {
+        return error;
+    };
+    let named = changes
+        .iter()
+        .find(|change| change.key == key)
+        .and_then(|change| change.value.as_ref())
+        .and_then(serde_json::Value::as_str);
+    match (unfit.remove(&key), named) {
+        (Some(why), Some(package_id)) => why.explain(error, package_id),
+        _ => error,
     }
 }
 

@@ -264,13 +264,20 @@ fn rd2_t2_t6_an_idle_handset_that_leaves_device_waits_once_per_state_and_is_unav
 // 3000) on the host clock; it runs on a self-check claim and passes, so the handset is available
 // again with `device.connected = true` and exactly one `device_link_restored`. When the settle
 // wait ends (0 and 3000 alike) is the machine row T3's, on hand-given times, so this row reads
-// no clock.
+// no clock. Workflow #526 standby: that preparation is an act on the handset, so a standby package
+// that left it on its screen before the loss is run again.
 #[test]
 fn rd2_t3_a_handset_back_at_device_is_prepared_after_the_settle_wait_and_restored() {
     let run = handset_host();
     let host = &run.host;
+    let acts = || {
+        host.standby_for_test(POLICY_INSTANCE_ALIAS)
+            .expect("the handset's acts")
+            .1
+    };
     list(host, DeviceLinkState::Device);
     list(host, DeviceLinkState::Absent);
+    let lost = acts();
     list(host, DeviceLinkState::Device);
     // A timer run at once (inside the settle wait) or the lease sweep's: once the wait passed,
     // the preparation is queued.
@@ -287,6 +294,7 @@ fn rd2_t3_a_handset_back_at_device_is_prepared_after_the_settle_wait_and_restore
         outcome_str(restored, "device_label"),
         Some(handset_label(POLICY_INSTANCE_ALIAS).as_str())
     );
+    assert!(acts() > lost, "the restore is an act on the handset");
     assert!(last_availability(&events, POLICY_INSTANCE_ALIAS).0);
     let back = instance_facts(host, run.handset);
     assert_eq!(

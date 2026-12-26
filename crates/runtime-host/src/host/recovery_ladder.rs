@@ -4247,6 +4247,7 @@ impl HostShared {
                 run: HostPackageRun::ReturnHome,
                 recovery_rung: true,
                 configured_return_home: pending.recovery_configured.clone().map(Box::new),
+                standby: None,
             },
             false,
             pending,

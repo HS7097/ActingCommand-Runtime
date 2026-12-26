@@ -591,6 +591,10 @@ impl HostShared {
                 if paused.is_ok()
                     && let Some(instance_alias) = scope.instance_alias()
                 {
+                    // Workflow #526 standby: whoever took it over may move its screen.
+                    let taken = self.resolve_instance(instance_alias)?.instance_id();
+                    self.note_device_acted(taken)
+                        .map_err(RequestFailure::poison_without_terminal)?;
                     self.book_takeover(instance_alias, *expires_at_unix_ms, request.request_id());
                 }
                 paused
@@ -632,6 +636,9 @@ impl HostShared {
                     .transpose()?
                     .map(|resumed| resumed.instance_id());
                 self.front_after_pause(member)
+                    .map_err(RequestFailure::poison_without_terminal)?;
+                // Workflow #526 standby: nor is what a standby package left on its screen.
+                self.note_acted_after_pause(member)
                     .map_err(RequestFailure::poison_without_terminal)?;
                 // Workflow #522 BOOK-B2: a resume of one instance ends its takeover; no reading
                 // before it opens a row of its book.

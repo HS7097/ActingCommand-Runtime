@@ -260,7 +260,8 @@ fn manifest(members: &[(InstanceId, &str)]) -> RuntimeConfigManifest {
 /// The started host of the group A and B on one handset. Workflow #526 rest withheld: shared with
 /// `gate_526_rest_withheld`.
 pub(super) struct Device {
-    _root: TempDir,
+    /// Workflow #526 standby: shared with `gate_526_standby`.
+    pub(super) root: TempDir,
     pub(super) host: RuntimeHost,
     pub(super) clock: Arc<ManualRuntimeClock>,
     handset: Arc<FakeHandset>,
@@ -338,7 +339,7 @@ pub(super) fn start(a: &str, b: &str, paused: &[&'static str]) -> Device {
     )
     .expect("the group's host");
     Device {
-        _root: root,
+        root,
         host,
         clock,
         handset,
@@ -388,7 +389,7 @@ impl Device {
     }
 
     /// One idle check at `at`, A's next task `a` away and B's `b` (none: none planned).
-    fn check(&self, at: u64, a: Option<u64>, b: Option<u64>) {
+    pub(super) fn check(&self, at: u64, a: Option<u64>, b: Option<u64>) {
         self.check_plans(at, [plan_at(at, a), plan_at(at, b)]);
     }
 

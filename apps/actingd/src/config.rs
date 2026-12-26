@@ -1203,9 +1203,10 @@ struct InstanceConfig {
     // that names it, because the entry denies unknown members. Revision 28 (IDLE-2): the same
     // for the entry's `idle.action` `auto` and its two new members; revision 57 (Workflow #526 A1)
     // for the entry's `idle.action` `return_home`; revision 58 (Workflow #526 A3a) for that value
-    // on a member of a device group of several, which a Runtime before it refuses at assembly.
+    // on a member of a device group of several, which a Runtime before it refuses at assembly;
+    // revision 68 (Workflow #526 standby) for the entry's own `idle.standby_package`.
     #[serde(default)]
-    idle: Option<actingcommand_runtime_config::IdleFile>,
+    idle: Option<actingcommand_runtime_config::InstanceIdleFile>,
     /// Workflow #392 DA-4b-D: the device model the instance declares
     /// (`instance.<id>.display_safe_area.model`); left out, the `display_safe_area` section's.
     // Interface anchor `actingd-config` revision 15: a Runtime before DA-4b-D refuses an entry

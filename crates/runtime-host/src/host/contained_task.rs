@@ -366,6 +366,12 @@ impl RunObjectForTest<'_, '_> {
         answer.map_err(|failure| self.answered(&failure))
     }
 
+    /// Workflow #526 standby: asks the run to stop at its next checkpoint, as a person's instance
+    /// pause asks a run that outlived its drain timeout; whether this call set the reason.
+    pub(crate) fn ask_to_pause(&self) -> bool {
+        self.run.control.request_pause_cancel()
+    }
+
     /// What the run ends with when its kernel returns a success
     /// (`RuntimeContainedTask::settle_breach`).
     pub(crate) fn settle_success(&mut self) -> Result<(), AnsweredForTest> {
@@ -995,6 +1001,10 @@ pub(super) struct ContainedRunControl {
     /// start gate and its checks before an input wake nothing, dismiss no keyguard and hold
     /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`).
     idle_rest: std::sync::OnceLock<()>,
+    /// Workflow #526 standby: set once beside [`Self::idle_rest`], before it executes, on a rest that
+    /// runs the instance's standby package (`HostPackageRun::IdleStandby`), which is no way home
+    /// ([`RuntimeContainedTask::on_the_way_home`]).
+    idle_standby: std::sync::OnceLock<()>,
     /// #385 P-k (PERF v1.4.2 §5.3, Tk-10): set once when the run's execution ended with a factor
     /// segment above 1000: the wall time its budget clock did not count, the sum over its
     /// segments of wall × (f − 1000) / f. A policy run is settled on its wall time less this.
@@ -1311,6 +1321,7 @@ impl ContainedRunControl {
             package_load: std::sync::OnceLock::new(),
             host_package: std::sync::OnceLock::new(),
             idle_rest: std::sync::OnceLock::new(),
+            idle_standby: std::sync::OnceLock::new(),
             paced_reduction: std::sync::OnceLock::new(),
             busy_end: std::sync::OnceLock::new(),
             end_phase: std::sync::OnceLock::new(),
@@ -1534,6 +1545,17 @@ impl ContainedRunControl {
     /// Workflow #526 A2: whether the run is the idle check's rest.
     fn is_idle_rest(&self) -> bool {
         self.idle_rest.get().is_some()
+    }
+
+    /// Workflow #526 standby: marks the idle check's rest as one on the standby package, before it
+    /// executes.
+    fn note_idle_standby(&self) {
+        let _ = self.idle_standby.set(());
+    }
+
+    /// Workflow #526 standby: whether the run is a rest on the instance's standby package.
+    fn is_idle_standby(&self) -> bool {
+        self.idle_standby.get().is_some()
     }
 
     /// Workflow #463 U1, fix round 2 (rule 6): the Runtime-clock instant (ms) at which a
@@ -7157,13 +7179,17 @@ impl RuntimeContainedTask<'_> {
     /// wait saw the frame, is on its way to the home page: a package the bundle registers as its
     /// server's startup or return-home package (`registered`), whoever started the run; the run's
     /// own package in a run the host starts itself; and a layer or a recheck the run marked
-    /// ([`Self::way_home`]). Never in a simulated run, whose inputs are its effects alone.
+    /// ([`Self::way_home`]). Never in a simulated run, whose inputs are its effects alone. Workflow
+    /// #526 standby (the coordinator's ruling of 12-26): never in a rest on the standby package, its
+    /// layers included: it walks away from the home page, and a screen it does not know gets no
+    /// press of the Runtime's own; the rest after it is the return-home package's, which is.
     pub(super) fn on_the_way_home(
         &self,
         package: &PreparedContainedTask,
         registered: &BTreeSet<String>,
     ) -> bool {
         self.execution_provenance == ExecutionBackendProvenance::PhysicalDevice
+            && !self.control.is_idle_standby()
             && (self.way_home
                 || registered.contains(package.package_label())
                 || (self.control.is_host_package()
@@ -11011,9 +11037,17 @@ impl HostShared {
             false,
             true,
         )?;
-        // Workflow #526 A2: the idle check's rest, marked before it executes.
-        if pending.run == startup_package::HostPackageRun::IdleReturnHome {
+        // Workflow #526 A2: the idle check's rest, marked before it executes. Workflow #526 standby:
+        // one on the standby package too, and that it is one.
+        if matches!(
+            pending.run,
+            startup_package::HostPackageRun::IdleReturnHome
+                | startup_package::HostPackageRun::IdleStandby
+        ) {
             active_run.control.note_idle_rest();
+        }
+        if pending.run == startup_package::HostPackageRun::IdleStandby {
+            active_run.control.note_idle_standby();
         }
         let receipt_deadline = self
             .run_receipt_deadline(task_request.response_deadline_ms())
@@ -11036,7 +11070,8 @@ impl HostShared {
             }
             // IDLE-2: a rest's package keeps its own refusal, as the ladder's return-home does.
             startup_package::HostPackageRun::ReturnHome
-            | startup_package::HostPackageRun::IdleReturnHome => failure,
+            | startup_package::HostPackageRun::IdleReturnHome
+            | startup_package::HostPackageRun::IdleStandby => failure,
         })?;
         active_run.control.note_package_load(package_load);
         self.note_run_runners(&active_run.control, &prepared)?;
@@ -11061,6 +11096,17 @@ impl HostShared {
             self.resolve_prerequisite_chain(instance_alias, &prepared, false, || {
                 Ok(material_deadline)
             })?;
+        // Workflow #526 standby: whether the package read just now, with the packages its chain runs
+        // before it, may be a standby package, before anything reaches the device.
+        if let Some(judgement) = &pending.standby {
+            self.judge_standby_run(
+                instance_alias,
+                &prepared,
+                &prerequisites,
+                judgement,
+                material_deadline,
+            )?;
+        }
         // Workflow #373 NAV-6: the run's shared interrupt pages, read in its preparation
         // (Workflow #392 DA-2a: with its game's display declaration; Workflow #357 DB-2: and the
         // shared tables of its package and its prerequisite layers; Workflow #392 DA-2b-B: a game

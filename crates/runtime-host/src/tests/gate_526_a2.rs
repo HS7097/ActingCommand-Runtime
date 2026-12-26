@@ -53,7 +53,7 @@ use actingcommand_runtime_config::{
 use serde_json::{Value, json};
 
 /// The Android handset's alias and its neutral fake serial, distinct from the other modules'.
-const PHONE: &str = "a2.phone";
+pub(super) const PHONE: &str = "a2.phone";
 const SERIAL: &str = "TESTSERIAL0526";
 /// The iOS handset's alias.
 const IPHONE: &str = "a2.iphone";
@@ -308,15 +308,16 @@ fn manifest(id: InstanceId, action: &str, section: &Value) -> RuntimeConfigManif
     }
 }
 
-/// A started host whose one instance is the handset `alias`, bound as `endpoint`.
-struct Phone {
-    _root: TempDir,
+/// A started host whose one instance is the handset `alias`, bound as `endpoint`. Workflow #526
+/// standby: shared with `gate_526_standby`.
+pub(super) struct Phone {
+    pub(super) root: TempDir,
     alias: &'static str,
     clock: Arc<ManualRuntimeClock>,
-    host: RuntimeHost,
+    pub(super) host: RuntimeHost,
     state: Arc<FakeState>,
-    handset: Arc<FakeHandset>,
-    id: InstanceId,
+    pub(super) handset: Arc<FakeHandset>,
+    pub(super) id: InstanceId,
 }
 
 /// The start of [`Phone`]: the handset `alias` bound as `endpoint`, under the idle action
@@ -370,7 +371,7 @@ fn start_phone(
     )
     .expect("the start");
     Phone {
-        _root: root,
+        root,
         alias,
         clock,
         host,
@@ -381,19 +382,19 @@ fn start_phone(
 }
 
 /// The Android handset under `action` and `section`, with no link watch.
-fn android(action: &str, section: &Value) -> Phone {
+pub(super) fn android(action: &str, section: &Value) -> Phone {
     start_phone(PHONE, bound(PHONE, SERIAL), action, section, None)
 }
 
 impl Phone {
     /// One sample of the device state now, as the sampler takes it.
-    fn sample(&self) {
+    pub(super) fn sample(&self) {
         self.host.device_state_sample_for_test().expect("a sample");
     }
 
     /// One idle check at `at`, the handset's next task `gap` away (none: none planned), its policy
     /// identity the neutral game and server.
-    fn check(&self, at: u64, gap: Option<u64>) {
+    pub(super) fn check(&self, at: u64, gap: Option<u64>) {
         self.host
             .check_idle_instances_with_identities_for_test(
                 &BTreeMap::from([(
@@ -421,7 +422,7 @@ impl Phone {
     }
 
     /// The inputs the handset received.
-    fn inputs(&self) -> usize {
+    pub(super) fn inputs(&self) -> usize {
         self.state.input_count.load(Ordering::Acquire)
     }
 
@@ -460,7 +461,7 @@ impl Phone {
     }
 
     /// Whether a device-state hold holds the handset.
-    fn held(&self) -> bool {
+    pub(super) fn held(&self) -> bool {
         self.host
             .device_state_hold_for_test(self.id)
             .expect("the device-state machine")
@@ -473,7 +474,7 @@ impl Phone {
     /// so no `task.failed` (`policy_run_boundary_terminal` admits no host run), and the failure is
     /// recorded as every host run's (`record_startup_package_failure`): one `runtime.failed` under
     /// the handset's instance, the failure's own code on top.
-    fn failed_runs(&self, after: u64) -> Vec<String> {
+    pub(super) fn failed_runs(&self, after: u64) -> Vec<String> {
         self.host
             .query_persisted_events_for_test(EventQuery {
                 event_type: Some(EventType::RuntimeFailed),

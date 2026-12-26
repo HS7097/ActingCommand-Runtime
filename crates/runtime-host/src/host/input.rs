@@ -140,7 +140,9 @@ impl HostShared {
     /// `Input`, a Lab operation's, a reset. Workflow #522 BOOK-B2 (the coordinator's rulings of
     /// 12-20, ruling 7): an input no run sent that was not denied before its device moved the
     /// instance outside any run: its resource book stops (`outside_input`,
-    /// `HostShared::book_outside_input`). Nothing of the book changes the input's answer.
+    /// `HostShared::book_outside_input`). Nothing of the book changes the input's answer. Workflow
+    /// #526 standby: such an input is noted on its device whether books are in use or not
+    /// (`HostShared::note_device_acted`).
     pub(super) fn input_answer(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
@@ -164,6 +166,8 @@ impl HostShared {
                 .as_ref()
                 .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
         {
+            self.note_device_acted(token.instance_id())
+                .map_err(RequestFailure::poison_without_terminal)?;
             self.book_outside_input(token.instance_id(), request.request_id());
         }
         answered
@@ -1011,8 +1015,44 @@ impl HostShared {
         )
     }
 
+    /// [`Self::send_application_command`]; Workflow #526 standby: a command no run sent (a client's
+    /// start, restart or stop, a ladder's, the switch's stop of another member, the idle action's
+    /// close) that was not denied before its device is noted on it (`HostShared::note_device_acted`);
+    /// a run's own is the run's, which was noted as it began.
     #[allow(clippy::too_many_arguments)]
     fn control_application_of(
+        &self,
+        request: &ValidatedRuntimeRequest<'_>,
+        token: &LeaseToken,
+        action: ApplicationLifecycleAction,
+        connection_id: ConnectionId,
+        run_links: Option<RuntimeRunLinks>,
+        of: ApplicationOf<'_>,
+        source_step: Option<ActionId>,
+    ) -> Result<OperationSuccess, RequestFailure> {
+        let outside_run = run_links.is_none();
+        let controlled = self.send_application_command(
+            request,
+            token,
+            action,
+            connection_id,
+            run_links,
+            of,
+            source_step,
+        );
+        if outside_run
+            && !controlled
+                .as_ref()
+                .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
+        {
+            self.note_device_acted(token.instance_id())
+                .map_err(RequestFailure::poison_without_terminal)?;
+        }
+        controlled
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send_application_command(
         &self,
         request: &ValidatedRuntimeRequest<'_>,
         token: &LeaseToken,

@@ -36,7 +36,7 @@ mod session;
 pub use bundle::*;
 pub use codes::{
     ConfirmationProblem, ExecutionKernelCode, ExecutionKernelLocation, ExternalHandshakeFailure,
-    ExternalRunStage, GuardProblem, LoadingEventKind, ProgramProblem,
+    ExternalRunStage, GuardProblem, LoadingEventKind, ProgramProblem, StandbyProblem,
 };
 pub use contained_task::*;
 pub use display_calibration::{

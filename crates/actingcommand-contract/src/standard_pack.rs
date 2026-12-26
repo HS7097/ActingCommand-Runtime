@@ -845,13 +845,15 @@ pub struct StandardPackEntry {
 /// and (Workflow #373 NAV-3a) server → its return-home package, the `maintenance[]` entry whose
 /// `uses` holds `return_home` (at most one per server, the bundle index rule). Since 0.12.186 also
 /// server → its startup package, the entry whose `uses` holds `startup`, which a run reads to tell
-/// whether it is on its way to the home page (`unknown_screen` of `interrupts.json`). Held in
-/// memory only.
+/// whether it is on its way to the home page (`unknown_screen` of `interrupts.json`). Workflow #526
+/// standby: and server → its standby packages, the entries whose `uses` holds `standby` (any number
+/// per server). Held in memory only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StandardPackRegistry {
     packs: BTreeMap<String, StandardPackEntry>,
     return_home: BTreeMap<String, String>,
     startup: BTreeMap<String, String>,
+    standby: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The one bundle index version this build reads (Workflow #336 PKG-S5).
@@ -886,10 +888,20 @@ impl StandardPackRegistry {
                 .map(|entry| (entry.server.clone(), entry.package_id.clone()))
                 .collect()
         };
+        let mut standby = BTreeMap::<String, BTreeSet<String>>::new();
+        for entry in index.maintenance() {
+            if entry.uses.contains(&MaintenanceUse::Standby) {
+                standby
+                    .entry(entry.server.clone())
+                    .or_default()
+                    .insert(entry.package_id.clone());
+            }
+        }
         let mut registry = Self {
             packs: BTreeMap::new(),
             return_home: used(MaintenanceUse::ReturnHome),
             startup: used(MaintenanceUse::Startup),
+            standby,
         };
         for (position, pack) in index.packs.iter().enumerate() {
             // The bundle index checked that every path is `packs/<package_id>`.
@@ -936,6 +948,17 @@ impl StandardPackRegistry {
     /// registry.
     pub fn return_home_package(&self, server: &str) -> Option<&str> {
         self.return_home.get(server).map(String::as_str)
+    }
+
+    /// Workflow #526 standby: the packages of `server` its bundle registers as standby packages
+    /// ([`MaintenanceUse::Standby`]), in byte order, each a package of the registry; empty when it
+    /// registers none.
+    pub fn standby_packages(&self, server: &str) -> impl Iterator<Item = &str> {
+        self.standby
+            .get(server)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
     }
 
     /// Workflow #373 NAV-3a: every server's return-home package id, by server.

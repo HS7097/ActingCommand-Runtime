@@ -61,7 +61,9 @@
 //! `catalog_business` in `requires` takes its rules' business part from its version 2 file, and
 //! the composer, which every reader that composes a root runs, the Runtime's included, reads the
 //! file for it ([`take_catalog_business`]); a root that does not name it is composed as before and
-//! its file is read by no Runtime component.
+//! its file is read by no Runtime component. Workflow #526 standby (0.12.192): but the host, which
+//! reads any root's file as it judges whether a package may be a standby package
+//! ([`standard_pack_registered_pool`], [`standard_pack_runs_as_business`]).
 
 use crate::codes::SharedCode;
 use crate::outcome::{KeyKind, Outcome, VocabularyToken, key_text_fits};
@@ -1538,6 +1540,55 @@ fn schedule_union(
             }
         })
         .collect()
+}
+
+/// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): a pool a game root
+/// registers on `side` of a run of `package_id`, one it consumes or one it produces: the first its
+/// rules in `schedule.json` name there, else the first its entry of `pack-catalog.json` names (of
+/// either version); none when neither names one. A chain's consumption stands at its head alone, so
+/// none says nothing of a later step, which [`standard_pack_runs_as_business`] tells.
+pub fn standard_pack_registered_pool(
+    schedule: Option<&StandardPackSchedule>,
+    catalog: Option<&StandardPackCatalog>,
+    package_id: &str,
+    side: CatalogSide,
+) -> Option<String> {
+    schedule_union(schedule, package_id, side)
+        .into_iter()
+        .chain(
+            catalog
+                .and_then(|catalog| catalog.entry(package_id))
+                .into_iter()
+                .flat_map(|entry| entry.business.side(side).iter().cloned()),
+        )
+        .map(|pool| pool.pool_id)
+        .next()
+}
+
+/// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): whether a game root
+/// runs `package_id` as business: a rule of `schedule.json` names it and does not declare itself
+/// maintenance ([`ScheduleRule::maintenance`]), a later step of a chain, which writes nothing of
+/// value of its own, among them, and one whose package is held; or its entry of a version 2
+/// `pack-catalog.json` gives a run of it a value or a mark. The package's maintenance role is not
+/// asked, since its registration as a standby package is one.
+pub fn standard_pack_runs_as_business(
+    schedule: Option<&StandardPackSchedule>,
+    catalog: Option<&StandardPackCatalog>,
+    package_id: &str,
+) -> bool {
+    package_rules(schedule, package_id)
+        .iter()
+        .any(|rule| !rule.maintenance)
+        || catalog
+            .and_then(|catalog| catalog.entry(package_id))
+            .and_then(|entry| entry.parts.as_ref())
+            .is_some_and(|parts| {
+                parts
+                    .own
+                    .iter()
+                    .chain(parts.rules.iter().map(|rule| &rule.part))
+                    .any(|part| part.value.is_some() || part.limited || part.realization)
+            })
 }
 
 /// Fix round 1 (the independent review): each pool a rule of `schedule` names on a side

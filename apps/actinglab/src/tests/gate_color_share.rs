@@ -5,7 +5,7 @@
 // writes `share` takes the `package` revision 58, which `standard-pack build`'s revision table
 // counts for the member of a `color_probes[]` entry, whatever it holds, in a pack of either mode; a
 // probe without it, and the same name anywhere else, keep their revision. This build declares
-// [3, 58]. The zip entries are built in memory as the table reads them; every name is made up.
+// [3, 59]. The zip entries are built in memory as the table reads them; every name is made up.
 
 use super::*;
 use actingcommand_contract::package_edge_holds;
@@ -88,7 +88,7 @@ fn color_share_r1_the_member_needs_package_58_and_a_pack_without_it_keeps_its_re
     }
 
     let own = own_package_range();
-    assert_eq!(own, [3, 58]);
+    assert_eq!(own, [3, 59]);
     assert!(package_edge_holds(own, [58, 58]));
     assert!(!package_edge_holds([3, 57], [58, 58]));
 }

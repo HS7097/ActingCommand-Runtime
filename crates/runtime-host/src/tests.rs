@@ -926,6 +926,10 @@ mod gate_526_rest_undispatchable;
 // that comes due as the device is taken adds no record of a withheld rest, one that cannot be
 // dispatched does.
 mod gate_526_rest_quiet;
+// Workflow #526 standby: an idle instance rests by the package its configuration names and stays on
+// its last screen: judged as it is named and before each run, run again only once the device was
+// acted on, set aside when it does not complete.
+mod gate_526_standby;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;

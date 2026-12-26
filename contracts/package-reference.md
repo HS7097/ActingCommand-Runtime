@@ -699,9 +699,16 @@ pack material. The bundle index validator reuses those same rules and adds index
 generation then checks actual material and full chains through the kernel.
 
 Each entry has exactly `package_id`, `server` and `uses`. Uses are a nonempty set of at
-most the three values `startup`, `return_home`, `recognition` (Workflow #384
+most the four values `startup`, `return_home`, `recognition` (Workflow #384
 D2-S2: the standard package's recognition maintenance package,
-[resource-readings.md](resource-readings.md), "Recognition maintenance packages"). The use
+[resource-readings.md](resource-readings.md), "Recognition maintenance packages") and, since
+`package` 59, `standby` (Workflow #526 standby: a package an idle instance of the server may be left
+on the last screen of, [runtime-config.md](runtime-config.md), "The standby package"; it only walks,
+and `package bundle` refuses one whose own declarations say otherwise; it is a package of its own,
+never one a business rule runs, since the use makes it maintenance-role for the composer too).
+**Do not write `standby` in a standard pack before every Runtime that reads it is 0.12.192 or later**:
+an earlier one refuses the whole `bundle.json` over the word (`malformed`), and every package of that
+game with it. The use
 `prerequisite` is retired (Workflow #373 NAV-3a, M-373 §3.8): every pack of a bundle is a
 prerequisite package of its game's registry ("Standard package root" below), so no
 declaration names one. An entry that still names it is an unknown use and is refused, with no
@@ -709,7 +716,8 @@ compatibility reading: `package bundle --maintenance` and `resource validate` re
 declaration file, and a game root whose `bundle.json` holds it is `standard_pack_root_invalid`
 with `standard_pack_problem` `malformed`. A reference
 must name a pack in this index with the same server; the package/server pair is unique. Each
-server has at most one startup, one return-home and one recognition entry. Unknown versions, fields or uses,
+server has at most one startup, one return-home and one recognition entry, and any number of standby
+entries. Unknown versions, fields or uses,
 duplicate uses or roles and missing references fail explicitly. There are at most as
 many entries as packs. `BundleIndex::validate()` checks them with the rest of the index.
 

@@ -689,6 +689,89 @@ actingcommand_contract::outcome_vocabulary! {
 }
 
 actingcommand_contract::outcome_vocabulary! {
+    /// Workflow #526 standby (vocabulary `standby_problem`, since 0.12.192;
+    /// `contracts/runtime-config.md`, "The standby package"): why a package may not be an
+    /// instance's standby package, or was set aside as one: the value of `config_value_invalid` on
+    /// `idle.standby_package` and of `instance_idle_standby_set_aside`. The first rule it breaks,
+    /// in the order they are asked (`PreparedContainedTask::standby_refusal`).
+    pub enum StandbyProblem: "standby_problem" {
+        /// The policy names no game and server for the instance, so no game root is its.
+        GameUnknown => "game_unknown",
+        /// The instance's game has no root below the standard-pack root, or its files do not read.
+        RootUnreadable => "root_unreadable",
+        /// The game root lists no such package.
+        NotInstalled => "not_installed",
+        /// The package is another server's.
+        OtherServer => "other_server",
+        /// The game root does not register the package as a standby package (`bundle.json`
+        /// `maintenance[]` with the use `standby`).
+        NotRegistered => "not_registered",
+        /// The package, or one its prerequisite chain runs before it, does not read or is not
+        /// admitted.
+        PackageUnreadable => "package_unreadable",
+        /// It updates its application in a store (`store_update`).
+        StoreUpdate => "store_update",
+        /// It writes resource readings as instance facts (`resource_readings`).
+        ResourceReadings => "resource_readings",
+        /// It adjusts instance facts by what it did (`resource_adjustments`).
+        ResourceAdjustments => "resource_adjustments",
+        /// It books what it spends or gains (`resource_bookings`).
+        ResourceBookings => "resource_bookings",
+        /// It reads a list as an instance fact (`read_list`).
+        ReadList => "read_list",
+        /// It goes round a bounded loop (`loop`), which buys round after round.
+        LinearLoop => "linear_loop",
+        /// It goes through a block of its steps again (`again`).
+        LinearAgain => "linear_again",
+        /// It presses a dialog's maximum.
+        PressesMaximum => "presses_maximum",
+        /// It lends the instance to an external runner.
+        ExternalStep => "external_step",
+        /// It groups fields into a list fact (`field_lists`).
+        FieldLists => "field_lists",
+        /// It declares something else no run the host starts itself may do.
+        HostRunRefused => "host_run_refused",
+        /// It reads fields after its admission (`post_admission_ocr`).
+        PostAdmissionOcr => "post_admission_ocr",
+        /// It names a designated operation or effect set: it does something, not only walks.
+        DesignatedOperation => "designated_operation",
+        /// It starts, restarts or stops the application.
+        ApplicationEffect => "application_effect",
+        /// It marks a capability it provides `irreversible`.
+        Irreversible => "irreversible",
+        /// It presses one control a declared number of times (`presses`, a number or one read from
+        /// a fact), as a quantity is set.
+        Presses => "presses",
+        /// It chooses a candidate by a policy and presses it (`select`).
+        SelectStep => "select_step",
+        /// The game root registers that a run of it consumes a pool (`pool_id`).
+        ConsumesPool => "consumes_pool",
+        /// The game root registers that a run of it produces a pool (`pool_id`): it claims.
+        ProducesPool => "produces_pool",
+        /// The game root runs it as business: a rule of `schedule.json` that does not declare
+        /// itself maintenance names it, a later step of a chain too, or its entry of
+        /// `pack-catalog.json` gives a run of it a value or a mark.
+        BusinessRule => "business_rule",
+        /// The game root registers no return-home package for the server, so no page is known to
+        /// lead home.
+        ReturnHomeUndeclared => "return_home_undeclared",
+        /// The pages its run may end on cannot be told.
+        EndPageUnknown => "end_page_unknown",
+        /// A page it may end on (`page_id`) is no page the return-home package knows and none of
+        /// the root's `pages.json`.
+        EndPageUnlisted => "end_page_unlisted",
+        /// The return-home package does not know a page it may end on (`page_id`), and the game
+        /// root has no `navigation.json`.
+        NavigationMissing => "navigation_missing",
+        /// The return-home package does not know a page it may end on (`page_id`), and no route of
+        /// `navigation.json` leads from it to the home page.
+        RouteMissing => "route_missing",
+        /// It qualified and its run did not complete; the run's own records say why.
+        RunFailed => "run_failed",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
     /// Workflow #506 S1 (vocabulary `rounds_source`, since 0.12.106; `contracts/linear-steps.md`,
     /// "A bounded loop"): which bound gave a linear loop's rounds in effect, the value of its
     /// three ends and of `contained_task_loop_condition_unresolved`.

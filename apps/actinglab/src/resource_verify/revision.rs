@@ -176,6 +176,9 @@
 //! - **The share of an area's pixels near a few colors**, 58 (the coordinator's rulings of 12-26):
 //!   the member `share` of an entry of a task file's `color_probes`, whatever it holds, in a pack of
 //!   either mode, a row of [`ROWS`]; a pack without it keeps its revision.
+//! - **A standby package**, 59 (Workflow #526 standby): the use `standby` of a `maintenance` entry of
+//!   the root's `bundle.json`, read from its bytes by the contract crate's one reading
+//!   ([`bundle_names_standby`]); a bundle that registers none keeps its revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -184,12 +187,12 @@ use super::bundle::PACKAGE_REVISION;
 use actingcommand_contract::{
     DISPLAY_CALIBRATION_PACKAGE_REVISION, GIVEN_BY_MEMBER, GIVEN_BY_PACKAGE_REVISION,
     GOALS_PACKAGE_REVISION, NOTICES_PACKAGE_REVISION, REALTIME_PACKAGE_REVISION,
-    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_CATALOG_FILE,
+    STANDARD_PACK_APPLICATIONS_FILE, STANDARD_PACK_BUNDLE_FILE, STANDARD_PACK_CATALOG_FILE,
     STANDARD_PACK_DISPLAY_CALIBRATION_FILE, STANDARD_PACK_GOAL_TABLES_FILE,
     STANDARD_PACK_GOALS_FILE, STANDARD_PACK_INTERRUPTS_FILE, STANDARD_PACK_REALTIME_FILE,
-    SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema, VARIABLES_PACKAGE_REVISION,
-    applications_write_system_ids, catalog_package_revision, goal_tables_package_revision,
-    notice_relative_path,
+    STANDBY_PACKAGE_REVISION, SYSTEM_APPLICATION_IDS_PACKAGE_REVISION, TaskSchema,
+    VARIABLES_PACKAGE_REVISION, applications_write_system_ids, bundle_names_standby,
+    catalog_package_revision, goal_tables_package_revision, notice_relative_path,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1316,6 +1319,16 @@ fn entry_revision(
     if name == STANDARD_PACK_APPLICATIONS_FILE {
         return if applications_write_system_ids(bytes) {
             SYSTEM_APPLICATION_IDS_PACKAGE_REVISION
+        } else {
+            PACKAGE_REVISION
+        };
+    }
+    // Workflow #526 standby: `bundle.json`, 59 (`STANDBY_PACKAGE_REVISION`) when a maintenance entry
+    // names the use `standby`, by the contract crate's one reading of its bytes: every reader before
+    // it refuses the whole file (`malformed`), and with it the game root.
+    if name == STANDARD_PACK_BUNDLE_FILE {
+        return if bundle_names_standby(bytes) {
+            STANDBY_PACKAGE_REVISION
         } else {
             PACKAGE_REVISION
         };

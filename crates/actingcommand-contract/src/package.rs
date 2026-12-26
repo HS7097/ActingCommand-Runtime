@@ -243,6 +243,34 @@ pub enum MaintenanceUse {
     // Interface anchor `package` (contracts/component-interfaces.md): a reader without this use
     // refuses the declaration; part of revision 3, declared once for v0.12.0 (#378 A8).
     Recognition,
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): a package an
+    /// instance of the server may name as its standby package (`idle.standby_package`): it only
+    /// walks to the screen an idle instance is left on. A server may have several.
+    // Interface anchor `package` revision 59 ([`STANDBY_PACKAGE_REVISION`]): a reader without this
+    // use refuses the whole `bundle.json` (`malformed`).
+    Standby,
+}
+
+/// Workflow #526 standby: the `package` interface revision that brought the maintenance use
+/// `standby` of a game root's `bundle.json` ([`MaintenanceUse::Standby`]).
+pub const STANDBY_PACKAGE_REVISION: u64 = 59;
+
+/// Workflow #526 standby: whether `bundle`, the bytes of a `bundle.json` (a UTF-8 byte order mark
+/// allowed), names the use `standby` in a maintenance entry, by those members alone: whatever else
+/// the file holds is its reader's to judge ([`BundleIndex`]).
+pub fn bundle_names_standby(bundle: &[u8]) -> bool {
+    let bytes = bundle.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bundle);
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    document
+        .get("maintenance")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("uses").and_then(serde_json::Value::as_array))
+        .flatten()
+        .any(|purpose| purpose.as_str() == Some("standby"))
 }
 
 crate::outcome_vocabulary! {
@@ -318,7 +346,9 @@ pub fn validate_bundle_maintenance_declarations(
             ));
         }
         for purpose in &entry.uses {
-            if !roles.insert((&entry.server, purpose)) {
+            // Workflow #526 standby: a server may have several standby packages; every other use
+            // has one package per server.
+            if *purpose != MaintenanceUse::Standby && !roles.insert((&entry.server, purpose)) {
                 return Err(RuntimeContractError::new(
                     RuntimeContractCode::DuplicateBundleMaintenanceRole,
                 ));

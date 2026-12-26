@@ -195,12 +195,17 @@ struct HeldUntil {
 }
 
 /// The activities of every instance, each instance's in the order they began, what moved on each
-/// instance since this start, and the deadline of each instance's takeover no resume ended.
+/// instance since this start, the deadline of each instance's takeover no resume ended, and
+/// (Workflow #526 standby) how often each instance's device was acted on since this start.
 #[derive(Default)]
 struct ActivityTable {
     entries: BTreeMap<InstanceId, Vec<ActivityEntry>>,
     moves: BTreeMap<InstanceId, Moves>,
     held_until: BTreeMap<InstanceId, HeldUntil>,
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): apart from
+    /// `moves`, which is the resource book's and counts only while books are in use; this one
+    /// counts always and nothing of the book reads it.
+    acts: BTreeMap<InstanceId, u64>,
 }
 
 /// The activities of every instance, each instance's in the order they began.
@@ -289,6 +294,28 @@ impl InstanceActivities {
             }
         }
         Ok(())
+    }
+
+    /// Workflow #526 standby: the device whose members are `members` was acted on once more: one
+    /// more for each member, so that each member's own count tells whether its device was.
+    pub(super) fn note_acted(&self, members: &[InstanceId]) -> RuntimeHostResult<()> {
+        let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
+        for member in members {
+            let acts = table.acts.entry(*member).or_default();
+            *acts = acts.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// Workflow #526 standby: how often the device of `instance_id` was acted on since this start.
+    pub(super) fn acts(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        Ok(
+            lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
+                .acts
+                .get(&instance_id)
+                .copied()
+                .unwrap_or_default(),
+        )
     }
 
     /// Workflow #522 BOOK-B2 (ruling 2): what moved on the instance `instance_id` around its
@@ -384,8 +411,46 @@ impl super::HostShared {
         start: ActivityStart,
     ) -> RuntimeHostResult<InstanceActivityGuard<'_>> {
         let since_unix_ms = self.clock.sample()?.unix_ms;
+        // Workflow #526 standby: whatever an activity does, the screen may be another afterwards.
+        self.note_device_acted(instance_id)?;
         self.instance_activities
             .begin(instance_id, start, since_unix_ms)
+    }
+
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): the device of
+    /// `instance_id` was acted on, so the screen a standby package left it on may be another: an
+    /// activity began on it (a run, a reconnect, a self-check, an emulator control, a ladder), an
+    /// input or an application command no run sent reached it, or a client took it over or handed it
+    /// back. What only looks at the screen (an observation, a monitor's probe, the emulator watch's
+    /// status read) is none of these.
+    pub(super) fn note_device_acted(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        self.instance_activities
+            .note_acted(&self.device_members(instance_id))
+    }
+
+    /// Workflow #526 standby: how often the device of `instance_id` was acted on since this start
+    /// ([`Self::note_device_acted`]).
+    pub(super) fn device_acts(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        self.instance_activities.acts(instance_id)
+    }
+
+    /// Workflow #526 standby: a resume handed `member` back, or with none every instance: whoever
+    /// held it may have left it on another screen.
+    pub(super) fn note_acted_after_pause(
+        &self,
+        member: Option<InstanceId>,
+    ) -> RuntimeHostResult<()> {
+        if let Some(member) = member {
+            return self.note_device_acted(member);
+        }
+        let instances = lock(
+            &self.registered_instances,
+            HostLocation::ReadInstanceRegistry,
+        )?
+        .keys()
+        .copied()
+        .collect::<Vec<_>>();
+        self.instance_activities.note_acted(&instances)
     }
 
     /// The activity each instance shows now (`RuntimeInstanceStatus.activity`), from memory only.
