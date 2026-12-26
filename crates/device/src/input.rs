@@ -320,8 +320,9 @@ fn append_maa_2_0_segment(
 
 /// Workflow #463 KB-1 (0.12.69; the owner's ruling on board #463: a package may press the back
 /// key): the keys an input sends that sends only the keys it names, the closed vocabulary of one
-/// word, `back`. The emulator's own input (`nemu_ipc`) and `adb_shell_input` send these and no
-/// other key; `maatouch` sends every key it is given, as before; `minitouch` sends none.
+/// word, `back`. `adb_shell_input` sends these and no other key; `maatouch` sends every key it is
+/// given, as before; `minitouch` sends none. Since 0.12.190 an instance whose touch is `nemu_ipc`
+/// sends them and every key given by Android's code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceKey {
     /// The back key.
@@ -373,14 +374,12 @@ impl DeviceKey {
 
     /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): whether the touch
     /// backend `backend` sends the keys of this vocabulary alone, refusing every other key before
-    /// anything is sent: the emulator's own input (`nemu_ipc`) and `adb_shell_input`. Workflow
-    /// #515 ACIPB-WIRE: and `acipb`, whose back key is the system's `input keyevent`.
+    /// anything is sent: `adb_shell_input` and (Workflow #515 ACIPB-WIRE) `acipb`, whose back key
+    /// is the system's `input keyevent`. Since 0.12.190 `nemu_ipc` is none of them.
     pub const fn sent_alone_by(backend: crate::TouchBackendChoice) -> bool {
         matches!(
             backend,
-            crate::TouchBackendChoice::NemuIpc
-                | crate::TouchBackendChoice::AdbShellInput
-                | crate::TouchBackendChoice::Acipb
+            crate::TouchBackendChoice::AdbShellInput | crate::TouchBackendChoice::Acipb
         )
     }
 }
@@ -521,9 +520,9 @@ pub trait InputBackend {
 
     fn key(&mut self, witness: &FencedWrite, key: &str) -> DeviceResult<()>;
 
-    /// Workflow #463 KB-1: the key `key` on the frame its step decided on, under the Runtime's
-    /// check of that step (the Nemu input presses its key so, as it presses a tap). A backend that
-    /// needs neither performs [`Self::key`].
+    /// Workflow #463 KB-1: the key `key` of a step that has the Runtime's check, under that check
+    /// (the Nemu input's, which since 0.12.190 sends it through the instance's adb). A backend
+    /// that needs none performs [`Self::key`].
     fn key_in_frame(
         &mut self,
         witness: &FencedWrite,
@@ -534,6 +533,18 @@ pub trait InputBackend {
     }
 
     fn text(&mut self, witness: &FencedWrite, text: &str) -> DeviceResult<()>;
+
+    /// Since 0.12.190: the text `text` under the Runtime's check of its step (the Nemu input's,
+    /// which sends it through the instance's adb). A backend that needs none performs
+    /// [`Self::text`].
+    fn text_with_check(
+        &mut self,
+        witness: &FencedWrite,
+        text: &str,
+        _context: &crate::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.text(witness, text)
+    }
 
     fn reset(&mut self, witness: &FencedWrite) -> DeviceResult<()>;
 

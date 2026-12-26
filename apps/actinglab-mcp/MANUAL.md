@@ -440,17 +440,20 @@ naming this file.
   A status read that fails stops no press: the press is sent without a frame, as before this
   slice (an input that needs one is refused by the Runtime itself, `nemu_input_frame_required`),
   and the answer's `touch_backend_warnings` says so (a refusal's is in its `details`, the
-  Runtime's refusal of that press too). Such an instance sends the back key alone (Workflow #463
-  KB-1, 0.12.69) and no text: `ac_key` with `back` takes the path of a press above (the status
-  read, one capture, the key sent on that frame, the one retry, the warnings); `ac_key` with any
-  other key and `ac_text` answer `nemu_input_capability_unsupported` there, nothing sent, and the
-  Runtime has no other way to send another key on it; `adb_shell_input` sends the back key alone
-  too and refuses another key before anything is sent, `input_key_unsupported` (KB-1 fix round 1,
+  Runtime's refusal of that press too). Since 0.12.190 such an instance sends `ac_key` and
+  `ac_text` through its adb: `ac_key` with `back` takes the path of a press above (the status
+  read, one capture, the key sent on that frame, the one retry, the warnings); any other key
+  (`home`, `menu`, `enter`, `escape` or Android's key code) and a text of printable ASCII
+  characters are sent with no frame; a key of another spelling, and a text with any other character
+  or with the two characters `%s`, answer `nemu_input_capability_unsupported`, nothing sent, the
+  refusal's `details.hint` saying what is taken. `adb_shell_input` sends the back key alone
+  and refuses another key before anything is sent, `input_key_unsupported` (KB-1 fix round 1,
   the key train). Where the instance's capability table says
   its input does not implement `input.key` or `input.text` (`minitouch` sends no key; no input but
-  `maatouch` sends text), the refusal's `details.hint` says what to press instead (the screen's
-  own control: `ac_tap`, or `ac_do` with `capture` on a package's element); where its input sends
-  the back key alone, the hint of another key says that it sends only `back`, and the same.
+  `maatouch` and `nemu_ipc` sends text), the refusal's `details.hint` says what to press instead
+  (the screen's own control: `ac_tap`, or `ac_do` with `capture` on a package's element); where its
+  input sends the back key alone, the hint of another key says that it sends only `back`, and the
+  same.
   A `key back`, as a tap, goes to whatever is in front on an emulator or an Android handset
   (`ac_foreground` reads what that is).
   `ac_tap_target` and
