@@ -359,10 +359,10 @@ a refusal that stays Global keeps `runtime_halted`.
 
 **A recovery ladder's renewals**: the ladder asks for no renewal shorter or longer than the
 scheduler takes ([emulator-control.md](emulator-control.md), "Rungs"). One the scheduler refuses
-all the same is `Operation`, also with a code of the Global list below
-(`invalid_scheduler_config`, `lease_expiry_overflow`): it fails the ladder's step with that code
-and latches nothing. A failure of the renewal's own records (the ledger), of a clock or of a
-shared lock stays `Global`.
+all the same, those within the emulator restart's Stop and Start included, is `Operation`, also
+with a code of the Global list below (`invalid_scheduler_config`, `lease_expiry_overflow`): it
+fails the ladder's step and latches nothing. A failure of the renewal's own records (the ledger),
+of a clock or of a shared lock stays `Global`.
 
 **Device and kernel failures** (ISO-2, Runtime 0.12.13; R1, R2): a failure of the execution
 kernel (the device, its session, its capture and input backends) concerns only the session's

@@ -126,7 +126,7 @@ use super::emulator_autostart::{AutomaticStartHold, KeyedStart};
 use super::failure_scope::Contained;
 use super::host_claims::HostKey;
 use super::lease::HostClaim;
-use super::recovery_ladder::PendingRecoveryLadder;
+use super::recovery_ladder::{PendingRecoveryLadder, ladder_renewal_refusal};
 use super::resource_close::lapsed_key_refusal;
 use super::runtime_facts::{TASK_GAME_FACT_KEY, TASK_PAGE_FACT_KEY, TASK_SERVER_FACT_KEY};
 use super::startup_package::PendingStartupPackage;
@@ -427,20 +427,23 @@ impl ControlMode<'_> {
     /// #411 A50: before a restart waits for its old VM to exit, the key is renewed to the wait's
     /// bound, whoever holds it (the ladder renews its key only before its own steps). Workflow
     /// #511 HOSTDESK-4: and before a Start's launch is dispatched a second time after the rule of
-    /// the withdrawal ended the host program, to the Start's bound.
+    /// the withdrawal ended the host program, to the Start's bound. LADDER-RENEW: a renewal of the
+    /// ladder's key that the scheduler refuses fails the rung alone, as one the ladder makes itself
+    /// does (`ladder_renewal_refusal`).
     fn renew_for_exit_wait(
         &mut self,
         host: &HostShared,
         bound_ms: u64,
     ) -> Result<(), RequestFailure> {
+        let lease_ttl_ms = bound_ms.saturating_add(OPERATOR_HOLD_MARGIN_MS);
         match self {
+            Self::Ladder(key) => host
+                .renew_host_key(key, lease_ttl_ms)
+                .map_err(ladder_renewal_refusal),
             Self::Operator(key)
             | Self::RestartPhase(key)
-            | Self::Ladder(key)
             | Self::Configured { key, .. }
-            | Self::AutomaticStop(key) => {
-                host.renew_host_key(key, bound_ms.saturating_add(OPERATOR_HOLD_MARGIN_MS))
-            }
+            | Self::AutomaticStop(key) => host.renew_host_key(key, lease_ttl_ms),
         }
     }
 
@@ -2291,7 +2294,9 @@ impl HostShared {
     /// Workflow #369 Q-5: an operator control whose renewal was refused (`lease_expired`,
     /// `lease_missing`) ends its hold with the existing `command.rejected` + `runtime.failed`
     /// pair, carrying the renewal's own code; a failure the Runtime does not survive is
-    /// returned as it is.
+    /// returned as it is. LADDER-RENEW: the code is the refusal's, not its Runtime error code's
+    /// spelling: the two are one for every refusal but a ladder's that `ladder_renewal_refusal`
+    /// made the rung's.
     fn renewal_refused(
         &self,
         mode: &ControlMode<'_>,
@@ -2304,8 +2309,11 @@ impl HostShared {
         if refused.poison_runtime || refused.error.is_fatal() {
             return ControlFailure::Request(refused);
         }
-        let code = refused.error.projection().code;
-        let mut error = RuntimeHostError::request(code, CONTROL_OPERATION, code);
+        let mut error = RuntimeHostError::relayed_request(
+            refused.error.code(),
+            CONTROL_OPERATION.as_str(),
+            refused.error.projection().code,
+        );
         error.lifecycle.instance_id = Some(instance_id);
         self.control_failed(
             mode,

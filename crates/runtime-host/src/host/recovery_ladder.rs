@@ -3696,8 +3696,9 @@ impl HostShared {
     /// outcome of its code). A failure whose ladder class `busy.screen.classes` does not list
     /// goes on as before (`AsToday`); so does one whose first probe finds the screen settled or
     /// cannot be made (a refused capture is recorded by the capture path), and one that meets a
-    /// holding interruption or a refused renewal before its probe, which then ends the climb at
-    /// its next holding check. On a changing screen the rung is recorded `failed` with
+    /// holding interruption or a refused renewal before its first probe: the climb then ends at
+    /// its next holding check, or, the refusal having left the ladder its key (LADDER-RENEW), goes
+    /// on. On a changing screen the rung is recorded `failed` with
     /// `recovery_rung_screen_changing`, caused by `failure`. While the climb has held less than
     /// `busy.screen.max_wait_ms` since its first "changing" verdict, the ladder holds
     /// `busy.screen.recheck_ms`, no longer than what is left (S1's hold,
