@@ -6014,6 +6014,30 @@ tests = [
 ]
 incident = ["unknown screen S4"]
 
+# The colors of an area and the Lab's offline `color probe` (the coordinator's rulings of 12-26 on two judgements of colors; contracts/actinglab-capabilities.md, "Colors of an area"). In the recognition crate: the share is keep_colors' own, 375 and 250 of its golden 4x2 region at tolerances 23 and 22 and equal to its kept_milli at every tolerance to 32 (1); no color, nine, one twice and a tolerance of 33 are refused (2); 39 added to both areas leaves the differences in luma and per channel, a cut at 255 shrinks them (3); a median stays while 9 of 20 pixels are covered (4); 3x12 holds 611 and refuses 700, 7x7 takes it, 3x3 loses its median, and a block measured on a frame a pixel each way has 611 (5); a way out of the frame is left out for both areas (6); an area outside the frame is refused by every measure, never clipped, and areas that share a pixel are not compared (7); the main colors are the same twice and whatever order the pixels lie in (8), one of them across two cubes (9). In the Lab: a thin strip's whole answer, the same twice, no file written (10); a frame of 1334x750 through the frame gate on 1280x720 keeps a flat block to the level, a smaller one is lab_scene_size_unsupported (11); two groups get the threshold halfway with its margins and whether a pixel loses it, overlapping ones none (12), the same by a second rectangle, below 0 too, and none where a tolerance above 32 were needed (13); the range over the frames of scene (14); each refusal names its argument, before a frame is read where no frame is needed to tell (15). On actinglab's command line: each argument refused by name (16); frames and colors repeat and are answered in order, under --dry-run alike (17). Adapted: gate_434_lab5b4::every_own_command_refuses_a_flag_it_does_not_read lists 42 own commands, color probe after unknown-screen probe
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-recognition::lib::color_area::tests::the_share_is_what_keep_colors_keeps",
+    "actingcommand-recognition::lib::color_area::tests::colors_and_tolerances_keep_colors_would_refuse_are_refused",
+    "actingcommand-recognition::lib::color_area::tests::one_constant_on_both_areas_leaves_their_difference_and_a_cut_at_255_shrinks_it",
+    "actingcommand-recognition::lib::color_area::tests::a_median_does_not_move_while_less_than_half_of_an_area_is_covered",
+    "actingcommand-recognition::lib::color_area::tests::what_an_areas_size_holds_a_pixel_off_is_what_a_frame_measures",
+    "actingcommand-recognition::lib::color_area::tests::areas_moved_out_of_the_frame_are_left_out_together",
+    "actingcommand-recognition::lib::color_area::tests::an_area_outside_the_frame_is_refused_never_clipped",
+    "actingcommand-recognition::lib::color_area::tests::the_main_colors_are_those_of_the_pixels_in_any_order",
+    "actingcommand-recognition::lib::color_area::tests::a_color_that_lies_across_two_cubes_is_one_main_color",
+    "actingcommand-lab::lib::gate_color_probe::cp_a_thin_strip_is_answered_as_it_measures",
+    "actingcommand-lab::lib::gate_color_probe::cp_a_device_frame_is_measured_on_the_base_by_the_frame_gate",
+    "actingcommand-lab::lib::gate_color_probe::cp_two_groups_are_told_apart_halfway_or_not_at_all",
+    "actingcommand-lab::lib::gate_color_probe::cp_two_rectangles_are_compared_over_the_groups",
+    "actingcommand-lab::lib::gate_color_probe::cp_the_range_spans_the_frames_of_scene",
+    "actingcommand-lab::lib::gate_color_probe::cp_what_cannot_be_measured_is_refused_by_its_argument",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_color_probe::cp_the_command_line_is_refused_by_its_argument",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_color_probe::cp_frames_and_colors_repeat_and_are_answered_in_order",
+]
+incident = ["color judgements S1"]
+
 # The offline trial since 0.12.188 (the coordinator's rulings of 12-26 on the unknown screen, items 38, 45 and 47; contracts/contained-page-observation.md, "The offline trial"), on the root of the gate above, whose feature package has two icons and whose frames have one pixel of another colour: the declared icons found on the frame are listed in the declaration's order with their boxes and device pixels, beside the positions or the word, and none on a screen that asks something; the reading names the back key where it is declared (38); a frame of one colour alone is blank, nothing looked for or read on it, a page's colour included (47); a frame of another shape is mapped by the root's own display-layout.json as a run maps it, a position by its anchor, the insets given its safe area's, a rule beside it refused, and without the file as before (45); on actinglab's command line the parts of a rule without a factor are refused as before over a root without the file, absent or not, and by the root's declaration over one with it (45)
 [[gate]]
 coverage = "Y"

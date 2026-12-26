@@ -942,6 +942,16 @@ naming this file.
   from the top of the screen down, with its `class`; an answer over 16 KiB is cut from the end of
   `texts` (`texts_truncated`, `texts_total`). It holds the screen's whole text, a player's name among
   it perhaps: keep it on this machine. It is never written to the export directory.
+- **The colors of a rectangle** (`contracts/actinglab-capabilities.md`, "Colors of an area").
+  `ac_color_probe` (`rect`, `x,y,width,height`; `scene`, `pos` and `neg`, lists of saved frames;
+  `against`, a second rectangle; `color`, a list of `r,g,b`; `tolerance`; `base_width_px` with
+  `base_height_px`), through a child, offline and reading only. For each frame it answers the
+  `main_colors`, the share of pixels near the colors given (`share`) and the difference from the
+  second rectangle (`compare`), each with what a pixel off makes of it (`moved`). To set a threshold,
+  look at `main_colors` first, give one as `color`, then frames that should pass as `pos` and frames
+  that should not as `neg`: `groups` names a threshold halfway between them with its margins, or says
+  that no threshold tells them apart. With the base given (1280 and 720) the rectangles are in its
+  pixels, whatever larger size of its ratio the frames were saved in. The answer holds numbers alone.
 - **A select the package fixes** (Workflow #463 SEL-F, 0.12.83; `contracts/lab-recording.md`,
   "A select the package fixes" and "Converting a package from its own files"). A recording's
   select step declares its wanted item either `wanted: {name, default}` (a package variable) or

@@ -479,7 +479,7 @@ pub fn probe_unknown_screen(
 }
 
 /// The saved frame at `path`, a PNG.
-fn saved_scene(path: &Path) -> LabResult<Scene> {
+pub(crate) fn saved_scene(path: &Path) -> LabResult<Scene> {
     let png = fs::read(path)
         .map_err(|error| LabError::device(format!("failed to read {}: {error}", path.display())))?;
     Scene::from_png(&png).map_err(|error| LabError::device(format!("{}: {error}", path.display())))

@@ -318,6 +318,22 @@ pub(super) fn help_data() -> Value {
         factor,
         anchors
     ]);
+    // The colors of one rectangle on saved frames, to set a threshold by, offline.
+    help["command_options"]["color probe"] = json!([
+        "--scene <png> (repeatable: saved frames, measured one by one; not needed beside two groups)",
+        "--pos <png> and --neg <png> (each repeatable, both or neither: frames that should pass a judgement and frames that should not; the answer then suggests a threshold halfway between them, or says that they overlap)",
+        "--rect <x,y,width,height> (in the base's pixels with a base, else in the frames' own)",
+        "--against <x,y,width,height> (a second rectangle, compared with the first by their medians)",
+        "--color <r,g,b> (repeatable, 1 to 8: the share of the rectangle near one of them is measured)",
+        format!(
+            "--tolerance <n> (how far a pixel may be from a color on each channel, 0 to {}; default {})",
+            actingcommand_recognition::color_area::MAX_NEAR_TOLERANCE,
+            actingcommand_lab::COLOR_PROBE_DEFAULT_TOLERANCE
+        ),
+        format!(
+            "--base-width-px <n> and --base-height-px <n> ({least} to {most} each: a frame of another size is brought to that base first, by the frame gate a run's frames take)"
+        )
+    ]);
     help
 }
 

@@ -239,6 +239,8 @@ pub(crate) fn command_capabilities() -> Vec<Value> {
             ["offline", "read_only"],
             "available",
         ),
+        // The colors of one rectangle on saved frames; it reads the frames only.
+        command_cap("color probe", ["offline", "read_only"], "available"),
         // Workflow #434 LW-1 fix round 1 (register §1.435): they only plan, on a saved frame
         // (`--scene` with `--dry-run`), and press nothing; `do --capture` and `ensure --capture`
         // press.

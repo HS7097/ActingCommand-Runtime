@@ -560,6 +560,9 @@ mod gate_522_s4e;
 // refused before anything is read and its answer cut to its bound.
 #[path = "gate_unknown_screen_s4.rs"]
 mod gate_unknown_screen_s4;
+// `color probe`: its command line refused by its argument, its frames and colors repeated.
+#[path = "gate_color_probe.rs"]
+mod gate_color_probe;
 use actingcommand_contract::{IdentifierIssuer, InstanceId};
 use actingcommand_device::{CaptureBackend, DeviceError, DeviceResult, InputBackend};
 use actingcommand_runtime_host::{

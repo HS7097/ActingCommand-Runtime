@@ -178,6 +178,8 @@ mod cli_module;
 mod cli_parse;
 mod cli_result;
 mod codes;
+// `color probe`: the colors of one rectangle on saved frames, offline.
+mod color_cli;
 mod commands;
 mod contained_resources;
 mod scheduling_cli;
@@ -444,8 +446,9 @@ const OWN_COMMANDS: [&str; 35] = [
 /// operation table's row. Workflow #392 DA-L0: `layout`, whose one word is `probe` (Workflow #522
 /// C: and `boxes`). Realtime S5:
 /// `realtime`, whose words are `pause`, `resume` and `step`. The coordinator's rulings of 12-25 on
-/// the unknown screen: `unknown-screen`, whose one word is `probe`.
-const OWN_GROUPS: [&str; 13] = [
+/// the unknown screen: `unknown-screen`, whose one word is `probe`. And `color`, whose one word is
+/// `probe`.
+const OWN_GROUPS: [&str; 14] = [
     "env",
     "lab",
     "package",
@@ -456,6 +459,7 @@ const OWN_GROUPS: [&str; 13] = [
     "standard-pack",
     "layout",
     "unknown-screen",
+    "color",
     "realtime",
     "runtime",
     "session",
@@ -686,6 +690,8 @@ fn execute(invocation: &Invocation) -> CliOutcome<Value> {
         [group, sub] if group == "unknown-screen" => {
             unknown_screen_cli::run_unknown_screen(sub, &invocation.global, &invocation.args)
         }
+        // The colors of one rectangle on saved frames: `color probe`, offline.
+        [group, sub] if group == "color" => color_cli::run_color(sub, &invocation.args),
         // Realtime S5: a realtime takeover's pause now, its resume and a step of it.
         [group, sub] if group == "realtime" => {
             realtime::run_realtime(sub, &invocation.global, &invocation.args)

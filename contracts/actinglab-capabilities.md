@@ -163,6 +163,51 @@ The offline trial of an unknown screen (0.12.186;
 press on a saved frame no page is recognised on, and why, with every text read. Every option is
 given once; the line is parsed by its read list.
 
+Colors of an area: `color probe (--scene <png>... | --pos <png>... --neg <png>...) --rect
+<x,y,width,height> [--against <x,y,width,height>] [--color <r,g,b>]... [--tolerance <n>]
+[--base-width-px <n> --base-height-px <n>]` (MCP `ac_color_probe`), a row of the authoring module,
+needs `offline` and `read_only`, is `available` and declares `no_effect`. It measures one rectangle
+of saved frames, so that an author chooses colors and thresholds from numbers; the answer holds
+numbers, never a pixel's place, a text or a file's name. No package declares these judgements yet.
+
+- **Where the rectangles lie.** With a base (`--base-width-px`, `--base-height-px`, for example 1280
+  and 720) `--rect` and `--against` are in the base's pixels, and a frame of another size is brought
+  to the base first, by the frame gate and the one resample a run's frame takes; a frame the gate
+  refuses is `lab_scene_size_unsupported`. Without a base they are in the frames' own pixels, and the
+  frames are all of one size. A rectangle that does not lie there is refused, never cut.
+- **`share`**, with a color: `floor(1000 * near / all)` of the rectangle's pixels, a pixel being near
+  when it is within `tolerance` (0 to 32, 16 without it) of one of the colors on each of R, G and B,
+  as `keep_colors` keeps it ([recognition-preprocess.md](recognition-preprocess.md)). `by_tolerance`
+  is the same at 8, 16, 24 and 32, `inset` with the rectangle drawn in by 1 and 2 pixels on every
+  side (null when nothing is left).
+- **`compare`**, with `--against`, a rectangle that shares no pixel with the first: the per-channel
+  median of each (the value at which half of the pixels is reached), and the first less the second,
+  in luma (`luma_delta`, of `floor((2126 R + 7152 G + 722 B) / 10000)`; above 0 where the first is
+  lighter) and on each channel (`rgb_delta`). One constant added to both rectangles leaves the
+  differences as they are, but where it cuts one off at 255.
+- **`moved`**: the least and the greatest of the same with the rectangles in their place and moved
+  together by a pixel each of the eight ways; `ways` counts those that stay in the frame.
+  `one_pixel` is what the size alone holds: `share_limit_milli`, `floor(1000 (w - 1)(h - 1) / (w h))`,
+  above which a share is lost by one pixel, and `medians_hold`, whether `2 (w - 1)(h - 1) > w h` for
+  both rectangles. A thin strip holds little (3x12: 611) and is answered as it measures.
+- **`main_colors`**: the three colors most of the rectangle is made of, the largest first, each with
+  its pixels and its share. They are taken one after another from the pixels left over: the colors
+  left are sorted into cubes of `tolerance + 1` levels a side, counted from 0; every pixel left within
+  `tolerance` of the median of the fullest cube belongs to the color, and the median of those pixels
+  is the color. Of equals the lower in R, then G, then B goes first, so the answer depends on the
+  pixels alone, not on their order. No pixel is counted twice: the share a color has as `--color` may
+  be larger.
+- **`range`** is the least and the greatest over the frames of `--scene`. **`groups`**, with frames
+  that should pass (`--pos`) and frames that should not (`--neg`), counts each frame by the worst of
+  its place and of those a pixel off: its lowest share and luma difference in `pos`, its highest in
+  `neg`. Where the lowest of `pos` is above the highest of `neg`, `suggested` is halfway between
+  them, rounded up, with each group's distance from it (`margin_pos`, `margin_neg`); otherwise
+  `separable` is false, `suggested` null, and `reading` says why. For a share it also says whether
+  the rectangle's size holds that threshold a pixel off (`holds_a_pixel`). For `rgb_delta` the two
+  groups are spans on each channel over all those places, and suggested is the middle of the
+  differences of `pos` (`delta`) with the tolerance halfway between the furthest of `pos` and the
+  nearest of `neg` from it, at most 32.
+
 #463 SEL-F (0.12.83; [lab-recording.md](lab-recording.md), "Converting a package from its own
 files"): `package fix-select --package <directory> --variable <name> [--fixed <name,name,...>]`
 (MCP `ac_package_fix_select`), a row of the authoring module beside `package edit`, needs
