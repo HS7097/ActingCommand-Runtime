@@ -448,12 +448,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.11.5",
-      "description": "The frame cleaner could not delete a due frame at its object key for another reason than a held or absent file. The frame stays, is not tried again by this process, and is tried again after a restart.",
-      "common_causes": "Access to the state root's artifacts folder denied by the file system or by security software.",
-      "handling": "Check the file's permissions and any program that blocks it, then restart actingd so that the cleaner tries again."
+      "description": "The frame cleaner could not delete a due frame, a diagnostic JSON object or an emptied kept folder, for another reason than it being in use or gone. What could not be deleted stays, and this process does not try it again. When entry is present a kept folder is concerned: either the frame in it stayed, or that frame is deleted and only its empty folder stayed.",
+      "common_causes": "The file system or security software denied the deletion in the state root's artifacts or kept folder, the item's use lock under artifact-use-locks could not be opened, or something that is no plain file stands at the path.",
+      "handling": "Read artifact_id, entry and os_error or io_kind. Without entry, the object of artifact_id in the artifacts folder stayed. With entry, a path under the state root, look whether that folder still holds a file whose name contains the artifact_id (<time>_<artifact_id>.png): if so the kept frame stayed, if not only the empty folder is left and may be deleted by hand. Remove what denies the access. After the next start of actingd the cleaner tries once more to delete a file that stayed, but not a folder."
     },
     "frame_retention_move_failed": {
       "category": "warning",
@@ -549,12 +549,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operator emulator restart (a Stop phase and then a Start phase under one instance admission guard) whose Stop was not confirmed: the provider's shutdown failed (stop_result names the device stage) or its readiness wait expired (stop_result wait_timeout). After an expired wait the Start phase still runs (start_dispatched true); after any other Stop failure it does not. The restart fails whatever its Start did, and the record carries the last observed state; it is the request's one failure record and its receipt terminal, written after the Start phase when one ran. The control failure behind it (emulator_control_wait_timeout or emulator_control_failed) is the outcome's caused_by link (ledger revision 3); stop_result is left out when the host's stop-result table gives the stage no token. #503 EMU-UNSTOP (since 0.12.128): when the old emulator still ran at emulator_control.restart_exit_wait_ms after the expired wait and the Runtime ended the instance's one own emulator process before the Start phase, ended_process_count says so.",
-      "common_causes": "The vendor's shutdown of the instance hung, for example its device process stayed after Android stopped (device_process_present true), or MuMuManager refused the shutdown.",
-      "handling": "TBD"
+      "description": "An operator's emulator restart failed because its Stop phase was not confirmed, whatever its Start phase did. This code does not confirm whether the emulator stopped or runs again. The Start phase runs only when the Stop's readiness wait expired and the old emulator then read stopped (start_dispatched true); after any other Stop failure nothing is started. stop_result names where the Stop failed, ended_process_count says that the Runtime ended the instance's own hung emulator process first, and the caused_by link is emulator_control_wait_timeout or emulator_control_failed.",
+      "common_causes": "The emulator hung while stopping, for example its device process stayed after Android had stopped (device_process_present true); or MuMuManager could not be run, did not answer in time or refused the shutdown.",
+      "handling": "Do not send the restart or a stop again blindly. Read start_dispatched and the request's own records first: a command.validated of the start followed by runtime.instance_bound means the emulator was started again and no further control is needed. Otherwise read the instance's present state (actinglab emu selfcheck reads the emulator's status) beside process_started, android_started and adb_port_present, which are the last state known; they are absent when there was no reading, and also when a dispatched Start failed with a code of its own such as emulator_control_adb_not_ready. If the emulator is stopped, send a start, not a restart. If start_dispatched is true and it runs or is coming up, the old emulator had stopped and this is a newly started one: do not restart it, let the self-check prepare it; this record does not say why that Start failed. If start_dispatched is false and it still runs, correct what stop_result and the MuMuManager text of the caused_by link name before another restart."
     },
     "emulator_restart_start_failed": {
       "category": "error",
@@ -578,12 +578,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An operator emulator restart whose Stop phase was confirmed and whose Start phase failed: the provider's launch failed or its readiness wait expired. The state read after the failure is applied (a stopped instance is pending, with device.connected false) and carried on the record, which is the request's one failure record and its receipt terminal. The control failure behind it (emulator_control_wait_timeout or emulator_control_failed) is the outcome's caused_by link (ledger revision 3); stop_result is left out when the host's stop-result table gives the stage no token.",
-      "common_causes": "The instance did not boot within the start's readiness wait, or MuMuManager refused the launch.",
-      "handling": "TBD"
+      "description": "An operator's emulator restart confirmed its Stop phase, but MuMuManager's launch in the Start phase failed or its readiness wait expired. The old emulator is stopped; whether the new one started or is still starting is not confirmed. process_started, android_started and adb_port_present are the last state known: the one read after the failure or, when that read failed, the last one seen during the start's readiness wait; they are absent when there was neither. The caused_by link is emulator_control_wait_timeout or emulator_control_failed.",
+      "common_causes": "The instance did not finish booting within the start's readiness wait, or MuMuManager could not be run, refused the launch or reported a launch error.",
+      "handling": "Do not repeat the restart or send a start blindly: the launch may have been sent and the emulator may still be coming up, and with the instance's start_emulator on the emulator watch may start it by itself. Read the instance's present state first (actinglab emu selfcheck reads the emulator's status). If it runs, the self-check prepares the instance and no new start is needed. If it is stopped, correct what the caused_by link and its MuMuManager text name, then send a start (actinglab emu start); the Stop needs no repeating."
     },
     "emulator_stop_process_unverified": {
       "category": "warning",
@@ -11612,12 +11612,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A complete owner record was written to owner.lock, but syncing it to disk failed. Whether the record will survive a crash or power loss is not known. The record may be the one of a start, of a lease or resource change in a running Runtime or while a start prepares its instances, of a close, or of the offline commands ledger-maintenance, claim-state-root and unlock-owner.",
+      "common_causes": "The operating system returned an error for the data sync of owner.lock, for example because of a disk, volume or file system fault.",
+      "handling": "Do not repeat the interrupted action blindly; fix the storage first, then read the last lines of owner.lock, where the record may already stand. In a running Runtime this halts it (host_halted true): read the effect in the action's ledger record and check the lease and the device where it is indeterminate or missing. Before starting again, after a halt or after a failed start, look for two owner records with the same revision, because a write made after the failed update reuses its number: the next start then refuses with owner_record_invalid, and no command of this build repairs that, so keep a copy of the file and report it. After a failed start or offline command the lock goes with the process; without such a pair a later run continues from the complete records it finds. Repeat unlock-owner only if the last record is still in_use or unconfirmed."
     },
     "owner_unlock_confirmation_missing": {
       "category": "error",
@@ -17245,12 +17245,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release failure identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the failure record of a release switch comes after its intent, has the intent's origin and transition data and says not_performed, but the links of the two records do not tie them to one switch. The Runtime refuses to start. Its request, instance, task, run or lease link differs from the intent's, or both records lack a correlation or action id.",
+      "common_causes": "The two records were not written by one switch, which copies one set of links into both. No command or request of this build starts a release switch, so such records may come from another build or program, or from records copied into the ledger.",
+      "handling": "Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build corrects a ledger record. Keep the whole state root. In a copy of runtime-state.sqlite compare the links of the release.transition_intent and release.transition_failed records of that transition_id, and report both. The failure record says that the switch was not performed; do not rely on that, and do not switch again, while the pair disagrees."
     },
     "release_intent_origin_invalid": {
       "category": "fatal",
@@ -17285,12 +17285,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release intent outcome order invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the activated or rolled_back record of a release switch does not come after its intent in the ledger. The Runtime refuses to start. The outcome record itself has already matched the release tables of the state database; the order is checked before its transition data and links are fully compared with the intent's, so those may differ as well.",
+      "common_causes": "The two records were not written by one switch, which writes the intent first and the outcome after it. No command or request of this build starts a release switch, so they may come from another build or program, or from records copied into the ledger.",
+      "handling": "Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build corrects a ledger record. Keep the whole state root. In a copy of runtime-state.sqlite compare the sequence of the release.transition_intent record with that of the release.activated or release.rolled_back record of the same transition_id, and also their transition data and links, and report both. Do not switch or roll back again, and do not take this code as a sign that the switch was undone."
     },
     "release_intent_payload_invalid": {
       "category": "fatal",
@@ -17325,12 +17325,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports release outcome identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "At start, the activated or rolled_back record of a release switch does not agree with its intent. The Runtime refuses to start. Either its transition data is neither the intent's nor the recovered form of it, or the data is the same but a link differs (request, instance, task, run, lease, correlation or action) or both records lack a correlation or action id. The record itself has already matched the release tables.",
+      "common_causes": "The two records were not written by one switch, which copies the same transition data and links into both. No command or request of this build starts a release switch, so they may come from another build or program, or from records copied into the ledger.",
+      "handling": "Restarting does not help: every start reads the same ledger, and the watchdog holds this fatal stop. No command of this build corrects a ledger record. Keep the whole state root. In a copy of runtime-state.sqlite compare the transition data and the links of the release.transition_intent record with those of the release.activated or release.rolled_back record of the same transition_id, and with the release_transitions row, and report them; look also for a correlation or action id that both records lack, because they then do not differ. Do not switch or roll back again to get past the check."
     },
     "release_outcome_payload_invalid": {
       "category": "fatal",
@@ -30780,10 +30780,10 @@
     "read_foreground_view": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.175",
-      "description": "A Runtime host operation or stage: read foreground view (Workflow #515 FOCUS-READ, ForegroundView), the read of the resumed activity and the window focus of each display that names one; a failed adb query of it is application_foreground_unknown of that request alone, but for an adb child left unconfirmed, which fences the instance as every adb query's does (instance_resources_fenced)."
+      "description": "Checking that an instance's device system supports the read, then reading its resumed application and the focused window of each display, for a ForegroundView request; a UI-channel refusal can also name this operation. A running task's own foreground query on an unrecognized screen reports here only when its child process or one of that child's pipes is left unconfirmed."
     },
     "read_gated_policy_instance": {
       "owner": "runtime-host",

@@ -213,10 +213,10 @@ means. 294 codes.
 | `prior_epoch_writer_missing` | error | none | 0.12.0 | active | settled | written | A prior-owner close fact had no identifiable writer. |
 | `recovery_event_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not prepare the identifiers or sanitized record needed for capture or recovery reporting. |
 | `release_baseline_source_conflict` | fatal | none | 0.12.0 | active | settled | written | The ledger holds two state.migrated records that both name the release baseline, so no single record fixes where the release history starts. |
-| `release_ledger_source_reference_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference invalid. |
-| `release_ledger_source_reference_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source reference mismatch. |
+| `release_ledger_source_reference_invalid` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release source reference with an unknown schema version or sequence 0, so the ledger record it should name cannot be looked up. |
+| `release_ledger_source_reference_mismatch` | fatal | none | 0.12.0 | active | settled | written | A start found that the ledger record at a stored release source reference's sequence has another event id or record hash than the reference. |
 | `release_ledger_source_storage_missing` | fatal | none | 0.12.0 | active | settled | written | A stored release source reference needs the ledger, but the runtime database holds no ledger tables. |
-| `release_ledger_source_type_unsupported` | fatal | none | 0.12.0 | active | pending | TBD | The ledger reports release ledger source type unsupported. |
+| `release_ledger_source_type_unsupported` | fatal | none | 0.12.0 | active | settled | written | A start found a stored release source reference that names an intact ledger record of the wrong kind: neither a release result nor the release baseline… |
 | `repair_recovery_event_mismatch` | error | none | 0.12.0 | active | settled | written | The recorded recovery event did not substantiate the completed segment tail repair. |
 | `repair_recovery_event_missing` | error | none | 0.12.0 | active | settled | written | The ledger could not find the recovery event required by a completed tail repair. |
 | `repair_state_inconsistent` | error | none | 0.12.0 | active | pending | TBD | The ledger reports repair state inconsistent. |

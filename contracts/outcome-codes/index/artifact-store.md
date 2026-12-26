@@ -6,7 +6,7 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `artifact_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact cleanup failed. |
+| `artifact_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The store could not delete a staging file after an artifact write was abandoned, failed or rolled back, so unpublished bytes stay on disk. |
 | `artifact_collision` | error | none | 0.12.0 | active | settled | written | A file already stood where the store was about to write or rename an artifact, so the store left that file alone. |
 | `artifact_directory_failed` | error | none | 0.12.0 | active | settled | written | The store could not create the folder an artifact's object goes into, so that object was not published. |
 | `artifact_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Artifact bytes did not match the length or SHA-256 recorded for them, so the store did not accept them. |
