@@ -166,7 +166,8 @@ impl CompiledCatalog {
 
     /// The outcome keys this catalog names of the outcome of `task_id`, each once: the keys of
     /// [`Self::outcome_key_references`] of the task, by the same walk (`collect_outcome_keys`),
-    /// which builds no reference: the policy host asks it for every task at every evaluation.
+    /// which builds no reference: the policy host asks it for every task of the active catalog, once
+    /// per catalog.
     pub fn referenced_outcome_keys(&self, task_id: &str) -> BTreeSet<String> {
         collect_outcome_keys(self.outcome_key_holders(), task_id)
     }
