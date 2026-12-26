@@ -6,7 +6,7 @@ column means. 4 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `vision_gpu_unavailable` | warning | none | 0.12.44 | active | pending | written | The configured GPU execution provider cannot be used (Workflow #407 GPU-1, design rd-1031/perf-407/design-gpu1.md section 2.5): with gpu_fallback cpu the work… |
-| `vision_model_folder_invalid` | error | none | 0.12.0 | active | pending | TBD | A vision root's model listing cannot be used: a model folder breaks the folder rule (check-config and vision-provider-check refuse it; startup records it). |
-| `vision_models_empty` | error | none | 0.12.0 | active | pending | TBD | A vision root's model listing cannot be used: the models directory holds no model folder. |
-| `vision_root_unavailable` | error | none | 0.12.0 | active | pending | TBD | A vision root's model listing cannot be used: the root or its models directory is unavailable. |
+| `vision_gpu_unavailable` | warning | none | 0.12.44 | active | settled | written | DirectML was unavailable at the reported check or execution stage. |
+| `vision_model_folder_invalid` | error | none | 0.12.0 | active | settled | written | A listed model entry violates the folder rules. |
+| `vision_models_empty` | error | none | 0.12.0 | active | settled | written | The model listing contained no OCR, neural network or invalid folder entries. |
+| `vision_root_unavailable` | error | none | 0.12.0 | active | settled | written | The vision root could not be resolved or the model directory could not be listed reliably. |
