@@ -83,6 +83,17 @@
 //!   as it is (one bound to the endpoint of an instance the Runtime holds bound by discovery,
 //!   outside one device group, is the start's refusal: `candidate_invalid`), or an entry bound by
 //!   discovery to complete from the host's discovery by the start's own resolution.
+//! - **The external runners** (Workflow #501 E1; `contracts/runtime-config.md`, "External
+//!   runners"). When no instance's part differs and the two canonical forms are equal without their
+//!   section `external_runners`, the change is that section's (`InstanceChangeKind::ExternalRunners`),
+//!   its members the runners that differ. With any other difference beside it, an instance's part
+//!   or another top-level key, the file is `not_single_instance` as before: each change is judged
+//!   by the checks of its own kind, never two at once. The private binding rows are not compared
+//!   for it: no entry differs, so no handset's row can be part of the change, and a row bound since
+//!   the start waits for the next start as it did. For that reason its apply takes in use the
+//!   file's canonical form alone (`Taken::Canonical`): the rows and handsets in use stay those the
+//!   Runtime runs with, so the next change of an instance is still judged against them and not
+//!   against rows no start has read.
 
 use crate::config::{self, ActingdConfigFile, DeviceGroups};
 use actingcommand_contract::outcome::Outcome;
@@ -90,6 +101,7 @@ use actingcommand_contract::{
     DeviceBinding, DeviceBindings, DeviceSystem, InstallConfigPurpose, InstanceChangeKind,
     InstanceId,
 };
+use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_runtime_host::codes::InstanceChangeProblem;
 use actingcommand_runtime_host::{
     AppliedConfiguration, DiscoveredPlace, HostCode, InstanceChangeRefusal, InstanceReassembler,
@@ -180,12 +192,21 @@ pub(crate) struct ConfigReassembler {
     config_path: PathBuf,
     /// Workflow #513 B1-1b: the installation's generation the start's file was selected by.
     config_generation: Option<u64>,
-    /// The configuration in use. Every write replaces it whole, so a poisoned lock holds a
-    /// consistent value.
+    /// The configuration in use. Every write replaces it whole, or (Workflow #501 E1) its
+    /// canonical form alone, in one move, so a poisoned lock holds a consistent value.
     in_use: Mutex<ConfigInUse>,
     /// Workflow #513 B1-1b: the configuration file an apply last read, by its sha256, which
     /// becomes the configuration in use once the host applied it (`adopt`).
-    pending: Mutex<Option<(String, ConfigInUse)>>,
+    pending: Mutex<Option<(String, Taken)>>,
+}
+
+/// What an applied file changes of the configuration in use (`ConfigReassembler::adopt`).
+enum Taken {
+    /// A change of one instance: all of it, the file's binding rows, handsets and device keys too.
+    Whole(ConfigInUse),
+    /// Workflow #501 E1: a change of the external runners alone: the canonical form, and nothing the
+    /// file's assembly read beside the file (module documentation).
+    Canonical(Value),
 }
 
 fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
@@ -288,6 +309,16 @@ impl ConfigReassembler {
 /// instance's change, or the refusal of what is no change this reader makes.
 fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, InstanceChangeRefusal> {
     let change = single_instance_change(&in_use.canonical, &candidate.canonical)?;
+    if change.kind == InstanceChangeKind::ExternalRunners {
+        // Workflow #501 E1 (module documentation): no entry differs, so there is no instance to
+        // name, no device key that could move, and no private binding row that is this change's: a
+        // row bound since the start is not in use before the next start, whether this file is
+        // applied or not.
+        return Ok(Judged {
+            change,
+            instance: None,
+        });
+    }
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
@@ -558,11 +589,15 @@ impl InstanceReassembler for ConfigReassembler {
         let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use.canonical)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
-        let next = ConfigInUse {
-            device_keys: candidate.assembly.device_groups.device_keys_by_alias(),
-            device_bindings: candidate.assembly.device_bindings.take(),
-            canonical: candidate.canonical,
-            handsets: candidate.handsets,
+        let next = if change.kind == InstanceChangeKind::ExternalRunners {
+            Taken::Canonical(candidate.canonical)
+        } else {
+            Taken::Whole(ConfigInUse {
+                device_keys: candidate.assembly.device_groups.device_keys_by_alias(),
+                device_bindings: candidate.assembly.device_bindings.take(),
+                canonical: candidate.canonical,
+                handsets: candidate.handsets,
+            })
         };
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
         let added_binding = added_binding(&change.kind, change.alias.as_deref(), &finished.host);
@@ -600,7 +635,11 @@ impl InstanceReassembler for ConfigReassembler {
         let mut pending = held(&self.pending);
         match pending.take() {
             Some((read, next)) if read == config_sha256 => {
-                *held(&self.in_use) = next;
+                let mut in_use = held(&self.in_use);
+                match next {
+                    Taken::Whole(next) => *in_use = next,
+                    Taken::Canonical(canonical) => in_use.canonical = canonical,
+                }
                 true
             }
             other => {
@@ -713,7 +752,8 @@ fn without(canonical: &Value, alias: &str) -> Value {
 }
 
 /// What [`single_instance_change`] found: the kind, the instance's alias (none for
-/// `unchanged`), and for `change` the members of its part that differ.
+/// `unchanged` and, Workflow #501 E1, for `external_runners`), and for `change` the members of its
+/// part that differ (for `external_runners`, the runners that do).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OneInstance {
     pub(crate) kind: InstanceChangeKind,
@@ -722,7 +762,8 @@ pub(crate) struct OneInstance {
 }
 
 /// The comparison of the canonical forms (module documentation): `in_use` and `candidate` differ
-/// in one instance's part at most, or `not_single_instance` with the key paths that differ.
+/// in one instance's part at most, or (Workflow #501 E1) in their section `external_runners` alone,
+/// or `not_single_instance` with the key paths that differ.
 pub(crate) fn single_instance_change(
     in_use: &Value,
     candidate: &Value,
@@ -747,6 +788,16 @@ pub(crate) fn single_instance_change(
                 alias: None,
                 changed_members: Vec::new(),
             });
+        }
+        [] => {
+            return match changed_runners(in_use, candidate) {
+                Some(changed_members) => Ok(OneInstance {
+                    kind: InstanceChangeKind::ExternalRunners,
+                    alias: None,
+                    changed_members,
+                }),
+                None => Err(not_single(in_use, candidate)),
+            };
         }
         [alias] => *alias,
         _ => return Err(not_single(in_use, candidate)),
@@ -801,6 +852,49 @@ pub(crate) fn single_instance_change(
         } else {
             Vec::new()
         },
+    })
+}
+
+/// Workflow #501 E1 (module documentation): what differs when `in_use` and `candidate`, which
+/// differ, are equal without their section `external_runners`: the path of each runner that one of
+/// them alone has or that they write otherwise, in identifier order, or the section's own when no
+/// runner differs (one file names it, even empty, and the other does not). `None` when anything else
+/// differs too.
+fn changed_runners(in_use: &Value, candidate: &Value) -> Option<Vec<String>> {
+    let rest = |canonical: &Value| {
+        let mut canonical = canonical.clone();
+        if let Some(members) = canonical.as_object_mut() {
+            members.remove(EXTERNAL_RUNNERS);
+        }
+        canonical
+    };
+    if rest(in_use) != rest(candidate) {
+        return None;
+    }
+    let runners = |canonical: &Value| -> BTreeMap<String, Value> {
+        canonical
+            .get(EXTERNAL_RUNNERS)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .map(|(id, entry)| (id.clone(), entry.clone()))
+            .collect()
+    };
+    let (was, is) = (runners(in_use), runners(candidate));
+    let changed = was
+        .keys()
+        .chain(is.keys())
+        .filter(|id| was.get(*id) != is.get(*id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        // An identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`: the assembly of either file
+        // refused any other, so its path is always one a refusal or an answer may name.
+        .filter_map(|id| key_path(EXTERNAL_RUNNERS, id))
+        .collect::<Vec<_>>();
+    Some(if changed.is_empty() {
+        vec![EXTERNAL_RUNNERS.to_owned()]
+    } else {
+        changed
     })
 }
 

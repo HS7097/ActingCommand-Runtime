@@ -1666,3 +1666,5 @@ mod catalog_loud;
 // Workflow #515 CATALOG-PREFLIGHT: the dry run of an instance added refuses a composition the
 // workbench would refuse as a whole, on this module's composer fixtures.
 mod catalog_preflight;
+// Workflow #501 E1: the external runners changed alone, on this module's bench.
+mod external_runners;

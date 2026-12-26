@@ -505,7 +505,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   coordinator's rulings of 12-25 on the foreground gate) raises `max` to 37: the request member
 ///   `Input.named_application_id` is removed, and an `Input` that carries it does not decode; every
 ///   request without it is byte for byte that of 36 and answered as before, so `min` stays:
-///   [18, 37].
+///   [18, 37]. Workflow #501 E1 (0.12.190) raises `max` to 38: `ApplyInstanceChange` answers the
+///   kind `external_runners` for a file that differs in that section alone, which no client of 37
+///   sends; every other request is answered as before, so `min` stays: [18, 38].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
@@ -518,7 +520,7 @@ const V0120: &[(&str, [u64; 2])] = &[
     ("install-selection", [1, 1]),
     ("ledger", [3, 18]),
     ("package", [3, 57]),
-    ("runtime-client", [18, 37]),
+    ("runtime-client", [18, 38]),
     ("runtime-outcomes", [1, 1]),
 ];
 

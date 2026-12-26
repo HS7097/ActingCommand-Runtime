@@ -64,7 +64,12 @@ effect passes the manifest's own check. A configuration that does not is refused
 `config_validate` with the start's refusal (for a record list past its bound
 `runtime_fact_record_list_too_large` with `fact_key` the record, `count` its rows against
 `limit_count` 256, or the fields of its widest row against 64): a start of it would not get past
-its configuration stage. Without the option the check and its report are what they were.
+its configuration stage. A record of more bytes than one snapshot part of the Runtime's facts
+carries is refused the same way, `runtime_fact_snapshot_payload_too_large` with `fact_key` the
+record, `actual_bytes` its bytes in a part of its own and `limit_bytes` 524288 (an
+`external_runners` that names a few thousand files is one: `config.parameters.top_level`). Without
+the option the same two checks are made of the file's own configuration, as a start that holds no
+instruction records it, and the report is what it was.
 
 `--config <path>` is required. `--install-root <root>` (Workflow #421 INST-1,
 [install-cli.md](install-cli.md)) judges the install root as `<root>` instead of

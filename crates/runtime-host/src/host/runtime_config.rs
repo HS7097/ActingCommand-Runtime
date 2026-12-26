@@ -199,7 +199,7 @@ impl HostShared {
     /// are not those in effect (`current`), and each `config.parameters.<fact section>` whose rows
     /// differ (Workflow #515 INSTANCE-FACTS: an added instance's own fact, not every instance's), a
     /// fact section the file no longer has empty. Pure: the apply checks every record before
-    /// it records any ([`RuntimeFactRecord::validate`]).
+    /// it records any ([`RuntimeFactRecord::validate_for_append`]).
     pub(super) fn applied_config_facts(
         manifest: &RuntimeConfigManifest,
         selection: Option<&ConfigSelection>,
@@ -247,14 +247,20 @@ impl HostShared {
             before_notes,
             after_notes,
         } = facts;
+        #[cfg(test)]
+        let mut recorded = 0;
         for record in before_notes {
             self.record_config_fact(record)?;
+            #[cfg(test)]
+            self.stop_after_config_fact_for_test(&mut recorded)?;
         }
         for note in notes {
             self.record_restore_note(note)?;
         }
         for record in after_notes {
             self.record_config_fact(record)?;
+            #[cfg(test)]
+            self.stop_after_config_fact_for_test(&mut recorded)?;
         }
         Ok(())
     }
@@ -270,6 +276,22 @@ impl HostShared {
         applied: EffectiveConfig,
         instance_alias: &str,
     ) -> RuntimeHostResult<()> {
+        self.take_applied_config_of_no_instance(applied)?;
+        for (alias, backends) in self.backends_in_effect()? {
+            if alias == instance_alias {
+                self.apply_restored_backends_of(&alias, &backends)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #501 E1 (`runner_change.rs`): [`Self::take_applied_config`] of a change of no
+    /// instance: the configuration in effect replaced in one move under its own lock, so a reader has
+    /// all of the file's or none of it, and its readers told; no backend of any instance is touched.
+    pub(super) fn take_applied_config_of_no_instance(
+        &self,
+        applied: EffectiveConfig,
+    ) -> RuntimeHostResult<()> {
         *lock(
             &self.runtime_config,
             ConfigHostLocation::RecordRuntimeConfig,
@@ -277,11 +299,6 @@ impl HostShared {
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        for (alias, backends) in self.backends_in_effect()? {
-            if alias == instance_alias {
-                self.apply_restored_backends_of(&alias, &backends)?;
-            }
-        }
         Ok(())
     }
 
@@ -848,9 +865,11 @@ impl HostShared {
     /// `external_runners` section in effect, which a run's external steps read (its runners'
     /// identifiers, device access and probe, and each one's recheck before its program starts).
     /// The section passed its whole-section check when the configuration was assembled and is not
-    /// settable. Fix round 1 (the run-scope tripwire): a refusal here is not fatal, so the run that
-    /// reads the section ends alone with it; only the configuration's lock that failed (fatal, as
-    /// every lock of a table every instance shares) is the Runtime's.
+    /// settable. Workflow #501 E1: an applied file may replace the section between two reads of a
+    /// run, but never the entry of a runner its package names (`runner_change.rs`). Fix round 1 (the
+    /// run-scope tripwire): a refusal here is not fatal, so the run that reads the section ends
+    /// alone with it; only the configuration's lock that failed (fatal, as every lock of a table
+    /// every instance shares) is the Runtime's.
     pub(super) fn external_runners_in_effect(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {
@@ -2314,8 +2333,8 @@ impl AppliedConfigFacts {
     }
 
     /// Workflow #515 CONFIG-PREFLIGHT: the refusal of the first of [`Self::records`] the ledger
-    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record list past its
-    /// bound the record's key and the bound it passes); `None` when it takes every one. The apply
+    /// would not take ([`RuntimeFactRecord::refusal`]: its code, and for a record past a bound the
+    /// record's key and the bound it passes); `None` when it takes every one. The apply
     /// and the dry run of a change of one instance judge the change by it before anything is
     /// written.
     pub(super) fn refusal(&self) -> Option<Outcome> {
@@ -2337,11 +2356,12 @@ fn overrides_record(rows: Vec<BTreeMap<String, FactScalar>>) -> RuntimeFactRecor
 
 /// Workflow #515 CONFIG-PREFLIGHT (`contracts/runtime-config.md`, "`ConfigureSettings`"): the
 /// refusal of the first record a commit of `applied` would write that the ledger would not take,
-/// checked as `RuntimeFactRecord::validate` checks it: the whole new `host.config_overrides`, then
-/// each fact section's `config.parameters.<fact section>` the change records again
-/// (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the record's code and,
-/// for a record list past its bound, the record's key and the bound it passes (`fact_key`, `count`,
-/// `limit_count`); `None` when every record passes. Pure.
+/// checked as `RuntimeFactRecord::validate_for_append` checks it: the whole new
+/// `host.config_overrides`, then each fact section's `config.parameters.<fact section>` the change
+/// records again (`AppliedSettings::fact_sections`). The request's refusal (Denied), with the
+/// record's code and, for a record list past its bound, the record's key and the bound it passes
+/// (`fact_key`, `count`, `limit_count`), for a record no snapshot part could carry its key and its
+/// bytes (`actual_bytes`, `limit_bytes`); `None` when every record passes. Pure.
 fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostError> {
     let in_effect = applied.config.manifest();
     std::iter::once(overrides_record(applied.config.override_rows()))
@@ -2349,7 +2369,7 @@ fn settings_records_refusal(applied: &AppliedSettings) -> Option<RuntimeHostErro
             in_effect.parameter_section_fact_record(section, 0, OriginModule::Runtime)
         }))
         .find_map(|record| {
-            record.validate().err().map(|error| {
+            record.validate_for_append().err().map(|error| {
                 RuntimeHostError::request(
                     error.code(),
                     ConfigHostLocation::ConfigureSettings,

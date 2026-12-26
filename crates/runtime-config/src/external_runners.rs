@@ -16,8 +16,10 @@
 //!   the
 //!   defaults file holds no runner, and a file that does not name the key renders no row and has
 //!   none. Not settable, as `store_foreground`: only a person widens the list, in the
-//!   configuration file, and the Runtime takes it at its next start, so no instruction can add a
-//!   program. No member names a working directory; the Runtime fixes it.
+//!   configuration file, and the Runtime takes it at its next start or (Workflow #501 E1) when that
+//!   file is applied while it runs (`ApplyInstanceChange` of a file that changes this section
+//!   alone), so no instruction can add a program. No member names a working directory; the Runtime
+//!   fixes it.
 //! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
 //!   host keeps of what the program reports during one external step and the most one step keeps:
 //!   `level` `off`, `events` or `frames` (the events and the images), by default `events`;
@@ -182,6 +184,8 @@ pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
     default: DefaultSource::None,
     // As `store_foreground.allowed_application_ids`: only a person widens the list, in the
     // configuration file, and the Runtime takes it (and checks its files) at its next start.
+    // Workflow #501 E1: or when it applies that file while it runs, which reads the file itself
+    // again; no instruction carries a value of this key, so the key stays not settable.
     settable: Settable::No(NotSettable::ReadAtAssembly),
     reader: "#501 S2",
     since: "0.12.165",
