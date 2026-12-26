@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: the recognition pack declares no candidate layout with the requested ID.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Candidate projection was asked for a layout the loaded recognition pack does not hold, or for a repeated-anchor layout without its required fields. In this build no path reaches it.",
+      "common_causes": "None in this build. Loading a pack refuses a repeated-anchor layout without an anchor, instance limit, order, rectangle or click box. Admission refuses a select step or list reading whose layout the pack does not hold, and an observation only projects layouts taken from the pack itself.",
+      "handling": "Treat it as a broken internal invariant: keep the evidence, with the pack and the layout it names, and report a defect. Do not retry, and do not conclude from it that the pack's layout is wrong."
     },
     "candidate_feature_failed": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: a feature's target could not be evaluated or measured; the recognition error travels as the cause. SCAN-MEASURED (since 0.12.169): a target whose evaluation its sample deadline refused before it started is no feature failure of a select step's run, which reports it as candidate_sample_deadline_exceeded or candidate_sample_budget_insufficient.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Candidate projection stopped because a target that a layout feature or its anchor reads could not be evaluated, or gave no usable measurement. No partial candidate set is returned.",
+      "common_causes": "The target's recognition failed, for example an OCR or template error, a time limit, or a region that could not be placed. Less often an evaluated score has no integer milli value. An unread name or a score below its threshold is an ordinary feature value, not this failure. A frame outside the pack's coordinate space is also mapped here, but in this build page recognition refuses such a frame first.",
+      "handling": "Start with the target named in the failure text and its recognition error, and correct the model, template, region or time limit it points to. In an online observation, take the target from the failed sample row before the projection failure row; when there is none, check the layout's anchor first. Do not substitute a zero score. In a run, inputs sent before this projection stand, so check the screen before starting the run again."
     },
     "candidate_feature_provider_missing": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: the frames given do not match the layout's required sample frames.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Candidate projection refused a layout because the number of frames given is not the number the layout requires. Nothing of the layout was recognized.",
+      "common_causes": "An online observe takes at most 25 frames. A page layout that needs several frames, and whose whole series no longer fits after the layouts declared before it, is tried on the current frame alone and refused. The check also covers more than five frames and a repeated capture, but in this build pack loading bounds the frames and no caller passes one capture twice.",
+      "handling": "Read the projection failure row: its coverage gives the frames provided and required. The observation is partial and its other rows stand. Repeating it with the same package gives the same result. Reduce the frames that the page's layouts sample, or declare this layout before the others, or judge it through a select step, which captures the frames its layout needs."
     },
     "candidate_sample_geometry_changed": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: a sample frame's geometry differs within the transaction.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A frame in a candidate layout's sample set differed in width or height from the frame being projected, so no candidate set was produced. No path in this build reaches this refusal.",
+      "common_causes": "None in this build. A select step and an online observe refuse such a frame first with candidate_sample_page_or_geometry_changed, and offline observe refuses a set of --scene files of different sizes with validation_failed before it evaluates anything.",
+      "handling": "Seeing this code means an internal invariant broke. Keep the frames and the run or observation record and report a defect. Do not retry, and draw no conclusion about the screen from it. For a real change of size or rotation, follow candidate_sample_page_or_geometry_changed instead."
     },
     "candidate_sample_record_failed": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "No candidate projection: recording a candidate sample evaluation failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An online page observation could not keep the evidence row of a candidate sample, so it stopped projecting that candidate layout. The observation is partial and holds no candidate set for the layout.",
+      "common_causes": "The candidate samples of the page's layouts, with room kept for this failure row, exceed 256 rows or 64 KiB in the public or the controlled fact collection. Encoding a row may also fail.",
+      "handling": "Read the candidate_projection_failure row for the layout and the omitted counts of the facts. Observing the same page again is likely to end the same way: reduce the slots, features or samples of the page's layouts, or project the saved frames with offline observe, which keeps no sample rows. The observation itself sent no input; for a Lab operation, read its record for its own input before repeating it. A task run reports a refused recording or a passed sample deadline under other codes, such as candidate_sample_deadline_exceeded."
     },
     "candidate_search_incomplete": {
       "category": "error",
@@ -232,12 +232,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A locate OCR target's detection found more boxes than the model folder's max_boxes, and the dropped boxes could change the conclusion: no block matched (Workflow #396 REC-1), or a block matched and the target declares unique (Workflow #396 REC-2). A layout's shared read (stage text_read_shared, Workflow #396 REC-8) fails with it when it had more blocks to recognize than max_boxes: every detected block, or, when the read named the name boxes it serves (Workflow #463 SEL-GRID G1, since 0.12.76), only the blocks whose centre lies in one. count is the number of boxes detected, limit_count the folder's max_boxes, and requested, present only for a read that named name boxes, the number of those served blocks, the count that was over max_boxes. An evaluation error.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An OCR read had, or may have had, more text boxes to recognize than the model folder's max_boxes, and the boxes left unread could change the answer. The read was refused; this is not a miss.",
+      "common_causes": "At stage text_locate_evaluate, boxes were dropped and either no box matched or the target declares unique. At stage text_read_shared, a candidate layout's shared read had too many boxes or line strips to recognize. For the text of an unknown screen, a word matched but boxes were dropped, or the matched word lay outside the target's cells, so nothing tells whether boxes were dropped.",
+      "handling": "Read target_id, stage, count and limit_count, and requested when present: it is then the number that was over the limit. When an unknown screen's text was read and a word was found, the code comes without these values; look at the screen's text_target and its read in the run diagnostics. Narrow the target's region, or the name boxes of the layout; a text_target must read the whole frame, so remove its cells instead. Otherwise raise detector.max_boxes in the OCR model folder's model.json, which is read when the Runtime starts. Conclude neither absence nor uniqueness from this read."
     },
     "target_match_not_unique": {
       "category": "error",
@@ -258,12 +258,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A target that declares unique did not pass: a second place scores at least the best match's score minus margin_milli (Workflow #396 REC-2). For a template, a position whose box does not intersect the best match's and that meets the target's own acceptance condition; for a locate OCR target, another block whose text matches, its confidence counted as 0 when absent. Scores are in milli, rounded down. Carried as the target evaluation's failure; a guard refuses its input with it as the cause.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A target that declares unique would have passed, but a second place scored no lower than the best match less margin_milli, so the target did not pass.",
+      "common_causes": "The template also fits a place that does not overlap the best match, even one below its own threshold, or another OCR block also holds the expected text, its confidence counted as 0 when absent. The screen may show two alike controls, or margin_milli may be wide for this target.",
+      "handling": "Read target_id and target_kind and compare score_milli with second_score_milli; for a template or a located text the target's row in the run diagnostics gives the place of the second one (second_rect). Narrow the search region, use a more distinctive template or expected text, or lower margin_milli if the second place is no real rival, and then check the target on the saved frame. A guard that refused for this reason sent no input; do not press the best match by hand instead. An OCR region whose anchor fails this way is reported as ocr_region_unresolved."
     },
     "target_match_search_incomplete": {
       "category": "error",
@@ -368,12 +368,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recognition target declares semantics this build cannot evaluate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A target that a game root names for unknown screens cannot do the read asked of it, so nothing was read by it: text_target does not read the whole frame block by block, or an icon target is no template target.",
+      "common_causes": "The game root was placed without passing the tools' check, which refuses such targets. The code appears when a run deals with a screen no page is recognised on, or, for text_target, when the offline unknown-screen probe reads a saved frame. A target that a pack's schema does not support is refused while the package loads, under resource_declaration_invalid or contained_task_admission_failed instead.",
+      "handling": "Compare text_target and icon_targets under unknown_screen in the root's interrupts.json with the targets of the feature package. text_target needs an OCR target over the full frame whose locate detects blocks and whose line merge gap_factor is at most 2; an icon needs a template target. Correct the name or the target, run actinglab standard-pack check and place the root again. Until then a run presses nothing by a wrong text_target and leaves the screen (contained_task_unknown_screen_left with this cause), and passes over a wrong icon. Repeating the run does not help."
     },
     "recognition_pack_provider_missing": {
       "category": "error",
