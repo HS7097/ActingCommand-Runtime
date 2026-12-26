@@ -3062,7 +3062,7 @@
       "handling": "If it appears, an internal call into the state store is wrong. Keep the daemon output, the ledger and the state database, report a defect and do not repeat the operation; no configuration or request sets these keys. Nothing was read or written under the refused key. For a stored document that does not pass its check, follow state_document_invalid."
     },
     "state_migration_content_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -3222,7 +3222,7 @@
       "handling": "Nothing writes the missing record back, so a restart fails the same way, also after a live read halted the Runtime (host_halted true on its receipt; the read itself changed nothing). Keep the database, which also holds the ledger, and its key. For read_catalog_migration, go back to a verified backup of the whole state root; check-config makes the same lookup and shows whether the record is there. For migrate_state_document, the attempted migration was rolled back, and the stored catalog is the one the file names: find out where the catalog store's active.json came from, move it aside without deleting it, and run check-config. If that answers catalog_active_source_mismatch, the ledger does not hold this catalog as active, and a verified backup of the whole state root is needed. Do not insert a record by hand."
     },
     "state_migration_schema_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
@@ -3262,7 +3262,7 @@
       "handling": "If it appears, the version constants built into the program are wrong. Keep the daemon output and the build's version, report a defect and do not retry; no configuration or request sets these versions. The refused migration wrote nothing, and nothing else follows from the code."
     },
     "state_migration_state_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-state",
       "layer": "store",
