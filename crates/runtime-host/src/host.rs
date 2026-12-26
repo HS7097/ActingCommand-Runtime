@@ -2568,6 +2568,8 @@ impl RuntimeHost {
             #[cfg(test)]
             rung_step_check_hook_for_test: Mutex::new(None),
             #[cfg(test)]
+            renewal_refusal_for_test: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
             contained_settlement_unrecorded_for_test: config
                 .contained_settlement_unrecorded_for_test,
             #[cfg(test)]
@@ -5297,6 +5299,17 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// LADDER-RENEW, test builds: where a test sets the refusal the next renewal of a Runtime-held
+    /// lease meets in the scheduler's place. A handle of its own, so that a fake device can set it
+    /// between two steps of a climb.
+    #[cfg(test)]
+    pub(crate) fn renewal_refusal_for_test(
+        &self,
+    ) -> RuntimeHostResult<Arc<Mutex<Option<SchedulerError>>>> {
+        let shared = self.shared_ref(HostLocation::RenewHeldLease)?;
+        Ok(Arc::clone(&shared.renewal_refusal_for_test))
+    }
+
     /// Workflow #427-A fix 1, test builds: whether a policy dispatch could go to the instance
     /// `instance_alias` names now (the admission's occupancy: no holder, no eligible waiting
     /// claim, no registered policy run and no takeover cooldown).
@@ -6653,6 +6666,23 @@ impl RuntimeHost {
                 .map(|lease| lease.kind()),
             queued,
         ))
+    }
+
+    /// LADDER-RENEW, test builds: when the lease the instance `instance_alias` names is held under
+    /// ends, on the Runtime's monotonic clock; `None` for a free instance.
+    #[cfg(test)]
+    pub(crate) fn active_lease_end_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(HostLocation::ReadHostKey)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.scheduler, HostLocation::ReadHostKey)?
+            .active_lease(instance_id)
+            .map(|lease| lease.token().expires_at_monotonic_ms()))
     }
 
     /// Workflow #369 S1: a renewal of a Runtime-held lease (Q-5).
@@ -8480,6 +8510,10 @@ struct HostShared {
     /// gate's rerun.
     #[cfg(test)]
     rung_step_check_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// LADDER-RENEW, test only: the refusal the next renewal of a Runtime-held lease meets in the
+    /// scheduler's place.
+    #[cfg(test)]
+    renewal_refusal_for_test: Arc<Mutex<Option<SchedulerError>>>,
     /// #411 A65 (Codex's counterexample on #420), test only: see
     /// [`RuntimeHostConfig::with_contained_settlement_unrecorded_for_test`].
     #[cfg(test)]
