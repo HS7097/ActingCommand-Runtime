@@ -39,11 +39,11 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2407 |
+| `common_causes` and `handling` both written | 2499 |
 | one of the two written, the other `TBD` or empty | 4 |
-| neither written (`TBD` or empty) | 1694 |
-| `settled` | 1740 |
-| `pending` | 2365 |
+| neither written (`TBD` or empty) | 1602 |
+| `settled` | 1834 |
+| `pending` | 2271 |
 | all active codes | 4105 |
 
 ## By owner
@@ -55,7 +55,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab](actinglab.md) | 48 | 46 | 46 | 0 |
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
 | [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
-| [artifact-store](artifact-store.md) | 78 | 78 | 20 | 18 |
+| [artifact-store](artifact-store.md) | 78 | 78 | 53 | 53 |
 | [contract](contract.md) | 963 | 923 | 923 | 923 |
 | [device](device.md) | 40 | 40 | 39 | 37 |
 | [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
@@ -73,10 +73,10 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [resource-tooling](resource-tooling.md) | 119 | 117 | 41 | 0 |
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 12 | 12 | 12 | 12 |
-| [runtime-database](runtime-database.md) | 51 | 51 | 17 | 16 |
+| [runtime-database](runtime-database.md) | 51 | 51 | 45 | 44 |
 | [runtime-host](runtime-host.md) | 1305 | 1219 | 429 | 47 |
-| [runtime-state](runtime-state.md) | 176 | 176 | 0 | 0 |
+| [runtime-state](runtime-state.md) | 176 | 176 | 31 | 31 |
 | [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4273 | 4105 | 2407 | 1740 |
+| all | 4273 | 4105 | 2499 | 1834 |

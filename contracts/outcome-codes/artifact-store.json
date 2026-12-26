@@ -200,12 +200,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.123",
-      "description": "#503 SEAL-KEEP: the store could not keep the staging file of a stream whose seal read back other bytes than it wrote; a secondary cause of that artifact_hash_mismatch, which stays non-fatal and fails only the stream's owner. At seal_artifact_quarantine the file was not moved into the store's seal-quarantine folder and was removed as before; at cleanup_artifact_quarantine it was kept and an older kept file could not be removed, so the folder holds more than its 8 files until a later seal removes them.",
-      "common_causes": "The seal-quarantine folder below the artifact store's root cannot be created, listed or written (access denied, a file of that name, a full volume), or another program holds the staging file or an old kept file open.",
-      "handling": "Nothing to do for the run, which failed with the mismatch. To keep the next mismatched staging file, let the Runtime write the seal-quarantine folder below the artifact store's root and close any program that holds a file in it."
+      "description": "After a seal mismatch, the store failed to quarantine the staged file or to remove an excess file from quarantine.",
+      "common_causes": "The writer lock was poisoned, quarantine setup or the rename failed, or removal of an excess file failed for a reason other than absence.",
+      "handling": "Keep the primary seal mismatch. For a failed move check staging cleanup; for failed pruning check retained files and access. The quarantine error alone does not halt the host. If host_halted is true, check for another fatal cause such as failed staging cleanup before restart. Do not promote or purge the files."
     },
     "artifact_read_allocation_failed": {
       "category": "error",
@@ -220,12 +220,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact read allocation failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store's complete-buffer reader would fail if it could not reserve space for the next chunk. Current commands read ranges or use a different complete-read path.",
+      "common_causes": "An exact reservation for a larger buffer failed after a chunk was read, possibly because memory was scarce.",
+      "handling": "Preserve the build, requested bound, reference length and allocation diagnostic. If a shipped command returns this code, report the unexpected complete-reader path. Do not retry a write or assume a partial buffer is usable."
     },
     "artifact_read_budget_exceeded": {
       "category": "error",
@@ -260,12 +260,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact read material limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The complete-buffer reader would reject a size or capacity beyond its allowed bound. Current commands use other readers and do not return this guard directly.",
+      "common_causes": "A referenced length might exceed the buffer allowance, or a checked length or capacity could exceed its limit. The forensic helper rejects invalid maximums before entering this reader.",
+      "handling": "Keep the reference length, requested bound and build. Report this code from a shipped command as an unexpected reader path. Do not raise unrelated settings or truncate bytes to claim a verified result."
     },
     "artifact_restore_budget_exceeded": {
       "category": "error",
@@ -280,12 +280,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact restore budget exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline restore reached its shared deadline while checking or copying an artifact. The command checks cumulative bytes before entering the store.",
+      "common_causes": "Earlier maintenance work or slow source reads may have used the built-in 120 seconds. The command checks its fixed 512 MiB cumulative byte limit first under a different code.",
+      "handling": "Keep the incomplete target inactive for inspection. Check the source, storage latency, earlier copies and any staging cleanup error. The command's limits are fixed. After correcting the cause, run a new restore to a fresh destination and verify it before activation."
     },
     "artifact_root_failed": {
       "category": "error",
@@ -400,12 +400,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports capacity admission already installed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A second capacity owner would be refused. This build installs an owner once per fresh store, including when copying a binding into a separate export store.",
+      "common_causes": "The same store would have to receive two installation calls. Reusing an owner in a different, newly opened store does not meet that condition.",
+      "handling": "Preserve startup records, store identity and the first and second registration sites. Report a duplicate initialization defect. Do not replace the owner or retry registration; verify the binding after a corrected startup."
     },
     "capture_pipeline_not_paused": {
       "category": "error",
@@ -440,12 +440,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports capture pipeline paused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pipeline would reject an ordinary frame while paused. Task capture polls until the pause clears or supplies a terminal pin; single-frame observers start unpaused.",
+      "common_causes": "An unpinned frame would have to reach the paused pipeline after the retained-error and duplicate checks. Current producers prevent this combination.",
+      "handling": "Preserve the frame index, pause transitions, pin and original refusal. Report an ordering defect; do not add a pin or resubmit the frame. If host_halted is true, reconcile frame records and correct the defect before restart."
     },
     "duplicate_frame_index": {
       "category": "error",
@@ -460,12 +460,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports duplicate frame index.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pipeline would reject a second frame under an existing index. Task capture advances the index even on failure; each monitor or read-only capture starts a new pipeline.",
+      "common_causes": "The same pipeline would need to receive an index it already registered, contrary to the current capture producers' index allocation.",
+      "handling": "Keep the build, frame indices, original context and any persistence events and report an internal indexing defect. Do not resubmit or renumber a frame. If host_halted is true, reconcile stored material before restart."
     },
     "evidence_archive_hash_mismatch": {
       "category": "error",
@@ -480,12 +480,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive hash mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline evidence replay verified the ZIP internally but its whole-file SHA-256 differed from the supplied digest.",
+      "common_causes": "The file may belong to another receipt or its bytes may have changed after the digest was recorded.",
+      "handling": "Reject the copy. Check the exact ZIP and expected digest against the original external receipt. Obtain a verified copy without changing the receipt or repeating the recorded task."
     },
     "evidence_archive_invalid": {
       "category": "error",
@@ -500,12 +500,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline evidence verification could not open the ZIP structure or an indexed member, or found a prohibited directory entry.",
+      "common_causes": "The ZIP reader may reject a damaged or unsupported archive, or the producer may have included explicit directory records.",
+      "handling": "Check that the selected file is the intended evidence ZIP with file entries only. Obtain a valid copy and verify it against the original receipt before use."
     },
     "evidence_archive_mismatch": {
       "category": "error",
@@ -580,12 +580,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would reject an unsynced staging ZIP or linked output. This build cannot reach either sync without a committed summary for its debug run.",
+      "common_causes": "Syncing the finished ZIP could fail, or reopening and syncing the linked output could fail after removal of the staging name.",
+      "handling": "Keep the build, sync diagnostic, both paths and any export records. Report the unexpected path and treat unsynced output as unverified. If host_halted is true, resolve the storage failure and reconcile cleanup before restart."
     },
     "evidence_archive_write_failed": {
       "category": "error",
@@ -600,12 +600,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence archive write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would stop on a staging-file or ZIP write error. Current Lab exports fail the capture summary check before any ZIP is opened.",
+      "common_causes": "Temporary creation could fail for a reason other than a name collision, or member creation, writing, flushing, seeking or finishing the ZIP could fail.",
+      "handling": "Preserve the build, original write or ZIP error and any temporary file or failure event. Report an unexpected exporter path. If host_halted is true, correct storage and reconcile cleanup before restart. Do not use a partial ZIP or repeat the debug run."
     },
     "evidence_artifact_evicted": {
       "category": "error",
@@ -640,12 +640,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence artifact eviction failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The entry builder would reject a required frame whose eviction was recorded as failed. This build lacks the matching debug-run summary needed to reach that check.",
+      "common_causes": "The first matching eviction observation would contain a validated terminal event with a failed disposition.",
+      "handling": "Keep the eviction intent, terminal event, original frame reference and build. Report an unexpected builder invocation and check actual file status independently. If host_halted is true, reconcile retention state before restart. Do not replay the task."
     },
     "evidence_artifact_invalid": {
       "category": "error",
@@ -720,12 +720,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence content hash mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline verification found that the digest of the manifest's ordered entry list differed from its declared content hash.",
+      "common_causes": "The stored aggregate digest may be stale, or the ordered entry metadata may have changed despite matching member bytes.",
+      "handling": "Compare the canonical entry list and its order with the original manifest. Reject the archive until a trusted copy passes both internal and whole-ZIP checks."
     },
     "evidence_count_mismatch": {
       "category": "error",
@@ -760,12 +760,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence count overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The archive reader and exporter guard conversions to 64-bit counts and the final addition of one archive. Current host widths and validated counts exclude overflow.",
+      "common_causes": "A conversion would require a value larger than an unsigned 64-bit integer or a completion count already at that maximum. Current host widths and capture summary bounds prevent these cases.",
+      "handling": "Preserve the build, input size, frame and pin totals and failing operation. Report a counting invariant defect rather than reducing data or retrying. If host_halted is true, check for existing archive and ledger records before restart."
     },
     "evidence_entry_collision": {
       "category": "error",
@@ -820,12 +820,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence entry missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay found a manifest entry whose path is absent from the ZIP's non-manifest members.",
+      "common_causes": "A listed member may be missing or stored under another name.",
+      "handling": "Compare the declared path with the ZIP member names from the same export. Reject the incomplete archive and obtain a verified copy; do not fabricate an empty entry."
     },
     "evidence_entry_path_invalid": {
       "category": "error",
@@ -840,12 +840,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence entry path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The offline verifier rejected a ZIP member or a declared entry whose path was not a permitted relative evidence or screenshot path.",
+      "common_causes": "The name was outside the evidence/ or screenshots/ prefix, or contained a backslash or a non-normal path component.",
+      "handling": "Check member names and the manifest together. Reject the archive if names use a backslash, an absolute path, a disallowed prefix or an invalid component. Obtain a verified copy; do not extract the suspect entry."
     },
     "evidence_entry_set_mismatch": {
       "category": "error",
@@ -860,12 +860,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence entry set mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The verifier found an undeclared ZIP member after locating and checking every entry listed in the evidence manifest.",
+      "common_causes": "The ZIP contained a non-manifest member absent from the declared entry list.",
+      "handling": "Compare the complete member inventory, excluding the manifest itself, with the declared list. Reject unexpected content and obtain a matching archive and receipt."
     },
     "evidence_event_invalid": {
       "category": "error",
@@ -880,12 +880,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence event invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would stop if a projected event could not be encoded as a JSON line. This build refuses the debug run for lack of a matching capture summary first.",
+      "common_causes": "The per-event serializer would have to fail on a projected value after the authoritative summary and event checks had passed.",
+      "handling": "Preserve the build, original event sequence, projection and serializer error and report an unexpected exporter path. If host_halted is true, reconcile the ledger before restart. Restart loses the debug context; do not rerun the task or omit the event to recreate the export."
     },
     "evidence_json_invalid": {
       "category": "error",
@@ -940,12 +940,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence ledger missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay could not find the required evidence/events.jsonl member in the ZIP.",
+      "common_causes": "The archive omits the events file or stores it under a different member name.",
+      "handling": "Check the exact events member name and the original archive inventory. Obtain a complete verified copy. A missing file does not establish that the recorded task never ran."
     },
     "evidence_manifest_invalid": {
       "category": "error",
@@ -980,12 +980,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence manifest missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence verifier found no evidence/manifest.json member in the ZIP.",
+      "common_causes": "The archive may omit the manifest or use a different member name.",
+      "handling": "Check the ZIP inventory and export receipt. Obtain the matching complete archive; do not reconstruct the manifest from the remaining members."
     },
     "evidence_output_collision": {
       "category": "error",
@@ -1000,12 +1000,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence output collision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would refuse an occupied output name before staging or on publication. Current Lab exports stop at the earlier capture summary check.",
+      "common_causes": "The normalized destination could already exist, or another writer could claim it before the verified ZIP is linked.",
+      "handling": "Preserve the build, original destination, any staged copy and prior receipts. Report an unexpected export attempt. If host_halted is true, reconcile both names before restart. Do not overwrite or rename the existing file to force another attempt."
     },
     "evidence_output_failed": {
       "category": "error",
@@ -1020,12 +1020,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence output failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would stop if the output parent could not be created after capacity admission. This build checks the debug run's missing summary first.",
+      "common_causes": "An inaccessible parent or a file occupying a directory component could prevent directory creation.",
+      "handling": "Keep the build, requested destination, directory-creation error and any partially created parents. Report the unexpected exporter path. If host_halted is true, resolve the storage issue and check the ledger before restart. Do not rerun the task."
     },
     "evidence_output_invalid": {
       "category": "error",
@@ -1040,12 +1040,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence output invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would reject a destination it cannot resolve to a parent and UTF-8 filename and path. The Lab command stops earlier without a matching capture summary.",
+      "common_causes": "The filename or parent could be unavailable, or the current directory, canonical parent or complete path could not be represented as required.",
+      "handling": "Preserve the build, original destination, operation and path-resolution diagnostic. Report an unexpected export path. If host_halted is true, check any partial parent directories and committed records before restart. Do not regenerate the run."
     },
     "evidence_package_invalid": {
       "category": "error",
@@ -1080,12 +1080,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence pinned mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline replay found that a screenshot's pin reason, the totals by reason or the missing-pin list disagreed with the validated pin records.",
+      "common_causes": "A screenshot's pin reason may disagree with the authoritative mapping, or the per-reason totals or sorted missing list may differ from the pins.",
+      "handling": "Compare each frame and reason with the committed pins, persisted screenshot references and missing list. Keep genuine gaps explicit; reject inconsistent evidence."
     },
     "evidence_retention_observation_invalid": {
       "category": "error",
@@ -1100,12 +1100,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence retention observation invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would reject a malformed eviction observation before classifying the frame. This build's debug run lacks the summary required to assemble entries.",
+      "common_causes": "An observation could have invalid event order or coverage, or contain only one of a terminal event and its disposition.",
+      "handling": "Preserve the build, intent, terminal event and projection cutoff. Report an unexpected retention projection and check the first failure. If host_halted is true, reconcile the ledger before restart. Do not infer deletion or remove the frame."
     },
     "evidence_screenshot_invalid": {
       "category": "error",
@@ -1120,12 +1120,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence screenshot invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Offline verification found a repeated screenshot path or a screenshot reference inconsistent with entry bytes, retention class or the run's identity.",
+      "common_causes": "Two screenshots may name the same archive path, or the reference may disagree with the member's length or hash, the retention class or the run and correlation links.",
+      "handling": "Compare unique screenshot paths and original frame references with the entry digests and run identity. Reject mismatches; do not substitute an image from another run."
     },
     "evidence_screenshot_missing": {
       "category": "error",
@@ -1180,12 +1180,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence temp cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter would report an unlink error after linking a verified ZIP. This build stops before staging because the debug run lacks a matching capture summary.",
+      "common_causes": "Removal of the temporary name could fail after hard-link creation, even if the final output was already accessible.",
+      "handling": "Preserve both names, the build, initial unlink error and any secondary rollback error. Report an unexpected publication. If host_halted is true, reconcile filesystem and export records before restart. Do not delete linked files or resubmit the run."
     },
     "evidence_temp_exhausted": {
       "category": "error",
@@ -1200,12 +1200,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports evidence temp exhausted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The exporter guards against 1,024 consecutive temporary-name collisions. The current Lab command lacks the matching capture summary needed to start that search.",
+      "common_causes": "Every exclusive creation attempt would have to report that the proposed temporary file already exists.",
+      "handling": "Preserve the build, attempted destination and staging inventory. Report an unexpected name-search failure and check competing ownership. If host_halted is true, reconcile files and records before restart. Never purge staging files or replay the task on this evidence."
     },
     "evidence_terminal_invalid": {
       "category": "error",
@@ -1240,12 +1240,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame material hash mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store guards against a PNG or published reference differing from the original frame's size or SHA-256. This build preserves the original bytes and checks the stored object first.",
+      "common_causes": "A publisher would have to return a reference for other bytes, or the retained material would have to disagree with the recorded identity despite the earlier checks.",
+      "handling": "Preserve the original PNG identity, published reference, build and ledger records. Report a frame integrity defect. If host_halted is true, reconcile any publication before restart and verify the original bytes afterward. Do not recapture the action."
     },
     "frame_material_unavailable": {
       "category": "error",
@@ -1280,12 +1280,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame spill material pending.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Spill cleanup would stop if retained frames still needed publication. Task cleanup follows the full persistence pass, and single-frame callers persist their frame first.",
+      "common_causes": "A caller would have to reach cleanup with a retained, unpersisted frame despite the preceding publication checks.",
+      "handling": "Keep pending frame identities and any publication events and report a cleanup-order defect. Do not force release or resubmit a write. If host_halted is true, reconcile the original references before restarting and verify stored material afterward."
     },
     "frame_store_budget_floor_applied": {
       "category": "warning",
@@ -1300,12 +1300,12 @@
         "memory_floor_bytes": "required",
         "operation": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.12",
-      "description": "The frame store's memory sample left a budget below the floor after the OS reserve (zero included: available or total memory at or below os_reserve_bytes), so the store opened, or refreshed its budget, on the floor frame_store.floor_mem_bytes (default 256 MiB, never above max_mem_bytes) instead of failing with frame_store_usage or on its watermarks (#411 A67). memory_total_bytes and memory_available_bytes are the sample, memory_reserve_bytes the OS reserve and memory_floor_bytes the floor. A sample that leaves at least the floor is used unchanged.",
-      "common_causes": "The host's available memory below the 2 GiB OS reserve when a capture opens its frame store: another large process on the host, or the Runtime's own start-up recovery holding memory while the daemon-start preparation captures.",
-      "handling": "Nothing fails: the capture frame stores work on the floor budget, and the warning is recorded again only after the budget has left the floor and come back to it. Free memory on the host; the next refresh that samples enough leaves the floor."
+      "description": "The frame store used its effective memory floor because the sampled budget after the OS reserve was below that floor.",
+      "common_causes": "After the built-in 2 GiB reserve, the lower of sampled available and total memory left less than 256 MiB. The current Runtime uses that floor without a separate maximum.",
+      "handling": "Compare memory_available_bytes and memory_total_bytes with memory_reserve_bytes and memory_floor_bytes. Continue on the floor and reduce host pressure if needed; a sufficient later sample clears it."
     },
     "frame_store_device": {
       "category": "error",
@@ -1420,12 +1420,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store usage.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The frame store guards its budget, history window and frame indices against invalid use. Current callers supply built-in limits, a fresh store and indices from recorded frames.",
+      "common_causes": "A violation would require inconsistent internal settings, an invalid history window or a missing or discarded frame index. Low sampled memory alone selects the floor and does not cause this error.",
+      "handling": "Preserve the build, operation, computed budget, history and frame indices. Report an internal store invariant defect; do not change ledger buffer ratios or repeat publication. If host_halted is true, reconcile any issued references before restart and check memory sampling afterward."
     },
     "frame_store_watermarks_invalid": {
       "category": "error",
@@ -1460,12 +1460,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports invalid frame store config.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pipeline would reject invalid frame-store settings after checking cadence. Current programs construct the store first from the same valid defaults.",
+      "common_causes": "A different invalid configuration would have to reach pipeline setup despite earlier store validation. The Runtime does not apply Lab package overrides.",
+      "handling": "Preserve the build, full validation diagnostic and store and pipeline inputs. Report an internal setup defect instead of changing package or ledger settings. If host_halted is true, verify startup and capture readiness after a corrected restart."
     },
     "invalid_pressure_skip": {
       "category": "error",
@@ -1500,12 +1500,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports missing frame context.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A capture pipeline lookup would fail if a stored frame lacked its original write context. This build registers each context before insertion and does not remove it.",
+      "common_causes": "An internal association would have to break between the pipeline's context map and an index used for pressure recovery, publication, recognition, pin reporting or a similarity record.",
+      "handling": "Preserve the build, frame indices, original event links and any earlier publication error. Report an internal association defect. If host_halted is true, reconcile the ledger and original references before restart. Do not substitute another frame or retry the input."
     },
     "screenshot_directory_failed": {
       "category": "error",
@@ -1560,12 +1560,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports sha256 invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evidence verifier rejected the expected ZIP digest before reading the file because it was not a valid lowercase SHA-256 value.",
+      "common_causes": "After an optional sha256: prefix, the value did not contain exactly 64 lowercase hexadecimal digits.",
+      "handling": "Copy the whole-ZIP digest from the matching external receipt, with or without the lowercase prefix. Correct the input before verification; do not derive a replacement from the suspect ZIP."
     }
   },
   "locations": {
