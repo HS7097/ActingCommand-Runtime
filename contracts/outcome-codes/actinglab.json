@@ -225,12 +225,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A frame that the evidence of actinglab recognition-regression references is not a PNG image, or its material does not read for another reason than its absence, or its PNG does not decode. Nothing was compared. A frame whose material is gone is not this error: it is listed as material_missing.",
-      "common_causes": "The frame's material was replaced or damaged.",
-      "handling": "Check the state root's artifact store; replay another run."
+      "description": "actinglab recognition-regression found a referenced frame with recorded targets but could not read its stored material as a verified PNG. The comparison stopped without a result and nothing was written.",
+      "common_causes": "The stored file could not be read, for example because it is locked or access is denied, its length or digest does not match the ledger's reference, or its verified bytes do not decode as a PNG. A reference whose recorded media type is not PNG is refused earlier, when the ledger opens, as recognition_regression_ledger_unreadable; that reason here means an internal check failed.",
+      "handling": "Read the message: it names the frame reference and what failed. Check that file in the state root's artifact store: access and locks first, then its length and digest against the ledger's reference. Do not replace the stored file. If it is damaged, compare with evidence that does not name this frame, or use another run. A frame that is gone is not this error: it is listed as material_missing."
     },
     "package_fmt_check_failed": {
       "category": "error",
@@ -398,12 +398,12 @@
       "values": {
         "failed_step_count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify ran every step and one or more failed. Each failed step's first failure is a cause, with its step; the report lists every failure of every step, since a step goes on after its first finding where its check can. The command exits 2 and its details are the report (Workflow #411 RV-1).",
-      "common_causes": "A declaration the production parsers refuse, a committed pin member, a pack the loader refuses or named after another package_id, a JSON file not in the canonical serialization, an applications default that names no pack, or a bundle that does not match its source.",
-      "handling": "Read failed_steps and each step's failures in the report and fix the files they name (for a format failure run actinglab package fmt --package packs/<id>), commit, then run the wrapper again, which verifies a clean worktree of the new commit."
+      "description": "actinglab resource verify accepted the checkout and ran every step, and at least one step failed. failed_step_count counts the failed steps, not their findings; the details are the whole report.",
+      "common_causes": "The running tool does not match the build manifest beside it, a declaration is refused, a committed pack or procedure manifest carries a digest member, a pack or the packs layout is not admitted, a pack file is not in the canonical format, or the bundle step refused a root file or found a bundle that differs from its source. A refused checkout is answered with its own code instead of this one.",
+      "handling": "Read the report's failed steps and every failure each one lists; the causes hold only the first of each. Fix the files they name (for a format failure run actinglab package fmt --package on that pack), commit, and verify the new commit with a new work directory and a new report path. For a failure of the tools step use a complete Tools build; the repository is not at fault. Do not use the zip or other files of this run's work directory."
     },
     "resource_verify_output_exists": {
       "category": "error",
@@ -560,12 +560,12 @@
         "bundle_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's bundle step: the bundle package bundle wrote under --work is not its source. index_schema: bundle.json is no bundle v4 index; maintenance_differs; applications_differs: the bundled applications.json bytes, the index's game, or a game that is no directory name; source_differs: the index's source is not --source-repository at HEAD; pack_list_differs: the indexed packs are not the pack directories, or a pack's path, server or entry task differs from its source; pack_copy_differs and pack_counts_differ: a copy's files, bytes, file_count or byte_count; default_package_unmatched: a server's default_package_id names not exactly one pack of that server; root_file_differs: the bundle root's entries or a root file's bytes; root_files_unread: standard-pack check of the installed root read other root files or another number of packs (Workflow #411 RV-1).",
-      "common_causes": "A file in a pack directory that package bundle does not copy (it copies control.json and resources/ only); a file changed while the bundle was written; a fault of the bundle writer.",
-      "handling": "Keep a pack's files to control.json and resources/, and run the wrapper again on a clean worktree; report a mismatch the source cannot explain to the Runtime maintainers."
+      "description": "The bundle that actinglab resource verify or standard-pack build just wrote, or the root installed from it, does not match the checkout, or a file needed for that comparison could not be read. bundle_problem names the check.",
+      "common_causes": "The checkout itself can cause two: pack_copy_differs, a pack directory holds a file besides control.json and resources/, which is never copied; and pack_list_differs, a pack directory is not named by its package_id. The others (index, maintenance, applications, source, counts, root files) normally mean that a file of the checkout or the work directory changed or could not be read during the run, or a fault of the bundling tool. default_package_unmatched is refused earlier by package bundle, so here it means such a change or an internal fault.",
+      "handling": "Read path, bundle_problem and any system cause. Move the extra file out of the pack, or make the directory name and the package_id equal, commit, and run again with a new work directory and report, or a new output directory for a build. After a read failure restore access first. If the checkout does not explain the difference and nothing else touched the files, keep the work directory and report a fault of the bundling tool. Do not use the zip or the installed root of this run."
     },
     "resource_verify_readback_mismatch": {
       "category": "error",
@@ -642,12 +642,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "actinglab standard-pack build could not write a file of its product into --out under its .part name (the copy of the steps' zip, SHA256SUMS, build.json) or rename it to its final name, found a final name taken, or found the steps' zip changed since they read it back; the cause is the OS failure where there is one. The files already written stay; nothing is deleted (Workflow #464 P2).",
-      "common_causes": "The disk is full; the directory is read-only or locked; another program changed the work directory during the build.",
-      "handling": "Free space or choose a writable directory, then build again into a new directory."
+      "description": "Every step of actinglab standard-pack build passed, but its product (the zip, SHA256SUMS and build.json) could not be completed in the output directory. Files already written stay there; nothing is deleted.",
+      "common_causes": "The steps' own zip was gone, unreadable or changed when it was to be copied, a .part file could not be written, or a final name was already taken or could not be renamed to: for example a full disk, a locked or read-only directory, or another program working there. A missing zip record, a zip whose index or interface declaration does not read, or a missing commit, tree or tool digest is ruled out by the steps that passed; it means an internal check failed.",
+      "handling": "Read path and the system cause. build.json is renamed last, so a directory without it holds no complete product: do not place or hand out the zip, SHA256SUMS or .part files in it. Free space, fix access or stop the other program, then build again into a new or empty directory; the command refuses one that already holds files. If there is no system cause and path is not the zip in the work directory, keep the directory and report a defect."
     },
     "resource_build_readiness_refused": {
       "category": "warning",
@@ -658,12 +658,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.63",
-      "description": "actinglab standard-pack build wrote its product, and the resource tooling's readiness function, called as standard-pack ready --root calls it, refused the installed root the steps laid out, <out>/work/installed/<game>/, which path names. Its cause is the refusal's own code (validation_failed for a root that is no longer there or cannot be read, standard_pack_root_invalid for a root file the structure check refuses, package_invalid). The answer carries no readiness: its readiness_refused is the refusal and this warning is in its warnings. The build succeeded: it exits 0 and its product stands (Workflow #463 S3-7).",
-      "common_causes": "Another program removed or changed the build's work directory after the steps had checked it; the disk could not be read.",
-      "handling": "The zip, SHA256SUMS and build.json are complete. Judge the readiness with actinglab standard-pack ready --root on the installed root once it can be read again, or build again into a new directory."
+      "description": "actinglab standard-pack build wrote its complete product, but the readiness judgment refused the installed root in the build's work directory. The build still succeeded; no readiness was judged.",
+      "common_causes": "The bundle step had just checked and accepted the same root, so another program probably removed, changed or locked files under path after that check, or a read of them failed.",
+      "handling": "The zip, SHA256SUMS and build.json are complete; do not change the resource repository because of this warning. Read the refusal in the answer and see what touched the root at path. Then judge that root with actinglab standard-pack ready --root, or build again into a new directory. Until then treat the packs' readiness as unknown. If nothing touched the root and the refusal comes back, report a defect."
     },
     "resource_regression_failed": {
       "category": "error",
@@ -688,12 +688,12 @@
       "values": {
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "#463 RC-1 fix round 1 (contracts/resource-regression-case.md, the operation): count cases of the run are partial: what of them ran passed and something did not run (an expectation this version does not evaluate, text recognition without a model, target consensus over several frames). Never passed silently: the run answers this warning once, in its warnings, beside the rows, and writes its developer line. A run with partial and no failed cases succeeds, exit 0 on actinglab's own line and on the --via line; with failed cases it is among the warnings of the refusal resource_regression_failed's details.",
-      "common_causes": "The cases declare expectations the runner does not evaluate yet (entry, prerequisite, step, terminal_outcome, terminal_effect, error_page, after, observe.candidates), or the Lab has no OCR model for a text target.",
-      "handling": "Nothing to do for an expectation this version does not evaluate. Run with --case, --package-id or --game to list the partial cases' rows and the words of what did not run; install the OCR model to evaluate text targets."
+      "description": "In a run of actinglab resource regression, count cases are partial: at least one check of the case passed, none failed, and at least one did not run. Partial cases fail nothing and are not counted as passed.",
+      "common_causes": "The case also declares an expectation that this version reads but does not evaluate, or one of its page or target checks needs text recognition while offline OCR is unavailable to the Lab. A case whose package needs several frames is not partial: none of its page and target checks runs, so it counts as not_run.",
+      "handling": "Treat the checks that did not run as untested. For an expectation that this version does not evaluate there is nothing to do, and running again changes nothing. For a check that needs text recognition restore the Lab's offline OCR and run again. If no case failed, the answer lists the cases only when --game, --case or --package-id is given; if one failed, it lists at most 10 cases, failed ones first. Narrow the selection to see which checks did not run."
     },
     "resource_check_release_retired": {
       "category": "error",

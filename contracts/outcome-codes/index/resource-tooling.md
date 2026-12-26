@@ -10,71 +10,71 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 | `adopt_refused` | error | none | 0.12.61 | active | settled | written | Lab rejected a proposed standard pack adoption during source, decision or candidate checks. |
 | `adopt_template_variants_dropped` | warning | none | 0.12.139 | active | settled | written | The proposed replacement carries no template variants, while the existing variant directory has entries or could not be inspected. |
 | `adopt_warnings_not_split` | warning | none | 0.12.72 | active | settled | written | Lab could not separate adoption warnings by package. |
-| `adopt_write_failed` | error | none | 0.12.61 | active | pending | written | Workflow #464 P1 (contracts/standard-pack-authoring.md, "What it writes"): a write of actinglab standard-pack adopt failed: path where it stopped (a file or… |
-| `authoring_backup_rename_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: backup rename failed. |
-| `authoring_candidate_rename_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: candidate rename failed. |
-| `authoring_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: cleanup failed. |
-| `authoring_commit_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: commit cleanup failed. |
-| `authoring_committed_target_missing` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: committed target missing. |
+| `adopt_write_failed` | error | none | 0.12.61 | active | settled | written | standard-pack adopt stopped at path: a file operation there failed, or a root file changed after the call read it. |
+| `authoring_backup_rename_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not rename the current resource tree to its backup name. |
+| `authoring_candidate_rename_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher moved the current resource tree to backup, but could not move the checked candidate into its place. |
+| `authoring_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not rename the current resource tree to backup, and then could not remove its staging tree or journal either. |
+| `authoring_commit_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher installed the candidate and recorded Promoted, then failed to write the committed state to its journal or to remove the backup tree or… |
+| `authoring_committed_target_missing` | error | none | 0.12.0 | active | settled | written | Recovery of an earlier authoring publish read a journal marked committed, but the target resource tree was not there. |
 | `authoring_create_directory_failed` | error | none | 0.12.0 | active | settled | written | Applying an authoring draft failed while creating a destination file's parent directories. |
 | `authoring_destination_has_no_parent` | error | none | 0.12.0 | active | settled | written | A draft destination had no parent. |
-| `authoring_draft_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: draft empty. |
-| `authoring_failure_not_durable` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: failure not durable. |
-| `authoring_field_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: field empty. |
+| `authoring_draft_empty` | error | none | 0.12.0 | active | settled | written | Defensive refusal of an authoring draft with an empty file list, before any file or directory is written. |
+| `authoring_failure_not_durable` | error | none | 0.12.0 | active | settled | written | The authoring publisher failed before its promotion was recorded, and the event sink then refused the promote_failed event too. |
+| `authoring_field_empty` | error | none | 0.12.0 | active | settled | written | The authoring library refused a blank artifact_id, correlation_id, draft_id, record_id or target_label; the message names the field. |
 | `authoring_file_create_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not create a new file exclusively while copying a tree or applying draft content. |
 | `authoring_file_sync_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool wrote a new file but could not confirm its contents were synced to storage. |
 | `authoring_file_write_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool created a new file but could not finish writing its contents. |
-| `authoring_hash_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: hash metadata failed. |
-| `authoring_hash_read_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: hash read failed. |
+| `authoring_hash_metadata_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not read the metadata of an entry while hashing a candidate tree, so it has no digest of that tree. |
+| `authoring_hash_read_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not list a directory or read a file while hashing a candidate tree, so it has no digest of that tree. |
 | `authoring_hash_scope_error` | error | none | 0.12.0 | active | settled | written | The hash walk could not strip the candidate root from an enumerated file path. |
 | `authoring_injected_rename_failure` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: injected rename failure. |
-| `authoring_journal_corrupt` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal corrupt. |
-| `authoring_journal_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal identity invalid. |
-| `authoring_journal_identity_missing` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal identity missing. |
-| `authoring_journal_open_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal open failed. |
-| `authoring_journal_path_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal path invalid. |
-| `authoring_journal_read_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal read failed. |
-| `authoring_journal_remove_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal remove failed. |
-| `authoring_journal_schema_unsupported` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal schema unsupported. |
-| `authoring_journal_serialize_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal serialize failed. |
-| `authoring_journal_sync_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal sync failed. |
-| `authoring_journal_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal transition invalid. |
-| `authoring_journal_type_mismatch` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal type mismatch. |
+| `authoring_journal_corrupt` | error | none | 0.12.0 | active | settled | written | The authoring publisher found the transaction journal of an earlier publish but could not decode it as a history of records, so recovery stopped before touching… |
+| `authoring_journal_identity_invalid` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted authoring swap refused the journal because an identity in it was blank or a digest malformed. |
+| `authoring_journal_identity_missing` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted authoring swap refused the journal because a required identity or digest is absent; the message names it. |
+| `authoring_journal_open_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not open its own transaction journal to append the next phase. |
+| `authoring_journal_path_invalid` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted authoring transaction refused a journal whose stage_name or backup_name is a relative path of more than one component. |
+| `authoring_journal_read_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher found a transaction journal beside the target but could not read it, so recovery stopped before touching any tree. |
+| `authoring_journal_remove_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not delete the transaction journal at the end of a cleanup, rollback or recovery. |
+| `authoring_journal_schema_unsupported` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted authoring transaction decoded the journal but does not know its schema version; it accepts only 1 and 2. |
+| `authoring_journal_serialize_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher could not encode a transaction journal record as JSON, so that record was not written. |
+| `authoring_journal_sync_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher wrote a whole journal record, but the file system did not confirm that it was synced to storage. |
+| `authoring_journal_transition_invalid` | error | none | 0.12.0 | active | settled | written | Reading the journal of an interrupted authoring publish found two consecutive complete records that cannot follow each other. |
+| `authoring_journal_type_mismatch` | error | none | 0.12.0 | active | settled | written | Cleanup in the authoring publisher found something that was not a regular file at the journal path and left it there. |
 | `authoring_journal_write_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: journal write failed. |
-| `authoring_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: metadata failed. |
-| `authoring_outcome_not_durable` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: outcome not durable. |
-| `authoring_path_conflict` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: path conflict. |
-| `authoring_path_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: path invalid. |
-| `authoring_recovery_ambiguous` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery ambiguous. |
-| `authoring_recovery_candidate_mismatch` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery candidate mismatch. |
-| `authoring_recovery_candidate_missing` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery candidate missing. |
-| `authoring_recovery_context_invalid` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery context invalid. |
-| `authoring_recovery_oracle_required` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery oracle required. |
-| `authoring_recovery_restore_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery restore failed. |
-| `authoring_recovery_target_canonicalize_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery target canonicalize failed. |
-| `authoring_recovery_target_mismatch` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: recovery target mismatch. |
-| `authoring_rollback_backup_missing` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: rollback backup missing. |
-| `authoring_rollback_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: rollback failed. |
-| `authoring_rollback_restore_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: rollback restore failed. |
-| `authoring_scope_escape` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: scope escape. |
-| `authoring_source_metadata_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: source metadata failed. |
-| `authoring_source_not_regular_file` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: source not regular file. |
-| `authoring_source_read_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: source read failed. |
-| `authoring_special_file_rejected` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: special file rejected. |
-| `authoring_stage_create_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: stage create failed. |
-| `authoring_symlink_rejected` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: symlink rejected. |
-| `authoring_target_create_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target create failed. |
-| `authoring_target_has_no_name` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target has no name. |
-| `authoring_target_has_no_parent` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target has no parent. |
-| `authoring_target_not_directory` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target not directory. |
-| `authoring_target_parent_create_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target parent create failed. |
-| `authoring_target_symlink_rejected` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target symlink rejected. |
+| `authoring_metadata_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not read the metadata of a path it had just found. |
+| `authoring_outcome_not_durable` | error | none | 0.12.0 | active | settled | written | The event sink did not confirm the promoted event, so the authoring publisher removed the new candidate tree and put the previous tree back. |
+| `authoring_path_conflict` | error | none | 0.12.0 | active | settled | written | An authoring draft named the same relative destination twice and was refused in memory, before any output was created. |
+| `authoring_path_invalid` | error | none | 0.12.0 | active | settled | written | An authoring path was empty, absolute or had a part other than a plain name, and was refused before use. |
+| `authoring_recovery_ambiguous` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted authoring publish found both the target and the backup, while the journal still said prepared or validated. |
+| `authoring_recovery_candidate_mismatch` | error | none | 0.12.0 | active | settled | written | Recovery after an interrupted swap found that the files at the publish target do not match the candidate digest in the journal. |
+| `authoring_recovery_candidate_missing` | error | none | 0.12.0 | active | settled | written | Recovery after an interrupted swap found no directory at the publish target, although the version 2 journal says the candidate was moved there. |
+| `authoring_recovery_context_invalid` | error | none | 0.12.0 | active | settled | written | The resource authoring library refused to build a recovery context for an interrupted publish because one of its identities or digests was malformed. |
+| `authoring_recovery_oracle_required` | error | none | 0.12.0 | active | settled | written | The authoring publisher met an interrupted publish whose candidate already stands at the target, and was given no source to decide whether to keep it. |
+| `authoring_recovery_restore_failed` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted publish could not rename the backup back to the absent target, so the previous resource tree was not put back. |
+| `authoring_recovery_target_canonicalize_failed` | error | none | 0.12.0 | active | settled | written | Recovery of an interrupted publish found a directory at the target but could not resolve its canonical path, so it could not check that the journal belongs to… |
+| `authoring_recovery_target_mismatch` | error | none | 0.12.0 | active | settled | written | Recovery refused an interrupted publish because the target's canonical path does not match the target fingerprint in the journal found beside it. |
+| `authoring_rollback_backup_missing` | error | none | 0.12.0 | active | settled | written | A rollback of the authoring publisher found no backup directory to restore and stopped before touching the target, the stage or the journal. |
+| `authoring_rollback_failed` | error | none | 0.12.0 | active | settled | written | The authoring publisher moved a tree, could not make the matching journal record durable, and then could not finish rolling back. |
+| `authoring_rollback_restore_failed` | error | none | 0.12.0 | active | settled | written | A rollback of the authoring publisher cleared the target, or found it absent, and then could not rename the backup back into its place. |
+| `authoring_scope_escape` | error | none | 0.12.0 | active | settled | written | The authoring library refused to build a draft because a file marked to replace existing content lies outside the draft's replacement scope. |
+| `authoring_source_metadata_failed` | error | none | 0.12.0 | active | settled | written | The authoring library could not read the metadata of a source file it was about to copy, so it read and copied nothing from that file. |
+| `authoring_source_not_regular_file` | error | none | 0.12.0 | active | settled | written | The authoring library refused to copy a source because it is a symbolic link or not a regular file, and read nothing from it. |
+| `authoring_source_read_failed` | error | none | 0.12.0 | active | settled | written | The authoring library confirmed that a source is a regular file but could not read its bytes, so it wrote no copy of it. |
+| `authoring_special_file_rejected` | error | none | 0.12.0 | active | settled | written | While copying the current resource tree to staging, the transactional authoring publisher refused an entry that is no link, directory or regular file. |
+| `authoring_stage_create_failed` | error | none | 0.12.0 | active | settled | written | The transactional authoring publisher could not create its staging directory, or a subdirectory in it, while copying the current resource tree. |
+| `authoring_symlink_rejected` | error | none | 0.12.0 | active | settled | written | An authoring step found a symbolic link inside the tree it was checking and refused to go on. |
+| `authoring_target_create_failed` | error | none | 0.12.0 | active | settled | written | Before writing a draft, the authoring tool found no directory at the target path and could not create one. |
+| `authoring_target_has_no_name` | error | none | 0.12.0 | active | settled | written | The target path of an authoring step did not end in a directory name, so the step stopped before writing any file. |
+| `authoring_target_has_no_parent` | error | none | 0.12.0 | active | settled | written | The target path of an authoring step had no parent, as an empty path or a root has none, so the step stopped before writing any file. |
+| `authoring_target_not_directory` | error | none | 0.12.0 | active | settled | written | The authoring tool found that its target, or the target's parent, was not a directory and stopped before writing a draft or staging a copy. |
+| `authoring_target_parent_create_failed` | error | none | 0.12.0 | active | settled | written | Before writing a draft, the authoring tool could not create the target's parent directories. |
+| `authoring_target_symlink_rejected` | error | none | 0.12.0 | active | settled | written | The authoring tool refused its target because the target path itself was a symbolic link. |
 | `authoring_target_unavailable` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: target unavailable. |
-| `authoring_transaction_conflict` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: transaction conflict. |
-| `authoring_tree_read_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: tree read failed. |
-| `authoring_tree_remove_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: tree remove failed. |
-| `authoring_tree_type_mismatch` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: tree type mismatch. |
-| `authoring_validation_empty` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: validation empty. |
+| `authoring_transaction_conflict` | error | none | 0.12.0 | active | settled | written | The transactional authoring publisher could not create its journal as a new file and stopped before staging anything. |
+| `authoring_tree_read_failed` | error | none | 0.12.0 | active | settled | written | The transactional authoring publisher could not open or finish listing a directory of the current resource tree while copying it to staging. |
+| `authoring_tree_remove_failed` | error | none | 0.12.0 | active | settled | written | The authoring tool could not delete a directory tree it was replacing or cleaning up; part of the tree may already be gone. |
+| `authoring_tree_type_mismatch` | error | none | 0.12.0 | active | settled | written | A path the authoring tool was about to delete as a directory tree exists but is not a directory. |
+| `authoring_validation_empty` | error | none | 0.12.0 | active | settled | written | An authoring validation report was refused because it listed no check, or a check with a blank name. |
 | `authoring_validation_failed` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused or failed: the candidate tree failed its validation (formerly the unregistered spelling authoring_validation_failed). |
 | `enabling_needs_authorization` | warning | none | 0.12.68 | active | settled | written | The adoption decision selected a class other than held. |
 | `not_tried` | warning | none | 0.12.68 | active | settled | written | Lab read the trial history but found no passing record for the package content being adopted. |
@@ -82,10 +82,10 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 | `package_bundle_applications_invalid` | error | none | 0.12.0 | active | settled | written | The bundler could not read or validate the applications table. |
 | `package_bundle_default_package_missing` | error | none | 0.12.0 | active | settled | written | A server's declared default package had no matching pack for that same server in the candidate bundle. |
 | `package_bundle_entry_page_unlisted` | warning | none | 0.12.0 | active | settled | written | An admitted package names navigation entry pages missing from the root's page list. |
-| `package_bundle_index_invalid` | error | none | 0.12.0 | active | pending | TBD | A package bundle directory could not be written: index invalid. |
+| `package_bundle_index_invalid` | error | none | 0.12.0 | active | settled | written | The bundler refused a package_id that cannot name a directory of the bundle or is declared twice, or a finished index that failed its own checks. |
 | `package_bundle_interrupt_page_shadowed` | warning | none | 0.12.28 | active | settled | written | A package declares a page also used by an interrupt without being a feature pack, listed handler or qualifying store-update exception. |
 | `package_bundle_maintenance_invalid` | error | none | 0.12.0 | active | settled | written | The candidate bundle failed maintenance validation against its admitted package descriptors or prerequisite chains. |
-| `package_bundle_navigation_package_invalid` | error | none | 0.12.0 | active | pending | written | Workflow #373 NAV-T (M-373 v1.1 §3.9): a package that a standard-pack root file names (the feature package of pages.json, an edge or recovery chain step of… |
+| `package_bundle_navigation_package_invalid` | error | none | 0.12.0 | active | settled | written | A package cannot play the part a standard-pack root file gives it, or no feature package serves the requested server. |
 | `package_bundle_out_exists` | error | none | 0.12.0 | active | settled | written | The bundler found an existing entry at the requested output or sibling staging location. |
 | `package_bundle_pack_mismatch` | error | none | 0.12.0 | active | settled | written | An admitted pack named a different game or a server absent from the bundle's applications table. |
 | `package_bundle_packs_empty` | error | none | 0.12.9 | active | settled | written | Lab found no pack directories under the supplied root or no packs in the decoded bundle index. |
@@ -109,13 +109,13 @@ it by hand. The [summary](README.md) says what each column means. 119 codes.
 | `privacy_whole_frame` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74 (the later privacy step answers it). |
 | `privacy_zone_met` | error | none | 0.12.74 | active | pending | written | #463 PRIV-1 (contracts/privacy-zones.md, "Codes"), declared ahead of its first answer: no command answers it in 0.12.74; the privacy step of a package whose… |
 | `recognition_pack_undeclared` | warning | none | 0.12.0 | active | settled | written | An admitted pack qualifies for recognition but neither it nor another pack for its server is declared for recognition maintenance. |
-| `record_promote_target_exists` | error | none | 0.12.0 | active | pending | TBD | A resource authoring transaction refused to promote: the record's target already exists. |
-| `selection_policy_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | A resource conversion read a selection policy document above its size limit. |
+| `record_promote_target_exists` | error | none | 0.12.0 | active | settled | written | The authoring publisher refused because the resource subtree it was to write already exists and replacing it was not requested. |
+| `selection_policy_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The resource converter noted a selection policy file above its size limit, in place of the file's contents. |
 | `trial_authorization_missing` | error | none | 0.12.65 | active | settled | written | Lab refused the trial request because the plan had no authorization reference for package_id. |
 | `trial_collect_mismatch` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "Reading the end later"): standard-pack trial --collect named the run request_id, whose facts do not show… |
-| `trial_end_uncoded` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, "The end"): the trial's run (request_id) ended failed or cancelled (run_state, the end state… |
+| `trial_end_uncoded` | error | none | 0.12.65 | active | settled | written | The trial's run (request_id) ended failed or cancelled (run_state) and its terminal names no failure code. |
 | `trial_end_unexpected` | warning | none | 0.12.65 | active | settled | written | A trial ended successfully but its business outcome did not match the expected key. |
-| `trial_end_unread` | error | none | 0.12.65 | active | pending | written | Workflow #463 S3-11 (contracts/standard-pack-trial.md, "The end"): the read of the trial's run (request_id), as run show reads it, shows that it has not ended… |
+| `trial_end_unread` | error | none | 0.12.65 | active | settled | written | standard-pack trial read the run request_id and found no end for it: run_state is not_found, admitted or running. |
 | `trial_irreversible_unacknowledged` | error | none | 0.12.65 | retired | settled | written | Older Lab versions refused an authorized trial when the plan marked package_id irreversible and the separate acknowledgment was missing. |
 | `trial_record_exists` | error | none | 0.12.64 | active | settled | written | Lab refused to replace an existing trial record or temporary file, or found a record already associated with the run. |
 | `trial_record_part_left` | warning | none | 0.12.64 | active | settled | written | Lab placed the final trial record but could not remove its temporary file. |

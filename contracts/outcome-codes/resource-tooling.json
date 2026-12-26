@@ -8,12 +8,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: backup rename failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not rename the current resource tree to its backup name. The current tree stayed in place, the checked candidate was not installed, and the staging tree and journal were removed. No production caller of this publisher was found in this build.",
+      "common_causes": "None in this build: only tests call the publisher. The branch is taken when the system refuses the rename, for example because a file in the tree is open or the parent directory cannot be written.",
+      "handling": "No command of this build publishes a draft, so seeing this code means an unexpected caller. Keep the refusal text and leave the resource tree and its parent directory as they are, then report a defect. Do not retry the publish, and infer nothing else about the tree from this code."
     },
     "authoring_candidate_rename_failed": {
       "category": "error",
@@ -22,12 +22,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: candidate rename failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher moved the current resource tree to backup, but could not move the checked candidate into its place. It put the old tree back and removed the staging tree and journal before it returned this code. No production caller of this publisher was found in this build.",
+      "common_causes": "None in this build: only tests call the publisher. The branch is taken when the system refuses to rename the staging tree to the target name, for example because a file in it is open.",
+      "handling": "No command of this build publishes a draft, so seeing this code means an unexpected caller. Keep the refusal text and leave the resource tree, which should be the old one again, as it is, then report a defect. Do not retry the publish or treat the candidate as installed."
     },
     "authoring_cleanup_failed": {
       "category": "error",
@@ -36,12 +36,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not rename the current resource tree to backup, and then could not remove its staging tree or journal either. The current tree stayed in place and the candidate was not installed, but the staging tree, the journal or both may remain. No production caller of this publisher was found in this build.",
+      "common_causes": "None in this build: only tests call the publisher. The branch needs two failures in a row: the rename was refused, and then the removal of the staging tree or journal was refused, for example because a file is open or access is denied.",
+      "handling": "No command of this build publishes a draft, so seeing this code means an unexpected caller. Keep the refusal text, which holds both errors, and leave the resource tree, staging tree and journal as they are, then report a defect. Do not retry the publish or delete the remains."
     },
     "authoring_commit_cleanup_failed": {
       "category": "error",
@@ -50,12 +50,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: commit cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher installed the candidate and recorded Promoted, then failed to write the committed state to its journal or to remove the backup tree or journal. The new resource tree stands and no PromoteFailed event follows, but the call returns no receipt. No production caller of this publisher was found in this build.",
+      "common_causes": "None in this build: only tests call the publisher. The branch is taken when the journal cannot be opened, written or synced after promotion, or when the backup tree or journal cannot be removed.",
+      "handling": "No command of this build publishes a draft, so seeing this code means an unexpected caller. The promotion stands: do not publish the draft again or put the backup back. Keep the refusal text, which says which step failed, leave the new tree, any backup tree and the journal as they are, and report a defect."
     },
     "authoring_committed_target_missing": {
       "category": "error",
@@ -64,12 +64,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: committed target missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an earlier authoring publish read a journal marked committed, but the target resource tree was not there. Recovery removed nothing: the journal and any staging or backup tree stay as they were, and the new publish stopped before it built a candidate. No production caller of the publisher that runs this recovery was found in this build.",
+      "common_causes": "None in this build: only tests call the publisher, which runs this recovery before each publish. The branch needs a committed journal that an earlier publish could not remove, and a target tree that was removed or renamed afterwards. A target that exists but is not a directory is refused earlier as authoring_target_not_directory.",
+      "handling": "No command of this build publishes a draft or runs this recovery, so seeing this code means an unexpected caller. Keep the refusal text, the journal and any staging or backup tree, and report a defect. Do not delete the journal, create an empty target or retry the publish to get past it."
     },
     "authoring_create_directory_failed": {
       "category": "error",
@@ -106,12 +106,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: draft empty.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Defensive refusal of an authoring draft with an empty file list, before any file or directory is written. The only production caller, the resource restore command, always puts at least three files into the draft, so this build is not expected to emit it.",
+      "common_causes": "None in this build. resource restore adds the task file, the resource list and the page projection file to every draft before it asks for the draft to be built.",
+      "handling": "Seeing it means the caller broke that rule. Keep the resource restore request and its output, and report a defect. Do not retry: the command has no option that supplies the file list, and nothing was written that needs cleaning up."
     },
     "authoring_failure_not_durable": {
       "category": "error",
@@ -120,12 +120,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: failure not durable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher failed before its promotion was recorded, and the event sink then refused the promote_failed event too. This code replaces the code of the first failure. Nothing emits it in this build: no command calls the publisher, which swaps a finished resource tree into place.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take two failures in one call: any failure after the sink accepted authoring_started, then an error from the sink on promote_failed, for example from a sink that had just refused the promoted event.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message, which holds the code and text of both failures, together with the target and any journal, staging or backup tree beside it, and report a resource-tooling defect. Do not retry, and do not infer which tree is at the target: the first failure may have come before any move, after a completed rollback or from a failed one."
     },
     "authoring_field_empty": {
       "category": "error",
@@ -134,12 +134,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: field empty.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring library refused a blank artifact_id, correlation_id, draft_id, record_id or target_label; the message names the field. No path of this build emits it: resource restore, the only command that builds an authoring draft, refuses a blank --task-id earlier with package_invalid and makes the other identifiers of the draft itself.",
+      "common_causes": "None in this build. draft_id is the --task-id that resource restore has already checked, and correlation_id and record_id are built from the through sequence, so they are never blank. artifact_id belongs to a copied file and target_label to a publish request, and only the tests make those.",
+      "handling": "Seeing it means an internal invariant broke: a caller passed over the checks made before the draft. Keep the command line and the message and report a resource-tooling defect. The check runs before any file or tree is touched, so there is nothing to undo. Do not retry with an invented identifier."
     },
     "authoring_file_create_failed": {
       "category": "error",
@@ -190,12 +190,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: hash metadata failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not read the metadata of an entry while hashing a candidate tree, so it has no digest of that tree. It hashes the staged tree before the swap and, in recovery, the tree already at the target. Nothing emits it in this build: no command calls the publisher.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher and hashes no tree. It would take an entry that was listed and then disappeared or became inaccessible before its metadata was read.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message, which names the entry, and any journal, staging and backup trees beside the target, and report a resource-tooling defect. Do not retry, and do not read it as a changed or damaged tree: no digest was compared. A journal still beside the target means the hash was part of a recovery, which had changed no tree."
     },
     "authoring_hash_read_failed": {
       "category": "error",
@@ -204,12 +204,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: hash read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not list a directory or read a file while hashing a candidate tree, so it has no digest of that tree. It hashes the staged tree before the swap and, in recovery, the tree already at the target. Nothing emits it in this build: no command calls the publisher.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher and hashes no tree. It would take a directory or file of the tree that was locked, unreadable or gone during the walk.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message, which names the directory or file, and any journal, staging and backup trees beside the target, and report a resource-tooling defect. Do not retry, and do not read it as a changed or damaged tree: no digest was compared. A journal still beside the target means the hash was part of a recovery, which had changed no tree."
     },
     "authoring_hash_scope_error": {
       "category": "error",
@@ -246,12 +246,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal corrupt.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher found the transaction journal of an earlier publish but could not decode it as a history of records, so recovery stopped before touching any tree. Nothing emits it in this build: no command calls the publisher, and recovery runs only at the start of a publish.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a journal that is empty, has a blank line or an undecodable complete line, or is one undecodable record without a line end, for example a first record cut off by a stop. An unfinished line after complete records is ignored.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the journal unchanged, with the target and any staging or backup tree beside it, and report a resource-tooling defect. Do not delete or edit records to get past it, do not retry, and do not infer from it whether the earlier publish had moved the trees."
     },
     "authoring_journal_identity_invalid": {
       "category": "error",
@@ -260,12 +260,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted authoring swap refused the journal because an identity in it was blank or a digest malformed. The journal says the candidate tree was already moved to the target; recovery changed no tree. Nothing emits it in this build: no command calls the publisher that runs this recovery.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a schema 2 journal in phase candidate_moved with a blank correlation_id, draft_id or target_label, or with a target_fingerprint or candidate_tree_sha256 that is not 64 lowercase hexadecimal digits. The publisher itself writes no such journal.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does, and met a journal the publisher would not have written. Keep the journal, the target and any backup or staging tree unchanged and report a resource-tooling defect. Do not correct the values in the journal, do not retry, and do not infer which tree belongs at the target: nothing was compared with it."
     },
     "authoring_journal_identity_missing": {
       "category": "error",
@@ -274,12 +274,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted authoring swap refused the journal because a required identity or digest is absent; the message names it. The journal says the candidate tree was already moved to the target; recovery changed no tree. Nothing emits it in this build: no command calls the publisher that runs this recovery.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a schema 2 journal in phase candidate_moved without correlation_id, draft_id, target_label, target_fingerprint or candidate_tree_sha256. The publisher has written all five before it moves any tree.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does, and met a journal the publisher would not have written. Keep the journal, the target and any backup or staging tree unchanged and report a resource-tooling defect. Do not add the missing value to the journal, do not retry, and do not infer which tree belongs at the target: nothing was compared with it."
     },
     "authoring_journal_open_failed": {
       "category": "error",
@@ -288,12 +288,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal open failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not open its own transaction journal to append the next phase. When this is the code returned, the previous tree is at the target, either not yet moved or already put back, and the staging tree and journal are gone. Nothing emits it in this build: no command calls the publisher.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a journal that disappeared or refused write access between two phases of one publish.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message and the publisher's events and report a resource-tooling defect; do not retry. Where it appears only in the text of another code, go by that code: authoring_commit_cleanup_failed means the new tree was already promoted and recorded, authoring_rollback_failed means the rollback did not finish."
     },
     "authoring_journal_path_invalid": {
       "category": "error",
@@ -302,12 +302,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted authoring transaction refused a journal whose stage_name or backup_name is a relative path of more than one component. Both must name a direct sibling of the target. Recovery changed no tree. Nothing emits it in this build: no command calls the publisher that runs this recovery.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. The publisher always writes single names, so it would also take a journal that was edited or written by something else. An empty or absolute name, or one with a parent step, is refused just before as authoring_path_invalid.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does, and met a journal the publisher would not have written. Keep the message, which names the member, the journal and every tree beside the target, and report a resource-tooling defect. Do not edit the name, do not retry, and do not move or delete any tree at the path the journal gives."
     },
     "authoring_journal_read_failed": {
       "category": "error",
@@ -316,12 +316,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher found a transaction journal beside the target but could not read it, so recovery stopped before touching any tree. Nothing emits it in this build: no command calls the publisher, and recovery runs only at the start of a publish.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a journal that is locked or unreadable, a directory under the journal's name, or a file that disappeared between the existence check and the read.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message, which gives the journal's path and the system error, and leave the journal, the target and any staging or backup tree as they are. Report a resource-tooling defect. Do not retry, and do not infer from it whether an earlier publish was interrupted or how far it got."
     },
     "authoring_journal_remove_failed": {
       "category": "error",
@@ -330,12 +330,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal remove failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not delete the transaction journal at the end of a cleanup, rollback or recovery. The tree work of that step was already done; only the journal is left. Nothing emits it in this build: no command calls the publisher, which swaps a finished resource tree into place.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. It would take a journal that another program holds open or that refuses deletion.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the journal, the target and the message and report a resource-tooling defect; do not retry. Do not act on the phase the journal names, because the tree work behind it is already finished or undone. If the publish itself had failed first, this code replaces that failure and the first one is not reported. Where it appears only in the text of another code, go by that code."
     },
     "authoring_journal_schema_unsupported": {
       "category": "error",
@@ -344,12 +344,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal schema unsupported.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted authoring transaction decoded the journal but does not know its schema version; it accepts only 1 and 2. It changed no tree. Nothing emits it in this build: no command calls the publisher that runs this recovery.",
+      "common_causes": "None in this build: record promote and record publish are retired and refused with resource_production_retired, and resource restore writes its draft without the publisher. The publisher writes version 2, so it would also take a journal that was edited or written by a build with another journal format.",
+      "handling": "Seeing it means an internal invariant broke: something called the publisher, which no command of this build does. Keep the message, which gives the version, with the journal, the target and any staging or backup tree, and report a resource-tooling defect. Do not change the version in the journal, do not retry, and do not infer from it how far the interrupted publish got. No command of this build can finish or undo that transaction."
     },
     "authoring_journal_serialize_failed": {
       "category": "error",
@@ -358,12 +358,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal serialize failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher could not encode a transaction journal record as JSON, so that record was not written. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. A record holds only text, one number and a phase name, which the JSON encoder accepts, so this is an internal guard.",
+      "handling": "Seeing it means an internal invariant broke. Keep the error text, the build version and any journal, stage, backup and target trees as they are, and report a defect. Do not retry, and do not infer from it that a resource tree was published."
     },
     "authoring_journal_sync_failed": {
       "category": "error",
@@ -372,12 +372,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal sync failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher wrote a whole journal record, but the file system did not confirm that it was synced to storage. When this code itself is returned, the previous tree is at the target. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition is a sync error on the journal file after the record was written, for example from failing storage.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the error text, any remaining journal and the trees beside the target, and report a defect. Do not retry, and do not take a readable last record as proof that it is durable."
     },
     "authoring_journal_transition_invalid": {
       "category": "error",
@@ -386,12 +386,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal transition invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Reading the journal of an interrupted authoring publish found two consecutive complete records that cannot follow each other. Recovery stopped with the trees and the journal unchanged. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: between two records the schema version, a name or an identity changed, a phase was skipped or repeated, or the candidate digest was not added exactly at validation and kept after it.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the whole journal and the target, stage and backup trees, and report a defect. Do not retry, do not edit the journal to make it pass, and do not infer from its last record which tree is in place."
     },
     "authoring_journal_type_mismatch": {
       "category": "error",
@@ -400,12 +400,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: journal type mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Cleanup in the authoring publisher found something that was not a regular file at the journal path and left it there. The tree work of that cleanup was already done, and this code can replace the error that started it. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: after the publisher created or read the journal, a directory or other object took its place, or its type could no longer be read.",
+      "handling": "Seeing it means a publisher that no command should start has run. Leave the object at the journal path and the trees beside the target as they are, keep the error text, which names the path, and report a defect. Do not retry, and do not infer from it why the publish stopped."
     },
     "authoring_journal_write_failed": {
       "category": "error",
@@ -428,12 +428,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: metadata failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool could not read the metadata of a path it had just found. In this build only resource restore can reach it, after it created the new --repo directory and before it wrote any draft file there. The other use, copying a tree for the authoring publisher, has no caller.",
+      "common_causes": "The --repo directory starts empty, so something else created an entry on one of the draft's paths right after resource restore made the directory, and that entry then vanished or became inaccessible.",
+      "handling": "Read the path in the error message and find what else writes to that directory. Do not use the leftover directory as a restored draft. The ledger and the source package were only read, so resource restore can run again with a --repo path that does not exist yet; an existing one is refused."
     },
     "authoring_outcome_not_durable": {
       "category": "error",
@@ -442,12 +442,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: outcome not durable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The event sink did not confirm the promoted event, so the authoring publisher removed the new candidate tree and put the previous tree back. The event may still have been stored. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: the caller's event sink returned an error for the promoted event after the candidate was moved into place and that move was journaled.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the error text, which carries the sink's error, together with the target tree and any stored events, and report a defect. Do not retry, and do not read a stored promoted event as proof that the candidate is in place."
     },
     "authoring_path_conflict": {
       "category": "error",
@@ -456,12 +456,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: path conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An authoring draft named the same relative destination twice and was refused in memory, before any output was created. No input can cause it in this build: resource restore, the only caller, builds every destination itself and takes the asset files from a map keyed by their path.",
+      "common_causes": "None in this build. The guarded condition is two planned files with one relative path. resource restore plans three fixed, distinct files plus the assets, whose names are unique by construction.",
+      "handling": "Seeing it means that planning code broke. Keep the resource restore arguments, the source package and the error message, which names the path, and report a defect. Nothing was written. Do not retry, and do not change the recorded material to get past it."
     },
     "authoring_path_invalid": {
       "category": "error",
@@ -470,12 +470,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: path invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An authoring path was empty, absolute or had a part other than a plain name, and was refused before use. No input can cause it in this build: resource restore checks the task, game and server names first and builds the paths itself. The other use, names read from a publish journal, has no caller.",
+      "common_causes": "None in this build. The guarded condition covers a draft file path, the draft's replace scope, and the stage or backup name in a journal. A bad --task-id is refused earlier as package_invalid.",
+      "handling": "Seeing it means one of those earlier checks broke. Keep the resource restore arguments, the source package and the error message, which says which kind of path failed, and report a defect. Nothing was written. Do not retry, and do not rename anything to get past it."
     },
     "authoring_recovery_ambiguous": {
       "category": "error",
@@ -484,12 +484,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery ambiguous.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted authoring publish found both the target and the backup, while the journal still said prepared or validated. It chose neither and removed nothing. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: in those phases the publisher leaves the target or the backup, never both, so one was recreated from outside or later journal records were lost.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the target, backup, stage and journal as they are, and report a defect. Do not retry, and do not infer from it which of the two trees is the right one."
     },
     "authoring_recovery_candidate_mismatch": {
       "category": "error",
@@ -498,12 +498,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery candidate mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery after an interrupted swap found that the files at the publish target do not match the candidate digest in the journal. It stopped before asking for a recovery decision and changed nothing. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: the target changed after validation, or an earlier rollback removed only part of the candidate, or put the previous tree back but did not remove the journal.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the target, the journal and the backup if there is one, and report a defect. Do not retry, and do not assume which tree is at the target: it may be a changed candidate or the previous tree."
     },
     "authoring_recovery_candidate_missing": {
       "category": "error",
@@ -512,12 +512,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery candidate missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery after an interrupted swap found no directory at the publish target, although the version 2 journal says the candidate was moved there. It changed nothing. No command in this build reaches it: only tests call the publisher, and record promote and record publish are refused as resource_production_retired.",
+      "common_causes": "None in this build. The guarded condition: the target was removed from outside or could not be inspected, or an earlier rollback removed the candidate and stopped before it put the backup back.",
+      "handling": "Seeing it means a publisher that no command should start has run. Keep the backup above all, since it may be the only copy of the previous tree, and keep the journal; report a defect. Do not retry, and do not infer from it whether the publish was recorded."
     },
     "authoring_recovery_context_invalid": {
       "category": "error",
@@ -526,12 +526,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery context invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resource authoring library refused to build a recovery context for an interrupted publish because one of its identities or digests was malformed. The check reads and changes no file. This build never reports the code: its only caller outside the tests, journal recovery, answers authoring_journal_identity_invalid instead, and nothing calls the publisher that runs that recovery.",
+      "common_causes": "None in this build. The constructor gives it when the correlation id, draft id or target label is blank after trimming, or when the target fingerprint or candidate tree digest is not exactly 64 lowercase hexadecimal characters.",
+      "handling": "Seeing it means an internal invariant broke: code other than journal recovery tried to build a recovery context. Keep the answer and report a defect in the Lab's resource tools. Do not retry, do not edit an authoring journal to make its values fit, and infer nothing from it about the resource tree."
     },
     "authoring_recovery_oracle_required": {
       "category": "error",
@@ -540,12 +540,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery oracle required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher met an interrupted publish whose candidate already stands at the target, and was given no source to decide whether to keep it. It stopped before building a new candidate and left the target, the backup and the journal as they were. No path of this build emits it: nothing outside the tests calls the publisher, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. It takes a version 2 journal at its candidate_moved phase whose target and candidate digest both match, met by the publisher entry that accepts no recovery decision. A publish leaves such a journal when it stops after moving the candidate in and before recording the commit.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this publisher or can supply the decision. Keep the target, the backup and the journal beside it as they are, and report a defect in the Lab's resource tools. Do not retry: the same journal stops it again. Do not delete the journal or swap the trees by hand, because the target may hold a confirmed or an unconfirmed publish."
     },
     "authoring_recovery_restore_failed": {
       "category": "error",
@@ -554,12 +554,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery restore failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted publish could not rename the backup back to the absent target, so the previous resource tree was not put back. The backup, any staged candidate and the journal were left in place, and no new candidate was built. No path of this build emits it: only the authoring publisher runs this recovery, nothing outside the tests calls it, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. The journal has to stand at its prepared or validated phase with the target absent and the backup present, as when a publish stopped right after moving the old tree aside and before its next journal record. The rename then fails, for example because a file in the backup is open in another program, access is denied or something took the target's name meanwhile.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this recovery. The previous tree should still be in the backup directory: keep it, any stage directory and the journal beside the target, and report a defect in the Lab's resource tools. Do not retry, and do not take the absent target as a lost tree."
     },
     "authoring_recovery_target_canonicalize_failed": {
       "category": "error",
@@ -568,12 +568,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery target canonicalize failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery of an interrupted publish found a directory at the target but could not resolve its canonical path, so it could not check that the journal belongs to it. Nothing was compared, decided or changed. No path of this build emits it: only the authoring publisher runs this recovery, nothing outside the tests calls it, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. It takes a version 2 journal at its candidate_moved phase. Resolving the target then fails although the directory check just passed, for example because the directory was removed or access to it was lost in between.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this recovery. Keep the target, the backup and the journal beside it as they are, and report a defect in the Lab's resource tools. Do not retry, and do not conclude from it which tree stands at the target."
     },
     "authoring_recovery_target_mismatch": {
       "category": "error",
@@ -582,12 +582,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: recovery target mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery refused an interrupted publish because the target's canonical path does not match the target fingerprint in the journal found beside it. The candidate's content was not compared, and nothing was decided or changed. No path of this build emits it: only the authoring publisher runs this recovery, nothing outside the tests calls it, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. The journal's file name is itself derived from the target path, so a journal written for this target normally matches. A mismatch takes a journal that was copied, renamed or edited, or a target directory whose name was respelled afterwards, for example in another letter case.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this recovery. Keep the target, the backup and the journal as they are, and report a defect in the Lab's resource tools. Do not retry, and do not rename the journal or edit its fingerprint to make it match."
     },
     "authoring_rollback_backup_missing": {
       "category": "error",
@@ -596,12 +596,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: rollback backup missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A rollback of the authoring publisher found no backup directory to restore and stopped before touching the target, the stage or the journal. The target may be absent, hold the candidate or already hold the previous tree. No path of this build emits it: nothing outside the tests calls the publisher, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. The backup directory would have to be removed, replaced or made inaccessible. When the rollback works from the journal of an interrupted publish, an earlier rollback may also have put the previous tree back already and stopped before it deleted the journal.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this publisher. Keep the target, any stage directory and the journal beside it as they are, and report a defect in the Lab's resource tools. Do not retry, and do not conclude that the previous tree is lost: compare the target with a known copy of it first, for example from version control."
     },
     "authoring_rollback_failed": {
       "category": "error",
@@ -610,12 +610,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: rollback failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher moved a tree, could not make the matching journal record durable, and then could not finish rolling back. The previous tree may still be in the backup or already be back at the target; the message names both failures. No path of this build emits it: nothing outside the tests calls the publisher, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. Opening, writing or syncing the journal fails after the old tree was moved aside or after the candidate was moved in. The rollback that follows then finds no backup, cannot delete the target or rename the backup, or puts the old tree back and cannot delete the stage or the journal.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this publisher. Keep the target, backup, stage and journal as they are, and report a defect in the Lab's resource tools with both failures from the message. Do not retry. The journal may still show the phase before the move, so do not judge from it alone which tree stands at the target."
     },
     "authoring_rollback_restore_failed": {
       "category": "error",
@@ -624,12 +624,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: rollback restore failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A rollback of the authoring publisher cleared the target, or found it absent, and then could not rename the backup back into its place. The previous tree was not restored, and any candidate that stood at the target has been deleted; the backup and the journal were left in place. No path of this build emits it: nothing outside the tests calls the publisher, and record promote and record publish, the commands that used it, are refused as retired.",
+      "common_causes": "None in this build. The rename would have to fail, for example because a file in the backup is open in another program, access is denied or something took the target's name after it was cleared.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build runs this publisher. The previous tree should still be in the backup directory: keep it, any stage directory and the journal beside the target, and report a defect in the Lab's resource tools. Do not retry, and do not take the absent target as a lost tree."
     },
     "authoring_scope_escape": {
       "category": "error",
@@ -638,12 +638,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: scope escape.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring library refused to build a draft because a file marked to replace existing content lies outside the draft's replacement scope. The check runs before any file is written. This build cannot raise it: resource restore, the only operation that builds a draft, marks every file create-if-missing, and the check covers only files marked replace.",
+      "common_causes": "None in this build. The relative path of a file marked replace would have to begin with other path components than the replacement scope.",
+      "handling": "Seeing it means an internal invariant broke: the code that put the draft together chose a wrong path, scope or write mode, and no parameter of the command corrects that. Nothing was written for this draft. Keep the command's parameters and answer, report a defect in the Lab's resource tools, and do not retry."
     },
     "authoring_source_metadata_failed": {
       "category": "error",
@@ -652,12 +652,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: source metadata failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring library could not read the metadata of a source file it was about to copy, so it read and copied nothing from that file. No path of this build emits it: resource restore, the only operation that writes a draft, supplies every file as bytes already in memory, and nothing outside the tests calls the publisher that copies a whole tree.",
+      "common_causes": "None in this build. The source of a planned copy, or a file just listed while a tree is being staged, would have to be missing or inaccessible when it is inspected.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build copies an authoring file from disk. Keep the answer and whatever was written, report a defect in the Lab's resource tools, and do not retry. A draft written straight to its output may be left incomplete with its replacement scope already cleared; a publish had not yet touched its target."
     },
     "authoring_source_not_regular_file": {
       "category": "error",
@@ -666,12 +666,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: source not regular file.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring library refused to copy a source because it is a symbolic link or not a regular file, and read nothing from it. No path of this build emits it: resource restore, the only operation that writes a draft, supplies every file as bytes already in memory, and nothing outside the tests calls the publisher that copies a whole tree.",
+      "common_causes": "None in this build. The source of a planned copy would have to be a link, a directory or a special object. While a tree is being staged, links and special files are refused before this check with codes of their own, so only an entry that changed its type in between would reach it.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build copies an authoring file from disk. Keep the answer, the source as it is and whatever was written, report a defect in the Lab's resource tools, and do not retry. A draft written straight to its output may be left incomplete with its replacement scope already cleared; a publish had not yet touched its target."
     },
     "authoring_source_read_failed": {
       "category": "error",
@@ -680,12 +680,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: source read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring library confirmed that a source is a regular file but could not read its bytes, so it wrote no copy of it. No path of this build emits it: resource restore, the only operation that writes a draft, supplies every file as bytes already in memory, and nothing outside the tests calls the publisher that copies a whole tree.",
+      "common_causes": "None in this build. The content would have to be unreadable although the metadata was read: access denied, the file locked by another program or removed in between, or an error from its storage.",
+      "handling": "Seeing it means an internal invariant broke, because no operation of this build copies an authoring file from disk. Keep the answer and whatever was written, report a defect in the Lab's resource tools, and do not retry. A draft written straight to its output may be left incomplete with its replacement scope already cleared; a publish had not yet touched its target."
     },
     "authoring_special_file_rejected": {
       "category": "error",
@@ -694,12 +694,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: special file rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "While copying the current resource tree to staging, the transactional authoring publisher refused an entry that is no link, directory or regular file. The current tree stayed in place. No command of this build runs this publisher.",
+      "common_causes": "None in this build: the retired commands record promote and record publish are refused with resource_production_retired before any tree is read. In the library, a FIFO, socket or device node inside the resource tree.",
+      "handling": "Seeing it means a caller outside this build's commands, or a defect. Keep the whole answer, whose message names the entry, and report it. Do not retry or infer anything else from it. The publisher removed its staging copy and journal before it returned this code."
     },
     "authoring_stage_create_failed": {
       "category": "error",
@@ -708,12 +708,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: stage create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The transactional authoring publisher could not create its staging directory, or a subdirectory in it, while copying the current resource tree. The current tree stayed in place. No command of this build runs this publisher.",
+      "common_causes": "None in this build: the retired commands record promote and record publish are refused with resource_production_retired before any tree is read. In the library, the target's parent directory may refuse new directories or its volume may be full.",
+      "handling": "Seeing it means a caller outside this build's commands, or a defect. Keep the whole answer, whose message names the directory and the system error, and report it. Do not retry or infer anything else from it. The publisher removed its staging copy and journal before it returned this code."
     },
     "authoring_symlink_rejected": {
       "category": "error",
@@ -722,12 +722,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: symlink rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An authoring step found a symbolic link inside the tree it was checking and refused to go on. A normal run of this build does not get here: the one command with such a check, resource restore, applies it to a directory it has just created.",
+      "common_causes": "In resource restore, only another program putting a link into the new, still empty directory. The other two checks, on copying the current tree and on hashing a candidate tree, belong to the transactional publisher, which no command of this build runs.",
+      "handling": "Keep the whole answer, whose message names the link, and look at what is now in the --repo directory; no draft file was written there. Find the program that added the link. If none did, or the answer is not from resource restore, report a defect. Restore again only into another new directory."
     },
     "authoring_target_create_failed": {
       "category": "error",
@@ -736,12 +736,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Before writing a draft, the authoring tool found no directory at the target path and could not create one. No draft file was written. A normal resource restore, the only command with this step, does not get here: it has just created that directory itself.",
+      "common_causes": "After resource restore created the new directory, another program removed it or made it unreadable, and creating it again was refused. A --repo directory that cannot be created in the first place is answered package_invalid instead.",
+      "handling": "Keep the whole answer, whose message names the path and the system error, and check what is now at --repo and in its parent directory. Find the program that changed them; if none did, report a defect. resource restore only reads its sources, so it may be run again with another new directory."
     },
     "authoring_target_has_no_name": {
       "category": "error",
@@ -750,12 +750,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target has no name.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The target path of an authoring step did not end in a directory name, so the step stopped before writing any file. No command of this build can emit it: resource restore refuses such a --repo path earlier.",
+      "common_causes": "None in this build. An empty path, a root or a path ending in .. already exists or cannot be created, so resource restore answers validation_failed or package_invalid first. The transactional publisher, which checks again on a path already built from the name, has no command.",
+      "handling": "Seeing it means an internal invariant broke, or a caller outside this build's commands. Keep the whole answer and the target path that was given, and report a defect. Do not retry or infer anything else from it."
     },
     "authoring_target_has_no_parent": {
       "category": "error",
@@ -764,12 +764,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target has no parent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The target path of an authoring step had no parent, as an empty path or a root has none, so the step stopped before writing any file. No command of this build can emit it: resource restore refuses such a --repo path earlier.",
+      "common_causes": "None in this build. An empty or root --repo already exists or cannot be created, so resource restore answers validation_failed or package_invalid first. The later checks cannot fail: their path has already given a final name or was built by joining one to its parent.",
+      "handling": "Seeing it means an internal invariant broke, or a caller outside this build's commands. Keep the whole answer and the target path that was given, and report a defect. Do not retry or infer anything else from it."
     },
     "authoring_target_not_directory": {
       "category": "error",
@@ -778,12 +778,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target not directory.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool found that its target, or the target's parent, was not a directory and stopped before writing a draft or staging a copy. A normal resource restore does not get here: it has just created the target directory in that parent.",
+      "common_causes": "In resource restore, only another program replacing the new directory or its parent in that instant; a file already in the way is answered validation_failed or package_invalid. The transactional publisher, which also answers this for a missing target, has no command in this build.",
+      "handling": "Keep the whole answer and check what is now at --repo and at its parent. Find the program that replaced them; if none did, or the answer is not from resource restore, report a defect. Do not delete the unexpected object to make room. resource restore only reads its sources, so it may be run again with another new directory."
     },
     "authoring_target_parent_create_failed": {
       "category": "error",
@@ -792,12 +792,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target parent create failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Before writing a draft, the authoring tool could not create the target's parent directories. No draft file was written. A normal resource restore, the only command with this step, does not get here: it has just created the parent and the new directory in it.",
+      "common_causes": "Another program removed or replaced the parent right after resource restore created the new directory in it, and it could not be created again. A parent blocked by a file or by permissions from the start is answered package_invalid instead.",
+      "handling": "Keep the whole answer, whose message names the parent path and the system error, and check what is now at that path. Find the program that changed it; if none did, report a defect. resource restore only reads its sources, so it may be run again with another new directory once the parent is stable."
     },
     "authoring_target_symlink_rejected": {
       "category": "error",
@@ -806,12 +806,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: target symlink rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool refused its target because the target path itself was a symbolic link. Nothing was written through the link. A normal resource restore does not get here: it has just created a real directory at that path.",
+      "common_causes": "In resource restore, only another program replacing the new directory with a link in that instant; a link already at --repo is refused first with validation_failed. The transactional publisher, which makes the same check, has no command in this build.",
+      "handling": "Keep the whole answer, whose message names the target path, and check where the link leads and which program made it. If none did, or the answer is not from resource restore, report a defect. Do not write through the link. resource restore only reads its sources, so it may be run again with another new directory."
     },
     "authoring_target_unavailable": {
       "category": "error",
@@ -834,12 +834,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: transaction conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The transactional authoring publisher could not create its journal as a new file and stopped before staging anything. This does not prove that another publisher is running. No command of this build runs this publisher.",
+      "common_causes": "None in this build: the retired commands record promote and record publish are refused with resource_production_retired first. In the library, another publisher of the same target made the journal after this one's recovery step, or the parent directory refuses new files.",
+      "handling": "Seeing it means a caller outside this build's commands, or a defect. Keep the whole answer, whose message names the journal and the system error, and report it. Do not retry, and do not remove a journal: it may belong to another publisher, and no command of this build recovers one."
     },
     "authoring_tree_read_failed": {
       "category": "error",
@@ -848,12 +848,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: tree read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The transactional authoring publisher could not open or finish listing a directory of the current resource tree while copying it to staging. The current tree stayed in place. No command of this build runs this publisher.",
+      "common_causes": "None in this build: the retired commands record promote and record publish are refused with resource_production_retired before any tree is read. In the library, a directory of the tree may deny listing, may have been removed during the copy or may be on a failing volume.",
+      "handling": "Seeing it means a caller outside this build's commands, or a defect. Keep the whole answer, whose message names the directory and the system error, and report it. Do not retry or infer anything else from it. The publisher removed its staging copy and journal before it returned this code."
     },
     "authoring_tree_remove_failed": {
       "category": "error",
@@ -862,12 +862,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: tree remove failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring tool could not delete a directory tree it was replacing or cleaning up; part of the tree may already be gone. No command of this build is expected to reach this.",
+      "common_causes": "None is expected in this build. The publisher that swaps and cleans up trees has no command: record promote and record publish answer resource_production_retired. resource restore calls the same removal only inside a directory it has just created, where the tree is absent and nothing is removed.",
+      "handling": "Seeing it means an internal assumption broke, for example another program wrote into the new --repo directory of resource restore during the call. Keep the tree the message names and the output, and report the defect. Do not retry, and do not infer that a resource was replaced or restored."
     },
     "authoring_tree_type_mismatch": {
       "category": "error",
@@ -876,12 +876,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: tree type mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A path the authoring tool was about to delete as a directory tree exists but is not a directory. It deleted nothing at that path. No command of this build is expected to reach this.",
+      "common_causes": "None is expected in this build. The publisher that swaps and cleans up trees has no command: record promote and record publish answer resource_production_retired. resource restore runs the same check only inside a directory it has just created, where the path is absent and the check passes.",
+      "handling": "Seeing it means an internal assumption broke, for example another program put a file into the new --repo directory of resource restore during the call. Leave the object the message names in place, keep the output and report the defect. Do not retry, and do not infer that a resource was replaced or restored."
     },
     "authoring_validation_empty": {
       "category": "error",
@@ -890,12 +890,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused or failed: validation empty.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An authoring validation report was refused because it listed no check, or a check with a blank name. No report was made. No command of this build emits this.",
+      "common_causes": "None in this build. Such a report is made only for the authoring publisher, which has no command: record promote and record publish answer resource_production_retired, and only tests build the report.",
+      "handling": "Seeing it means an internal assumption broke. Keep the output and the command line that gave it, and report the defect. Do not retry, and do not infer that a draft was validated or published."
     },
     "authoring_validation_failed": {
       "category": "error",
@@ -918,12 +918,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource authoring transaction refused to promote: the record's target already exists.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The authoring publisher refused because the resource subtree it was to write already exists and replacing it was not requested. It copied and swapped no tree. No command of this build emits this.",
+      "common_causes": "None in this build: the publisher has no command. record promote and record publish are refused earlier with resource_production_retired.",
+      "handling": "Seeing it means an internal assumption broke. Leave the existing subtree as it is, keep the output and report the defect. Do not retry or look for a way to force the replacement, since no command offers one, and do not infer that anything was replaced."
     },
     "package_bundle_out_exists": {
       "category": "error",
@@ -1014,12 +1014,12 @@
       "values": {
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package bundle directory could not be written: index invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The bundler refused a package_id that cannot name a directory of the bundle or is declared twice, or a finished index that failed its own checks. It produced no bundle.",
+      "common_causes": "Two pack directories declare the same package_id. A package_id is not one safe path segment, or is a reserved name: tables, a name ending in .json or .part, or one containing .old-. Without --maintenance, also a game, server or entry_task_id the index does not accept (upper case in game or server, for example), or a malformed --source-repository or --source-commit.",
+      "handling": "Read the message: it names the pack directories or the failed check; step, when present, is the step of resource verify or standard-pack build that failed. Correct control.json or the source flags. package bundle leaves its partial output in <out>.part, so move that away or give a new --out before the next call. If the message says the admitted pack names another package_id, the copy in <out>.part was changed during the call: keep it and find what wrote there."
     },
     "package_bundle_packs_root_invalid": {
       "category": "error",
@@ -1083,12 +1083,12 @@
         "navigation_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #373 NAV-T (M-373 v1.1 §3.9): a package that a standard-pack root file names (the feature package of pages.json, an edge or recovery chain step of navigation.json, a handler or then.run package of interrupts.json) cannot play its part, as the Runtime would refuse it with contained_task_navigation_package_invalid: same navigation_role and navigation_problem. package bundle and actinglab standard-pack check report it; admission_failed carries the loader's refusal as its cause.",
-      "common_causes": "The feature package's pages are not exactly the page list; an edge's package does not start on its from page or end on its to page, or is an application entry; a recovery chain, handler or then.run package declares a prerequisite package; a handler's entry does not hold its interrupt page; a package's declarations keep it from a layer (recognize_only, stability termination, post-admission OCR, readings, a designated operation, an on_empty select step).",
-      "handling": "Fix the root file or the named package so that it fits its part, then bundle or check again."
+      "description": "A package cannot play the part a standard-pack root file gives it, or no feature package serves the requested server. navigation_role names the part and navigation_problem the reason. The check is offline and touched no device.",
+      "common_causes": "The package was refused at admission; its game, server or resolution differ; or its execution mode or declarations do not allow the part. An edge or handler package does not start on its page, or an edge package does not end on its target page or is an application entry package. A recovery chain, handler or then.run package declares a prerequisite. A feature package's pages are not exactly the page list. In unknown-screen probe, the page list may have no feature package for the requested server.",
+      "handling": "Read navigation_problem first. For server_missing, package_id is only the first feature package the page list names: check the requested server, and add a feature package for it if the game needs one. For admission_failed, follow the cause. Otherwise correct the package that package_id names, or the root file entry that names it for navigation_role, and run the same check again. package bundle leaves <out>.part behind: move it away or give a new --out."
     },
     "package_bundle_entry_page_unlisted": {
       "category": "warning",
@@ -1130,12 +1130,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource conversion read a selection policy document above its size limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The resource converter noted a selection policy file above its size limit, in place of the file's contents. The note stays in memory: no command of this build reports this code.",
+      "common_causes": "None is expected to be seen. The converter that makes the note runs only in tests, as resource convert answers resource_production_retired, and its declaration check replaces the note with resource_declaration_invalid. Package admission checks the same limit itself and also answers resource_declaration_invalid.",
+      "handling": "Seeing it means an internal assumption broke: keep the output and report the defect. Do not infer from it that a package was admitted or refused. When a policy file really is too large, look for resource_declaration_invalid naming that file, and make the policy smaller; do not cut the file short."
     },
     "package_bundle_remedy_invalid": {
       "category": "warning",
@@ -1303,12 +1303,12 @@
         "path": "required",
         "paths": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "Workflow #464 P1 (contracts/standard-pack-authoring.md, \"What it writes\"): a write of actinglab standard-pack adopt failed: path where it stopped (a file or directory of the check tree, of the repository or of the kept copy; Workflow #463 AC-1, since 0.12.71: or a case's directory, its .part or an earlier case moved to its kept place, the cases being written last), paths what it had written or moved before, in order; the operating system's refusal as its cause. Or it stopped because schedule.json or maintenance.json changed after the call read it (path that file, no cause): it renames nothing more and overwrites no other call's work, and the message says what to do. Both root files are written whole as their .part before the first is renamed, the one that gives the package its new role first. When the new pack directory cannot take the place of a replaced one, the old one is moved back and the message says so. Nothing is removed in the checkout: a .part left behind and a kept copy stay where they are.",
-      "common_causes": "Another adoption or a person changed a root file during the call; a file held open by another program; a full disk.",
-      "handling": "Read the paths, restore the checkout with the version control where it changed, move a .part away by hand, and run the adoption again."
+      "description": "standard-pack adopt stopped at path: a file operation there failed, or a root file changed after the call read it. Steps already finished stay as they are, except that a replaced pack directory is moved back when the new one cannot take its place and the move back succeeds.",
+      "common_causes": "A file held open by another program, missing access or a full disk, in the checkout, in the check tree or among the kept copies under the state directory. Or another adoption or a person changed schedule.json, maintenance.json or pack-catalog.json during the call; this case has no operating system error as its cause.",
+      "handling": "Read path, the message, and paths, which lists in order what was finished before. When path lies in adopt-check under the state directory, the checkout is unchanged: clear the cause and run adopt again. Otherwise compare the checkout with version control and move leftover .part entries out of it by hand; a partly written .part may be there even without paths. A replaced pack directory and the earlier cases are under adopt in the state directory, not in the checkout. Before the next call, commit the new pack directory, or take it out and put any old one back."
     },
     "package_dispatch_waiting": {
       "category": "warning",
@@ -1517,12 +1517,12 @@
         "request_id": "required",
         "run_state": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 (contracts/standard-pack-trial.md, \"The end\"): the read of the trial's run (request_id), as run show reads it, shows that it has not ended yet, and no record was written: run_state not_found (no fact of the run yet), admitted or running (no terminal yet). The answer carries next, the line that reads it again later (--collect). Nothing is sent again. Fix round 2: its one cause; an interrupted run is trial_run_interrupted, and a terminal whose ledger record was not found is trial_terminal_unrecorded.",
-      "common_causes": "The run had not ended when its end was read (a --collect too early, or a --wait that ended first), or the request id names no run of this Runtime's ledger.",
-      "handling": "Read it again later with the answer's next line (--collect); when run_state stays not_found, check the request id."
+      "description": "standard-pack trial read the run request_id and found no end for it: run_state is not_found, admitted or running. It wrote no trial record. The read changed nothing about the run.",
+      "common_causes": "With admitted or running, the run had not ended yet when it was read, for example after a --collect sent too early. With not_found, the ledger of the connected Runtime holds no fact of such a run: it may not have begun yet, request_id may be wrong, the command may have reached another Runtime, or the Runtime never accepted the run.",
+      "handling": "Check run_state. For admitted or running, read the end later with the --collect line the answer gives. For not_found, check request_id and which Runtime the command reached; if it stays not_found, stop collecting, because the end will never appear there. In no case send the trial again because of this code alone; first settle from the ledger whether the run took place."
     },
     "trial_collect_mismatch": {
       "category": "error",
@@ -1584,12 +1584,12 @@
         "request_id": "required",
         "run_state": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.65",
-      "description": "Workflow #463 S3-11 fix round 2 (contracts/standard-pack-trial.md, \"The end\"): the trial's run (request_id) ended failed or cancelled (run_state, the end state as run show names it) and its terminal names no failure code, so no code of its own can stand on top. Whether a run failed is read from its end state, never from whether a code is there: the record is written with the end (no failure_code) and the command fails as for a failed run.",
-      "common_causes": "A terminal recorded without its failure outcome, as a ledger written before the outcome was required may hold one.",
-      "handling": "Read the run's facts and evidence (run show, run evidence) for why it ended; the record keeps the end as read."
+      "description": "The trial's run (request_id) ended failed or cancelled (run_state) and its terminal names no failure code. The trial record was written and the command still fails. This build's Runtime writes no such terminal, so the code is not expected.",
+      "common_causes": "None is expected. The Runtime refuses to record a failed or cancelled terminal without its outcome, as 0.12.0, the first version to write this ledger format, already did. An older ledger is refused at opening with ledger_format_unsupported.",
+      "handling": "Seeing it means the ledger's content or an internal rule is broken. Keep the trial record and the ledger, read the run's terminal with run show and run evidence, and report the defect. Do not repeat the run to obtain a code, and do not infer from this code why the run ended."
     },
     "enabling_needs_authorization": {
       "category": "warning",

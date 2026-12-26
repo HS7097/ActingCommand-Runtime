@@ -11,7 +11,7 @@ code, sorted by code; nobody edits it by hand. The [summary](README.md) says wha
 | `lab_ocr_model_missing` | error | none | 0.12.0 | active | settled | written | Lab found no usable OCR model in a nonempty vision listing. |
 | `lab_ocr_runtime_missing` | error | none | 0.12.0 | active | settled | written | Lab could not resolve the CPU vision runtime files needed for offline OCR. |
 | `lab_ocr_unavailable` | error | none | 0.12.0 | active | settled | written | Lab has no usable OCR provider for offline evaluation. |
-| `lab_ocr_vision_unconfigured` | error | none | 0.12.0 | active | pending | written | Workflow #396 LAB-3, a cause of lab_ocr_unavailable: the offline tool has no Runtime configuration with a vision section. |
+| `lab_ocr_vision_unconfigured` | error | none | 0.12.0 | active | settled | written | The Lab found no vision configuration to take offline text recognition from. |
 | `lab_scene_size_unsupported` | error | none | 0.12.67 | active | settled | written | Lab could not map the supplied scene to the required display geometry for offline evaluation or layout probing. |
 | `record_archive_target_not_empty` | error | none | 0.12.59 | active | settled | written | Lab refused the archive copy destination because it was not a directory or was not empty. |
 | `record_archive_verify_failed` | error | none | 0.12.59 | active | settled | written | Lab could not verify a previously archived recording or its copied files against the expected digests. |
@@ -20,24 +20,24 @@ code, sorted by code; nobody edits it by hand. The [summary](README.md) says wha
 | `record_case_failed` | error | none | 0.12.70 | active | settled | written | A regression case generated from a recording failed its check against the candidate package. |
 | `record_case_page_ambiguous` | warning | none | 0.12.70 | active | settled | written | The expected page matched alongside other pages in a generated case. |
 | `record_case_reading_not_written` | warning | none | 0.12.74 | active | settled | written | Lab omitted a regression case because withholding value readings removed the page assertion and left no target expectations. |
-| `record_case_reading_unbounded` | error | none | 0.12.74 | active | pending | written | #463 PRIV-3 (contracts/lab-recording.md, Regression cases written with the package; the owner's ruling of 11-18: quantities an account holds, shown on a screen,… |
+| `record_case_reading_unbounded` | error | none | 0.12.74 | active | settled | written | Defensive refusal in the last self-check of record stop: the package of a public recording reads a value in an area nothing bounds to less than the whole frame. |
 | `record_case_reading_withheld` | error | none | 0.12.74 | active | settled | written | Lab blocked public recording output because a retained picture or a target implicated in a failed case overlapped pixels withheld for a value reading. |
 | `record_case_whole_frame` | warning | none | 0.12.70 | active | settled | written | A generated regression case includes a patch covering the entire frame. |
 | `record_cases_ocr_unavailable` | warning | none | 0.12.70 | active | settled | written | Lab could not judge generated regression cases' page expectations because the page detector requires unavailable OCR. |
 | `record_click_follow_invalid` | error | none | 0.12.0 | active | settled | written | Lab could not validate a recorded click against the mark it is meant to follow. |
-| `record_display_not_base` | error | none | 0.12.67 | active | pending | written | Workflow #392 DA-5cd: this instance's display is not the base size, so nothing was recorded. |
+| `record_display_not_base` | error | none | 0.12.67 | active | settled | written | Lab refused the display last observed at record start, or a recording's first frame, because its size does not fit the recording's base size. |
 | `record_drop_unproven` | error | none | 0.12.68 | active | settled | written | Lab refused to drop a nonfinal step because it lacked comparable press evidence or a stored frame exceeded the change limit. |
 | `record_ending_ambiguous` | error | none | 0.12.61 | active | settled | written | The recorded ending page also matched a saved frame of a competing screen. |
 | `record_ending_invalid` | error | none | 0.12.61 | active | settled | written | Lab rejected a recording ending change or could not validate the ending for package generation. |
 | `record_frame_unknown` | error | none | 0.12.68 | active | settled | written | A recording edit referred to a frame identifier not held by that recording. |
-| `record_game_missing` | error | none | 0.12.183 | active | pending | written | The owner's direction of 12-20 (the coordinator's rulings of 12-20 on recording on a scaled display, item 5): a recording on a display that is a pure scale of… |
+| `record_game_missing` | error | none | 0.12.183 | active | settled | written | Lab refused to record on a larger display of the base ratio because the recording names no game. |
 | `record_gesture_execution_unsupported` | error | none | 0.12.5 | active | settled | written | Lab refused to execute a recorded single-touch path drag or drag with a vertical brake. |
-| `record_insert_before_invalid` | error | none | 0.12.109 | active | pending | written | #506 T2: a press step a stopped Lab recording inserts on the page of one of its recorded steps, before that step's effect (record mark --insert-before \<k> with… |
-| `record_key_invalid` | error | none | 0.12.70 | active | pending | written | #463 KR-1 (contracts/lab-recording.md, Key steps): a Lab recording step's key, the back key a step presses in place of a click, declared on the recording after… |
-| `record_loop_invalid` | error | none | 0.12.109 | active | pending | written | #506 T3: a loop a stopped Lab recording declares over steps of its path (record mark --loop-first \<a> --loop-last \<b> --rounds-at-most \<n> --round-ms \<ms>,… |
+| `record_insert_before_invalid` | error | none | 0.12.109 | active | settled | written | Lab refused to insert a press step on the page of a recorded step, before that step's own press. |
+| `record_key_invalid` | error | none | 0.12.70 | active | settled | written | Lab refused to declare a key press as a recorded step's effect, or found while planning the package that a key step has no guard. |
+| `record_loop_invalid` | error | none | 0.12.109 | active | settled | written | Lab refused to declare or remove a recording's loop, or found while planning the package that the declared loop no longer holds. |
 | `record_not_archived` | error | none | 0.12.59 | active | settled | written | Lab could not use the selected recording in the required archive state. |
-| `record_optional_after_invalid` | error | none | 0.12.63 | active | pending | written | #463 R4: an optional step a stopped Lab recording inserts after the effect of one of its steps (record mark --optional-after \<k> or a request's optional_after:… |
-| `record_scan_invalid` | error | none | 0.12.70 | active | pending | written | #463 S2-8' (contracts/lab-recording.md, Folding swipes into a scrolling search): the swipes recorded before a press cannot be folded into one scrolling search… |
+| `record_optional_after_invalid` | error | none | 0.12.63 | active | settled | written | Lab refused to insert an optional step after a recorded step's effect, to make such a step required, or to give up a step inserted after the stop, a press step… |
+| `record_scan_invalid` | error | none | 0.12.70 | active | settled | written | Lab refused to fold recorded swipes or page taps into one scrolling choice, to undo such a fold, or to use a step inside one, or found while planning the… |
 | `record_select_invalid` | error | none | 0.12.61 | active | pending | written | #463 R1: the select of a Lab recording step (a request's select, the choice in a list of fixed slots by the name read in each slot) cannot be declared, or… |
 | `record_select_page_passes_after_press` | warning | none | 0.12.73 | active | settled | written | A later recorded frame matched both the selection page and another page after the selection press. |
 | `record_size_not_base` | error | none | 0.12.67 | active | settled | written | An existing recording's stored coordinate space fails the base-size check for adding frames or generating a package. |

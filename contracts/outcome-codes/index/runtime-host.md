@@ -659,7 +659,7 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `monitor_frame_identity_missing` | error | none | 0.12.0 | active | settled | written | The Runtime would halt if a monitor probe lacked its frame link before capture. |
 | `monitor_import_conflict` | fatal | none | 0.12.0 | active | settled | written | The Runtime refused to start: while it rebuilt the monitor registry from the ledger, it met a recorded monitor import that differs from the import recorded… |
 | `monitor_import_source_conflict` | fatal | none | 0.12.0 | active | settled | written | At start, monitor.journal in the state root is not the file the ledger records as imported. |
-| `monitor_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor instance unknown. |
+| `monitor_instance_unknown` | error | none | 0.12.0 | active | settled | written | Monitor work could not match an allowed or registered instance, and the Runtime halted. |
 | `monitor_journal_too_large` | fatal | none | 0.12.0 | active | settled | written | At start, monitor.journal in the state root is longer than the 4 MiB import limit. |
 | `monitor_ledger_failure` | error | none | 0.12.0 | active | settled | written | A ledger read or append required for monitor recovery or cleanup failed. |
 | `monitor_metadata_failed` | error | none | 0.12.0 | active | settled | written | The host opened the legacy monitor journal but could not obtain its size from file metadata. |
@@ -670,24 +670,24 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `monitor_recovery_fencing_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor recovery fencing state invalid. |
 | `monitor_revision_overflow` | error | none | 0.12.0 | active | settled | written | The monitor registry could not advance its revision for a change. |
 | `monitor_source_changed` | error | none | 0.12.0 | active | settled | written | The legacy monitor journal yielded a different byte count than its metadata reported. |
-| `monitor_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports monitor state invalid. |
+| `monitor_state_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct a monitor schedule or attach its next state to a probe result. |
 | `monotonic_clock_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent a monotonic sample, instant or deadline. |
 | `monotonic_clock_regressed` | error | none | 0.12.0 | active | settled | written | A monotonic sample preceded the Runtime clock origin. |
 | `mumu_manager_version_unsupported` | error | none | 0.12.0 | active | settled | written | Instance discovery rejected the MuMuManager version because it was below the minimum or could not be parsed. |
 | `nemu_app_index_missing` | error | none | 0.12.0 | active | settled | written | The paired Nemu backend could not resolve an application index at session open. |
-| `nemu_application_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports nemu application identity invalid. |
-| `nemu_close_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports nemu close instance missing. |
+| `nemu_application_identity_invalid` | error | none | 0.12.0 | active | settled | written | Backend registration rejected the application identity while binding an explicit Nemu application index. |
+| `nemu_close_instance_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the alias needed for a resource close guard. |
 | `nemu_input_capability_unsupported` | error | none | 0.12.0 | active | pending | written | The Runtime host reports nemu input capability unsupported. |
-| `nemu_input_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports nemu input deadline overflow. |
+| `nemu_input_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not calculate the Nemu command deadline before applying the lease or task limit. |
 | `nemu_input_requires_paired_capture` | error | none | 0.12.0 | active | settled | written | The selected Nemu touch backend requires Nemu capture, but the proposed pair used a different capture backend. |
 | `nemu_input_task_deadline_missing` | error | none | 0.12.0 | active | settled | written | The Nemu input guard found a run control with no task deadline. |
-| `nonfatal_error_marked_fatal` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports nonfatal error marked fatal. |
-| `observation_evidence_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation evidence encode failed. |
-| `observation_evidence_limit_exceeded` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation evidence limit exceeded. |
-| `observation_frame_context_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation frame context missing. |
+| `nonfatal_error_marked_fatal` | error | none | 0.12.0 | active | settled | written | The host rejected an attempt to latch a nonfatal error as the fatal shutdown cause. |
+| `observation_evidence_encode_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted when the evidence of a page observation, whatever its recognition status, could not be encoded for storage. |
+| `observation_evidence_limit_exceeded` | error | none | 0.12.0 | active | settled | written | The host rejected observation, Lab or realtime control evidence larger than 256 KiB before storing that artifact. |
+| `observation_frame_context_missing` | error | none | 0.12.0 | active | settled | written | The capture pipeline could not link a persistence or recognition failure to its frame context. |
 | `observation_frame_hash_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime would halt if a captured digest lacked its required prefix. |
 | `observation_frame_identity_missing` | error | none | 0.12.0 | active | settled | written | A required capture or publication frame identifier was absent. |
-| `observation_package_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation package deadline overflow. |
+| `observation_package_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent the deadline for admitting a contained page observation. |
 | `observation_path_not_absolute` | error | none | 0.12.0 | active | settled | written | The host rejected a page observation or Lab operation because its package path was not absolute. |
 | `observation_recognition_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted after reading the captured frames because it could not allocate a page recognition identifier. |
 | `observation_result_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports observation result invalid. |
@@ -695,12 +695,12 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `observation_verified_artifact_mismatch` | error | none | 0.12.0 | active | settled | written | A verification event did not name exactly the returned evidence artifact. |
 | `observation_verified_event_missing` | error | none | 0.12.0 | active | settled | written | The host lacked a required verification event after publishing evidence. |
 | `outcome_key_too_long_for_settlement` | error | none | 0.12.0 | active | settled | written | Catalog activation rejected a referenced outcome key that would be too long after adding the settlement suffix. |
-| `owner_compaction_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner compaction cleanup failed. |
+| `owner_compaction_cleanup_failed` | error | none | 0.12.0 | active | settled | written | The host could not delete the owner compaction side file, or could not sync its directory after deleting it. |
 | `owner_compaction_rewrite_failed` | error | none | 0.12.0 | active | settled | written | The host staged recovery data but failed to complete the owner journal rewrite. |
-| `owner_compaction_side_read_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner compaction side read failed. |
+| `owner_compaction_side_read_failed` | error | none | 0.12.0 | active | settled | written | The host could not open or read the owner compaction side file during recovery. |
 | `owner_compaction_stage_failed` | error | none | 0.12.0 | active | settled | written | The host failed to stage owner recovery data before rewriting the journal. |
-| `owner_epoch_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner epoch issue failed. |
-| `owner_file_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports owner file missing. |
+| `owner_epoch_issue_failed` | error | none | 0.12.0 | active | settled | written | The host could not initialize or mint the owner epoch required to take ownership of the state root. |
+| `owner_file_missing` | error | none | 0.12.0 | active | settled | written | An owner operation lacked the open journal handle it required. |
 | `owner_file_open_failed` | error | none | 0.12.0 | active | settled | written | The host could not open the owner journal for acquisition or manual release. |
 | `owner_lock_failed` | error | none | 0.12.0 | active | settled | written | The operating system returned a lock error other than ordinary contention on the owner journal. |
 | `owner_record_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not serialize the next owner journal record. |
@@ -733,48 +733,48 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `performance_capacity_deadline_conflict` | error | none | 0.12.0 | active | settled | written | The host would deny dispatch if a performance deferral reported a capacity deadline conflict. |
 | `performance_config_invalid` | error | none | 0.12.0 | active | settled | written | The host's own check refused the performance monitor's settings. |
 | `performance_contention_dispatch_deferred` | error | none | 0.12.0 | active | settled | written | Performance control denied this policy dispatch because the instance was suspended or marked for shutdown. |
-| `performance_context_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance context invalid. |
+| `performance_context_invalid` | error | none | 0.12.0 | active | settled | written | A performance context for a summary or policy settlement failed validation. |
 | `performance_context_query_invalid` | error | none | 0.12.0 | active | settled | written | The performance context lookup received an empty instance or zero window end during settlement. |
-| `performance_control_candidates_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control candidates overflow. |
+| `performance_control_candidates_overflow` | error | none | 0.12.0 | active | settled | written | Performance control could not count the instances eligible for suspension or recovery. |
 | `performance_control_config_invalid` | error | none | 0.12.0 | active | settled | written | The performance controller's settings are invalid. |
-| `performance_control_duration_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control duration overflow. |
-| `performance_control_instance_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control instance invalid. |
+| `performance_control_duration_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent a performance control duration in milliseconds. |
+| `performance_control_instance_invalid` | error | none | 0.12.0 | active | settled | written | The performance controller rejected a directive lookup with an empty instance identifier. |
 | `performance_control_instance_missing` | error | none | 0.12.0 | active | settled | written | The controller would fail if a selected instance had no prior control level. |
-| `performance_control_observation_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control observation invalid. |
-| `performance_control_sample_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control sample identity conflict. |
+| `performance_control_observation_invalid` | error | none | 0.12.0 | active | settled | written | The controller rejected a zero timestamp or out-of-range percentage. |
+| `performance_control_sample_identity_conflict` | error | none | 0.12.0 | active | settled | written | Different observations shared the controller's last sample time. |
 | `performance_control_sample_missing` | error | none | 0.12.0 | active | settled | written | The controller would halt sampling if usable evidence had no source time. |
-| `performance_control_sample_time_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control sample time invalid. |
+| `performance_control_sample_time_invalid` | error | none | 0.12.0 | active | settled | written | A performance control read found a system or pipeline sample dated later than the requested observation time. |
 | `performance_control_tick_invalid` | error | none | 0.12.0 | active | settled | written | A no-evidence control tick had a zero timestamp. |
-| `performance_control_time_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control time invalid. |
-| `performance_control_time_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control time overflow. |
-| `performance_control_workload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance control workload invalid. |
-| `performance_dispatch_gate_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance dispatch gate invalid. |
-| `performance_duration_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance duration overflow. |
+| `performance_control_time_invalid` | error | none | 0.12.0 | active | settled | written | Performance sampling or pacing could not proceed with a zero observation time. |
+| `performance_control_time_overflow` | error | none | 0.12.0 | active | settled | written | The controller could not set a cooldown deadline after a clock jump or control transition decision. |
+| `performance_control_workload_invalid` | error | none | 0.12.0 | active | settled | written | Performance control found an empty or repeated instance identity in the active workload list. |
+| `performance_dispatch_gate_invalid` | error | none | 0.12.0 | active | settled | written | Invalid instance, urgency or time data prevented the performance admission check. |
+| `performance_duration_overflow` | error | none | 0.12.0 | active | settled | written | A performance monitoring duration could not be represented in unsigned 64-bit milliseconds. |
 | `performance_event_rejected` | error | none | 0.12.0 | active | settled | written | The host dropped a performance event that failed sanitization and marked the performance monitor degraded; the Runtime kept running. |
 | `performance_event_type_encode_failed` | error | none | 0.12.0 | retired | settled | written | The monitor could not encode a rejected performance event's type as text for the former combined failure code. |
 | `performance_frame_gap_missing` | error | none | 0.12.0 | active | settled | written | The monitor would fail to build a stutter event without a frame gap. |
 | `performance_heavy_count_overflow` | error | none | 0.12.0 | active | settled | written | The host counted more than 65,535 heavy workloads before applying dispatch limits. |
 | `performance_instance_tracking_exhausted` | error | none | 0.12.0 | active | settled | written | The monitor exceeded its limit on instances tracked for completed capture timing. |
-| `performance_monitor_disabled` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance monitor disabled. |
-| `performance_monitor_failure_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance monitor failure invalid. |
-| `performance_monitor_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance monitor unavailable. |
-| `performance_pipeline_action_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline action missing. |
-| `performance_pipeline_frame_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline frame missing. |
-| `performance_pipeline_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline identity conflict. |
+| `performance_monitor_disabled` | error | none | 0.12.0 | active | settled | written | A monitoring operation required configuration that was absent. |
+| `performance_monitor_failure_invalid` | error | none | 0.12.0 | active | settled | written | The monitor rejected a failure report before advancing its degradation counters. |
+| `performance_monitor_unavailable` | error | none | 0.12.0 | active | settled | written | The configured monitor rejected a direct pipeline signal because pipeline monitoring had already stopped. |
+| `performance_pipeline_action_missing` | error | none | 0.12.0 | active | settled | written | The monitor could not time a task effect because its intent or completion lacked an action identity. |
+| `performance_pipeline_frame_missing` | error | none | 0.12.0 | active | settled | written | The monitor could not associate a capture or recognition event with its required frame identity. |
+| `performance_pipeline_identity_conflict` | error | none | 0.12.0 | active | settled | written | A pipeline timing event disagreed with its pending start about the instance or recognition frame. |
 | `performance_pipeline_identity_reused` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline identity reused. |
 | `performance_pipeline_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline instance missing. |
 | `performance_pipeline_instance_unknown` | error | none | 0.12.0 | active | settled | written | The performance monitor could not resolve the instance named by a pipeline event in the active registry. |
-| `performance_pipeline_observation_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline observation invalid. |
-| `performance_pipeline_recognition_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline recognition missing. |
-| `performance_pipeline_signal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance pipeline signal invalid. |
+| `performance_pipeline_observation_invalid` | error | none | 0.12.0 | active | settled | written | The performance monitor rejected a pipeline event's instance alias or timestamp before pairing measurements. |
+| `performance_pipeline_recognition_missing` | error | none | 0.12.0 | active | settled | written | The monitor could not time a recognition event because its recognition identity was absent. |
+| `performance_pipeline_signal_invalid` | error | none | 0.12.0 | active | settled | written | The monitor rejected a pipeline timing signal with an invalid identity, time or set of measurements. |
 | `performance_pipeline_start_missing` | error | none | 0.12.0 | active | settled | written | The monitor found no pending start for a capture or recognition that ended. |
 | `performance_pipeline_time_invalid` | error | none | 0.12.0 | active | settled | written | The monitor found a capture, recognition or task effect end time earlier than its start. |
 | `performance_pipeline_tracking_exhausted` | error | none | 0.12.0 | active | settled | written | The monitor could not track another pending start because the relevant pipeline map was full. |
 | `performance_pressure_streak_overflow` | error | none | 0.12.0 | active | settled | written | The host could not increment a pressure streak counter while evaluating a pressure change. |
 | `performance_process_sample_missing` | error | none | 0.12.0 | active | settled | written | A process pressure calculation would fail if either peak were missing. |
 | `performance_sample_count_overflow` | error | none | 0.12.0 | active | settled | written | The context builder could not represent the number of system samples in the requested window. |
-| `performance_sample_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance sample invalid. |
-| `performance_sampler_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports performance sampler unavailable. |
+| `performance_sample_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected a raw system sample before storing it or updating pressure, and the whole Runtime halts. |
+| `performance_sampler_unavailable` | error | none | 0.12.0 | active | settled | written | The enabled performance monitor had no sampler and no pending startup error to report on this tick. |
 | `performance_threshold_invalid` | error | none | 0.12.0 | active | settled | written | The host's own check found the performance monitor's pressure, severity or stutter thresholds inconsistent. |
 | `person_required_key_reserved` | error | none | 0.12.116 | active | settled | written | The host refused a publication targeting the reserved human-intervention wait. |
 | `person_required_not_waiting` | error | none | 0.12.116 | active | settled | written | The host denied a resume that acknowledged human intervention without a corresponding instance wait. |
@@ -800,19 +800,19 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `policy_activity_day_overflow` | error | none | 0.12.0 | active | settled | written | The policy host could not represent an activity day or window boundary. |
 | `policy_activity_interval_active` | error | none | 0.12.0 | active | settled | written | The instance and activity profile are still inside the interval reserved by a previous admission. |
 | `policy_activity_interval_invalid` | error | none | 0.12.0 | active | settled | written | The host could not sample an activity interval because the inclusive range had no representable width. |
-| `policy_activity_profile_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy activity profile missing. |
+| `policy_activity_profile_missing` | error | none | 0.12.0 | active | settled | written | The host could not resolve an activity profile for a dispatch, detection plan or recorded admission. |
 | `policy_activity_time_overflow` | error | none | 0.12.0 | active | settled | written | The sampled activity interval would put the next eligible time outside the Unix millisecond range. |
 | `policy_activity_window_closed` | error | none | 0.12.0 | active | settled | written | No activity window covered the time checked for scheduling, detection or a recorded admission. |
 | `policy_admission_clock_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent an admission timestamp or the end of a dispatch delay or cooldown. |
 | `policy_admission_clock_regressed` | error | none | 0.12.0 | active | settled | written | The host's monotonic clock was earlier than the trusted evaluation sample when recomputing dispatch time. |
-| `policy_admission_context_untrusted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy admission context untrusted. |
-| `policy_admission_event_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy admission event invalid. |
+| `policy_admission_context_untrusted` | error | none | 0.12.0 | active | settled | written | The supplied admission context disagreed with the trusted evaluation snapshot, ledger position or current owner epoch. |
+| `policy_admission_event_invalid` | error | none | 0.12.0 | active | settled | written | The host halted while applying admission records that did not form a consistent intent and outcome pair. |
 | `policy_approval_fact_missing` | error | none | 0.12.0 | active | settled | written | The dispatch required an approval that was absent from the host's active approval facts. |
 | `policy_break_in_unread` | warning | none | 0.12.63 | active | settled | written | The host could not establish break-in status for this scheduled run and continued under the rules for runs past break-in. |
 | `policy_budget_counter_overflow` | error | none | 0.12.0 | active | settled | written | The host could not safely update policy usage counters or refund a previous charge. |
 | `policy_budget_exhausted` | error | budget_or_permission | 0.12.0 | active | settled | written | The next policy dispatch was ineligible because a task or activity limit could not cover it. |
-| `policy_budget_receipt_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget receipt invalid. |
-| `policy_budget_receipt_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy budget receipt mismatch. |
+| `policy_budget_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The host could not reconcile a policy budget receipt with its reservation, accounting group or runtime limits. |
+| `policy_budget_receipt_mismatch` | error | none | 0.12.0 | active | settled | written | The admission budget record disagreed with the host's recomputation or with the admission returned for the same dispatch. |
 | `policy_catalog_approval_conflict` | error | none | 0.12.0 | active | settled | written | The catalog approval plan would reuse an approval identifier with an incompatible latest decision. |
 | `policy_catalog_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch intent named a catalog hash or version different from the active generation. |
 | `policy_catalog_revocation_invalid` | error | none | 0.12.0 | active | settled | written | A planned catalog revocation failed construction. |
@@ -822,121 +822,121 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `policy_decision_not_host_evaluated` | error | none | 0.12.0 | active | settled | written | The host found no retained trusted evaluation for the proposed dispatch decision. |
 | `policy_detection_budget_overflow` | error | none | 0.12.0 | active | settled | written | The detection planner could not add a dispatch or reserved duration to the window's usage counters. |
 | `policy_detection_budget_profile_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection budget profile mismatch. |
-| `policy_detection_budget_receipt_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection budget receipt mismatch. |
-| `policy_detection_budget_window_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection budget window mismatch. |
-| `policy_detection_instance_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection instance missing. |
-| `policy_detection_quota_cache_invariant` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection quota cache invariant. |
+| `policy_detection_budget_receipt_mismatch` | error | none | 0.12.0 | active | settled | written | The detection signal's usage figures did not support the reservation or quota exhaustion it claimed. |
+| `policy_detection_budget_window_mismatch` | error | none | 0.12.0 | active | settled | written | The host could not resolve an active profile window at the detection signal's timestamp. |
+| `policy_detection_instance_missing` | error | none | 0.12.0 | active | settled | written | A detection suggestion named an instance absent from the evaluation facts. |
+| `policy_detection_quota_cache_invariant` | error | none | 0.12.0 | active | settled | written | Quota eviction found no valid oldest window. |
 | `policy_detection_reason_unknown` | error | none | 0.12.0 | active | settled | written | The planner could not encode a detection signal because the suggestion used an unknown reason. |
-| `policy_detection_signal_runtime_owned` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection signal runtime owned. |
-| `policy_detection_time_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy detection time invalid. |
-| `policy_dispatch_admission_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch admission missing. |
-| `policy_dispatch_clock_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch clock identity conflict. |
+| `policy_detection_signal_runtime_owned` | error | none | 0.12.0 | active | settled | written | The host refused an external attempt to record a detection reservation or quota-exhausted signal. |
+| `policy_detection_time_invalid` | error | none | 0.12.0 | active | settled | written | Detection planning received a zero evaluation timestamp and could not preview its signals. |
+| `policy_dispatch_admission_missing` | error | none | 0.12.0 | active | settled | written | The host could not obtain an admission record required to interpret or settle a policy dispatch. |
+| `policy_dispatch_clock_identity_conflict` | error | none | 0.12.0 | active | settled | written | The host halted because a dispatch clock already existed for a new admission or disagreed with the recorded admission time. |
 | `policy_dispatch_clock_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the dispatch clock needed for pacing, switch accounting, budget timing or settlement. |
-| `policy_dispatch_clock_regressed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch clock regressed. |
+| `policy_dispatch_clock_regressed` | error | none | 0.12.0 | active | settled | written | The host halted during settlement because it could not derive a valid runtime from the dispatch clock and timing adjustments. |
 | `policy_dispatch_completion_incomplete` | error | none | 0.12.0 | active | settled | written | The dispatch completion could not be reconciled with the required execution, admission or completion evidence. |
 | `policy_dispatch_completion_not_unique` | error | none | 0.12.0 | active | settled | written | The host halted settlement because more than one completion matched the same policy decision. |
 | `policy_dispatch_intent_missing` | error | none | 0.12.0 | active | settled | written | The host could not associate a policy record with exactly one matching dispatch intent. |
 | `policy_dispatch_intent_not_unique` | error | none | 0.12.0 | active | settled | written | The host halted online settlement selection because a pending decision did not have exactly one matching intent. |
 | `policy_dispatch_lifecycle_invalid` | error | none | 0.12.0 | active | settled | written | A policy dispatch transition contradicted the original intent, expected prior state or ledger order. |
 | `policy_dispatch_not_admitted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch not admitted. |
-| `policy_dispatch_not_pinned` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch not pinned. |
+| `policy_dispatch_not_pinned` | error | none | 0.12.0 | active | settled | written | The host could not complete a policy dispatch because its catalog generation was not pinned for that decision. |
 | `policy_dispatch_order_corrupt` | error | none | 0.12.0 | active | settled | written | The rebuilt dispatch order referenced a missing decision. |
-| `policy_dispatch_sequence_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch sequence conflict. |
+| `policy_dispatch_sequence_conflict` | error | none | 0.12.0 | active | settled | written | A new dispatch intent would reuse an occupied ledger sequence in the dispatch order index. |
 | `policy_dispatch_snapshot_invalid` | error | none | 0.12.0 | active | settled | written | An intent was newer than the requested dispatch snapshot. |
-| `policy_dispatch_state_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch state incomplete. |
-| `policy_dispatch_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy dispatch unknown. |
+| `policy_dispatch_state_incomplete` | error | none | 0.12.0 | active | settled | written | The host could not find the dispatch state required to read an execution or finish a completion. |
+| `policy_dispatch_unknown` | error | none | 0.12.0 | active | settled | written | The host could not find a tracked dispatch for a policy decision. |
 | `policy_evaluation_awaiting_person` | error | none | 0.12.28 | active | settled | written | The scheduler escalated a streak of unsuccessful evaluations for operator attention while continuing delayed evaluation attempts. |
 | `policy_evaluation_measurement_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent policy evaluation counts or elapsed microseconds. |
 | `policy_evaluation_rejected` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy evaluation rejected. |
 | `policy_evaluation_skipped` | warning | none | 0.12.28 | active | settled | written | The scheduler skipped an evaluation and deferred recomputation without dispatching work from that cycle. |
 | `policy_execution_clock_regressed` | error | none | 0.12.0 | active | settled | written | The recovered task terminal was timestamped earlier than the matching run request, so the host could not calculate runtime. |
-| `policy_execution_duplicate` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution duplicate. |
-| `policy_execution_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution identity conflict. |
-| `policy_execution_lifecycle_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution lifecycle invalid. |
-| `policy_execution_outcome_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution outcome missing. |
-| `policy_execution_record_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution record mismatch. |
+| `policy_execution_duplicate` | error | none | 0.12.0 | active | settled | written | The host attempted to commit an execution to a dispatch that already had one. |
+| `policy_execution_identity_conflict` | error | none | 0.12.0 | active | settled | written | The supplied execution result or failure identity conflicted with the execution already recorded for the decision. |
+| `policy_execution_lifecycle_invalid` | error | none | 0.12.0 | active | settled | written | The host could not apply an execution record at the dispatch's current lifecycle stage. |
+| `policy_execution_outcome_missing` | error | none | 0.12.0 | active | settled | written | The dispatch lacked the execution outcome needed for completion, replay or policy state projection. |
+| `policy_execution_record_mismatch` | error | none | 0.12.0 | active | settled | written | An execution record or its condition did not match the policy settlement rules for that run. |
 | `policy_execution_recovery_conflict` | error | none | 0.12.0 | active | settled | written | Recovery found an existing execution while rebuilding a missing one. |
-| `policy_execution_recovery_outcome_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy execution recovery outcome conflict. |
+| `policy_execution_recovery_outcome_conflict` | error | none | 0.12.0 | active | settled | written | The reconstructed execution did not match the recovered task outcome under the applicable runtime budget rules. |
 | `policy_execution_time_overflow` | error | none | 0.12.0 | active | settled | written | The host halted settlement because the admission time plus elapsed runtime exceeded the timestamp range. |
 | `policy_fact_authority_conflict` | error | none | 0.12.0 | active | settled | written | Two sources claimed the same policy fact or priority adjustment. |
-| `policy_fact_position_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy fact position mismatch. |
+| `policy_fact_position_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch facts did not match the admission snapshot or referred to a position beyond the ledger head. |
 | `policy_fact_rows_exceeded` | warning | none | 0.12.55 | active | settled | written | Policy evaluation omitted an oversized record list for all affected instances. |
 | `policy_facts_stale` | error | none | 0.12.0 | active | settled | written | The host could no longer validate the facts, timing or expected duration behind a policy dispatch. |
 | `policy_failure_count_overflow` | error | none | 0.12.0 | active | settled | written | The policy host could not advance a failure, escalation, condition rerun or settlement count. |
 | `policy_failure_frame_compare_unavailable` | error | none | 0.12.0 | active | settled | written | The host could not compare the main failure frames and retained the previous matching failure identity. |
 | `policy_failure_identity_unavailable` | error | none | 0.12.0 | active | settled | written | The host could not construct a scheduled failure identity because the decision had no saved package resolution. |
-| `policy_fencing_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy fencing mismatch. |
+| `policy_fencing_mismatch` | error | none | 0.12.0 | active | settled | written | Dispatch validation rejected the owner epoch or found that the intent did not require fencing. |
 | `policy_identifier_issue_failed` | error | none | 0.12.0 | active | settled | written | The host could not issue one of the identities required to assemble a policy dispatch request. |
 | `policy_input_identity_invalid` | error | none | 0.12.0 | active | settled | written | The projected policy input identity failed validation. |
-| `policy_input_position_unavailable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy input position unavailable. |
+| `policy_input_position_unavailable` | error | none | 0.12.0 | active | settled | written | The requested policy input position was zero or beyond the latest ledger sequence. |
 | `policy_inputs_unconfigured` | error | none | 0.12.0 | active | settled | written | The host could not project authoritative policy inputs because no input snapshot was configured. |
-| `policy_instance_dispatch_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy instance dispatch conflict. |
+| `policy_instance_dispatch_conflict` | error | none | 0.12.0 | active | settled | written | The host could not maintain a unique active dispatch and ownership generation for an instance. |
 | `policy_instance_fact_missing` | warning | none | 0.12.0 | active | settled | written | Policy evaluation treated an instance as unavailable because a required instance fact was missing or unusable. |
-| `policy_instance_metadata_untrusted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy instance metadata untrusted. |
+| `policy_instance_metadata_untrusted` | error | none | 0.12.0 | active | settled | written | The configured policy instance aliases did not exactly match the host's registered instances. |
 | `policy_instance_seed_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode an instance fact's identity, key and value to derive its seed digest. |
 | `policy_instance_seed_identity_conflict` | error | none | 0.12.0 | active | settled | written | An active instance fact used the proposed seed's snapshot identity but contained a different value. |
-| `policy_intent_catalog_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy intent catalog mismatch. |
+| `policy_intent_catalog_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch intent did not match the active task declaration or its admission requirements. |
 | `policy_lease_result_invalid` | error | none | 0.12.0 | active | settled | written | Policy admission would halt the Runtime on a successful lease reply without a grant. |
 | `policy_outcome_authority_conflict` | error | none | 0.12.0 | active | settled | written | Configured policy facts supplied a task outcome for which the host already owns outcome projection. |
 | `policy_outcome_failed_run_residual` | error | none | 0.12.0 | active | settled | written | A failed or stopped execution left a cached scheduling outcome. |
-| `policy_outcome_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy outcome identity invalid. |
-| `policy_outcome_projection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy outcome projection mismatch. |
-| `policy_outcome_replay_order_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy outcome replay order conflict. |
-| `policy_outcome_snapshot_changed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy outcome snapshot changed. |
-| `policy_outcome_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy outcome terminal invalid. |
+| `policy_outcome_identity_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct a valid scheduling outcome identity for a terminal event. |
+| `policy_outcome_projection_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger projection did not cover the task terminal or disagreed with the expected scheduling outcome. |
+| `policy_outcome_replay_order_conflict` | error | none | 0.12.0 | active | settled | written | The host could not order completed runs or apply a distinct scheduling outcome in increasing terminal order for a task and instance. |
+| `policy_outcome_snapshot_changed` | error | none | 0.12.0 | active | settled | written | The policy outcome snapshot changed between collection and validation during an evaluation. |
+| `policy_outcome_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The unique completion event selected for scheduling lacked the expected semantic task payload. |
 | `policy_outcome_terminal_not_unique` | error | none | 0.12.0 | active | settled | written | Projection failed to find exactly one linked completion at the terminal position. |
 | `policy_pool_authority_conflict` | error | none | 0.12.0 | active | settled | written | A dynamically sourced policy pool also had a competing static reading or declared fact. |
 | `policy_pool_binding_invalid` | error | none | 0.12.0 | active | settled | written | The host would reject a ledger pool bound to an outcome. |
-| `policy_pool_reading_unused` | warning | none | 0.12.13 | active | pending | written | ROUT-L RL-1b: the scheduler workbench composes the rules, and policy.resources.pools gives a reading for a pool that no composed game declares. |
+| `policy_pool_reading_unused` | warning | none | 0.12.13 | active | settled | written | The composed schedule did not declare a configured pool, so its reading was left out of standard-pack evaluation. |
 | `policy_reason_chain_mismatch` | error | none | 0.12.0 | active | settled | written | Dispatch validation found an empty reason chain or one that did not belong to this intent and decision. |
-| `policy_recompute_position_regressed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy recompute position regressed. |
+| `policy_recompute_position_regressed` | error | none | 0.12.0 | active | settled | written | The ledger head read after settlement was behind the scheduling projection's position. |
 | `policy_recompute_projection_invalid` | error | none | 0.12.0 | active | settled | written | The host could not rebuild the outcome projection at settlement. |
-| `policy_recovery_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy recovery failed. |
+| `policy_recovery_failed` | error | none | 0.12.0 | active | settled | written | The host could not reconstruct or reconcile required policy history from ledger records and saved control values. |
 | `policy_remedy_declaration_unusable` | warning | none | 0.12.3 | active | settled | written | Configuration inspection found a remedy declaration or choice that could not be used with the compiled catalog. |
 | `policy_remedy_round_closed` | info | none | 0.12.3 | active | settled | written | The policy gate declined a remedy dispatch because its original round was no longer open. |
 | `policy_rerun_exhausted` | warning | none | 0.12.0 | active | settled | written | A qualifying condition failure exceeded the rerun count allowed for this occurrence. |
 | `policy_rerun_expired` | warning | none | 0.12.0 | active | settled | written | The evaluator found an outstanding rerun whose occurrence window had ended. |
 | `policy_rerun_owed` | info | none | 0.12.0 | active | settled | written | Policy treated the trigger as met because the task and instance are owed a rerun in this occurrence. |
 | `policy_rerun_waiting` | info | none | 0.12.0 | active | settled | written | The rerun pacing gate deferred a task and instance while the stage was high or still settling. |
-| `policy_resource_metadata_untrusted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy resource metadata untrusted. |
+| `policy_resource_metadata_untrusted` | error | none | 0.12.0 | active | settled | written | Policy input validation found an instance assigned to a host missing from the resource snapshot. |
 | `policy_retry_backoff_active` | error | none | 0.12.0 | active | settled | written | The policy host held back a task because its previous failure's retry delay had not elapsed. |
 | `policy_retry_round_ended` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy retry round ended. |
 | `policy_retry_time_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent the next retry time while classifying a policy failure. |
 | `policy_run_admission_conflict` | error | none | 0.12.0 | active | settled | written | The scheduling outcome could not be tied to one matching admission for the run. |
 | `policy_run_admission_invalid` | error | none | 0.12.0 | active | settled | written | The selected admission lacked a dispatch-admitted payload. |
-| `policy_run_catalog_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run catalog identity mismatch. |
-| `policy_run_completed_context_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run completed context mismatch. |
-| `policy_run_context_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run context mismatch. |
+| `policy_run_catalog_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The catalog loaded for the scheduled run did not match the generation stored in its context. |
+| `policy_run_completed_context_mismatch` | error | none | 0.12.0 | active | settled | written | A completed run replay failed to match the stored dispatch, admission or final pin state. |
+| `policy_run_context_mismatch` | error | none | 0.12.0 | active | settled | written | The live run context disagreed with the dispatch data or admission held for that decision. |
 | `policy_run_decision_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime would halt if settlement named a different decision from its run context. |
-| `policy_run_dispatch_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run dispatch unknown. |
-| `policy_run_execution_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run execution identity mismatch. |
+| `policy_run_dispatch_unknown` | error | none | 0.12.0 | active | settled | written | The host could not find the dispatch named by a policy run context. |
+| `policy_run_execution_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The instance validated for execution differed from the instance or backend provenance resolved earlier for the scheduled run. |
 | `policy_run_failure_severity_ambiguous` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run failure severity ambiguous. |
 | `policy_run_failure_state_invalid` | error | none | 0.12.0 | active | settled | written | Scheduled failure settlement received an unexpected receipt state. |
-| `policy_run_failure_terminal_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run failure terminal conflict. |
-| `policy_run_failure_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run failure terminal invalid. |
+| `policy_run_failure_terminal_conflict` | error | none | 0.12.0 | active | settled | written | Failure settlement found conflicting task terminals or an unsupported cancellation terminal for the scheduled run. |
+| `policy_run_failure_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The sole failed-task event did not contain the committed semantic failure needed to settle the scheduled run. |
 | `policy_run_failure_terminal_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled request failure did not reference the unique recorded task failure correctly. |
 | `policy_run_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run identity mismatch. |
-| `policy_run_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run identity missing. |
+| `policy_run_identity_missing` | error | none | 0.12.0 | active | settled | written | The host lacked a required run, request, correlation, instance or lease link in scheduling history. |
 | `policy_run_lease_fact_not_unique` | error | none | 0.12.0 | active | settled | written | The host could not establish a unique lease grant for the scheduled run from the matching ledger events. |
-| `policy_run_lease_instance_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run lease instance mismatch. |
-| `policy_run_not_admitted` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run not admitted. |
+| `policy_run_lease_instance_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled instance resolved to a different identifier from the instance covered by the lease. |
+| `policy_run_not_admitted` | error | none | 0.12.0 | active | settled | written | The run context's dispatch was not in the admitted state or was not pinned to the context's catalog generation. |
 | `policy_run_outcome_declaration_mismatch` | error | none | 0.12.0 | active | settled | written | The prepared task did not declare every scheduling outcome key referenced for it by policy. |
 | `policy_run_receipt_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The contained task receipt did not identify a successful completion for the scheduled run being settled. |
 | `policy_run_receipt_invalid` | error | none | 0.12.0 | active | settled | written | The host would reject a malformed receipt at scheduled completion. |
 | `policy_run_receipt_result_invalid` | error | none | 0.12.0 | active | settled | written | Scheduled settlement found no contained-task result. |
-| `policy_run_receipt_terminal_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run receipt terminal mismatch. |
+| `policy_run_receipt_terminal_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduled completion receipt could not be matched to one consistent successful task terminal in the ledger. |
 | `policy_run_receipt_terminal_missing` | error | none | 0.12.0 | active | settled | written | A validated receipt lacked the terminal needed to settle scheduled success. |
 | `policy_run_recovery_identity_invalid` | error | none | 0.12.0 | active | settled | written | Runtime startup could not construct or validate the request identity for unreleased-run recovery or a scheduled dispatch diagnostic. |
 | `policy_run_release_fact_not_unique` | error | none | 0.12.0 | active | settled | written | More than one matching lease release was found while selecting or reconciling a scheduled run. |
 | `policy_run_release_missing` | error | none | 0.12.0 | active | settled | written | Scheduled settlement could not verify exactly one matching lease release. |
 | `policy_run_request_invalid` | error | none | 0.12.0 | active | settled | written | The scheduled run's saved lease request was missing its expected operation or failed revalidation. |
-| `policy_run_task_request_not_unique` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run task request not unique. |
-| `policy_run_terminal_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal conflict. |
+| `policy_run_task_request_not_unique` | error | none | 0.12.0 | active | settled | written | Recovery could not identify exactly one task request from which to time a scheduled run. |
+| `policy_run_terminal_conflict` | error | none | 0.12.0 | active | settled | written | Recovery found competing task terminals or a terminal kind it could not use to reconstruct the scheduled outcome. |
 | `policy_run_terminal_disposition_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal disposition missing. |
-| `policy_run_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal invalid. |
+| `policy_run_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The host could not interpret a recovered task terminal as the semantic result required for that run. |
 | `policy_run_terminal_missing` | error | none | 0.12.0 | active | settled | written | Rebuilding scheduling outcomes from the ledger, the host found a scheduled run recorded as completed with success but no task terminal of that run before the… |
-| `policy_run_terminal_not_unique` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy run terminal not unique. |
-| `policy_runtime_contract_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy runtime contract invalid. |
+| `policy_run_terminal_not_unique` | error | none | 0.12.0 | active | settled | written | Online settlement selection found more than one task terminal matching the same scheduled run. |
+| `policy_runtime_contract_invalid` | error | none | 0.12.0 | active | settled | written | The policy host could not build or validate the internal lease request for a proposed dispatch. |
 | `policy_scheduling_outcome_capacity_exceeded` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy scheduling outcome capacity exceeded. |
 | `policy_seed_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode the policy seed inputs. |
 | `policy_settlement_dispatch_closed` | info | none | 0.12.51 | active | settled | written | Startup closed a dispatch whose settlement an earlier startup had refused. |
@@ -945,11 +945,11 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `policy_settlement_fact_overflow` | error | none | 0.12.0 | active | settled | written | A settled duration, failure count or completion time would not fit in a signed 64-bit runtime fact. |
 | `policy_settlement_facts_skipped` | warning | none | 0.12.52 | active | settled | written | Startup stopped writing settlement facts for one task and instance after a record could not be formed or accepted. |
 | `policy_settlement_instance_unknown` | error | none | 0.12.0 | active | settled | written | The host halted because the settled task's instance alias could not be resolved for live fact publication. |
-| `policy_settlement_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy settlement missing. |
+| `policy_settlement_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a non-stopped policy execution had no latest settlement for its task and instance. |
 | `policy_settlement_outcome_overflow` | error | none | 0.12.0 | active | settled | written | A successful scheduling outcome's duration or completion timestamp could not fit in a signed 64-bit policy value. |
 | `policy_settlement_release_recovered` | info | none | 0.11.6 | active | settled | written | Startup supplied a missing lease release for an open policy run. |
 | `policy_state_ledger_incomplete` | error | none | 0.12.0 | active | settled | written | The configuration check stopped catalog preview because the selected ledger history was incomplete. |
-| `policy_task_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task missing. |
+| `policy_task_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the task or instance-specific refresh binding required by a policy decision. |
 | `policy_task_pause_decision_mismatch` | error | none | 0.12.183 | active | settled | written | The requested decision no longer matches the task pause. |
 | `policy_task_pause_fact_refresh` | error | none | 0.12.183 | active | settled | written | The host refused a task-pause lift for the dedicated fact refresh task. |
 | `policy_task_pause_held` | warning | none | 0.12.163 | active | settled | written | A settled failure put a task on hold for one instance. |
@@ -958,31 +958,31 @@ hand. The [summary](README.md) says what each column means. 1308 codes.
 | `policy_task_pause_unidentified` | error | none | 0.12.183 | active | settled | written | The host found the task pause but could not identify its cause. |
 | `policy_task_pause_unread` | info | none | 0.12.163 | active | settled | written | Startup found an unreported task pause but could not reconstruct its original pause signal. |
 | `policy_task_paused` | error | none | 0.12.0 | active | settled | written | A previous failure still pauses this task and instance, so the scheduler withheld new work for the pair. |
-| `policy_task_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy task request invalid. |
+| `policy_task_request_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct or validate a contained task request for scheduled work. |
 | `policy_task_request_origin_mismatch` | error | none | 0.12.0 | active | settled | written | A scheduled task request would be rejected if its origin differed from the execution backend's required actor and source. |
-| `policy_time_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy time overflow. |
-| `policy_trusted_context_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports policy trusted context mismatch. |
+| `policy_time_overflow` | error | none | 0.12.0 | active | settled | written | The host could not derive a scheduling deadline for reconciliation, cooldown, randomized start or a skipped evaluation. |
+| `policy_trusted_context_mismatch` | error | none | 0.12.0 | active | settled | written | The submitted intent or reason chain differed from the host's retained evaluation for the same decision. |
 | `pool_fact_invalidation_binding_missing` | error | none | 0.12.0 | active | settled | written | An active fact used by a dynamic pool lacked the current instance binding or required input invalidation rules. |
-| `ppocr_diagnostic_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports ppocr diagnostic invalid. |
+| `ppocr_diagnostic_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected a PPOCR node placement report before opening its diagnostic artifact stream. |
 | `ppocr_diagnostic_verified_event_missing` | error | none | 0.12.0 | active | settled | written | A sealed PPOCR diagnostic lacked its matching verification event. |
 | `ppocr_diagnostic_write_failed` | error | none | 0.12.0 | active | settled | written | The host could not finish encoding or flushing a PPOCR diagnostic stream and attempted to abort it. |
 | `ppocr_original_error_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode the source details it tried to attach to a PPOCR failure. |
-| `preempted_transfer_remained_destructive` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports preempted transfer remained destructive. |
+| `preempted_transfer_remained_destructive` | error | none | 0.12.0 | active | settled | written | A lease holder's handover check was still deferred by the scheduler when the host expected no unfinished step or lend on that lease. |
 | `preemption_active_lease_missing` | error | none | 0.12.0 | active | settled | written | The host could not find an active lease when recording preemption. |
 | `preemption_state_mismatch` | error | none | 0.12.0 | active | settled | written | A queued request indicated preemption but the active lease did not carry a preemption request. |
 | `priority_offset_unknown_task` | warning | none | 0.12.0 | active | settled | written | A priority offset names no task in the active catalog. |
-| `procedure_binding_digest_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure binding digest mismatch. |
+| `procedure_binding_digest_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch's procedure digest did not match the resolved manifest binding after its operation and yield points were checked. |
 | `procedure_binding_digest_missing` | error | none | 0.12.0 | active | settled | written | A dispatch intent lacked the procedure digest needed for event assembly or comparison. |
-| `procedure_binding_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure binding encode failed. |
+| `procedure_binding_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode the validated procedure descriptor for its binding digest. |
 | `procedure_binding_event_invalid` | error | none | 0.12.0 | active | settled | written | A stored dispatch would fail reconstruction if its procedure digest lacked the required prefix or lowercase hexadecimal form. |
-| `procedure_decision_identity_duplicate` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure decision identity duplicate. |
-| `procedure_decision_identity_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure decision identity encode failed. |
-| `procedure_decision_identity_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure decision identity invalid. |
-| `procedure_intent_already_bound` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure intent already bound. |
-| `procedure_manifest_alias_duplicate` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest alias duplicate. |
+| `procedure_decision_identity_duplicate` | error | none | 0.12.0 | active | settled | written | The manifest binder encountered the same original decision identifier twice in one evaluation. |
+| `procedure_decision_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not encode a decision and binding digest for rebinding. |
+| `procedure_decision_identity_invalid` | error | none | 0.12.0 | active | settled | written | The binder would reject a generated decision identity without its required prefix. |
+| `procedure_intent_already_bound` | error | none | 0.12.0 | active | settled | written | The binder would reject an intent that already carried a procedure digest. |
+| `procedure_manifest_alias_duplicate` | error | none | 0.12.0 | active | settled | written | The procedure manifest contained a repeated reference or collided with the built-in fact refresh procedure. |
 | `procedure_manifest_empty` | error | none | 0.12.0 | active | settled | written | The strict manifest constructor rejected an empty binding list before adding the built-in refresh procedure. |
-| `procedure_manifest_token_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest token invalid. |
-| `procedure_manifest_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports procedure manifest unconfigured. |
+| `procedure_manifest_token_invalid` | error | none | 0.12.0 | active | settled | written | A procedure reference, operation identifier or yield point failed the manifest token rules. |
+| `procedure_manifest_unconfigured` | error | none | 0.12.0 | active | settled | written | The host had no procedure manifest for policy evaluation or a new dispatch. |
 | `procedure_operation_mismatch` | error | none | 0.12.0 | active | settled | written | The dispatch intent names an operation different from the one bound to its procedure. |
 | `procedure_reason_chain_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime would exit if the reason chain for a decision had a different ID from the one its intent named. |
 | `procedure_reason_chain_missing` | error | none | 0.12.0 | active | settled | written | The Runtime would exit if a remapped intent lacked its matching decision and reason chain. |
