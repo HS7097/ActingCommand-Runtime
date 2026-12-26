@@ -98,6 +98,8 @@ pub struct NavigationPackageDescriptor {
     /// Since 0.12.187 (the coordinator's rulings of 12-26 on the unknown screen, item 30):
     /// [`PreparedContainedTask::task_timeout_ms`].
     task_timeout_ms: u64,
+    /// Workflow #522 BOOK-B6: [`PreparedContainedTask::resource_bookings`].
+    resource_bookings: Vec<actingcommand_contract::ResourceBookingDeclaration>,
 }
 
 impl PreparedContainedTask {
@@ -125,6 +127,7 @@ impl PreparedContainedTask {
             recognition_targets: self.recognition_target_boxes(),
             target_sample_frames: self.target_sample_frames(),
             task_timeout_ms: self.task_timeout_ms(),
+            resource_bookings: self.resource_bookings().to_vec(),
         }
     }
 }
@@ -195,6 +198,11 @@ impl NavigationPackageDescriptor {
     /// take, in milliseconds, its control's `timeout_ms` or the default without one.
     pub fn task_timeout_ms(&self) -> u64 {
         self.task_timeout_ms
+    }
+    /// Workflow #522 BOOK-B6 (`contracts/resource-readings.md`, "Bookings"): the bookings its entry
+    /// task declares, in declaration order; empty for a package that books nothing.
+    pub fn resource_bookings(&self) -> &[actingcommand_contract::ResourceBookingDeclaration] {
+        &self.resource_bookings
     }
 }
 

@@ -165,7 +165,12 @@ pub struct StandardPackCheckResponse {
     /// `schedule.json`, the composition's warnings follow, then (SS-2b) one
     /// `standard_pack_benefit_undeclared` per judged rule that declares no value, then (SS-2c) one
     /// `standard_pack_priority_tier_mismatch` per rule whose maintenance declaration disagrees with
-    /// its tier. Workflow #463 V1: then one `standard_pack_root_invalid` per problem of the root
+    /// its tier. Workflow #522 BOOK-B6: then, with or without `schedule.json`, one
+    /// `standard_pack_booking_key_unread` per package and booked key that no reading mark of the
+    /// package or of its server's recognition maintenance package reads, and with `schedule.json`
+    /// one `standard_pack_booking_amount_differs` per rule, side and pool whose whole amount is not
+    /// the one its package books once per run. Workflow #463 V1: then one
+    /// `standard_pack_root_invalid` per problem of the root
     /// check of the packages' variables, naming the package's `control.json`. Workflow #455 G-R1:
     /// then, with `goals.json`, one `standard_pack_root_invalid` per problem of a refused file, in
     /// file order; the root is checked as without the file. Realtime S1: then, with
@@ -220,9 +225,25 @@ pub struct StandardPackCheckResponse {
     /// `models`, so that a root without variables answers byte for byte as before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variable_provenance: Option<actingcommand_contract::VariableOrigins>,
+    /// Workflow #522 BOOK-B6 (contracts/resource-readings.md, "Bookings"): every booking the
+    /// packages of the root declare, in the registry's order, then each package's own. Absent when
+    /// no package books, so that such a root answers byte for byte as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resource_bookings: Vec<StandardPackBooking>,
     /// Workflow #477 PC-1 (register §1.438; contracts/pack-catalog.md): what the check says of the
     /// root's `pack-catalog.json` beside its warnings, the last member: always present.
     pub catalog: StandardPackCatalogReport,
+}
+
+/// Workflow #522 BOOK-B6: one booking a package of a game root declares, as `standard-pack check`
+/// and `package bundle --schedule` list it: the package and the entry of its task's
+/// `resource_bookings` as written, `{package_id, id, fact_key, direction, amount, per, on_outcomes,
+/// max_runs}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StandardPackBooking {
+    pub package_id: String,
+    #[serde(flatten)]
+    pub booking: actingcommand_contract::ResourceBookingDeclaration,
 }
 
 /// Workflow #477 PC-1: `standard-pack check`'s note on a game root's `pack-catalog.json`. A root
@@ -424,7 +445,9 @@ pub struct PackageBundleResponse {
     /// package on which a run did nothing that it does not stop on, then (TIME-LINT) one
     /// `standard_pack_rule_clock_fixed` per clock of a rule's trigger that fixes a time no reset of
     /// the file gives, then (PROFILE-LINT) one `standard_pack_activity_profile_missing` per server
-    /// of the rules without an activity profile. Absent when there is none.
+    /// of the rules without an activity profile, then (Workflow #522 BOOK-B6) one
+    /// `standard_pack_booking_key_unread` and one `standard_pack_booking_amount_differs` as the game
+    /// root's check gives them. Absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
     /// SS-2b (register §1.225): with `--schedule`, how many of the game's judged rules have
@@ -448,6 +471,11 @@ pub struct PackageBundleResponse {
     /// when none. Absent without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consumption_facts: Option<Vec<actingcommand_policy::ConsumptionFactRule>>,
+    /// Workflow #522 BOOK-B6 (contracts/resource-readings.md, "Bookings"): with `--schedule`, every
+    /// booking the bundle's packs declare, as `standard-pack check` lists them. Absent without it
+    /// and when no pack books.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resource_bookings: Vec<StandardPackBooking>,
 }
 
 #[derive(Debug, Clone)]

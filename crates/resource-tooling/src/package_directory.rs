@@ -10,7 +10,9 @@
 //! (`standard_pack_check`), and laid beside `bundle.json` byte for byte. ROUT-L RL-1a: so is
 //! `schedule.json` (`--schedule`), checked by the Runtime's composer (`standard_pack_schedule`)
 //! and, as `standard-pack check` checks it after the composition, a store update rule's cooldown,
-//! a probe's key and (#503 SPC-1 fix round 1) the outcome keys its rules name.
+//! a probe's key and (#503 SPC-1 fix round 1) the outcome keys its rules name; Workflow #522
+//! BOOK-B6: with it the answer lists the bookings the packs declare and warns of them
+//! (`standard_pack_bookings`).
 //! Workflow #392 DA-4: and `display-layout.json` (`--display-layout`), checked by the root reader.
 //! Workflow #407 LOAD-1: with `--loading`, every pack's loading copy is checked as `package
 //! loading --check` checks it before anything is written, and `loading.json` with the templates it
@@ -33,8 +35,11 @@
 use crate::codes::ResourceToolingCode;
 use crate::notices_directory::{NoticesDirectory, bundle_source};
 use crate::package_loading::{LoadingRoot, check_loading, named_packs, stale_copies};
+use crate::standard_pack_bookings::{
+    declared_bookings, differing_booking_amounts, unread_booking_keys,
+};
 use crate::standard_pack_check::{
-    RootFileInputs, RuleOutcomes, cross_check, probe_keys_marked, rule_ends_not_stopped,
+    RootFileInputs, RuleOutcomes, cross_check_admitted, probe_keys_marked, rule_ends_not_stopped,
     rule_outcome_undeclared, rule_stop_uncertain, schedule_time_warnings, store_update_cooldowns,
     uncertain_rule_stops, undeclared_rule_outcomes,
 };
@@ -43,7 +48,7 @@ use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irre
 use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
 use crate::standard_pack_unknown_screen::unknown_screen_findings;
-use crate::{PackageBundleRequest, PackageBundleResponse};
+use crate::{PackageBundleRequest, PackageBundleResponse, StandardPackBooking};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     BundleIndex, BundleIndexVersion, BundleMaintenance, BundlePack, LabError, LabErrorClass,
@@ -149,7 +154,13 @@ pub(crate) fn package_bundle_with(
         &root_files,
         outcomes,
     )
-    .and_then(|(index, warnings, schedule)| {
+    .and_then(|written| {
+        let WrittenBundle {
+            index,
+            warnings,
+            schedule,
+            resource_bookings,
+        } = written;
         if let Some(loading) = &loading {
             lay_loading(&staging, loading)?;
         }
@@ -175,6 +186,7 @@ pub(crate) fn package_bundle_with(
             benefit_provenance: schedule.map(|report| report.benefit_provenance),
             benefit_followers,
             consumption_facts,
+            resource_bookings,
         })
     })
     .map_err(|mut error| {
@@ -185,6 +197,16 @@ pub(crate) fn package_bundle_with(
         );
         error
     })
+}
+
+/// What [`write_bundle`] wrote and found.
+struct WrittenBundle {
+    index: BundleIndex,
+    warnings: Vec<Outcome>,
+    /// `--schedule`'s report, its warnings moved into the bundle's; `None` without the file.
+    schedule: Option<ScheduleReport>,
+    /// Workflow #522 BOOK-B6: with `--schedule`, the bookings the packs declare; empty without it.
+    resource_bookings: Vec<StandardPackBooking>,
 }
 
 /// The bundle of `request` (its `source` and `maintenance` here; the rest was read by
@@ -198,7 +220,7 @@ fn write_bundle(
     request: PackageBundleRequest,
     root_files: &RootFileInputs,
     outcomes: RuleOutcomes,
-) -> LabResult<(BundleIndex, Vec<Outcome>, Option<ScheduleReport>)> {
+) -> LabResult<WrittenBundle> {
     let PackageBundleRequest {
         source,
         maintenance,
@@ -207,6 +229,8 @@ fn write_bundle(
     // `--schedule`'s report, its warnings moved into the bundle's: SS-2b's coverage and
     // SCHED-C1a's provenance.
     let mut schedule_report = None;
+    // Workflow #522 BOOK-B6: with `--schedule`, the bookings the packs declare.
+    let mut resource_bookings = Vec::new();
     let packs_dir = staging.join("packs");
     fs::create_dir(&packs_dir).map_err(|error| write_error(&packs_dir, error))?;
     let mut containment = Containment::for_metadata_validation();
@@ -357,12 +381,13 @@ fn write_bundle(
         // Workflow #373 NAV-T: the game root this bundle makes, checked as every reader checks
         // it, and its packages cross-checked for their parts; the report joins the warnings.
         let root = root_files.root(&applications.game, &bundle_path, &encoded)?;
-        warnings.extend(cross_check(
+        let (found, admitted) = cross_check_admitted(
             &applications.game,
             &root,
             &|directory: &str| packs_dir.join(directory),
             admitted,
-        )?);
+        )?;
+        warnings.extend(found);
         // The owner's direction of 12-25: the member `unknown_screen` of `--interrupts`, held to
         // its words once normalized and to every feature package's targets, as `standard-pack
         // check` holds it.
@@ -461,7 +486,24 @@ fn write_bundle(
                     &schedule.bytes,
                     &schedule.path,
                 )?);
+                // Workflow #522 BOOK-B6: and each booked key nothing reads, and each rule's amount
+                // that is not the one its pack books; warnings only (deferred, the caller's root
+                // check warns of them).
+                warnings.extend(unread_booking_keys(
+                    &applications.game,
+                    &root,
+                    index.maintenance(),
+                    &admitted,
+                )?);
+                warnings.extend(differing_booking_amounts(
+                    &applications.game,
+                    &root,
+                    &schedule.bytes,
+                    &schedule.path,
+                    &admitted,
+                )?);
             }
+            resource_bookings = declared_bookings(&root, &admitted)?;
         }
         // Workflow #455 G-R1 (register §1.356): `--goals`, after the composition; a refused file
         // refuses the bundle as a refused root file does. Workflow #463 V1: no entry takes a
@@ -527,7 +569,12 @@ fn write_bundle(
     for (name, file) in root_files.files() {
         write_new(&staging.join(name), &file.bytes)?;
     }
-    Ok((index, warnings, schedule_report))
+    Ok(WrittenBundle {
+        index,
+        warnings,
+        schedule: schedule_report,
+        resource_bookings,
+    })
 }
 
 /// Workflow #407 LOAD-1: `loading.json` and every template it declares, byte for byte, beside
@@ -605,14 +652,10 @@ pub(crate) fn undeclared_recognition_packs(
     maintenance: &[BundleMaintenance],
     descriptors: &[TaskPackageDescriptor],
 ) -> Vec<Outcome> {
-    let recognition = maintenance
-        .iter()
-        .filter(|entry| entry.uses.contains(&MaintenanceUse::Recognition));
-    let declared = recognition
-        .clone()
+    let declared = recognition_entries(maintenance)
         .map(|entry| entry.package_id.as_str())
         .collect::<BTreeSet<_>>();
-    let declaring_servers = recognition
+    let declaring_servers = recognition_entries(maintenance)
         .map(|entry| entry.server.as_str())
         .collect::<BTreeSet<_>>();
     descriptors
@@ -627,6 +670,18 @@ pub(crate) fn undeclared_recognition_packs(
                 .package_id(descriptor.package_id())
         })
         .collect()
+}
+
+/// The entries of a bundle's `maintenance` declarations that name a server's recognition maintenance
+/// package (at most one per server, which the index's own check holds), in their order: what every
+/// check here reads that package from (Workflow #522 BOOK-B6: [`undeclared_recognition_packs`] and
+/// the check of the booked keys).
+pub(crate) fn recognition_entries(
+    maintenance: &[BundleMaintenance],
+) -> impl Iterator<Item = &BundleMaintenance> {
+    maintenance
+        .iter()
+        .filter(|entry| entry.uses.contains(&MaintenanceUse::Recognition))
 }
 
 /// The parts of the applications table the bundle relies on; the table's full check is
