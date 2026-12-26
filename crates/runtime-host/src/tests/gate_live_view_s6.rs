@@ -626,6 +626,7 @@ impl Managed {
                 config_sha256: WITHOUT_ALIAS.to_owned(),
                 part: None,
                 dry_run: false,
+                with_paused_tasks: false,
             },
         );
         assert_eq!(

@@ -2688,6 +2688,14 @@ The rescue face:
     `backup`, `runtime_running`, `applied`, `also_takes_effect` and the steps `check_config`,
     `dry_run`, `apply`. A change the Runtime's configuration has already (the file held one that was
     never in effect) swaps the file alone, `applied` `false`.
+  - **Tasks that waited for the runner** (External runners E4, since 0.12.192). The Runtime itself
+    releases the tasks that waited because a runner the file registers was missing or its files were
+    not the registered ones ([policy-suspension.md](policy-suspension.md), "A pair whose runs keep
+    failing", *Released by its external runner*). A task its own rule paused over it stays paused:
+    `paused_tasks`, only when there are any, names each, `{instance_alias, task_id, external_runner}`,
+    in the finished change's answer and, for a removal undone, in the undo's `external_runner`; a
+    person lifts one with `task lift`. They are asked of a Runtime whose manifest declares
+    `runtime-client` 40; with an older one the change is made as before and nothing is said of them.
   - **It never restarts a Runtime.** What only a restart would take stops the row with nothing
     swapped, and `next` names `config replace` of the candidate, for a person to choose: a Runtime
     whose manifest declares less than `runtime-client` 38 is `interface_edge` (`edges`), not asked; a
@@ -2713,7 +2721,8 @@ The rescue face:
     runs named ended. A live file that is neither version is another hand's: `config_base_changed`,
     nothing moved. One that is the version from before already (`backup` copied back by hand) is taken
     as put back: the rest is done as above, and an undo refused then leaves that file and nothing
-    under way. The answer's `external_runner` is `{runner, undone, applied, also_takes_effect?}`,
+    under way. The answer's `external_runner` is `{runner, undone, applied, also_takes_effect?,
+    paused_tasks?}`,
     `applied` whether a running Runtime took the file from before; the runners that took effect with
     the change stay in effect and are named again.
   - **How long it can be undone.** As every undo, only the newest operation's, and `up` is one: a

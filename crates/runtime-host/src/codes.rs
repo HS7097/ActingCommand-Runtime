@@ -556,7 +556,8 @@ actingcommand_contract::outcome_codes! {
         InstanceTaskFailureSetAside => "instance_task_failure_set_aside": info / none,
         /// Warning (#503 PACE). A person is told, once per task, instance and window (and again
         /// when it is set aside again after a release, by a catalogue that binds its task
-        /// otherwise or a changed package of its game, SETASIDE-KEEP, or after a store update
+        /// otherwise or a changed package of its game, SETASIDE-KEEP, by the registration of the
+        /// external runner its latest failure missed, External runners E4, or after a store update
         /// task's success on the instance or a Runtime start cleared the counts), that a task is
         /// set aside on its instance until its activity window ends
         /// (`window_end_unix_ms`): `count` of its failures in a row in that window, each setting
