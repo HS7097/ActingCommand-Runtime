@@ -775,6 +775,12 @@ reads the book.
   or not (`restart`, rulings 7 and 11); a client's pause of the instance (`takeover`) and every
   input no run sent on it, a client's `Input` and a Lab operation's alike (`outside_input`), end
   its rows in force.
+  An adjustment's write of a key whose row stopped holds nothing of what the row booked, so the
+  stopped row goes with it (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 3):
+  when a run's adjustments wrote over the record a row rests on, the row that run stops, or one
+  already stopped before it, rests on the run's last write of the key (`base_event`), whatever the
+  run's end, and nothing else of it changes. A row that ended `drift` rests on a real reading and a
+  row with `runs` 0 holds nothing: neither goes with a write.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
   the book holds only what was booked, never an amount or a bound the package declared. Nothing of
   the book's path changes a run's terminal, its records or its readings: a write it cannot make
@@ -862,6 +868,12 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   covers; and, silently (no warning: none of them is a failure), every key while no catalog is in
   force, one whose capacity fact gives no capacity, and one whose rule has a `per_ms` of 0. Such a
   reading replaces its row's record as any reading does, and nothing checks the book of such a key.
+  Nor, silently, a key a timeline reset cleared between the row's base and the reading (Workflow
+  #522 BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6): an event of the catalog in force
+  that covers the instance and whose `invalidates_fact_prefixes` cover the key occurred at or after
+  `base_observed_at` and at or before the reading's frame, as an evaluation judges a reset. The
+  row's value is of before the reset, so the reading is neither a drift nor a match; a row that
+  opens on it is compared at the next reading as before.
 - **A match** records nothing: the run's end goes on as above, the reading the key's new base on
   which a row opens when it may.
 - **A drift** ends the row (`end_reason` `drift`, `end_by` the run whose reading it was, its
@@ -885,9 +897,9 @@ coordinator's rulings of 12-20 on B3, ruling 32).
   they are, before its first record a run that reads keys reads its instance's book once and, for
   each of those keys whose row is in force, the key's record: nothing more where no such row is in
   force. The catalog is read only for a run whose first record of such a key is a reading, and the
-  clock only for such a key's capacity read from its fact.
+  clock only for such a key's capacity read from its fact or for a key a reset of the catalog
+  names.
 
-## Scheduling connection
 ## Scheduling connection
 
 The only connection to the scheduling catalog is `fact_key`: it equals the

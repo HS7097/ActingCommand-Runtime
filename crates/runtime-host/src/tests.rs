@@ -917,6 +917,12 @@ mod gate_526_rest_withheld;
 // itself, keep the device from resting; the record of a withheld rest names the code the work waits
 // with.
 mod gate_526_rest_undispatchable;
+// Workflow #526 rest quiet (0.12.189): a device of several whose front the Runtime left down (a
+// failed switch, a failed application restart of the ladder, a maintenance page's stop) rests
+// nothing and says nothing, while one whose front is not known since a start still says so; a task
+// that comes due as the device is taken adds no record of a withheld rest, one that cannot be
+// dispatched does.
+mod gate_526_rest_quiet;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;
@@ -1228,6 +1234,9 @@ mod gate_522_book_b2;
 // a key read exactly or within a regenerating range, a drift, what is not compared, and a rule
 // that cannot be read.
 mod gate_522_book_b3;
+// Workflow #522 BOOK-B4a-1: a stopped row goes with an adjustment's write of its key, and a key a
+// timeline reset cleared since its row's base is not compared.
+mod gate_522_book_b4a;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

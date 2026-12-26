@@ -2830,7 +2830,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): an adjustment writes its key as before and, when the key's row in force rests on the record it adjusted, its change is booked on the row in its order as a run of the key, whether the run books the key or not, the row then resting on the write with its base the reading; a failed run whose write was published ends the row; the run's own reading followed by its own write opens a row on the reading that rests on the write; a run that books nothing of a key it read opens nothing
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 1 and 5): an adjustment writes its key as before and, when the key's row in force rests on the record it adjusted, its change is booked on the row in its order as a run of the key, whether the run books the key or not, the row then resting on the write with its base the reading; a failed run whose write was published ends the row, which rests on that write (Workflow #522 BOOK-B4a-1); the run's own reading followed by its own write opens a row on the reading that rests on the write; a run that books nothing of a key it read opens nothing
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2838,7 +2838,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 3 and 12): a key the run's catalog task consumes or produces, with no booking of it, ends the row that rests on the record before the run, an adjustment of it too, and leaves every other key; a run of no catalog task ends every row in force of a key its package does not book, whatever record it rests on, and books the key it does
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 3 and 12): a key the run's catalog task consumes or produces, with no booking of it, ends the row that rests on the record before the run, an adjustment of it too (the ended row resting on its write, Workflow #522 BOOK-B4a-1), and leaves every other key; a run of no catalog task ends every row in force of a key its package does not book, whatever record it rests on, and books the key it does
 [[gate]]
 coverage = "Y"
 tests = [
@@ -2862,7 +2862,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 9 and 17): only booked, never used: two hosts on manual Runtime clocks take the same steps and run the same package with its bookings and without; the run's records (type, severity, origin, links and payload of each), its receipt (its terminal named by its place among the run's records, not its ledger sequence; every other sequence compared) and the instance's facts but session.book read alike to the last member (identifiers and digests named by where they first appear, instants and *_ms members masked), and the records the run adds to the ledger are the same but the one record of the book; once more as the first review's item 1: one package that books nothing adjusts a key, on a host whose instance holds a row in force on that key another package opened and on one whose instance holds no book (both ledgers as long before the run): records, receipt and facts alike, the key written back alike (the reading + 20), and the row on the first host stopped (run_unbooked) with its sums kept
+# Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, rulings 5, 9 and 17): only booked, never used: two hosts on manual Runtime clocks take the same steps and run the same package with its bookings and without; the run's records (type, severity, origin, links and payload of each), its receipt (its terminal named by its place among the run's records, not its ledger sequence; every other sequence compared) and the instance's facts but session.book read alike to the last member (identifiers and digests named by where they first appear, instants and *_ms members masked), and the records the run adds to the ledger are the same but the one record of the book; once more as the first review's item 1: one package that books nothing adjusts a key, on a host whose instance holds a row in force on that key another package opened and on one whose instance holds no book (both ledgers as long before the run): records, receipt and facts alike, the key written back alike (the reading + 20), and the row on the first host stopped (run_unbooked) with its sums kept, resting on the run's write of the key (Workflow #522 BOOK-B4a-1)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3053,6 +3053,38 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::book_b3_e5_while_books_are_not_in_use_a_reading_reads_no_book",
 ]
 incident = ["#522 BOOK-B3"]
+
+# Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 3; contracts/resource-readings.md, "Stopping"), the plan of a run's end: a run whose adjustment wrote over the record a row rests on and that stops the row (a failure after the write, a key its catalog task changes, a run of no catalog task, past max_runs, an underflow) leaves the row resting on that write, its sums kept; a row stopped before the run (run_unbooked, max_runs, underflow, takeover, outside_input, restart) goes with each later write whether the run succeeds or fails, its reason, end_by and sums kept, no underflow told again; a write over another record leaves it; the write that only moved a row is named by the row's reason, one that booked another key is booked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_p1_a_stopped_row_rests_on_the_write_that_replaced_its_record",
+]
+incident = ["#522 BOOK-B4a-1"]
+
+# Workflow #522 BOOK-B4a-1 (ruling 3): a row that ended drift (it rests on a real reading) and an ended row no run booked on (runs 0) go with no adjustment's write over their record: nothing is written and the row is as it was, whether the run succeeds or fails
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_p2_a_drifted_and_an_empty_row_follow_no_write",
+]
+incident = ["#522 BOOK-B4a-1"]
+
+# Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 6; contracts/resource-readings.md, "Reconciliation"), the plan of a run's end: 120 read where 40 is booked drifts by 80 with no reset of the key and with one a millisecond before the row's base, and is not compared with a reset at the base's very millisecond or after it: no drift, the row as it was
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_p3_a_row_based_before_a_reset_is_not_compared",
+]
+incident = ["#522 BOOK-B4a-1"]
+
+# Workflow #522 BOOK-B4a-1 (ruling 6), end to end on a manual Runtime clock, the catalog in force holding a daily reset of the instance's server that clears the key at 12:10: a reading at 12:00:01 of a row based at noon drifts (7), the latest reset being the day before's; a reading at 12:11 of a row based at 12:05 tells no drift and opens its row as any reading does; a reading at 12:12 of that row, its base past the reset, drifts (16); no resource_book_unwritten, nothing latched
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a::book_b4a_e1_a_key_a_timeline_reset_cleared_since_its_base_is_not_compared",
+]
+incident = ["#522 BOOK-B4a-1"]
 
 # Workflow #386 SR-4a2 (SCH-M frozen model v1.0 §3.2 D-3, §6 row SR-4a2; SCHED T14; contracts/scheduling-blackout.md, "Order of the deferrals" position 4 and "Admission"; register §1.191): a catalog maintenance event in effect defers the candidates of its server with blackout_active (blackout_id, blackout_source catalog, the wake at its end), another server's event defers nothing there; an intent evaluated at the last admissible instant and admitted inside the event is refused blackout_active at Info, its rejection carrying the opaque instance_id and the end as next_eligible_unix_ms, no admitted record; at the end the candidate runs
 [[gate]]
@@ -7613,6 +7645,31 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_526_rest::rest_u1_an_unavailable_members_task_due_keeps_the_group_from_resting_no_more",
 ]
 incident = ["#526 rest undispatchable"]
+
+# gate_526_rest_quiet: Workflow #526 rest quiet (since 0.12.189; the coordinator's ruling of 12-26; contracts/runtime-config.md, "The idle section"; contracts/device-group.md, "The member in front"), a manual clock alone. Two records of a withheld rest are no longer made, and nothing of whether anything rests changes. A device of several whose front the Runtime left down rests nothing and says nothing: a switch that failed at its startup package, the ladder's application restart that failed, the stop at a maintenance page; once a member is in front again it rests; after a restart the front is not known and front_unknown is said as before; a switch that failed at its foreground read or a stop, launch or restart that failed leaves the front not known, and the ladder's application restart whose startup package's own command failed still leaves it down; a front down is not known again after a pause ends (a resume of a member or the global one, a hold's deadline) and after a switch refused once it had read what is in front; a front down by the time a rest holds its key gives the rest up. A task or a reading that comes due as work of the device is selected adds no task_due or reading_due, also beside another member's; one with nothing selected is recorded at once with its gate_code, and a selection never dispatched after the threshold, also when its admission refuses it each time: then once, with no run_uncounted or plan_outdated between its refusals after it, and once more when the same lasts for the threshold again after nothing was selected.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p1_a_task_due_beside_a_selection_is_said_only_once_it_has_lasted",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p2_a_front_left_down_takes_no_step_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p3_a_selection_its_admission_refuses_each_time_is_said_after_the_threshold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_p4_a_selection_refused_for_the_threshold_anew_is_said_again",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h1_a_failed_switch_leaves_nothing_to_rest_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h2_a_failed_application_restart_leaves_nothing_to_rest_and_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h3_an_application_stopped_at_a_maintenance_page_says_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h4_after_a_restart_the_front_is_unknown_again_and_says_so",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h5_only_an_application_the_runtime_stopped_leaves_the_front_down",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h6_a_front_down_on_the_rests_key_gives_the_rest_up",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h7_a_task_that_comes_due_as_the_device_is_taken_adds_no_record",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h8_a_task_due_that_cannot_be_dispatched_is_recorded_at_once_with_its_code",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h9_a_task_selected_and_never_dispatched_is_recorded_after_the_threshold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h10_a_reading_that_comes_due_as_the_device_is_taken_adds_no_record",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h11_a_reading_selected_and_never_dispatched_is_recorded_after_the_threshold",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h12_the_end_of_a_pause_leaves_a_front_that_was_down_not_known",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h13_a_switch_refused_after_its_foreground_read_leaves_the_front_not_known",
+    "actingcommand-runtime-host::lib::tests::gate_526_rest_quiet::quiet_h14_a_failed_application_restart_leaves_the_front_down_when_its_start_command_failed",
+]
+incident = ["#526 rest quiet"]
 
 # gate_signal_slow_s2: since 0.12.179 (actingd-config 60; contracts/performance-control.md, "Responsiveness input"), a signal the slow judgment holds slow on an emulator instance scores no host responsiveness for the controller until it recovers, on a fake clock (the monitor and the controller driven as the host's performance tick drives them, a tick every 2 s; quick ticks first, then the emulator instance A's taps slow beside B's quick taps, A's quick frames and a calm host probe). Before the judgment A's taps score and raise the controller to ShutdownRequested as before; from the judgment's own tick they score nothing, the controller comes down to Normal level by level and A's slow taps raise nothing more, also through a confirmed emulator start and its perf_signal_slow_unresolved; the spans stay in A's context and the summary's maximum (t1). After perf_signal_recovered A's taps score again: slow ones raise the controller at once (t2). With A's taps judged, A's frames (only the taps were judged), A's recognition and B's taps still score with their own values and raise it (t3). The host's own probe slow too: nothing is judged and A's taps raise and hold ShutdownRequested as before (t4). slow.exempt_host_score false: the judgment is made and the controller reads the same scores and makes the same transitions, tick by tick, as with no judgment of the taps at all (t5). A handset's slow taps, which never score, judge and raise nothing with the switch on or off (t6). The runtime-config half: tc_1 of perf_tests checks the two exempt_host_score keys and their defaults
 [[gate]]

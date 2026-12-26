@@ -624,6 +624,15 @@ impl HostShared {
                 // the instance it resumed (of every instance for the global scope).
                 self.end_entry_blocks_at_resume(scope)
                     .map_err(RequestFailure::poison_without_terminal)?;
+                // Workflow #526 rest quiet, fix round 1: whoever held the instance may have put an
+                // application in front by hand, so a front the Runtime left down is not known now.
+                let member = scope
+                    .instance_alias()
+                    .map(|instance_alias| self.resolve_instance(instance_alias))
+                    .transpose()?
+                    .map(|resumed| resumed.instance_id());
+                self.front_after_pause(member)
+                    .map_err(RequestFailure::poison_without_terminal)?;
                 // Workflow #522 BOOK-B2: a resume of one instance ends its takeover; no reading
                 // before it opens a row of its book.
                 if let Some(instance_alias) = scope.instance_alias() {
