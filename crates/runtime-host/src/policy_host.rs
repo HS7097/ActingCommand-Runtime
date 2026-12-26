@@ -2462,6 +2462,27 @@ impl Default for CappedKept {
     }
 }
 
+/// Workflow #522 BOOK-B4a-3 (`contracts/runtime-fact-store.md`, `host.capped_episodes`): whether the
+/// recorded episode `recorded` still tells a start what `now` would: it is `now`, or the two differ
+/// only in the number, the start and the starting reading of a round whose every member was passed,
+/// each by the same gate. Such a round is over: the next evaluation ends it and begins the next one
+/// from the amounts then, whichever of the two it goes on from. While a gate refuses every member at
+/// every evaluation, each one begins and ends a round so, which is no change worth a record.
+fn still_recorded(recorded: &KeptEpisode, now: &KeptEpisode) -> bool {
+    if recorded == now {
+        return true;
+    }
+    let (Some(before), Some(again)) = (&recorded.round, &now.round) else {
+        return false;
+    };
+    recorded.instance_id == now.instance_id
+        && recorded.pool_id == now.pool_id
+        && recorded.number == now.number
+        && recorded.consumers == now.consumers
+        && before.order == again.order
+        && again.order.iter().all(|member| member.passed)
+}
+
 /// Workflow #422 LN-4: the dispatch journal while it is rebuilt.
 #[derive(Default)]
 struct DispatchJournal {
@@ -4842,11 +4863,18 @@ impl PolicyHost {
 
     /// SCHED-C1d: the capped episodes `host.capped_episodes` does not hold yet, with the anchor
     /// to record them under; `None` when it holds them as they are (a cycle that changed no
-    /// episode records nothing).
+    /// episode records nothing), Workflow #522 BOOK-B4a-3: or but for a round refused again whole
+    /// ([`still_recorded`]).
     pub(crate) fn unrecorded_capped_episodes(&self) -> Option<(Option<u64>, Vec<KeptEpisode>)> {
         let kept = self.capped.kept();
-        (self.capped_kept.recorded.as_ref() != Some(&kept))
-            .then_some((self.capped_kept.anchor, kept))
+        let recorded = self.capped_kept.recorded.as_ref().is_some_and(|recorded| {
+            recorded.len() == kept.len()
+                && recorded
+                    .iter()
+                    .zip(&kept)
+                    .all(|(recorded, now)| still_recorded(recorded, now))
+        });
+        (!recorded).then_some((self.capped_kept.anchor, kept))
     }
 
     /// SCHED-C1d: `kept` was recorded as `host.capped_episodes`, or its record was refused: the
