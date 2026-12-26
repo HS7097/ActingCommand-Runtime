@@ -10564,6 +10564,9 @@
         },
         "config_rolled_back": {
           "description": "A config_replace operation with a hold (the Lab's rescue module's config replace and config restore, and instance add and instance device on their restart path) returned by itself to the configuration it replaced (contracts/install-cli.md, \"The return to the replaced configuration\"): the new file's start ended without readiness (not start_timeout, whose process is left running), the swapped files were put back in the reverse of the order they were swapped in and the Runtime started on the replaced file; the build is the same, so no rollback gate was judged. install_operation_id names the operation; the caused_by link is the new start's runtime_start_failed (path its log, the start path's own code its cause). Result: the replaced files in place and a Runtime started on them; when the return's checks passed its hold was released and scheduling resumed, otherwise the hold stays (post_check_mismatch noted, next names release-hold); the result's rollback says where it stands; the command still reports this refusal. Operation: read the new start's log and fix the configuration, then run the command again. A return whose own start ends too answers that start's runtime_start_failed, and one with a file that cannot be put back install_operation_interrupted caused by swap_not_reversed. (Workflow #515 START-ROLLBACK fix round 1)"
+        },
+        "runner_not_registered": {
+          "description": "The Lab's rescue module's external-runner check names a runner the configuration it reads (path: the root's own file, or the candidate --config names) does not register (contracts/install-cli.md, \"The external runners of a configuration\"). external_runner is the name asked for, left out when it is not of an identifier's form (1 to 32 of a-z, 0-9 and _). Nothing was checked; external-runner lists the names there are. (External runners E2, since 0.12.190)"
         }
       }
     },
@@ -13248,6 +13251,31 @@
         },
         "lone_choice": {
           "description": "The screen stands still and shows one choice word and no other declared word, as a download or a connection shows beside its progress the word that breaks it off. Nothing of it is pressed, no position either; the run does not try the same screen again and goes on, its wait with the time of this handling back, and what the wait does with it in the end follows. With a second declared word the run ends instead (contained_task_unknown_screen_choice); with another application in front the word is other_application; on a screen that does not stand still nothing is recorded (the coordinator's rulings of 12-26 on the unknown screen, items 48, 49 and 53, since 0.12.188)."
+        }
+      }
+    },
+    "config_in_effect": {
+      "description": "Whether the configuration file a row of the Lab's rescue module read is the one the running Runtime uses, the member in_effect of the answers of external-runner and external-runner check (External runners E2, contracts/install-cli.md \"The external runners of a configuration\", since 0.12.190).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "ConfigInEffect"
+      },
+      "tokens": {
+        "yes": {
+          "description": "The running Runtime uses this file as it is now."
+        },
+        "no": {
+          "description": "The running Runtime uses another file, or this one as it was before a change."
+        },
+        "runtime_stopped": {
+          "description": "No Runtime runs; its next start reads the root's file. A word of this vocabulary, not actingd's code of that spelling."
+        },
+        "unknown": {
+          "description": "A Runtime runs and what it uses could not be read (the answer's warnings say why), or it records none."
+        },
+        "not_applicable": {
+          "description": "The file is a candidate named by --config; no Runtime was asked."
         }
       }
     }

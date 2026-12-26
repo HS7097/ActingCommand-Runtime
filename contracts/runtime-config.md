@@ -3156,6 +3156,9 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
   start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run
   back, and a change of an instance is not refused because it would turn on or off meanwhile.
+  External runners E2: the state of every file now, not only the first, is the Lab's
+  `external-runner check` ([install-cli.md](install-cli.md), "The external runners of a
+  configuration").
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,

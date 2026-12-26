@@ -63,6 +63,10 @@
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
 //!
+//! External runners E2: [`ExternalRunner::failing_files`] reads the same files the same way for a
+//! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
+//! first.
+//!
 //! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
 //! of a run whose package has an external step, and again before each start of its program.
 
@@ -745,16 +749,28 @@ fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
 }
 
 impl ExternalRunner {
-    /// The program, then each file in order, each opened and checked; the first that does not
-    /// match refuses the runner.
-    fn open_files(&self) -> Result<Vec<File>, RunnerRefusal> {
+    /// The program (0) and each file of `files` (n, its n-th entry), each opened and checked when
+    /// the iterator reaches it.
+    fn opened(&self) -> impl Iterator<Item = Result<File, RunnerRefusal>> {
         std::iter::once(&self.program)
             .chain(&self.files)
             .enumerate()
-            .map(|(index, file)| {
+            .map(move |(index, file)| {
                 open_checked(file).map_err(|problem| RunnerRefusal::file(&self.id, index, problem))
             })
-            .collect()
+    }
+
+    /// The program, then each file in order, each opened and checked; the first that does not
+    /// match refuses the runner.
+    fn open_files(&self) -> Result<Vec<File>, RunnerRefusal> {
+        self.opened().collect()
+    }
+
+    /// External runners E2: every file of the runner that does not pass now, in the order of their
+    /// places, each read as [`ExternalRunners::recheck`] reads it; empty exactly when a recheck
+    /// now would pass. Nothing stays open.
+    pub fn failing_files(&self) -> Vec<RunnerRefusal> {
+        self.opened().filter_map(Result::err).collect()
     }
 }
 
