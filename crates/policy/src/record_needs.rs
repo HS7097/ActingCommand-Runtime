@@ -997,8 +997,9 @@ impl<'a> NeedsProjection<'a> {
             &bundle.pools.pools,
             &projected,
             &given,
-            &bundle.tasks.tasks,
+            (&bundle.tasks.tasks, &facts.tasks),
             handed,
+            time,
         );
         Ok(Self {
             catalog,

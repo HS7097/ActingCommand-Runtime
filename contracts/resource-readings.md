@@ -791,7 +791,9 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   key whose row stopped after it booked as unknown, which asks for its reading
   ([instance-fact-store.md](instance-fact-store.md), "What a row says to an evaluation";
   [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
-  below is done the same whether it is on or off.
+  below is done the same whether it is on or off. BOOK-B4b-3: the evaluator can also take a row as
+  covering the runs before it, so a run told its turns no longer costs a reading; no Runtime marks a
+  row so yet ("Pool lines" there, *A run its row covers*).
 
   Shown (Workflow #522 BOOK-B5-1, since 0.12.191; `runtime-client` revision 39; the coordinator's
   rulings of 12-26 on B5): a view of the application's pools that asks for it says beside each reading

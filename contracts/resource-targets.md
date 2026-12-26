@@ -1151,7 +1151,8 @@ holding on a key whose row is in force are its booked value (`goal_records_need`
 `held_source=book`), and on a key whose row stopped they are pending as a pool so left unread is,
 asked for the same way; a producer whose turns the goal would bound waits for that reading too
 ([scheduling/README.md](scheduling/README.md), "Task Reserves", *Turns a goal bounds, its pool's row
-stopped*). A target on a `static_snapshot` pool, the target view and the targetable lists read a
+stopped*). BOOK-B4b-3: the production of a run a marked row covers is in the booked value and leaves the
+pool read ([scheduling/README.md](scheduling/README.md), "Pool lines", *A run its row covers*). A target on a `static_snapshot` pool, the target view and the targetable lists read a
 stopped key's record as before.
 
 ## Needs computed from the records

@@ -2932,7 +2932,7 @@
     },
     "pool_amount_source": {
       "type": "vocab:pool_amount_source",
-      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record: book, the row in force of the pool's key in the instance's resource book. Absent for the record's reading (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\")."
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record: book, the row in force of the pool's key in the instance's resource book. Absent for the record's reading. On a hold a gain only booked would lift, book_gain_unread, whichever of the two the amount is (Workflow #522 BOOK-B4a-2 and BOOK-B4b-3, contracts/scheduling/README.md \"Pool lines\")."
     },
     "state_problem": {
       "type": "vocab:state_problem",
@@ -4700,11 +4700,14 @@
       }
     },
     "pool_amount_source": {
-      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record, a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record (book), or that a gain only booked is all the held candidate lacks (book_gain_unread), a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
       "review": "pending",
       "tokens": {
         "book": {
           "description": "The row in force of the pool's key in the instance's resource book (session.book): what the runs that succeeded since the reading booked is counted. On a spending gate it is the reading without the gains no page showed, taken where it leaves less than the reading of the pool's record does; in a basis reading, the booked value."
+        },
+        "book_gain_unread": {
+          "description": "The lower of the reading of the pool's record and the row's amount, both without a gain the row booked and no reading showed yet: with that gain the candidate would pass, so its reading is asked for (fact_refresh_requested, fact_stale), and until it is read the candidate stays held. Only on a hold: pool_line_held would_cross_hard_line, resource_reserve_insufficient, and spend_line_pressed of a candidate held as not positive (Workflow #522 BOOK-B4b-3, contracts/scheduling/README.md \"Fact Refresh\")."
         }
       }
     },
