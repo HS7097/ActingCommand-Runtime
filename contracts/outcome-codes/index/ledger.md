@@ -6,135 +6,135 @@ means. 294 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `artifact_availability_proof_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact availability proof invalid. |
-| `artifact_event_links_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact event links mismatch. |
+| `artifact_availability_proof_invalid` | error | none | 0.12.0 | active | settled | written | Restoring a stored record refused an artifact's eviction state because its proof does not match that artifact or the state claimed. |
+| `artifact_event_links_mismatch` | error | none | 0.12.0 | active | settled | written | A material read was refused because the event it names carries the artifact but not the run, frame, request or correlation link the reader expected; nothing was… |
 | `artifact_event_not_found` | error | none | 0.12.0 | active | settled | written | The ledger could not locate the event required for artifact resolution or confirmation coverage. |
-| `artifact_eviction_close_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction close conflict. |
+| `artifact_eviction_close_conflict` | error | none | 0.12.0 | active | settled | written | The ledger writer refused a new eviction intent whose verified, success or close record does not prove a closed, unprotected scope. |
 | `artifact_eviction_failed` | error | none | 0.12.0 | active | settled | written | The ledger recorded a failed guarded removal and stopped its writer. |
 | `artifact_eviction_failed_run_basis_conflict` | error | none | 0.12.0 | retired | settled | written | Replay rejected a sealed failed-run eviction intent whose evaluation time differed from its ledger timestamp. |
-| `artifact_eviction_guard_required` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction guard required. |
+| `artifact_eviction_guard_required` | error | none | 0.12.0 | active | settled | written | The ledger refused an eviction intent or outcome that did not come through its guarded eviction path. |
 | `artifact_eviction_intent_invalid` | error | none | 0.12.0 | active | settled | written | A pending eviction proof resolved to a non-intent event. |
-| `artifact_eviction_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction intent missing. |
-| `artifact_eviction_intent_pending` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction intent pending. |
+| `artifact_eviction_intent_missing` | error | none | 0.12.0 | active | settled | written | The ledger refused an eviction outcome for an artifact that has no recorded eviction intent. |
+| `artifact_eviction_intent_pending` | error | none | 0.12.0 | active | settled | written | The ledger writer refused an eviction request because the artifact's earlier intent has no outcome yet and the ledger is not in startup recovery. |
 | `artifact_eviction_not_eligible` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction not eligible. |
-| `artifact_eviction_outcome_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction outcome conflict. |
+| `artifact_eviction_outcome_conflict` | error | none | 0.12.0 | active | settled | written | The ledger refused an eviction outcome that cites a different intent from the artifact's recorded one, or whose intent already has an outcome. |
 | `artifact_eviction_outcome_guard_conflict` | error | none | 0.12.0 | active | settled | written | The eviction result conflicts with its permit. |
-| `artifact_eviction_root_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction root conflict. |
-| `artifact_eviction_settlement_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction settlement conflict. |
-| `artifact_eviction_settlement_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction settlement missing. |
-| `artifact_eviction_success_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction success missing. |
-| `artifact_eviction_summary_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact eviction summary conflict. |
+| `artifact_eviction_root_conflict` | error | none | 0.12.0 | active | settled | written | The ledger writer refused a deletion guard whose material root is not the ledger's own root. |
+| `artifact_eviction_settlement_conflict` | error | none | 0.12.0 | active | settled | written | The ledger writer refused a new eviction intent because the scheduled run's settlement does not prove that run's success. |
+| `artifact_eviction_settlement_missing` | error | none | 0.12.0 | active | settled | written | The ledger writer refused a new eviction intent that names no settlement for a scheduled run, or names one for a run that was not scheduled. |
+| `artifact_eviction_success_missing` | error | none | 0.12.0 | active | settled | written | An eviction intent for a frame outside a run cites a success event that does not prove the work was done. |
+| `artifact_eviction_summary_conflict` | error | none | 0.12.0 | active | settled | written | An eviction intent for a run's frame cites a capture summary that does not show that frame in the same scope before the close. |
 | `artifact_eviction_summary_missing` | error | none | 0.12.0 | active | settled | written | A run eviction intent reached admission without a capture summary. |
 | `artifact_eviction_task_not_successful` | error | none | 0.12.0 | active | settled | written | Run eviction requires a committed successful task terminal. |
 | `artifact_eviction_terminal_missing` | error | none | 0.12.0 | active | settled | written | An eviction intent lacks its success reference. |
 | `artifact_identity_conflict` | error | none | 0.12.0 | active | settled | written | The ledger encountered conflicting artifact references for the same identifier. |
-| `artifact_lab_pin_release_request_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact lab pin release request conflict. |
+| `artifact_lab_pin_release_request_conflict` | error | none | 0.12.0 | active | settled | written | A stored Lab pin release cites an event that is not a later Lab release request for that exact pin and artifact. |
 | `artifact_material_admission_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact material admission closed. |
-| `artifact_pin_not_releasable` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact pin not releasable. |
+| `artifact_pin_not_releasable` | error | none | 0.12.0 | active | settled | written | A stored pin release names an active pin by the wrong sequence, or a pin whose reason is neither explicit nor Lab and which is never released. |
 | `artifact_pin_reason_conflict` | error | none | 0.12.0 | active | settled | written | The ledger rejected a pin whose trigger did not establish the claimed warning or Lab reason. |
-| `artifact_pin_release_not_closed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact pin release not closed. |
-| `artifact_pin_release_source_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact pin release source missing. |
+| `artifact_pin_release_not_closed` | error | none | 0.12.0 | active | settled | written | An explicit pin release cites an event that is not a successful close of the pin's own scope by its own owner. |
+| `artifact_pin_release_source_missing` | error | none | 0.12.0 | active | settled | written | A stored pin release names a pin that is not active on that artifact at that point in the ledger. |
 | `artifact_pin_trigger_conflict` | error | none | 0.12.0 | active | settled | written | The ledger rejected a pin because its trigger did not match the owner, scope or required material link. |
 | `artifact_reference_mismatch` | error | none | 0.12.0 | active | settled | written | The artifact identifier matched the event, but the selected digest or byte count differed from its recorded reference. |
 | `artifact_reference_not_found` | error | none | 0.12.0 | active | settled | written | The ledger found the selected event but not the requested artifact identifier among its references. |
-| `artifact_retention_clock_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention clock failed. |
+| `artifact_retention_clock_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not get a usable clock time for a retention or epoch-close record it writes itself, or could not convert a time to or from local time for a… |
 | `artifact_retention_identity_conflict` | error | none | 0.12.0 | active | settled | written | A retention fact named a known artifact but did not match the reference or identity already associated with it. |
 | `artifact_retention_links_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention links conflict. |
 | `artifact_retention_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention origin invalid. |
-| `artifact_retention_proof_source_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention proof source missing. |
+| `artifact_retention_proof_source_missing` | error | none | 0.12.0 | active | settled | written | The ledger holds no record with the sequence and event ID that a retention record or a prior-epoch scope close cites as its source. |
 | `artifact_retention_recovery_pending` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention recovery pending. |
-| `artifact_retention_snapshot_gap` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact retention snapshot gap. |
+| `artifact_retention_snapshot_gap` | error | none | 0.12.0 | active | settled | written | A ledger record reached the retention index with a sequence other than the next one the index expected, so it was refused. |
 | `artifact_retention_source_missing` | error | none | 0.12.0 | active | settled | written | The ledger could not find the object to which a retention fact referred in its current index. |
 | `artifact_snapshot_position_invalid` | error | none | 0.12.0 | active | settled | written | The artifact selection names a snapshot beyond the ledger prefix available to this read. |
 | `artifact_store_verification_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact store verification failed. |
-| `artifact_store_verification_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact store verification mismatch. |
-| `artifact_store_verification_unavailable` | error | none | 0.12.0 | active | pending | TBD | The ledger reports artifact store verification unavailable. |
-| `candidate_production_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports candidate production conflict. |
-| `candidate_segment_root_present` | error | none | 0.12.0 | active | pending | TBD | The ledger reports candidate segment root present. |
+| `artifact_store_verification_mismatch` | error | none | 0.12.0 | active | settled | written | An artifact verifier returned a reference that differs from the recorded one it was asked to check, so the stored event was not restored. |
+| `artifact_store_verification_unavailable` | error | none | 0.12.0 | active | settled | written | An event with artifacts was restored by an open that must verify them but was given no artifact verifier, so the open failed. |
+| `candidate_production_conflict` | error | none | 0.12.0 | active | settled | written | The SQLite candidate open refused a database in the formal format or with a marker other than candidate, and returned no ledger. |
+| `candidate_segment_root_present` | error | none | 0.12.0 | active | settled | written | The SQLite candidate open refused a ledger root that holds a segments entry, before it read the database or took the writer lock. |
 | `clock_before_epoch` | error | none | 0.12.0 | active | settled | written | The ledger could not obtain a usable Unix timestamp for writer metadata, recovery or dump processing. |
 | `corrupt_ledger_record` | error | none | 0.12.0 | active | settled | written | The ledger could not read or decode a required event record in its stored representation. |
 | `corrupt_repair_journal` | error | none | 0.12.0 | active | pending | TBD | The ledger reports corrupt repair journal. |
-| `corrupt_segment` | error | none | 0.12.0 | active | pending | TBD | The ledger reports corrupt segment. |
-| `critical_action_id_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical action id mismatch. |
-| `critical_correlation_id_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical correlation id mismatch. |
-| `critical_duplicate_event_id` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical duplicate event id. |
-| `critical_duplicate_event_type` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical duplicate event type. |
-| `critical_effect_disposition_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical effect disposition mismatch. |
-| `critical_event_family_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical event family mismatch. |
+| `corrupt_segment` | error | none | 0.12.0 | active | settled | written | A read-only scan of a segment ledger stopped at a damaged line, an unfinished last line, or an empty segment that is not the last one. |
+| `critical_action_id_mismatch` | error | none | 0.12.0 | active | settled | written | A critical action had returned, but its outcome named a different action ID from the stored intent, so the outcome was not written. |
+| `critical_correlation_id_mismatch` | error | none | 0.12.0 | active | settled | written | A critical action had returned, but its outcome carried a different correlation ID from the stored intent, so the outcome was not written. |
+| `critical_duplicate_event_id` | error | none | 0.12.0 | active | settled | written | A critical action had returned, but its outcome reused the event ID of the stored intent, so the outcome was not written. |
+| `critical_duplicate_event_type` | error | none | 0.12.0 | active | settled | written | A critical action had returned, but its outcome had the same event type as the stored intent, so the outcome was not written. |
+| `critical_effect_disposition_mismatch` | error | none | 0.12.0 | active | settled | written | After a critical action ran, its outcome record stated no effect or another effect than the action reported, and the ledger refused to write it. |
+| `critical_event_family_mismatch` | error | none | 0.12.0 | active | settled | written | After a critical action ran, its outcome record belonged to another event family than the recorded intent, and the ledger refused to write it. |
 | `critical_event_not_durable` | error | none | 0.12.0 | active | settled | written | The durable appender refused a payload assigned less than full synchronization. |
-| `critical_missing_action_id` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical missing action id. |
-| `critical_missing_correlation_id` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical missing correlation id. |
-| `critical_outcome_role_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical outcome role mismatch. |
-| `critical_payload_action_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical payload action mismatch. |
-| `critical_stable_link_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports critical stable link mismatch. |
+| `critical_missing_action_id` | error | none | 0.12.0 | active | settled | written | After a critical action ran, the ledger could not match its outcome to the intent because one of the two had no action identifier, and refused to write the… |
+| `critical_missing_correlation_id` | error | none | 0.12.0 | active | settled | written | After a critical action ran, the ledger could not match its outcome to the intent because one of the two had no correlation identifier, and refused to write the… |
+| `critical_outcome_role_mismatch` | error | none | 0.12.0 | active | settled | written | After a critical action ran, its outcome was of the right event family but not the success or failure event expected for that operation and result, and the… |
+| `critical_payload_action_mismatch` | error | none | 0.12.0 | active | settled | written | After a critical action ran, its outcome named another kind of action in its payload than the recorded intent, although their links matched, and the ledger… |
+| `critical_stable_link_mismatch` | error | none | 0.12.0 | active | settled | written | After a critical action ran, its outcome differed from the recorded intent in an instance, request, task, run or lease link, and the ledger refused to write it. |
 | `critical_unsupported_intent` | error | none | 0.12.0 | active | settled | written | A critical intent has the wrong event type for its operation. |
 | `deferred_append_unconfirmed` | error | none | 0.12.0 | active | settled | written | The ledger was closing and a deferred record it had accepted still had no reply from the writer. |
 | `deferred_replies_poisoned` | error | none | 0.12.0 | active | settled | written | The ledger could not access deferred append replies because their mutex was poisoned. |
-| `duplicate_event_id` | error | none | 0.12.0 | active | pending | TBD | The ledger reports duplicate event id. |
-| `event_serialization_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports event serialization failed. |
+| `duplicate_event_id` | error | none | 0.12.0 | active | settled | written | The ledger met an event identifier that another record already has: it either refused a new record and did not write it, or stopped reading at a repeat in… |
+| `event_serialization_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not encode a record, its index fields or a query value as JSON, so the write or read that needed it stopped. |
 | `ingress_full` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ingress full. |
 | `invalid_artifact_record` | error | none | 0.12.0 | active | settled | written | The SQLite projection found no artifact array. |
-| `invalid_artifact_retention_fact` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid artifact retention fact. |
-| `invalid_artifact_selection` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid artifact selection. |
-| `invalid_cutover_marker` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid cutover marker. |
-| `invalid_event_column` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid event column. |
-| `invalid_event_integer` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid event integer. |
-| `invalid_event_link` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid event link. |
+| `invalid_artifact_retention_fact` | error | none | 0.12.0 | active | settled | written | The ledger's retention check refused a pin, pin release or eviction record whose own fields are not valid together. |
+| `invalid_artifact_selection` | error | none | 0.12.0 | active | settled | written | The ledger refused a material selection with event sequence 0, a sequence after its snapshot position, or a byte count of 0. |
+| `invalid_cutover_marker` | error | none | 0.12.0 | active | settled | written | The ledger's single meta row holds a cutover state or migration record this build cannot interpret, so the ledger it heads is not accepted. |
+| `invalid_event_column` | error | none | 0.12.0 | active | settled | written | The ledger's own conversion of a record into SQLite rows lacked a required text field or a row position. |
+| `invalid_event_integer` | error | none | 0.12.0 | active | settled | written | A sequence, time or count that the ledger reads from or converts into its SQLite tables was not a single integer. |
+| `invalid_event_link` | error | none | 0.12.0 | active | settled | written | Text in a stored link or event ID column is not a valid identifier, so the ledger could not tell which run, request, lease or instance its records name. |
 | `invalid_event_query_value` | error | none | 0.12.0 | active | settled | written | A query key encoded as a non-string value. |
-| `invalid_evidence_prefix` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid evidence prefix. |
+| `invalid_evidence_prefix` | error | none | 0.12.0 | active | settled | written | An evidence read asked for a fixed ledger prefix and also required every artifact file to verify, so it was refused before the ledger was opened. |
 | `invalid_ledger_config` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid ledger config. |
 | `invalid_page_limit` | error | none | 0.12.0 | active | settled | written | The SQLite query row limit did not fit a signed 64-bit integer. |
 | `invalid_query_page` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid query page. |
-| `invalid_redactor_config` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid redactor config. |
+| `invalid_redactor_config` | error | none | 0.12.0 | active | settled | written | The ledger refused to create its secret fingerprinter with an empty salt. |
 | `invalid_repair_record` | error | none | 0.12.0 | active | settled | written | The ledger could not validate a decoded tail repair record or derive its identifiers. |
-| `invalid_replay_page_size` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid replay page size. |
+| `invalid_replay_page_size` | error | none | 0.12.0 | active | settled | written | A ledger subscription asked for replay pages of zero or more than 1024 events and was refused. |
 | `invalid_sequence` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid sequence. |
 | `invalid_sqlite_value` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid sqlite value. |
 | `invalid_typed_payload` | error | none | 0.12.0 | active | pending | TBD | The ledger reports invalid typed payload. |
-| `joint_event_type_unsupported` | error | none | 0.12.0 | active | pending | TBD | The ledger reports joint event type unsupported. |
+| `joint_event_type_unsupported` | error | none | 0.12.0 | active | settled | written | The ledger writer refused a joint write (one event committed together with State work): it was no draft, or its event type is not a joint type. |
 | `lab_pin_release_artifact_sealed` | error | none | 0.12.0 | active | settled | written | The ledger denied a Lab pin release because the artifact already had an eviction proof. |
 | `lab_pin_release_artifact_unknown` | error | none | 0.12.0 | active | settled | written | The ledger could not find the artifact targeted by a Lab pin release in the retention index. |
 | `lab_pin_release_identity_missing` | error | none | 0.12.0 | active | settled | written | A Lab pin had no retention identity. |
 | `lab_pin_release_pin_conflict` | error | none | 0.12.0 | active | settled | written | A prior Lab release used this pin identifier with a different event position, so the ledger refused the request. |
 | `lab_pin_release_pin_not_lab` | error | none | 0.12.0 | active | settled | written | The ledger found an active pin but could not match it to the exact Lab pin requested for release. |
 | `lab_pin_release_pin_unknown` | error | none | 0.12.0 | active | settled | written | The ledger found neither an active pin nor a prior Lab release for that pin identifier on the artifact. |
-| `lab_pin_release_request_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports lab pin release request conflict. |
-| `lab_pin_release_request_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports lab pin release request missing. |
-| `ledger_candidate_not_production` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger candidate not production. |
+| `lab_pin_release_request_conflict` | error | none | 0.12.0 | active | settled | written | A Lab pin release was denied because the pin sequence it named is not earlier than the release request the host had just recorded. |
+| `lab_pin_release_request_missing` | error | none | 0.12.0 | active | settled | written | The ledger writer could not find the Lab release request that the host had committed just before, so it denied the pin release. |
+| `ledger_candidate_not_production` | error | none | 0.12.0 | active | settled | written | A read refused a ledger whose stored marker says candidate instead of ready for production. |
 | `ledger_capture_buffer_busy` | warning | none | 0.12.0 | active | settled | written | The ledger capture queue crossed the lower pressure threshold. |
 | `ledger_capture_buffer_overloaded` | warning | none | 0.12.0 | active | settled | written | The ledger capture queue entered or left its highest memory pressure tier. |
 | `ledger_capture_spilled` | warning | none | 0.12.0 | active | settled | written | The ledger reported the first successful spill of queued records or the end of a drained spill after file cleanup. |
 | `ledger_close_timeout` | error | none | 0.12.9 | active | settled | written | Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit. |
-| `ledger_database_root_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger database root mismatch. |
+| `ledger_database_root_mismatch` | error | none | 0.12.0 | active | settled | written | A start or an offline ledger command refused its next ledger step because the open database's real folder is not the state root whose writer lock it holds. |
 | `ledger_dump_failed` | fatal | none | 0.12.0 | active | settled | written | The ledger stopped accepting writes and could not finish its recovery dump. |
 | `ledger_dump_imported` | info | none | 0.12.0 | active | settled | written | The ledger recorded a dump import with count newly appended events and duplicate_count existing identifiers skipped. |
 | `ledger_dump_incomplete` | warning | none | 0.12.0 | active | settled | written | Dump recovery marked a gap because the file ended without a complete, verified ending. |
 | `ledger_dump_invalid` | error | none | 0.12.0 | active | pending | written | A line in the middle of a dump file does not match its hash: the verified prefix was imported, a gap record covers the rest and the file was renamed to… |
-| `ledger_dump_unsupported` | fatal | none | 0.12.0 | active | pending | written | The dump file at path declares a dump_version newer than this build reads; the Runtime refuses to start and leaves the file untouched (Workflow #383 AO-1). |
+| `ledger_dump_unsupported` | fatal | none | 0.12.0 | active | settled | written | The Runtime refused to start because a ledger dump that an earlier run left declares a dump_version newer than this build reads. |
 | `ledger_flush_delayed` | warning | none | 0.12.0 | active | pending | written | The oldest unflushed record became older than flush_lag_warn_ms (started) or the lag fell back (ended) (Workflow #383 AO-8). |
 | `ledger_format_marker_mismatch` | error | none | 0.12.0 | active | settled | written | The SQLite ledger format disagrees with its cutover marker. |
-| `ledger_format_unsupported` | fatal | none | 0.12.0 | active | pending | written | The database holds a format-1 ledger (ledger revision 2, written by v0.11); this Runtime reads only ledger revision 3 (SQLite format 2) and refuses it after… |
+| `ledger_format_unsupported` | fatal | none | 0.12.0 | active | settled | written | The state root's database holds a format-1 ledger (ledger revision 2), which v0.11 wrote; this build reads only revision 3 (SQLite format 2). |
 | `ledger_index_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger index mismatch. |
 | `ledger_initialization_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger initialization conflict. |
 | `ledger_insert_incomplete` | error | none | 0.12.0 | active | settled | written | A ledger insert completed with a row count other than the single row required. |
-| `ledger_io` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger io. |
+| `ledger_io` | error | none | 0.12.0 | active | settled | written | A file step of the ledger failed: opening, reading, writing, locking, renaming or removing a file or folder it uses. |
 | `ledger_joint_transaction_unsupported` | error | none | 0.12.0 | active | settled | written | The backend cannot serve the requested joint write or tagged state read. |
 | `ledger_meta_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger meta mismatch. |
 | `ledger_meta_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger meta missing. |
-| `ledger_migration_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger migration conflict. |
-| `ledger_not_an_empty_root` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger not an empty root. |
+| `ledger_migration_conflict` | error | none | 0.12.0 | active | settled | written | The import of a segment ledger found that the target database was neither empty nor already holding exactly this migration, and imported nothing. |
+| `ledger_not_an_empty_root` | error | none | 0.12.0 | active | settled | written | The Runtime's first start on a new state root refused to create its ledger because the root held a writer lock or ledger files from before. |
 | `ledger_prefix_beyond_head` | error | none | 0.12.0 | active | settled | written | The evidence request extended beyond the authenticated head of the ledger. |
 | `ledger_prefix_incomplete` | error | none | 0.12.0 | active | settled | written | The verified SQLite records did not end at the effective prefix boundary, which can extend to the migration cutover. |
-| `ledger_prefix_unsupported` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger prefix unsupported. |
+| `ledger_prefix_unsupported` | error | none | 0.12.0 | active | settled | written | A metadata-only opening of the ledger was asked to stop at a fixed ledger position, which that opening does not support. |
 | `ledger_probe_done` | info | none | 0.12.0 | active | pending | written | The ledger's consistency probe ran and found nothing; shown in the status only, never written to the ledger (Workflow #383 AO-8). |
 | `ledger_read_budget_exceeded` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger read budget exceeded. |
 | `ledger_record_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger could not match a stored event row, sequence or hash to the record being verified. |
-| `ledger_record_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger record missing. |
-| `ledger_record_rejected` | error | none | 0.12.0 | active | pending | written | One captured record failed assembly or sanitizing on the flush thread and was not written; a single-record gap takes its place. |
+| `ledger_record_missing` | error | none | 0.12.0 | active | settled | written | A ledger record that a check or an index build needed, or the record right before it, was not among the stored records, or a stored reference pointed past the… |
+| `ledger_record_rejected` | error | none | 0.12.0 | active | settled | written | A record captured for the ledger with no caller waiting for it was refused and not written; a gap record that names its event_id stands in its place. |
 | `ledger_run_inconsistent` | error | none | 0.12.178 | active | pending | written | A QueryRuns page was refused: a run it would list has records that are no one run's status, as the contract's run fold reports them (two terminals, admissions… |
 | `ledger_schema_incomplete` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger schema incomplete. |
-| `ledger_selection_query_unsupported` | error | none | 0.11.5 | active | pending | written | A query on a selected ledger read named no event type, an event type the read did not select, or a ledger view; the read refuses instead of returning an… |
-| `ledger_snapshot_boundary_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger snapshot boundary mismatch. |
+| `ledger_selection_query_unsupported` | error | none | 0.11.5 | active | settled | written | A ledger read refused a query it cannot answer in full, rather than return a partial result. |
+| `ledger_snapshot_boundary_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger position or head hash that a step was working from did not match the ledger it then looked at, so an offline page was not answered or a start's… |
 | `ledger_snapshot_overflow` | error | none | 0.12.0 | active | settled | written | The ledger could not represent a snapshot size, count or boundary within the reader's numeric limits. |
 | `ledger_source_incomplete` | error | none | 0.12.0 | active | settled | written | The ledger refused to resolve an artifact from an incomplete source read. |
 | `ledger_sql_selection_mismatch` | error | none | 0.12.0 | active | settled | written | A supplied SQL sequence list was inconsistent with the requested event page. |
@@ -142,41 +142,41 @@ means. 294 codes.
 | `ledger_statistics_identity_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not assign an identity to its commit statistics, so writer initialization failed. |
 | `ledger_statistics_poisoned` | error | none | 0.12.0 | active | settled | written | A poisoned statistics lock prevented a commit count update or sample. |
 | `ledger_store_mismatch` | error | none | 0.12.0 | active | pending | written | A sampled key's current value in a memory store (actual) differs from the latest committed record of that key in the ledger index (expected), at a revision… |
-| `ledger_store_revision_skipped` | error | none | 0.12.0 | active | pending | written | A revisioned source's records in the ledger jumped from expected_revision to source_revision without a gap record covering the hole: a business change reached… |
-| `ledger_tag_index_mismatch` | fatal | none | 0.12.0 | active | pending | written | An index row of the ledger points at a record whose key or value hash differs from the row; the persisted state breaks an invariant and the Runtime refuses to… |
+| `ledger_store_revision_skipped` | error | none | 0.12.0 | active | settled | written | The ledger's finding that a store's record arrived with source_revision above expected_revision and no gap record covered the revisions between. |
+| `ledger_tag_index_mismatch` | fatal | none | 0.12.0 | active | settled | written | A start found a row of the ledger's index table that does not agree with the record it names, and the Runtime refuses to start. |
 | `ledger_tag_key_unclassified` | warning | none | 0.12.0 | active | settled | written | Configuration checking found a start pause whose application fact was not covered by the workbench tag patterns. |
 | `ledger_tagged_entries_dropped` | info | none | 0.12.0 | active | pending | written | At start count tagged entries of instances that are no longer in the configuration were not loaded (Workflow #383 AO-6). |
 | `ledger_tagged_state_loaded` | info | none | 0.12.0 | active | pending | written | At start the memory stores were loaded from the ledger index and the records it points to: count keys, event_count records read, per source in source_counts… |
 | `ledger_tagged_state_seeded` | info | none | 0.12.0 | active | settled | written | Startup recorded the tagged-state enablement marker after seeding policy and monitor values for a ledger with prior startup history. |
 | `ledger_tail_unconfirmed` | warning | none | 0.12.0 | active | settled | written | Startup marked an unconfirmed interval after a stale writer owner because dump recovery did not establish a complete ending. |
-| `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports ledger transaction owner mismatch. |
+| `ledger_transaction_owner_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger refused to check an event or a release source because the transaction it was given belongs to another open database. |
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
-| `ledger_write_failed` | fatal | none | 0.12.0 | active | pending | written | Every configured attempt to write a batch failed, or one attempt stalled beyond flush_attempt_stall_ms (then timeout_ms is set). |
+| `ledger_write_failed` | fatal | none | 0.12.0 | active | settled | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
 | `malformed_owner_metadata` | error | none | 0.12.0 | active | pending | TBD | The ledger reports malformed owner metadata. |
-| `migration_binding_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration binding mismatch. |
-| `migration_canonical_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration canonical mismatch. |
-| `migration_completion_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration completion missing. |
+| `migration_binding_mismatch` | error | none | 0.12.0 | active | settled | written | The migration record given to a segment import differs from the one recomputed from the same frozen source. |
+| `migration_canonical_mismatch` | error | none | 0.12.0 | active | settled | written | The events read back inside a segment import's uncommitted transaction differ from the source events plus the completion record. |
+| `migration_completion_missing` | error | none | 0.12.0 | active | settled | written | The imported prefix is long enough, but the migration completion event that must follow it is absent. |
 | `migration_identity_invalid` | error | none | 0.12.0 | active | settled | written | The ledger could not encode the source, backup and state binding used to derive the migration identifier. |
 | `migration_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The stored migration identifier conflicts with the cutover record or is present without one. |
 | `migration_prefix_invalid` | error | none | 0.12.0 | active | settled | written | The declared source event count cannot fit the reader index type. |
-| `migration_prefix_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration prefix mismatch. |
-| `migration_prefix_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration prefix missing. |
+| `migration_prefix_mismatch` | error | none | 0.12.0 | active | settled | written | The completion event or the imported prefix does not match the ledger's cutover record: the event's sequence or its migration record, or the prefix's content or… |
+| `migration_prefix_missing` | error | none | 0.12.0 | active | settled | written | The event set checked against the cutover record is shorter than the imported prefix, or the prefix digest covers another number of events. |
 | `migration_projection_mismatch` | error | none | 0.12.0 | active | settled | written | The staged migration and source produced different default query results despite equal events. |
 | `migration_record_invalid` | error | none | 0.12.0 | active | settled | written | The ledger could not serialize a source event for the migration prefix digest. |
-| `migration_requires_import_transaction` | error | none | 0.12.0 | active | pending | TBD | The ledger reports migration requires import transaction. |
+| `migration_requires_import_transaction` | error | none | 0.12.0 | active | settled | written | The ledger refused an ordinary append of a ledger.recovered event that carries a migration record; only the segment import may write one. |
 | `migration_source_changed` | error | none | 0.12.0 | active | settled | written | The ledger detected a change in source files during freezing or between freezing and import. |
 | `migration_source_incomplete` | error | none | 0.12.0 | active | settled | written | The ledger could not freeze a complete, verified segment history for migration. |
 | `migration_source_invalid` | error | none | 0.12.0 | active | settled | written | The ledger could not encode the segment file inventory used to identify a migration source. |
-| `outcome_projection_admission_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection admission invalid. |
-| `outcome_projection_admission_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection admission not unique. |
+| `outcome_projection_admission_invalid` | error | none | 0.12.0 | active | settled | written | The single dispatch admission selected for a finished scheduled run does not hold an admission payload, so the run's scheduling outcome was not projected. |
+| `outcome_projection_admission_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger found no dispatch admission, or more than one, before a finished scheduled run's terminal, so the run's scheduling outcome was not projected. |
 | `outcome_projection_identity_invalid` | error | none | 0.12.0 | active | settled | written | The matched records could not form a valid scheduling outcome. |
-| `outcome_projection_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection identity mismatch. |
+| `outcome_projection_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The ledger found one terminal, one admission and one lease grant for a scheduled run, but their links or order did not match the expected run. |
 | `outcome_projection_invalid` | error | none | 0.12.0 | active | settled | written | The projection boundary did not cover a positive terminal position. |
-| `outcome_projection_lease_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection lease not unique. |
-| `outcome_projection_position_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection position invalid. |
-| `outcome_projection_terminal_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection terminal invalid. |
-| `outcome_projection_terminal_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports outcome projection terminal not unique. |
+| `outcome_projection_lease_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger did not find exactly one lease grant for a scheduled run before its terminal, so it projected no outcome. |
+| `outcome_projection_position_invalid` | error | none | 0.12.0 | active | settled | written | An outcome projection was asked for a ledger position beyond the writer's current head, so no record was read. |
+| `outcome_projection_terminal_invalid` | error | none | 0.12.0 | active | settled | written | The only terminal found for a scheduled run was not a committed success with a scheduling disposition, so there was no outcome to project. |
+| `outcome_projection_terminal_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger found no terminal, or more than one, for a scheduled run up to the requested position, so it projected no outcome. |
 | `owner_checkpoint_invalid` | error | none | 0.12.0 | active | settled | written | The checkpoint in the owner journal cannot establish a consistent history. |
 | `owner_compaction_incomplete_tail` | error | none | 0.12.0 | active | settled | written | Owner compaction found an incomplete last line and stopped before preparing a replacement. |
 | `owner_compaction_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports owner compaction mismatch. |
@@ -190,25 +190,25 @@ means. 294 codes.
 | `owner_tail_truncate_failed` | error | none | 0.12.0 | active | settled | written | Owner recovery could not truncate an incomplete suffix following the journal's last complete line. |
 | `payload_schema_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports payload schema mismatch. |
 | `payload_type_mismatch` | error | none | 0.12.0 | active | pending | TBD | The ledger reports payload type mismatch. |
-| `planning_recovery_interval_incomplete` | error | none | 0.12.0 | active | pending | TBD | The ledger reports planning recovery interval incomplete. |
-| `planning_recovery_interval_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports planning recovery interval invalid. |
+| `planning_recovery_interval_incomplete` | error | none | 0.12.0 | active | settled | written | A planning recovery page held the expected number of ledger records, but one of them did not directly follow the record before it. |
+| `planning_recovery_interval_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a page of planning recovery whose bounds, checkpoint or event count did not fit its interval. |
 | `planning_recovery_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The planning page check could not increment its expected sequence. |
-| `planning_recovery_upper_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports planning recovery upper missing. |
+| `planning_recovery_upper_missing` | error | none | 0.12.0 | active | settled | written | Planning recovery during a start found no single event at the ledger head it was to recover up to. |
 | `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch close admission conflict. |
 | `prior_epoch_close_deadline` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation reached its deadline before the operation could finish. |
 | `prior_epoch_close_invalid` | error | none | 0.12.0 | active | settled | written | A prior-owner closure fact failed validation against its writer. |
 | `prior_epoch_cursor_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner recovery received a cursor that did not advance. |
 | `prior_epoch_identifier_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not obtain identifiers for a prior-owner import or scope closure event. |
-| `prior_epoch_import_missing` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch import missing. |
-| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch import prefix conflict. |
+| `prior_epoch_import_missing` | error | none | 0.12.0 | active | settled | written | A record closing a scope of a prior owner has no evidence import for that owner before it. |
+| `prior_epoch_import_prefix_conflict` | error | none | 0.12.0 | active | settled | written | An evidence import for a prior owner did not match the ledger position or the owner's last record, or that owner already had an import. |
 | `prior_epoch_import_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited proof event differed from the indexed owner import. |
 | `prior_epoch_native_proof_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not reconcile a sealed prior-owner import with the journal evidence or scope boundary. |
 | `prior_epoch_native_proof_missing` | error | none | 0.12.0 | active | settled | written | The ledger had a proven prior-owner import but the owner journal supplied no corresponding closure proof. |
-| `prior_epoch_sanitize_failed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch sanitize failed. |
-| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch scope prefix conflict. |
+| `prior_epoch_sanitize_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not sanitize the prior-owner import or scope close it had just built, so that record was not written. |
+| `prior_epoch_scope_prefix_conflict` | error | none | 0.12.0 | active | settled | written | A scope close for a prior owner disagreed with that owner's import or the scope's recorded range, or the scope was already closed. |
 | `prior_epoch_scope_range_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation found a scope beyond its closure boundary and stopped startup. |
 | `prior_epoch_scope_source_conflict` | error | none | 0.12.0 | active | settled | written | The cited event did not reproduce the owner and scope recorded for a prior closure. |
-| `prior_epoch_startup_barrier_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch startup barrier conflict. |
+| `prior_epoch_startup_barrier_conflict` | error | none | 0.12.0 | active | settled | written | A start began closing prior owners' scopes before eviction recovery was finished or its own owner epoch stood last in the ledger. |
 | `prior_epoch_unproven_unclassified` | error | none | 0.12.0 | active | settled | written | A prior owner without closure proof had an unclassifiable activity and disposition pair. |
 | `prior_epoch_writer_missing` | error | none | 0.12.0 | active | settled | written | A prior-owner close fact had no identifiable writer. |
 | `recovery_event_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not prepare the identifiers or sanitized record needed for capture or recovery reporting. |
@@ -223,28 +223,28 @@ means. 294 codes.
 | `repair_tail_mismatch` | error | none | 0.12.0 | active | settled | written | The quarantined tail did not match the byte count or digest recorded for its repair. |
 | `runtime_event_query_cursor_invalid` | error | none | 0.12.0 | active | settled | written | The ledger rejected a page cursor that did not belong to the current event query and projection profile. |
 | `scheduled_execution_recovery_admission_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery admission not unique. |
-| `scheduled_execution_recovery_clock_regressed` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery clock regressed. |
+| `scheduled_execution_recovery_clock_regressed` | error | none | 0.12.0 | active | settled | written | The ledger could not measure a scheduled run it was asked to settle: the run's terminal is timed before the request that began it. |
 | `scheduled_execution_recovery_conflict` | error | none | 0.12.0 | active | settled | written | The ledger found an existing scheduled execution but could not reuse it for the proposed settlement. |
 | `scheduled_execution_recovery_draft_invalid` | error | none | 0.12.0 | active | settled | written | The recovery draft had the wrong type, origin, links or attachments. |
 | `scheduled_execution_recovery_draft_type_invalid` | error | none | 0.12.0 | active | settled | written | The recovery draft claimed to record execution but lacked its execution payload. |
-| `scheduled_execution_recovery_fact_type_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery fact type invalid. |
+| `scheduled_execution_recovery_fact_type_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run from a record that is no completion, failure or lease end it can settle from. |
 | `scheduled_execution_recovery_failure_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not reconcile the proposed settlement with the failed task's links, ordering, runtime or failure evidence. |
-| `scheduled_execution_recovery_failure_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery failure invalid. |
-| `scheduled_execution_recovery_failure_severity_ambiguous` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery failure severity ambiguous. |
+| `scheduled_execution_recovery_failure_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run because its task.failed record is not a committed failure that carries an outcome. |
+| `scheduled_execution_recovery_failure_severity_ambiguous` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run because the stored severity of its task.failed record is not the one its own payload gives. |
 | `scheduled_execution_recovery_intent_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery intent not unique. |
 | `scheduled_execution_recovery_interruption_conflict` | error | none | 0.12.0 | active | pending | written | The ledger refused a recovered settlement of a scheduled run as interrupted (policy_settlement_interrupted): the run has a terminal, so it is settled only from… |
 | `scheduled_execution_recovery_lease_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger could not identify one lease grant matching the scheduled dispatch chain. |
 | `scheduled_execution_recovery_links_invalid` | error | none | 0.12.0 | active | settled | written | The ledger could not build settlement links from the dispatch and grant. |
 | `scheduled_execution_recovery_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger found multiple recorded executions for one decision and refused to recover its settlement. |
 | `scheduled_execution_recovery_order_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused settlement because the dispatch intent, grant, admission and selected source were not in strict sequence order. |
-| `scheduled_execution_recovery_outcome_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery outcome conflict. |
+| `scheduled_execution_recovery_outcome_conflict` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled dispatch because its decision already has more than one completion, or a completion with no execution record. |
 | `scheduled_execution_recovery_payload_conflict` | error | none | 0.12.0 | active | settled | written | The ledger could not match the dispatch intent, admission and proposed scheduled execution to one decision definition. |
 | `scheduled_execution_recovery_refused_for_test` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery refused for test. |
 | `scheduled_execution_recovery_release_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused the run's lease release as settlement evidence because its recorded form or effect was invalid. |
 | `scheduled_execution_recovery_release_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery release not unique. |
-| `scheduled_execution_recovery_severity_invalid` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery severity invalid. |
-| `scheduled_execution_recovery_success_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery success conflict. |
-| `scheduled_execution_recovery_task_request_not_unique` | error | none | 0.12.0 | active | pending | TBD | The ledger reports scheduled execution recovery task request not unique. |
+| `scheduled_execution_recovery_severity_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a scheduled settlement because the execution record it had just built had a severity other than the one its payload gives. |
+| `scheduled_execution_recovery_success_conflict` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run from its task.completed record: the record, its task request or its lease end does not fit a success, or the… |
+| `scheduled_execution_recovery_task_request_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger refused to settle a scheduled run because it found no single task request for the run's terminal, so it could not measure the runtime. |
 | `scheduled_execution_recovery_terminal_not_unique` | error | none | 0.12.0 | active | settled | written | The ledger found conflicting task terminals for the scheduled run and refused to select a settlement source. |
 | `scheduled_execution_recovery_time_conflict` | error | none | 0.12.0 | active | settled | written | The proposed execution time differed from its source event. |
 | `scheduled_recovery_action_id_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not issue an action ID for the missing execution or completion. |
