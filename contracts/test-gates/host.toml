@@ -4766,7 +4766,7 @@ tests = [
 ]
 incident = ["#463 0.12.68 train"]
 
-# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input input.key supported, its failure semantics naming the back key alone; maatouch and (adapted for 0.12.190) nemu_ipc every key and input.text, the Nemu rows naming what they send and the refusal of the rest (1). On an instance configured nemu_ipc (adapted for 0.12.190): home, KEYCODE_HOME, a word of no key, a text that is not ASCII and one with %s refused nemu_input_capability_unsupported, the back key without a frame nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
+# Workflow #463 KB-1 (0.12.69; register §1.447; brief rd-1116/brief-463-kb1-nemu-key.md and the coordinator's rulings of 11-16 evening): the capability table of an instance through a switch of its backends: minitouch no key; adb_shell_input input.key supported, its failure semantics naming the back key alone; maatouch and (adapted for 0.12.190) nemu_ipc every key and input.text, the Nemu rows naming what they send and the refusal of the rest (1). On an instance configured nemu_ipc (adapted for 0.12.190): home, KEYCODE_HOME, a word of no key, a text that is not ASCII and one with %s refused nemu_input_capability_unsupported, the back key without a frame, as back, 4, 04 and 004, nemu_input_frame_required, nothing sent; the back key on the frame of a keyless observation completed, the device's one input the back key (2). (3), the foreground gate's refusal of the back key, is retired: since 0.12.185 it is sent as a tap is whatever is in front (gate_fg_gate_removed)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -4785,13 +4785,14 @@ tests = [
 ]
 incident = ["#463 KB-1"]
 
-# The keys and the texts of the Nemu input (0.12.190; contracts/runtime-interface.md, The keys an input sends): on an instance configured nemu_ipc a text and the key 66, each without a frame, are completed and reach the device once as they are, each with one intent and one commit, no record showing the text (1); a text and the key 66 are denied on it with the codes they are denied with on an instance configured maatouch, nothing sent: from another connection than the lease's while the device is lent and once it is back, and under the lease after its release; under a scheduling pause of the instance both are completed on both, a person's lease not being held (2); the registry's diagnostic wrapper hands a text with a step's context to the wrapped input's text_with_check with that context and the plain text to its text (3)
+# The keys and the texts of the Nemu input (0.12.190; contracts/runtime-interface.md, The keys an input sends): on an instance configured nemu_ipc a text and the key 66, each without a frame, are completed and reach the device once as they are, each with one intent and one commit, no record as the ledger keeps it holding the text, the two intents holding their action redacted (1); a text and the key 66 are denied on it with the codes they are denied with on an instance configured maatouch, nothing sent: from another connection than the lease's while the device is lent and once it is back, and under the lease after its release; under a scheduling pause of the instance both are completed on both, a person's lease not being held (2); the registry's diagnostic wrapper hands a text with a step's context to the wrapped input's text_with_check with that context and the plain text to its text (3); on the unknown screen's bench, on an instance configured nemu_ipc, the back key a handling presses last reaches the device once and its intent, as each tap's, names the frame taken right before it; where the input fails it, as one whose frame is no longer the display's, it is neither passed over nor recorded as pressed, nothing is pressed after it and the run ends failed (4)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame",
     "actingcommand-runtime-host::lib::tests::gate_463_kb1::nemu_typing_a_text_and_a_key_are_denied_where_maatouchs_are_with_the_same_codes",
     "actingcommand-runtime-host::lib::provider::gate_463_kb1::nemu_typing_the_registry_input_hands_a_text_with_its_check_to_the_input_as_one",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_the_back_key_of_an_emulators_own_input_goes_on_the_frame_taken_last",
 ]
 incident = []
 

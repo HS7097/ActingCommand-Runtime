@@ -6,36 +6,46 @@
 //! keyevent` that `adb_shell_input` sends its back key by, a text as an `input text`. Nothing is
 //! kept open between two of them.
 //!
+//! Each command names the display the paired session addresses (`input -d`), the one its captures
+//! and its touches go to: without one Android sends a key to the display that holds the focus,
+//! which the application's need not be. Nemu's number of a display is taken for Android's.
+//!
 //! What `input` cannot send as it was given is refused before anything is sent ([`Typed`]): it
 //! would type another text, or none, and still answer success.
 
 use super::{InputCheckPhase, InputExecutionContext, NemuInputConfig};
-use crate::adb::{Adb, AdbConfig, input_keyevent_args, input_text_args};
+use crate::adb::{Adb, AdbConfig, input_args};
 use crate::{DeviceError, DeviceKey, DeviceResult};
 use actingcommand_contract::FencedWrite;
 use std::time::Duration;
 
 /// A key or a text in the form its `adb shell input` command takes it.
 pub(super) enum Typed {
-    /// The key event: the back key's Android name, or a key code.
-    Key(String),
+    /// A key of the key vocabulary (the back key), sent by its Android name.
+    Known(DeviceKey),
+    /// Another key, by Android's code of it.
+    Code(String),
     /// The text, quoted for the device's shell, each space written `%s`.
     Text(String),
 }
 
 impl Typed {
     /// The key an input request's `key` names: the back key by each of its spellings
-    /// ([`DeviceKey::named`]), or another key by Android's code of it in decimal digits (Enter is
-    /// `66`), the spelling actinglab's key words are sent in. `None` for every other spelling.
+    /// ([`DeviceKey::named`]), or a key by Android's code of it in decimal digits (Enter is `66`),
+    /// the spelling actinglab's key words are sent in. A code is read as a number: `04` is the back
+    /// key as `4` is. `None` for every other spelling.
     pub(super) fn key(key: &str) -> Option<Self> {
         if let Some(known) = DeviceKey::named(key) {
-            return Some(Self::Key(known.android_name().to_owned()));
+            return Some(Self::Known(known));
         }
         if !key.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
         let code = key.parse::<u32>().ok().filter(|code| *code > 0)?;
-        Some(Self::Key(code.to_string()))
+        let known = DeviceKey::ALL
+            .into_iter()
+            .find(|known| known.android_code() == code);
+        Some(known.map_or_else(|| Self::Code(code.to_string()), Self::Known))
     }
 
     /// A text of printable ASCII. `None` for an empty text, for one with any other character, which
@@ -50,21 +60,28 @@ impl Typed {
         Some(Self::Text(format!("'{quoted}'")))
     }
 
-    fn args<'a>(&'a self, serial: &'a str) -> [&'a str; 6] {
+    /// Whether it is sent only on the frame its step decided on: the back key, as before it went
+    /// through adb.
+    pub(super) const fn on_frame(&self) -> bool {
+        matches!(self, Self::Known(_))
+    }
+
+    /// The word of `adb shell input` it goes out by, and that word's argument.
+    fn command(&self) -> (&'static str, &str) {
         match self {
-            Self::Key(key) => input_keyevent_args(serial, key),
-            Self::Text(text) => input_text_args(serial, text),
+            Self::Known(key) => ("keyevent", key.android_name()),
+            Self::Code(code) => ("keyevent", code.as_str()),
+            Self::Text(text) => ("text", text.as_str()),
         }
     }
 
     /// `error`, the failure of this input's command, without what was typed: a failed adb command
     /// names its arguments, and no record of an input holds its key or its text.
     fn redacted_in(&self, error: DeviceError) -> DeviceError {
-        let (named, redacted) = match self {
-            Self::Key(key) => (format!("keyevent {key}"), "keyevent [redacted]"),
-            Self::Text(text) => (format!("text {text}"), "text [redacted]"),
-        };
-        let message = error.message().replace(&named, redacted);
+        let (word, argument) = self.command();
+        let message = error
+            .message()
+            .replace(&format!("{word} {argument}"), &format!("{word} [redacted]"));
         error.with_message(message)
     }
 }
@@ -85,7 +102,7 @@ pub(super) trait TypingAdb {
 }
 
 /// The instance's adb.
-struct InstanceAdb(AdbConfig);
+pub(super) struct InstanceAdb(pub(super) AdbConfig);
 
 impl InstanceAdb {
     /// The adb, each of its commands bounded by its own timeout and by `timeout`.
@@ -141,20 +158,27 @@ impl NemuTyping {
         }
     }
 
-    /// Sends `typed` as one command once the device answers, as the instance's application commands
-    /// are sent. The step's check (its lease, its deadline, its cancellation) is asked before the
-    /// device is and again just before the command; one that stops the input sends nothing.
+    /// Sends `typed` as one command, once the device answers as it does for the instance's
+    /// application commands, to the display `display` names. That is asked last, right before the
+    /// command, so that what it holds the input to (the back key to its frame) is as it is then; no
+    /// display, no command. The step's check (its lease, its deadline, its cancellation) is asked
+    /// before the device is and again just before the command; one that stops the input sends
+    /// nothing.
     pub(super) fn send(
         &mut self,
         witness: &FencedWrite,
         typed: &Typed,
         context: &InputExecutionContext,
+        display: impl FnOnce() -> DeviceResult<i32>,
     ) -> DeviceResult<()> {
         let left = context.check.check(InputCheckPhase::Continue)?;
         self.adb.ensure_device(&self.serial, self.connect, left)?;
+        let display = display()?.to_string();
         let left = context.check.check(InputCheckPhase::Continue)?;
+        let (word, argument) = typed.command();
+        let args = input_args(&self.serial, Some(display.as_str()), word, argument);
         self.adb
-            .write(witness, &typed.args(&self.serial), left)
+            .write(witness, &args, left)
             .map_err(|error| typed.redacted_in(error))
     }
 }

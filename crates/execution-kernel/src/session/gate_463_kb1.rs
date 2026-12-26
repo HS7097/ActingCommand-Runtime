@@ -163,7 +163,7 @@ fn kb1_fix1_the_kernel_hands_a_key_with_its_steps_context_to_the_input_on_its_fr
 // Since 0.12.190: a text with the step's context reaches the input under that step's check (its
 // answer comes back), so that a run or a lease that ended stops it; without a context it reaches
 // the input as the plain text. On the Nemu pair a text and a key given by its code need no frame, as
-// the reset; the back key and a tap do.
+// the reset; the back key, by any spelling of its code, and a tap do.
 #[test]
 fn nemu_typing_the_kernel_hands_a_text_with_its_steps_context_to_the_input() {
     let mut input = KeyRecorder::default();
@@ -199,6 +199,7 @@ fn nemu_typing_the_kernel_hands_a_text_with_its_steps_context_to_the_input() {
         (&text, true),
         (&key("66"), true),
         (&key("back"), false),
+        (&key("04"), false),
         (&tap, false),
     ] {
         assert_eq!(

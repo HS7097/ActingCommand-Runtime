@@ -657,9 +657,10 @@ frame in its input (`input_frame`; the input record's `before_frame_id`), and `H
 resolves it and sends the input on the instance's session
 (`input_prepared_in_frame`). On the emulator's own input (`nemu_ipc`) the session hands the key
 with its step's context to the input (`key_in_frame`, through the registry's diagnostic
-wrapper), which since 0.12.190 sends it through the instance's adb (`input keyevent KEYCODE_BACK`,
-as `adb_shell_input` does), and the host refuses the back key without a frame
-there (`nemu_input_frame_required`). The key a step sends, `4`, is the device layer's own code of
+wrapper), which since 0.12.190 sends it through the instance's adb (`input -d <display> keyevent
+KEYCODE_BACK`, `adb_shell_input`'s command with the display the session addresses), once the session
+found the step's frame to be still that display's, as for a touch (`frame_fence`); the host refuses
+the back key without a frame there (`nemu_input_frame_required`). The key a step sends, `4`, is the device layer's own code of
 the back key in decimal digits (`DeviceKey::android_code`, the number 4, whose digits
 `DeviceKey::named` takes), so no input that sends the back key refuses a step's key for its
 spelling.

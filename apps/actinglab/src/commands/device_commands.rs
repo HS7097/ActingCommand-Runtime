@@ -1871,8 +1871,8 @@ fn with_unsendable_hint(
     {
         format!(
             "this instance's input ({input}) sends a key given by Android's key code (66 is \
-             enter) or by back, home, menu, enter or escape, and a text of printable ASCII \
-             characters without the two characters %s: nothing was sent"
+             enter) or by back, home, menu, enter or escape, and a text, not empty, of printable \
+             ASCII characters without the two characters %s: nothing was sent"
         )
     } else {
         return error;

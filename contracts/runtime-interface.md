@@ -512,18 +512,24 @@ keys reach the device depends on the instance's touch backend, and its capabilit
 | Touch backend | Keys it sends | Every other key | How |
 |---|---|---|---|
 | `maatouch` | every key it is given | — | its `k <key> o` command |
-| `nemu_ipc` | the back key (`back`, or Android's `4` or `KEYCODE_BACK`; actinglab's `key back` sends `4`) and, since 0.12.190, every key given by Android's key code in decimal digits (`66` is Enter) | one of another spelling: refused by the host before anything is sent, `nemu_input_capability_unsupported` (`denied`) | since 0.12.190 one `adb shell input keyevent` through the instance's adb, the one its application commands run on, once the device answers `get-state`; the emulator library's own key calls are no longer used. The back key names the step's frame as before (without one `nemu_input_frame_required`, `denied`); another key needs none |
+| `nemu_ipc` | the back key (`back`, or Android's `4` or `KEYCODE_BACK`; actinglab's `key back` sends `4`) and, since 0.12.190, every key given by Android's key code in decimal digits (`66` is Enter; a code is a number, so `04` is the back key too) | one of another spelling: refused by the host before anything is sent, `nemu_input_capability_unsupported` (`denied`) | since 0.12.190 one `adb shell input -d <display> keyevent` through the instance's adb, the one its application commands run on, once the device answers `get-state`; the emulator library's own key calls are no longer used. The back key goes on the step's frame as before (without one `nemu_input_frame_required`, `denied`; on a frame that is no longer the display's it fails in the backend, no command sent); another key needs none |
 | `adb_shell_input` | the back key alone, the same three spellings | fix round 1: refused by the host before anything is sent and before an intent is written (`denied`); since the key train with `input_key_unsupported` | one `adb shell input keyevent KEYCODE_BACK`, the path its taps take |
 | `minitouch` | none | fails in the backend before anything reaches the device (`input_backend_operation_failed`) | — |
 
 A key that fails in the backend is recorded as any backend failure of an input is (on a physical
 instance its effect is `indeterminate`).
 
-`Text` is sent by `maatouch` and, since 0.12.190, by `nemu_ipc`: there as one `adb shell input text`
-through the same adb, with no frame, for a text of printable ASCII characters. One with any other
-character, or with the two characters `%s` (which `input text` types as a space), is refused by the
+`Text` is sent by `maatouch` and, since 0.12.190, by `nemu_ipc`: there as one `adb shell input -d
+<display> text` through the same adb, with no frame, for a text of printable ASCII characters. An
+empty one, one with any other character, or with the two characters `%s` (which `input text` types as
+a space), is refused by the
 host before anything is sent, `nemu_input_capability_unsupported` (`denied`); nothing of a text is
-dropped or changed. A failed command's error does not hold the key or the text.
+dropped or changed. A failed command's error does not hold the key or the text. `<display>` is the
+display the instance's paired session addresses, its touches' and its captures', looked up for each
+([device-binding.md](device-binding.md), "The paired session's display"). Where the session cannot
+say it, no command is sent and the input fails as a touch does there
+(`input_backend_operation_failed`): never one without a display, which Android would send to
+whichever display holds the focus.
 Since 0.12.185 a key, as every input of an emulator or an Android handset, is sent whatever
 application is in front ([application-lifecycle.md](application-lifecycle.md), "The foreground
 gate"). The handset's wake key

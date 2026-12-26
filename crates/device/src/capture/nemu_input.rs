@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::{
-    DeviceKey, InputBackend, InputSelectionContext, PreparedSegmentedSwipePlan, SegmentedSwipeEvent,
-};
+use crate::{InputBackend, InputSelectionContext, PreparedSegmentedSwipePlan, SegmentedSwipeEvent};
 use actingcommand_contract::{FencedWrite, InputAction};
 use std::ffi::{CString, c_char};
 
@@ -381,11 +379,11 @@ impl NemuIpcSession {
         result
     }
 
-    fn input(
+    fn input<T: Send + 'static>(
         &self,
         context: &InputExecutionContext,
-        command: impl FnOnce(mpsc::Sender<DeviceResult<()>>) -> NemuIpcCommand,
-    ) -> DeviceResult<()> {
+        command: impl FnOnce(mpsc::Sender<DeviceResult<T>>) -> NemuIpcCommand,
+    ) -> DeviceResult<T> {
         let timeout = context
             .check
             .check(InputCheckPhase::Continue)?
@@ -470,20 +468,21 @@ fn not_typed() -> DeviceError {
 /// input does with an input action. Every action it performs runs under the Runtime's check of its
 /// step (its lease, its deadline, its cancellation); every touch also on the committed frame its
 /// step decided on, bound by that frame's geometry fence and by the deadline. Since 0.12.190 the
-/// touches go through the emulator library and the keys and the texts through the instance's adb.
+/// touches go through the emulator library and the keys and the texts through the instance's adb,
+/// all to the display the session addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NemuInputSupport {
     /// Performed on the step's committed frame: the tap, the long tap, the swipe, the three
-    /// segmented drags and (Workflow #463 KB-1) the back key ([`DeviceKey`]), which names the
-    /// frame it was decided on as it did before it went through adb.
+    /// segmented drags and (Workflow #463 KB-1) the back key by any of its spellings (`04` is `4`),
+    /// which that frame's fence holds as it did before the key went through adb.
     InFrame,
     /// Performed without a frame: the reset, which only lifts a contact whose lift was not
     /// confirmed, and (since 0.12.190) a text and every key but the back key, as on the other
     /// backends that send them.
     WithoutFrame,
     /// Not performed: a key that is not spelled as Android's key code, and a text that
-    /// `adb shell input text` cannot type as it is (a character that is not printable ASCII, or
-    /// the two characters `%s`, which it types as a space).
+    /// `adb shell input text` cannot type as it is (an empty one, one with a character that is not
+    /// printable ASCII, or with the two characters `%s`, which it types as a space).
     Unsupported,
 }
 
@@ -496,11 +495,14 @@ impl NemuInputSupport {
             | InputAction::SingleTouchDragWithVerticalBrakeV1 { .. }
             | InputAction::SingleTouchDragWithPauseAndBrakeV1 { .. }
             | InputAction::SingleTouchPathDragV1 { .. } => Self::InFrame,
-            InputAction::Key { key } if DeviceKey::named(key).is_some() => Self::InFrame,
-            InputAction::Key { key } if Typed::key(key).is_some() => Self::WithoutFrame,
+            InputAction::Key { key } => match Typed::key(key) {
+                Some(typed) if typed.on_frame() => Self::InFrame,
+                Some(_) => Self::WithoutFrame,
+                None => Self::Unsupported,
+            },
             InputAction::Text { text } if Typed::text(text).is_some() => Self::WithoutFrame,
+            InputAction::Text { .. } => Self::Unsupported,
             InputAction::Reset => Self::WithoutFrame,
-            InputAction::Key { .. } | InputAction::Text { .. } => Self::Unsupported,
         }
     }
 }
@@ -537,6 +539,27 @@ impl NemuInputView {
                 context: context.clone(),
                 response,
             })
+    }
+
+    /// Since 0.12.190: `typed` through the instance's adb ([`NemuTyping::send`]), under the step's
+    /// check, to the display the session answers it goes to ([`typing_display`]); `None` is a key or
+    /// a text the view does not send.
+    fn send_typed(
+        &mut self,
+        witness: &FencedWrite,
+        typed: Option<Typed>,
+        context: &InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.require_attached()?;
+        let typed = typed.ok_or_else(not_typed)?;
+        let owner = &self.owner;
+        self.typing.send(witness, &typed, context, || {
+            owner.input(context, |response| NemuIpcCommand::InputDisplay {
+                on_frame: typed.on_frame(),
+                context: context.clone(),
+                response,
+            })
+        })
     }
 }
 
@@ -594,32 +617,28 @@ impl InputBackend for NemuInputView {
     fn key(&mut self, _: &FencedWrite, _: &str) -> DeviceResult<()> {
         Err(unsupported())
     }
-    /// Since 0.12.190: a key through the instance's adb ([`NemuTyping::send`]), under the step's
-    /// check; the emulator library's own key calls (Workflow #463 KB-1) are no longer used.
+    /// Since 0.12.190: a key through the instance's adb ([`Self::send_typed`]), the back key only
+    /// while its step's frame is still the display's; the emulator library's own key calls
+    /// (Workflow #463 KB-1) are no longer used.
     fn key_in_frame(
         &mut self,
         witness: &FencedWrite,
         key: &str,
         context: &InputExecutionContext,
     ) -> DeviceResult<()> {
-        self.require_attached()?;
-        let key = Typed::key(key).ok_or_else(not_typed)?;
-        self.typing.send(witness, &key, context)
+        self.send_typed(witness, Typed::key(key), context)
     }
     fn text(&mut self, _: &FencedWrite, _: &str) -> DeviceResult<()> {
         Err(unsupported())
     }
-    /// Since 0.12.190: a text through the instance's adb ([`NemuTyping::send`]), under the step's
-    /// check.
+    /// Since 0.12.190: a text through the instance's adb ([`Self::send_typed`]).
     fn text_with_check(
         &mut self,
         witness: &FencedWrite,
         text: &str,
         context: &InputExecutionContext,
     ) -> DeviceResult<()> {
-        self.require_attached()?;
-        let text = Typed::text(text).ok_or_else(not_typed)?;
-        self.typing.send(witness, &text, context)
+        self.send_typed(witness, Typed::text(text), context)
     }
     fn reset(&mut self, _: &FencedWrite) -> DeviceResult<()> {
         Err(unsupported())
@@ -874,6 +893,16 @@ impl NemuIpcWorkerState {
         stopped: &AtomicBool,
     ) -> DeviceResult<()> {
         reset_contact(self, context, stopped)
+    }
+
+    /// Since 0.12.190: the display a key or a text goes to ([`typing_display`]).
+    pub(super) fn input_display(
+        &mut self,
+        on_frame: bool,
+        context: &InputExecutionContext,
+        stopped: &AtomicBool,
+    ) -> DeviceResult<i32> {
+        typing_display(self, on_frame, context, stopped)
     }
 
     /// The close's final up of a contact that may be down, under the close's fence and check.
@@ -1167,6 +1196,24 @@ fn frame_fence<P: NemuTouchPort>(
         return Err(contact_unconfirmed("Nemu input contact is unresolved"));
     }
     Ok((width, height))
+}
+
+/// Since 0.12.190: the display a key or a text goes to: the one the session addresses now, looked up
+/// as every capture and every touch looks it up ([`resolve_display`]). `on_frame` (the back key)
+/// holds it to its step's frame first, as a touch is held ([`frame_fence`]). A display that cannot
+/// be looked up, or that answers no size, fails as it fails a touch.
+fn typing_display<P: NemuTouchPort>(
+    port: &mut P,
+    on_frame: bool,
+    context: &InputExecutionContext,
+    stopped: &AtomicBool,
+) -> DeviceResult<i32> {
+    if on_frame {
+        frame_fence(port, context, stopped)?;
+    } else {
+        port.touch_resolution(context, stopped)?;
+    }
+    Ok(port.touch_display())
 }
 
 /// The input's deadline covers `delay`, the waits of what it presses, together with the reserve

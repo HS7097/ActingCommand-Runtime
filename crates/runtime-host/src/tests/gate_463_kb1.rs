@@ -242,9 +242,9 @@ fn kb1_the_capability_table_says_which_inputs_send_the_back_key() {
 
 // On an instance whose input is the emulator's own: a key of another spelling than Android's code (a
 // word, a name, a word of no key) and a text adb cannot type as it is are refused before anything is
-// sent (`nemu_input_capability_unsupported`); the back key without a frame is refused
-// (`nemu_input_frame_required`); the back key on a frame the Runtime captured and committed is
-// completed and reaches the device once, the key it names.
+// sent (`nemu_input_capability_unsupported`); the back key without a frame is refused, its code with
+// leading zeros too (`nemu_input_frame_required`); the back key on a frame the Runtime captured and
+// committed is completed and reaches the device once, the key it names.
 #[test]
 fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_rest() {
     let root = TempDir::new().expect("tempdir");
@@ -303,13 +303,23 @@ fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_re
             "{action:?}: {receipt:?}"
         );
     }
-    let receipt = input(&mut client, &token, None, back());
-    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
-    assert_eq!(
-        receipt.outcome().code().as_str(),
-        FRAME_REQUIRED,
-        "{receipt:?}"
-    );
+    // The code is a number: `04` and `004` are the back key as `4` is, and need its frame.
+    for key in ["back", "4", "04", "004"] {
+        let action = InputAction::Key {
+            key: key.to_owned(),
+        };
+        let receipt = input(&mut client, &token, None, action);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{key}: {receipt:?}"
+        );
+        assert_eq!(
+            receipt.outcome().code().as_str(),
+            FRAME_REQUIRED,
+            "{key}: {receipt:?}"
+        );
+    }
     assert!(device_inputs(&state).is_empty(), "nothing was sent");
 
     let receipt = input(&mut client, &token, Some(frame), back());
@@ -459,7 +469,8 @@ fn kb1_fix1_adb_shell_input_refuses_another_key_before_its_intent() {
 
 // Since 0.12.190: on an instance whose input is the emulator's own, a text and a key by its code are
 // each completed with no frame and reach the device once, as they are, each with its intent and its
-// commit; no record shows the text.
+// commit; no record as the ledger keeps it holds the text, and the two intents hold their action
+// redacted.
 #[test]
 fn nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame() {
     let root = TempDir::new().expect("tempdir");
@@ -493,13 +504,33 @@ fn nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame() {
         ),
         (2, 2, 0)
     );
-    let public = events
+    // The records as the ledger keeps them, not their projections, which hold no action at all: each
+    // intent has its action, the text and the key in it redacted before it was stored.
+    for event in &events {
+        let stored = serde_json::to_string(event.payload()).expect("a record's payload");
+        assert!(!stored.contains("NEUTRAL17"), "the text: {stored}");
+        if event.event_type() == EventType::InputIntent {
+            assert!(stored.contains("[redacted]"), "the intent: {stored}");
+        }
+    }
+    let kept = events
         .iter()
-        .map(|event| {
-            serde_json::to_string(&event.payload().public_projection()).expect("a record's text")
+        .filter_map(|event| match event.payload() {
+            EventPayload::Input(InputPayload::Intent(intent)) => intent
+                .provenance()
+                .map(|provenance| provenance.input_action.clone()),
+            _ => None,
         })
-        .collect::<String>();
-    assert!(!public.contains("NEUTRAL17"), "no record shows the text");
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kept,
+        [
+            text("[redacted]"),
+            InputAction::Key {
+                key: "[redacted]".to_owned(),
+            },
+        ]
+    );
     let release = client.request(RuntimeOperation::ReleaseLease { token });
     assert_eq!(
         client.send(&release).state(),

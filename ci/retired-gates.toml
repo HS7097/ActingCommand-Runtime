@@ -4534,8 +4534,8 @@ covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu
 fragment = "exec"
 test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_back_is_refused_before_any_call_off_its_frame_or_its_deadline"
 ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
-reason = "Its feature is removed: it pinned the frame's geometry fence and the final up's reserve before the library's key calls, which adb's one command does not have."
-covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_step_that_ended_sends_nothing, in the exec.toml row of the keys and the texts of the Nemu input: a step whose check stops it sends nothing. The host still refuses the back key without a frame: actingcommand-runtime-host::lib::tests::gate_463_kb1::kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_rest."
+reason = "Its feature is removed: it pinned the frame's geometry fence and the final up's reserve before the library's own key calls; adb's one command keeps the fence and has no final up to reserve time for."
+covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_the_back_key_is_held_to_its_steps_frame, in the exec.toml row of the keys and the texts of the Nemu input: without a frame or on one that is no longer the display's no command is sent; a step whose check stops it sends nothing either (nemu_typing_a_step_that_ended_sends_nothing there). The host still refuses the back key without a frame: actingcommand-runtime-host::lib::tests::gate_463_kb1::kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_rest."
 
 [[retired]]
 fragment = "exec"

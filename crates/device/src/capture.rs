@@ -2269,6 +2269,13 @@ enum NemuIpcCommand {
         context: InputExecutionContext,
         response: mpsc::Sender<DeviceResult<()>>,
     },
+    /// Since 0.12.190: the display a key or a text goes to, which the instance's adb is then told
+    /// (`nemu_input::typing_display`); `on_frame` for a key held to its step's frame.
+    InputDisplay {
+        on_frame: bool,
+        context: InputExecutionContext,
+        response: mpsc::Sender<DeviceResult<i32>>,
+    },
     InvalidateDisplay(mpsc::Sender<DeviceResult<()>>),
     Shutdown {
         authority: DeviceCloseAuthority,
@@ -2419,6 +2426,19 @@ impl NemuIpcWorker {
                         NemuIpcCommand::InputReset { context, response } => {
                             let result = worker_state_result(&mut state, |state| {
                                 state.input_reset(&context, &worker_poisoned)
+                            });
+                            drop(context);
+                            response
+                                .send(result)
+                                .map_err(|_| DeviceError::fatal("Nemu IPC input response lost"))?;
+                        }
+                        NemuIpcCommand::InputDisplay {
+                            on_frame,
+                            context,
+                            response,
+                        } => {
+                            let result = worker_state_result(&mut state, |state| {
+                                state.input_display(on_frame, &context, &worker_poisoned)
                             });
                             drop(context);
                             response
