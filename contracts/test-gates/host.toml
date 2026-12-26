@@ -1739,6 +1739,20 @@ tests = [
 ]
 incident = []
 
+# LAT-A (contracts/scheduling/README.md, "Before it projects a completed run"): a completed run is confirmed from the ledger once, with its outcome. On two instances whose producers each ran once and settled, with given times and no clock read, counted by the ProjectSchedulingOutcomes commands the ledger's writer handled (WriterStatementRecorder), which the host's own count and projection_outcome_reads of the cycle's measurement must equal: the first projection reads both runs, the second and the next cycle none, with the same outcome records and the same snapshot id; a new run of one pair is read alone and once, and its admission and its run read neither run again; an outcome changed in memory in one member that is neither its identity nor its terminal's sequence (its time, its key) is read again and is policy_outcome_projection_mismatch at every projection until it is put back, when nothing is read; a failed confirmation is not kept (the next projection reads the run again and fails alike, and reads both runs once the outcome is right); nor is one whose outcome agrees and whose admission request does not (policy_run_admission_conflict as it is, at every projection, the outcome read again each time); a restarted host reads both again; a position before the terminal still answers outcome_projection_not_ready though the run is confirmed
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_confirmed_run_is_not_read_again_and_projects_the_same",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_pairs_new_run_is_confirmed_alone_and_once",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_an_outcome_changed_in_memory_is_read_again_and_reported",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_failed_confirmation_is_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_run_whose_admission_check_failed_is_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_restarted_host_confirms_again",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_position_before_the_terminal_is_not_ready_though_the_run_is_confirmed",
+]
+incident = []
+
 # #407 PF-2 (0.12.37; register §1.252; contracts/task-diagnostic-stream.md): RecognitionStarted's two commits are observed stage by stage in the two recognition stage families; the records, their order and the whole-call spans stay.
 [[gate]]
 coverage = "Y"
@@ -5524,6 +5538,19 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_cyc1::cyc1_h2_with_nothing_changed_the_detection_preview_asks_the_store_nothing_again",
 ]
 incident = ["#503 CYC-1"]
+
+# gate_request_timing: the line of the requests' times (since 0.12.189; contracts/scheduling/README.md, "The line of the requests' times"), no assertion on the machine's clock and no sleep. The sums alone, on given milliseconds: a minute's line names each kind once in the request table's order with its count and, for a kind whose locks are timed, the sum and the longest of its waits and of its own work and its longest whole time, for any other (Status, a run of ten minutes, EditGoal, whose page read waited) the sum and the longest of its whole time (t1); no line before the minute or for a minute without a request, each line starts the sums again and its window at the last minute's end (t2); one entry a kind however many requests (t3). A composer-mode host over gate_pool_view's game root before its first cycle, the reads handled on the test's thread as a connection's thread handles them, time passing on that thread's lap clock: a ScheduleExplanation, 600 s passing in its wait for its one lock (the policy), has them in lock_wait_ms and total_max_ms and not in own_ms, and 600 s passing before the wait in own_ms and not in lock_wait_ms (h1); a delay in the wait for each lock: the waits of one request add up to one delay for ScheduleExplanation (the policy), two for PackScheduleView, four for PoolView, GoalView and the goal page's records (the workbench's state, the outcome gate, the policy, the fact write gate) and three for its needs (the workbench's state, the policy, the fact store), none in its own work (h2). Through a connection: each handled request counted by its kind, a refused one too, one answered from the connection's cache not again, Status with no lock member (h3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t1_a_line_sums_the_minutes_requests_by_kind",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t2_each_line_starts_again_and_a_minute_without_a_request_has_none",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_t3_one_entry_a_kind_however_many_requests",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h1_a_locks_wait_is_the_locks_and_the_time_before_it_the_reads_own",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait",
+    "actingcommand-runtime-host::lib::tests::gate_request_timing::request_timing_h3_a_connections_requests_are_counted_by_kind",
+]
+incident = []
 
 # FR-1 (#503; register §1.527; brief rd-1123/brief-503-fr1.md): a frame retention pass costs what is due. On the fake ledger query of the cleaner's tests, whose statements W, C, L and K record what each was asked: a second pass over an unchanged store runs W and one C only, no L and no K (T1); a kept frame is asked about at its maximum age and removed then, or when C names a read confirmation of it, and not before; a kept file a person removed is forgotten at the next pass start with no statement; a kept file the ledger does not know is looked at once (T2); a running frame an open run holds is not asked about while the run stays open, even when a record closes its capture, and is at the first pass after the run ended; one no open run holds is asked about when C names a close of its capture; the line names the open runs, the oldest and its age, and counts the frames left waiting (T3); a live frame L gives no row is asked about at two pass starts ten minutes apart, then no more (T4)
 [[gate]]

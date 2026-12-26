@@ -168,6 +168,8 @@ impl HostShared {
             Some(refusal) => Err(self.refuse_on_ui(request, &validated, &refusal)),
             None => {
                 if let Some(timing) = timing.as_deref_mut() {
+                    // What this thread waited for before this request is none of its own.
+                    super::request_timing::take_lock_waited();
                     timing.validated_dispatch.begin();
                 }
                 let dispatched = self.process_validated(
@@ -179,6 +181,7 @@ impl HostShared {
                 );
                 if let Some(timing) = timing {
                     timing.validated_dispatch.finish(dispatched.is_ok());
+                    timing.lock_waited_micros = super::request_timing::take_lock_waited();
                 }
                 dispatched
             }
@@ -1305,6 +1308,26 @@ pub(super) struct ConnectionTiming {
     validated_dispatch: ConnectionCallTiming,
     policy_identity_projection: ConnectionCallTiming,
     receipt_write: ConnectionCallTiming,
+    /// What of `validated_dispatch` the request waited for the locks `request_timing::lock_for_read`
+    /// takes, in microseconds.
+    #[serde(skip)]
+    lock_waited_micros: u64,
+}
+
+impl ConnectionTiming {
+    /// The time from the request's dispatch to its answer, in microseconds; none for a request that
+    /// was not dispatched.
+    pub(super) fn dispatch_micros(&self) -> Option<u64> {
+        match self.validated_dispatch.elapsed_us {
+            Some(ObservedMicroseconds::Measured { value }) => Some(value),
+            Some(ObservedMicroseconds::Unavailable { .. }) | None => None,
+        }
+    }
+
+    /// What of that time the request waited for the locks its read timed.
+    pub(super) const fn lock_waited_micros(&self) -> u64 {
+        self.lock_waited_micros
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -1328,15 +1351,17 @@ impl Default for ConnectionCallTiming {
 }
 
 impl ConnectionCallTiming {
+    // Both ends on the clock a lock's wait is timed by (`policy_host::lap_instant`, the process's
+    // monotonic clock).
     fn begin(&mut self) {
-        self.started = Some(Instant::now());
+        self.started = Some(crate::policy_host::lap_instant());
         self.status = TaskTimingObservationState::Incomplete {
             reason: TimingObservationIssue::CallIncomplete,
         };
     }
 
     fn finish(&mut self, succeeded: bool) {
-        let ended = Instant::now();
+        let ended = crate::policy_host::lap_instant();
         self.result = Some(if succeeded {
             TaskTimingResult::Ok
         } else {
@@ -1563,6 +1588,11 @@ fn connection_loop(
             }
             Err(error) => Err(error),
         };
+        // The line of the requests' times (`request_timing.rs`): counted whatever its answer, once
+        // every lock of its handling is let go.
+        shared
+            .request_timings
+            .note(request.operation().kind(), &context.timing);
         // Workflow #378 A4 (model section 7.1): the receipt leaves with the detail its request
         // asks for, filtered once, here; the request cache keeps the full receipt.
         let receipt = receipt.map(|receipt| receipt.for_request_detail(&request));
