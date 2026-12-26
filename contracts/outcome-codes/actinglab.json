@@ -29,12 +29,12 @@
         "actual_bytes": "required",
         "limit_bytes": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab observe (offline or with --capture) printed its default Min output, and after omitting every fact row and every projection entry the output still exceeds the Min hard byte limit: the identity left (the observation identity, its source and the other members Min keeps, such as candidate sets) does not fit. It answers no result and exits 2; with --capture the Runtime has already recorded the observation. When omitting entries is enough, observe answers the identity marked truncated with its omitted counts instead (#391 MCP-391b). When no page matches, the near-miss candidates beside the identity are cut first, from the end, marked candidates_truncated, so this code means the identity itself does not fit (#411 A9).",
-      "common_causes": "A package whose candidate layouts project large candidate sets on the observed page.",
-      "handling": "Ask for the Normal view with --verbose (MCP: verbose true)."
+      "description": "Lab could not fit the observation in Min or brief output even after exhausting allowed reductions. The observation itself may already be recorded.",
+      "common_causes": "The remaining identity, including any retained brief warnings, still required actual_bytes above limit_bytes.",
+      "handling": "Check the existing observation and recording before requesting another capture. Use verbose output instead of Min or brief when inspecting the same available evidence."
     },
     "replay_run_refused": {
       "category": "error",
@@ -43,12 +43,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab replay --frames replayed the whole package over the frame sequence and the replayed run did not complete. The details carry the replay (entry check, steps, recognitions) and, as end.outcome, the outcome the run ended with; offline_fixture_exhausted when the run needed a frame after the last one of the sequence. Nothing was executed; the exit code is that of a usage refusal, so a CI job fails on it.",
-      "common_causes": "The package no longer recognizes a recorded page or guard; the sequence ends before the run does; a select step chose nothing with the given facts.",
-      "handling": "Read end.outcome and the last step of the details; fix the package or record a sequence that reaches the run's end."
+      "description": "Offline task replay ended in refusal. The replay details retain the underlying outcome and how far the simulation progressed.",
+      "common_causes": "A task or step was refused, possibly before the first frame, or the supplied frame sequence ran out.",
+      "handling": "Inspect the terminal outcome and consumed frames. Correct the inputs or package and repeat the offline replay only."
     },
     "replay_frames_unreadable": {
       "category": "error",
@@ -57,12 +57,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab replay --frames could not list the --frames directory or one of its entries.",
-      "common_causes": "The path does not exist, is not a directory, or is not readable.",
-      "handling": "Name a readable directory of PNG frames."
+      "description": "Lab could not finish listing the saved frame directory for offline replay or a list check.",
+      "common_causes": "Opening or iterating the directory failed, or an entry's file type could not be read.",
+      "handling": "Verify directory access and the readability of its entries. Run the offline check again once the listing is stable."
     },
     "replay_frames_invalid": {
       "category": "error",
@@ -71,12 +71,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --frames directory of actinglab replay holds an entry that is not a PNG file (a subdirectory, a link or a file without the .png extension). Every entry of the directory is a frame, replayed in file-name order.",
-      "common_causes": "Other files were saved beside the frames.",
-      "handling": "Keep only the PNG frames in the directory."
+      "description": "Lab rejected a saved frame directory because an entry was not a regular file with a PNG extension. This check does not decode pixels.",
+      "common_causes": "A subdirectory, link or file without a case-insensitive .png extension was present.",
+      "handling": "Supply a directory containing only regular PNG frame files in the intended sorted order. Verify the image contents separately."
     },
     "replay_facts_unreadable": {
       "category": "error",
@@ -85,12 +85,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab replay could not open or read the --facts file.",
-      "common_causes": "The path does not exist or is not readable.",
-      "handling": "Name a readable file."
+      "description": "Offline replay could not open or read the supplied facts file. It did not substitute an empty snapshot.",
+      "common_causes": "The file may be missing or inaccessible, or the bounded read failed.",
+      "handling": "Check the selected facts file and restore read access. Supply the intended snapshot before replaying."
     },
     "replay_facts_invalid": {
       "category": "error",
@@ -99,12 +99,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --facts file of actinglab replay is not one complete instance fact answer of a Runtime: the result of actinglab facts <instance> or of the Lab's MCP tool ac_facts with instance (scope, read_at_unix_ms, snapshot, records_total, records_kept), read without prefix so that it holds every record, within 4 MiB, whose snapshot is a valid view of the instance (InstanceFactView: instance_alias, server_id, game_id, records) that binds a server and a game, which a select step compares with its package's.",
-      "common_causes": "The answer was read with --prefix, is of another scope or of another shape, or was edited; the Runtime that answered binds the instance to no server and no game (no policy section).",
-      "handling": "Read the instance's facts again without a key prefix from a Runtime whose configuration binds the instance to its server and game, and save the answer unchanged."
+      "description": "Offline replay read the facts input but could not accept it as a complete, valid instance snapshot within the size limit.",
+      "common_causes": "The file exceeded 4 MiB or failed decoding or validation, for example because it was filtered or lacked a required binding.",
+      "handling": "Use a complete instance facts answer with a nonzero read time and valid bindings. Verify the byte limit and snapshot before replaying."
     },
     "replay_scan_refused": {
       "category": "error",
@@ -113,12 +113,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab replay --frames --select --scan replayed the scan of the select step over the frame sequence through the kernel's scan path, and the scan did not cover its list. Either the selection evaluator ended it before its coverage (end.status aborted, end.coverage not_started or incomplete, the decision in scan.decision) or it failed (end.status failed, the outcome in end.outcome; selection_scan_replay_frame_missing when it needed a frame the sequence does not hold, such as a corrective, a rewind or a capture after the last frame). Nothing was executed; the exit code is that of a usage refusal, so a CI job fails on it.",
-      "common_causes": "The pack no longer finds or reads the recorded list; the recording is not a forward run from the list's start to its end; a declared fact list is missing from the given facts.",
-      "handling": "Read end and the scan's viewports in the details; fix the pack or the scan declaration, or record a forward run that reaches the list's end."
+      "description": "The selected offline scan failed evaluation or returned coverage other than complete or early stopped. Lab did not execute a live scan.",
+      "common_causes": "The evaluator returned an error or an aborted coverage result for the supplied frames and declaration.",
+      "handling": "Inspect the scan outcome or coverage and frame sequence. Resolve the reported cause before relying on the list or replaying offline."
     },
     "replay_scan_unreadable": {
       "category": "error",
@@ -127,12 +127,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab replay could not open or read the --scan file.",
-      "common_causes": "The path does not exist or is not readable.",
-      "handling": "Name a readable file."
+      "description": "Lab could not open or read the selected scan declaration for offline replay.",
+      "common_causes": "The supplied file was inaccessible or an I/O error interrupted its bounded read.",
+      "handling": "Check the declaration file and read access, then rerun the offline scan with the same intended inputs."
     },
     "replay_scan_invalid": {
       "category": "error",
@@ -141,12 +141,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The --scan file of actinglab replay is not one scan declaration of a select step (selector model S0 v2.1 section 2.1: every member but early_stop and, since 0.12.70 (Workflow #463 K-c), end, either of which may also be null, no unknown member), within 1 MiB. A file that declares neither end nor early_stop is read, and its replay is refused replay_scan_refused: the kernel refuses its scan session (contained_task_select_invalid).",
-      "common_causes": "A member is missing, misspelt or of the wrong type, or the file holds more than the declaration.",
-      "handling": "Save the step's scan declaration alone, with every member it requires."
+      "description": "Lab rejected the offline scan file because it exceeded the size limit or did not decode as a scan declaration.",
+      "common_causes": "The input was larger than 1 MiB or contained malformed JSON or incompatible declaration fields.",
+      "handling": "Validate the declaration structure and size before replay. Do not truncate the file to fit."
     },
     "package_list_check_not_whole": {
       "category": "error",
@@ -155,12 +155,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.91",
-      "description": "Workflow #503 LIST-A3: actinglab package list-check ran the dry run of each list reading it checked over the saved frames, and the scan of at least one of them reached the list's end with the list not whole: a position unread, two positions of one key, or a position past the list's bound. The details carry the whole answer: for each step its status (whole, not_whole, or failed), its miss (reading_problem and count), its summary of the wanted keys and every position it read with the reads of its name. A scan that failed before the list's end answers its own code instead. Nothing was executed or written; the exit code is that of a usage refusal, so a CI job fails on it.",
-      "common_causes": "A card of a wanted key is read near a wanted name without matching it, or below the confidence floor; a list without others: pass_over shows cards of other keys; the frames show a position known on one viewport and passed over on another, or a column that changes between viewports.",
-      "handling": "Read each unread position's cause and the reads of its name in the details; add an alias for a misreading, raise the reading's quality, or record the frames again."
+      "description": "The offline package list check completed its scans, but at least one selected step did not yield a whole list.",
+      "common_causes": "A dry run returned a list miss for the supplied frame sequence even though the scan itself returned a result.",
+      "handling": "Inspect each step's miss and viewport coverage. Correct the fixtures or list reading and rerun the offline check before treating the list as complete."
     },
     "recognition_regression_evidence_unreadable": {
       "category": "error",
@@ -169,12 +169,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab recognition-regression could not open or read an --evidence file.",
-      "common_causes": "The path does not exist or is not readable.",
-      "handling": "Name a readable file: the saved answer of actinglab run evidence or of the Lab's MCP tool ac_run_evidence."
+      "description": "Lab could not open or read a saved run evidence page for offline recognition regression.",
+      "common_causes": "The supplied file was inaccessible or its bounded read failed.",
+      "handling": "Verify each evidence file is readable and rerun the comparison with the intended pages from one run."
     },
     "recognition_regression_evidence_invalid": {
       "category": "error",
@@ -183,12 +183,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An --evidence file of actinglab recognition-regression is not one page of a run's evidence as actinglab run evidence or ac_run_evidence answer it (request_id, and steps with step_index and frames[].ref), within 16 MiB; or two pages are of different runs; or the pages name no frame.",
-      "common_causes": "The answer was edited or truncated, pages of two runs were given, or the run kept no frame.",
-      "handling": "Save the run's evidence pages unchanged, all of one run, and name a run whose frames were kept."
+      "description": "Lab could not build a single run's frame list from the supplied recognition regression evidence.",
+      "common_causes": "A page exceeded 16 MiB or did not decode, or the pages named different runs or no frames in total.",
+      "handling": "Check page sizes and structure. Supply evidence from one run with at least one frame reference before comparing."
     },
     "recognition_regression_ledger_unreadable": {
       "category": "error",
@@ -211,12 +211,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A frame reference of the --evidence of actinglab recognition-regression names no verified capture frame of the run in the ledger of --state-root. Nothing was compared.",
-      "common_causes": "The evidence was read from another Runtime than --state-root names, or was edited.",
-      "handling": "Read the evidence from the Runtime whose state root is given, and save it unchanged."
+      "description": "A recognition regression reference did not match a verified capture frame of the selected run in the supplied ledger.",
+      "common_causes": "The evidence may belong to another state root or name material other than a capture verified for that run.",
+      "handling": "Match the evidence to the original run and state root. Check the reference against its verified capture events before comparing."
     },
     "recognition_regression_frame_invalid": {
       "category": "error",
@@ -243,12 +243,12 @@
         "unformatted": "optional",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab package fmt --check read a content directory and found JSON files that are not in the canonical serialization (two-space indentation, one member or element per line, members in their document order, UTF-8 text, LF line endings including the last line, no byte-order mark). The details list them as unformatted. Nothing was written; the command exits 2 (Workflow #390 TOOL-1).",
-      "common_causes": "A JSON file of the package was written or edited by another tool, or by hand.",
-      "handling": "Run actinglab package fmt on the directory without --check and commit the result."
+      "description": "The formatting check found package JSON files whose bytes differ from canonical serialization. The check did not rewrite them.",
+      "common_causes": "Parsed JSON may differ in indentation or final newline from the formatter's output.",
+      "handling": "Review the affected files, using path and unformatted when available. Format the intended working copy, inspect the diff and repeat the check."
     },
     "package_fmt_write_failed": {
       "category": "error",
@@ -257,12 +257,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab package fmt could not write a reformatted JSON file over the old one (written to a .part file beside it, then renamed over it). The details name the file it stopped at, the files already written and any .part file left behind; nothing is removed (Workflow #390 TOOL-1).",
-      "common_causes": "The file is open in another program, or the directory is read-only.",
-      "handling": "Close the program holding the file, remove a .part file left behind, and run package fmt again."
+      "description": "Package formatting failed while writing a temporary file or replacing its target. Earlier files may already have been reformatted.",
+      "common_causes": "The temporary write or rename may have been blocked by storage limits, permissions or a locked target.",
+      "handling": "Inspect the changed files and any remaining temporary file. Resolve the write error and check the current tree before formatting the remaining differences."
     },
     "package_edit_patch_invalid": {
       "category": "error",
@@ -271,12 +271,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The edits given to actinglab package edit are not an edit list: the --patch file is unreadable, larger than 32 MiB or not a JSON array of {file, op, path, value} objects with op add or replace; or --value is not one JSON value; or an edit names a file the content directory does not hold or that is not a JSON file, or its path is not a JSON pointer (RFC 6901). The details name the edit by its index. Nothing was written (Workflow #390 TOOL-1).",
-      "common_causes": "A misspelt member or operation, a Windows path in place of the package path, or an unescaped ~ or / in a pointer token.",
-      "handling": "Write the edits as a JSON array of {file, op, path, value}, file a path inside the package and path a JSON pointer."
+      "description": "Lab rejected the package edit instructions before writing any changes.",
+      "common_causes": "A patch was unreadable, oversized, empty or malformed, or an edit used invalid JSON, a missing or non-JSON file or invalid pointer syntax.",
+      "handling": "Check the failing edit, file membership, JSON value and pointer escaping. Validate the corrected patch in dry-run mode before writing."
     },
     "package_edit_pointer_unresolved": {
       "category": "error",
@@ -285,12 +285,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An edit of actinglab package edit names a place its operation cannot take: replace names a member or element the file does not hold, add names a parent that does not exist or is not an object or array, or an array index past the end (an index equal to the length, or -, appends). The details name the edit by its index, its file and its pointer. Nothing was written (Workflow #390 TOOL-1).",
-      "common_causes": "A misspelt member in the pointer, an index counted from 1, or an edit that depends on a later one.",
-      "handling": "Read the file and correct the pointer; order the edits so a parent is added before its members."
+      "description": "A valid JSON pointer could not be applied to the package document at that point in the edit sequence. Lab wrote no changes.",
+      "common_causes": "A parent was missing or not a container, or a replacement member or array position did not exist.",
+      "handling": "Check the document after earlier edits. Use an existing target for replacement and a valid insertion position for addition; validate with a dry run."
     },
     "package_edit_admission_refused": {
       "category": "error",
@@ -299,12 +299,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab package edit applied its edits in memory, and the edited content directory fails the structural admission actingd makes of a content directory. The details carry the admission's code, its detail and, for a refused declaration, the declaration's file, JSON pointer and reason. Nothing was written (Workflow #390 TOOL-1).",
-      "common_causes": "An edit that leaves an unknown member, a wrong type, a reference to a page or target the package does not declare, or a control that no longer matches its task.",
-      "handling": "Correct the edits, or add the edits that keep the package consistent to the same edit list."
+      "description": "Lab applied the edits in memory but package admission rejected the resulting content. No edited file was written.",
+      "common_causes": "The candidate may violate a package declaration or fail another preparation requirement.",
+      "handling": "Inspect the underlying admission failure and candidate declarations. Correct the package or edits and require a passing dry run before writing."
     },
     "package_edit_write_failed": {
       "category": "error",
@@ -313,12 +313,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab package edit admitted the edited package and could not write an edited file over the old one (written to a .part file beside it, then renamed over it). The details name the file it stopped at, the files already written and any .part file left behind; nothing is removed (Workflow #390 TOOL-1). actinglab package fix-select writes the files it converted the same way and answers this code when one cannot be written (Workflow #463 SEL-F).",
-      "common_causes": "The file is open in another program, or the directory is read-only.",
-      "handling": "Close the program holding the file, remove a .part file left behind, and run the same edits again on the package as it now is."
+      "description": "Lab could not write or replace a file during package edit or fix-select. Earlier replacements may already be in place.",
+      "common_causes": "Writing the temporary file or renaming it over the target failed.",
+      "handling": "Compare the working tree, completed replacements and any partial file with the intended result. Validate the remaining changes before applying them; do not replay the whole edit blindly."
     },
     "lab_frame_export_failed": {
       "category": "warning",
@@ -348,12 +348,12 @@
         "json_pointer": "required",
         "fact_key": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "actinglab resource validate read a scheduling pools document whose ledger_fact pool nothing in the repository publishes (Workflow #390 nine6, item 6 of the nine additions of 2026-10-10): no reading mark (as fact_key or capacity_fact_key) and no adjustment of any operation task.json outside the excluded material writes the pool's fact key, or the pool is of server or game scope while readings and adjustments write instance facts only. Such a pool never gets a value, so a task its predicate gates waits for a fact refresh no package answers. It is a warning: the document is still valid and the command still succeeds; the answer lists it under warnings with the document's path, the pool's JSON pointer and its fact key. A static_snapshot pool takes its value from the configuration's resources and is not checked.",
-      "common_causes": "The pool was made live (ledger_fact) before a package declared a reading of its key; the reading's fact_key is spelled differently from the pool's; the package with the reading was removed or moved into archived material; the pool was declared with a server or game scope.",
-      "handling": "Add a reading mark or an adjustment of the key to a package of the repository, correct the key or the pool's scope, or keep the pool a static snapshot."
+      "description": "Lab found no matching declared producer for a pool's ledger fact. The declaration check records a warning rather than rejecting the pool on that basis.",
+      "common_causes": "The scope is not an instance scope or fact_key is absent from the repository's declared readings and adjustments.",
+      "handling": "Use path and json_pointer to check the pool scope and fact_key against the intended producer. Confirm a live reading separately before relying on the value."
     },
     "resource_table_identity_uncovered": {
       "category": "warning",
@@ -366,12 +366,12 @@
         "table_id": "required",
         "count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "actinglab resource validate read a selection document whose standard-pack table holds no row for count identities of its candidate layout (Workflow #357 DB-2, M-357a v1.1 TB5). Those candidates are dropped and recorded at run time; a document that reads the table under abort_evaluation is refused instead, because one such candidate would end every evaluation.",
-      "common_causes": "A new identity joined the layout before its table was updated.",
-      "handling": "Add the identity's rows to the table, or accept that it is dropped until they are written."
+      "description": "A policy table lacks rows for some declared layout identities. The affected lookup does not require aborting evaluation on a missing row.",
+      "common_causes": "The policy reads identities whose keys are absent from the bound table.",
+      "handling": "Check path and table_id, compare the layout identities with the table keys and review the missing-row behavior for the count of uncovered identities."
     },
     "resource_verify_passed": {
       "category": "success",
@@ -382,12 +382,12 @@
       "values": {
         "step_count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify ran every step on the commit of a resource repository checkout and every step passed: the build's tools, the checkout precondition (the commit's clean tree), the declarations, the pin check, the admission of every pack, the format check and the bundle with its zip, read-back and installed root (Workflow #411 RV-1, contracts/resource-verify.md). The answer's data and the report file are the report actinglab.resource-verify.v1, bound to the commit, its tree, its base and the build's head and executable SHA-256.",
-      "common_causes": "The commit passes every check the Runtime makes of a resource repository.",
-      "handling": "The repository wrapper checks the report (schema, result, commit, runtime_head and executable_sha256 against the Tools pin) and records it; nothing else is needed."
+      "description": "All resource verification steps passed. The result covers the checks in this run, not installation or operational readiness.",
+      "common_causes": "No step recorded a failure. A step may still have warnings.",
+      "handling": "Review step_count and the report warnings. For a build, verify the final product and readiness separately before using it."
     },
     "resource_verify_failed": {
       "category": "error",
@@ -414,12 +414,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify was given a --work directory or a --report file that exists, a report whose <report>.part exists, or one whose parent directory does not exist. It refuses before it reads anything and writes no report; nothing is overwritten (Workflow #411 RV-1).",
-      "common_causes": "A run directory reused from an earlier run; a mistyped parent directory.",
-      "handling": "Give a new --work and a new --report under existing directories; the wrapper makes a new run directory for every run. Do not delete an earlier run's output to reuse its name."
+      "description": "Lab refused the verification work directory, report or temporary report path before starting the checks.",
+      "common_causes": "The proposed path already existed, or its parent could not be confirmed as a directory.",
+      "handling": "Inspect path and its parent. Choose unused work, report and temporary names under existing directories; preserve prior output."
     },
     "resource_verify_git_failed": {
       "category": "error",
@@ -432,12 +432,12 @@
         "exit_code": "optional",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify ran git (from PATH, read-only plumbing, with GIT_OPTIONAL_LOCKS=0) and git could not start, exited with a code that is no answer of the command, or answered a diff status other than A, D, M or T. The cause is foreign_os_error when git could not start, otherwise foreign_other_error with git's exit code and its stderr as raw_text. In the checkout step it is the precondition's outcome; in a later step it is that step's failure (Workflow #411 RV-1).",
-      "common_causes": "git is not installed or not on PATH; --repo is not inside a Git work tree; the repository is damaged.",
-      "handling": "Install Git for Windows with git on PATH, give the top of a Git work tree as --repo, and read raw_text for git's own message."
+      "description": "Resource verification could not obtain a usable result from a required Git command.",
+      "common_causes": "A command failed to start, exchange data or exit as expected, or its output had an unexpected shape.",
+      "handling": "Inspect git_command, the available exit_code and the affected step. Resolve Git access or output problems and repeat verification in a clean checkout."
     },
     "resource_verify_checkout_invalid": {
       "category": "error",
@@ -450,12 +450,12 @@
         "checkout_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's checkout precondition: --repo is not the top of its Git work tree (not_top_level), HEAD names no commit (head_not_commit), or --commit is not HEAD (commit_mismatch). No content step runs, and the report says so (Workflow #411 RV-1).",
-      "common_causes": "A subdirectory of the checkout was given; an empty repository; the worktree was moved to another commit after the wrapper resolved it.",
-      "handling": "Give the worktree's top directory and the commit it has checked out; the wrapper makes a detached worktree of the commit and passes both."
+      "description": "The resource checkout could not be verified as the requested repository root at the expected commit.",
+      "common_causes": "The root did not resolve to the Git top level, HEAD lacked a resolved commit or tree, or the requested commit differed.",
+      "handling": "Use repo and checkout_problem to check the canonical root, HEAD and requested revision. Verify the intended checkout before running resource checks again."
     },
     "resource_verify_checkout_dirty": {
       "category": "error",
@@ -469,12 +469,12 @@
         "dirty_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's checkout precondition: the checkout is not exactly the commit's tree. tracked_change: git status reports a changed, staged, deleted or unmerged tracked file; untracked: an untracked file lies anywhere; ignored_in_read_path: an ignored file lies under packs/ or regression/ or is a root input; blob_mismatch: a file the command reads (the root inputs, packs/** and regression/**) does not hash, without filters, to its blob although git status does not notice (a checkout with line-ending conversion, an assume-unchanged file). One outcome per kind, with the number of paths and the first. No content step runs, because nothing read from such a tree is bound to the commit (Workflow #411 RV-1).",
-      "common_causes": "Uncommitted edits; build or editor files left in the checkout; a checkout made with line-ending conversion.",
-      "handling": "Commit or stash, then run the wrapper, which verifies a clean worktree of the commit (a detached worktree made without conversion)."
+      "description": "The resource checkout did not pass the clean-tree or input byte checks. Lab skipped checks that require a verified checkout.",
+      "common_causes": "Git listed tracked changes, untracked files or ignored inputs, or a checked file was not a regular file matching its indexed blob.",
+      "handling": "Inspect dirty_problem, first_path and path_count for each finding. Preserve local work and verify from a clean checkout whose input bytes match the index."
     },
     "resource_verify_base_invalid": {
       "category": "error",
@@ -487,12 +487,12 @@
         "base_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's --base names no commit (unresolved) or a commit that is not an ancestor of HEAD (not_ancestor), so the diff selection would not be the pull request's. No content step runs (Workflow #411 RV-1).",
-      "common_causes": "The base branch was not fetched; the commit is not based on the current base.",
-      "handling": "Fetch the base, then rebase or merge the commit onto it; the wrapper passes origin/main."
+      "description": "Lab could not verify the supplied comparison base as a commit ancestral to the resource checkout's HEAD.",
+      "common_causes": "The requested base did not resolve to a commit or failed the ancestor test.",
+      "handling": "Check base and base_problem against the checkout history. Use a resolvable ancestor of the intended HEAD before repeating verification."
     },
     "resource_verify_tools_mismatch": {
       "category": "error",
@@ -505,12 +505,12 @@
         "tools_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's tools step: the BUILD-MANIFEST.json beside the running executable names other bytes for actinglab.exe than the executable's, or none (executable_sha256), or another commit than the head this build was compiled from (commit), or it does not read as a build manifest (manifest_invalid). Without a manifest beside the executable the step only reports the build. The other steps still run (Workflow #411 RV-1).",
-      "common_causes": "The executable was replaced or rebuilt after the Tools were unpacked; files of two Tools releases were mixed in one directory.",
-      "handling": "Unpack the pinned Tools release into a new directory and verify it against the pin; the wrapper does this before it runs the command."
+      "description": "Lab could not establish the verifier's executable identity or reconcile it with the accompanying build manifest.",
+      "common_causes": "The executable or manifest could not be read or parsed as required, or the recorded commit or executable digest did not match.",
+      "handling": "Check tools_problem and manifest_path. Verify the running executable against its own build and use a consistent tool set before relying on the report."
     },
     "resource_verify_layout_invalid": {
       "category": "error",
@@ -523,12 +523,12 @@
         "layout_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify: the repository is no bundle source (the admission step; maintenance_missing in the bundle step too). applications_missing and maintenance_missing: the root input is missing; packs_missing: packs/ is missing or holds no pack directory; packs_entry_invalid: packs/ holds an entry that is neither a pack directory nor packs/README.md; pack_name_mismatch: the pack's control declares another package_id than its directory name; pack_game_mismatch: it declares another game than applications.json; pack_server_undeclared: its server is not a server of applications.json (Workflow #411 RV-1).",
-      "common_causes": "A file put directly into packs/; a pack directory renamed without its control.json; a pack copied from another repository.",
-      "handling": "Name each pack directory by its package_id, keep only pack directories and README.md in packs/, and declare the pack's game and server in applications.json."
+      "description": "Lab found an invalid resource repository layout or a pack identity inconsistent with its location or application declarations.",
+      "common_causes": "Required root files or pack directories were missing or unsuitable, or an admitted pack's name, game or server did not match.",
+      "handling": "Use path and layout_problem to verify the root files, pack directories and declared identities. Correct the source and repeat verification."
     },
     "resource_verify_pin_committed": {
       "category": "error",
@@ -542,12 +542,12 @@
         "member": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's pins step: a tracked packs/**/*.json or *procedure-manifest*.json file carries a member named package_digest, or a file under packs/ a member named exactly sha256, at the JSON pointer given; every member is visited, a duplicated member each time. The Runtime names a package by its path and ignores these keys until PKG-S1b refuses them again (contracts/selection-graph.md), so committing one is refused now (Workflow #411 RV-1).",
-      "common_causes": "A file written by an older tool that pinned package digests or per-file hashes.",
-      "handling": "Remove the member at json_pointer from the file named by path and commit."
+      "description": "Lab found a generated digest member in tracked resource JSON where the source must remain unpinned.",
+      "common_causes": "A scanned document contained package_digest, or a scanned pack JSON object contained sha256, even at a nested location.",
+      "handling": "Inspect path, json_pointer and member. Correct the source declaration so generated pins are absent, then verify the clean committed inputs."
     },
     "resource_verify_bundle_mismatch": {
       "category": "error",
@@ -578,12 +578,12 @@
         "readback_problem": "required",
         "step": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify's bundle step: the zip <game>-resources-<sha7>.zip it wrote under --work does not read back as written: entry_set_differs (another set of entries), bytes_differ (an entry's bytes) or interfaces_differs (interfaces.json does not declare what was written) (Workflow #411 RV-1).",
-      "common_causes": "The file was changed while it was written; a fault of the zip writer.",
-      "handling": "Run the wrapper again with a new --work; report a repeated mismatch to the Runtime maintainers."
+      "description": "Lab could not verify the generated ZIP by reading it back and checking its entries, bytes and interface declaration.",
+      "common_causes": "The archive could not be read, or an entry was unsafe, missing, unexpected or different from the expected data.",
+      "handling": "Inspect entry, readback_problem and any underlying read error. Keep the archive out of use until a fresh build passes read-back verification."
     },
     "resource_verify_report_write_failed": {
       "category": "error",
@@ -594,12 +594,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.4",
-      "description": "actinglab resource verify could not write its report as <report>.part and rename it to --report; the cause is the OS failure. stdout still carries the whole result, and the details are the report (Workflow #411 RV-1).",
-      "common_causes": "The disk is full; the directory is read-only or locked.",
-      "handling": "Free space or choose a writable directory, then run the wrapper again with a new --report."
+      "description": "Lab ran the resource checks but could not serialize or finish publishing the verification report.",
+      "common_causes": "Report encoding failed, or the temporary file could not be created, written, synced or renamed.",
+      "handling": "Check path when supplied, otherwise use the requested report destination and the failure message. Inspect any temporary file and the retained check results. Correct the output problem before verifying into fresh destinations."
     },
     "resource_build_output_invalid": {
       "category": "error",
@@ -610,12 +610,12 @@
       "values": {
         "path": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "actinglab standard-pack build was given an --out that is a file, a directory that is not empty, a path whose parent is no directory, or a place inside --repo. It refuses before it reads anything; nothing is written or overwritten (Workflow #464 P2, contracts/resource-verify.md).",
-      "common_causes": "An output directory reused from an earlier build; a mistyped parent directory; an output directory inside the resource checkout.",
-      "handling": "Give a new directory, or an empty one, outside the checkout. Do not delete an earlier build to reuse its name."
+      "description": "Lab rejected the standard pack build destination before running the build checks.",
+      "common_causes": "The destination was inside the repository, was not an empty directory when present, or lacked a usable parent for creation.",
+      "handling": "Check path and its resolved parent. Choose a new or empty directory outside the repository with an existing parent."
     },
     "resource_build_failed": {
       "category": "error",
@@ -626,12 +626,12 @@
       "values": {
         "failed_step_count": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.61",
-      "description": "actinglab standard-pack build ran the steps of resource verify on the commit and they did not all pass. Its cause is the steps' outcome: resource_verify_failed with each failed step's first failure, or the code of the precondition that failed (a tree with a change, an untracked file or an ignored file where the build reads is resource_verify_checkout_dirty). No zip, SHA256SUMS or build.json is written into --out; the steps' work stays under <out>/work (when the precondition refused the call, a --out the build was to make is not made), and the details are the steps' report (Workflow #464 P2).",
-      "common_causes": "Uncommitted changes in the checkout; a declaration, pack, table or root file the Runtime's checks refuse.",
-      "handling": "Read the cause and the report's failed steps, fix and commit, then build again into a new directory."
+      "description": "Standard pack build stopped because resource verification did not pass. It did not publish the final product files.",
+      "common_causes": "One or more verification steps failed, including a possible checkout refusal that prevented dependent checks.",
+      "handling": "Review failed_step_count, the underlying outcome and the step report. Inspect any work files, correct the failing checks and use a fresh build destination."
     },
     "resource_build_write_failed": {
       "category": "error",
@@ -672,12 +672,12 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.69",
-      "description": "#463 RC-1 (contracts/resource-regression-case.md, the operation): actinglab resource regression ran the regression cases of a checkout and at least one case's verdict is failed: a check of the reader, the scene, the package or an expectation failed, each with its word (regression_problem). Every selected case was run. Fix round 1: the details are the answer of a failing run, which always fits: repo, counts, failed_total (the cases that did not pass: failed and partial), listed and cases, a short row of each of the first listed of them, the failed cases first (at most 10; its path, id, package_id, verdict, the checks that did not pass with their words and what they name, its warnings), and warnings (resource_regression_partial when cases are partial). Nothing was written. Exit 1 on actinglab's own line and 2 on the --via line; a refusal through MCP.",
-      "common_causes": "A page or a target of the package no longer recognises its scene as the case expects, or several pages match it; the scene's bytes do not match scene_sha256 (the row names both values), its size the canvas, or a rectangle leaves the canvas; a member of case.json the contract does not list inside the parts it evaluates, or of the wrong type; the case's package is missing, its admission refuses it, or it declares another package_id.",
-      "handling": "Read the rows in details.cases, the failed cases first, and each check's at, problem and what it names; fix the package or the case and run resource regression again (with --case or --package-id to run one). When failed_total is more than listed, the rows left out are those after the listed ones; run again with --game, --case or --package-id to list others."
+      "description": "At least one selected resource regression case failed. The failure details list a bounded set of cases, with failures ahead of partial results.",
+      "common_causes": "A case was refused or one of its checks failed.",
+      "handling": "Inspect the case verdicts and failed checks. Narrow the selection to examine any omitted cases and rerun after correcting the package or evidence."
     },
     "resource_regression_partial": {
       "category": "warning",
@@ -702,13 +702,13 @@
       "layer": "process",
       "uncertain": false,
       "values": {},
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.4",
       "retired_in": "0.12.47",
-      "description": "Retired (Workflow #434 LAB-2). actinglab resource check-release was retired by Workflow #411 RV-1: it answered checked whenever --repo was a directory, without checking anything, and was refused with this code (exit 2). Since 0.12.47 the word is gone from actinglab (an unknown resource command), and nothing emits the code.",
-      "common_causes": "A script written for the retired stub.",
-      "handling": "None in 0.12.47 and later: the code is no longer emitted. Run actinglab resource verify, which checks a resource repository's commit as its CI does and writes a report."
+      "description": "Older Lab builds refused the retired resource check-release command without verifying a release.",
+      "common_causes": "A caller still requested the obsolete check-release command, which had been a stub.",
+      "handling": "Replace that invocation with resource verify and inspect its report. Since 0.12.47 the old command is unknown and this code is no longer emitted."
     },
     "package_check_click_box_single_point": {
       "category": "warning",
@@ -723,12 +723,12 @@
         "box_width": "required",
         "box_height": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.9",
-      "description": "Workflow #411 B34: actinglab package check admitted the package, and an operation's click declares a box of one point: a point click, a long press without a box, or a rect, specific_rect or long-press box of 1x1. pack_operation_id names the operation; box_x, box_y, box_width and box_height the box in the coordinate space of its task (a point click's box is 1x1 at its point). A click located on the frame (target, target_center, offset) and a drag are not judged. The package still passes; one warning per such click.",
-      "common_causes": "An operation of the admitted package declares a click of one point: a point click, a long press without a box, or a rect, specific_rect or long-press box of 1x1; a long press recorded at one point in the Lab is generated as such a click.",
-      "handling": "The package still passes. The Runtime draws a run's press from the declared box, so a 1x1 box presses the same point every time: where the press may land anywhere on the control, the pack author gives the operation (pack_operation_id) a rect click that covers it."
+      "description": "Package check admitted a package with a click box that selects just one pixel. The warning identifies the operation and declared coordinates.",
+      "common_causes": "The click specified a point, or both effective box dimensions were one pixel, including defaults.",
+      "handling": "Check pack_operation_id and the reported box against the intended target. Keep a single point only if intended; otherwise correct the declared bounds and check again."
     },
     "package_check_scan_step_beyond_overlap": {
       "category": "warning",
@@ -740,12 +740,12 @@
         "pack_operation_id": "required",
         "gap_px": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.111",
-      "description": "Workflow #482 SC: actinglab package check admitted the package, and an operation's scan (a select step's or a list reading's) declares an advance whose largest step (max_content_step_px, of a drag or of a rect paged by overlap) exceeds the window of its step by gap_px pixels. The window, from the scan's declaration alone, is a - e - rows x P - t: a the tracking area's and e the instance_rect's extent along the axis, P the spacing's max_axis_gap_px, rows the whole rows an alignment needs (min_overlap_instances over the spacing's columns, rounded up), t the position tolerance. Past it two neighbouring viewports share those rows or not by where the rows happen to lie. A rect paged by page-order evidence is not judged, but its seek's drag within the sought page (within_page, package 42) is, by its max_content_step_px. Admission does not judge it either: the package still passes; one warning per such operation.",
-      "common_causes": "A scan written by hand whose largest step was taken as the list's length less a card's (b - e, the bound admission holds it to) or measured from one fling, without the rows two screens must share.",
-      "handling": "The package still passes. The pack author lowers the operation's (pack_operation_id) advance max_content_step_px by gap_px (for a scan whose advance pages by page-order evidence and whose seek writes within_page, the warning measures that drag: the author lowers advance.page_order.seek.within_page.max_content_step_px instead), and, where one drag moves the list further than that, shortens the drag (its from and to closer together along the axis) so that each move shows the rows the previous screen showed last."
+      "description": "An admitted scan declares a maximum step larger than its overlap window allows. gap_px is the excess in pixels.",
+      "common_causes": "A selection or list scan's declared advance exceeds the maximum derived from its track, item geometry and overlap requirements.",
+      "handling": "Check pack_operation_id, gap_px and the declared advance against the layout. Adjust the step or geometry as appropriate and validate coverage with saved frames."
     },
     "lab_operation_check_failed": {
       "category": "error",
@@ -758,12 +758,12 @@
         "receipt_state": "required",
         "client_code": "required"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.45",
-      "description": "Workflow #433 LABDO-1: online actinglab do --capture (an element, coordinates or --operation) sent its Lab operation and the Runtime answered it with a receipt, then a check the runtime client runs after the receipt failed: the event queries of the request, its lease and its actions, or the evidence check of the operation's record against those events and the artifacts they verify. The Runtime acted as its receipt reports, so this is not a device error: the details carry the receipt's req_id, correlation_id and receipt_state, the effect its record reports (performed, not_performed or indeterminate; null when the receipt carries no Lab operation record) with executed, the record's own failure when it reports one, and the client's code (client_code) and message (client_message). Since Workflow #434 LAB-2b (lab-two-entries.md open point 10) the command line prints the CLI module's line: this outcome with req_id, receipt_state and client_code as its values, beside message and the details nested whole, exit 1 like every error. A command line with --via (MCP's actinglab child) still answers the envelope with exit 5, the class of a Runtime or state failure, until LAB-5. MCP relays it as lab_tool_failed (class runtime) with req_id. Nothing more is written to the ledger by the client.",
-      "common_causes": "The client's evidence check disagrees with what the Runtime recorded for a successful operation (for example runtime_lab_diagnostic_budget_mismatch when an OCR session's placement report was archived under the request); the event query timed out or failed; an artifact could not be read back from the state root.",
-      "handling": "Do not send the operation again as though it had not run: read effect first, and the instance's screen. Report client_code with req_id so the check can be corrected."
+      "description": "The Runtime returned a Lab receipt but the client's result or evidence check failed. The operation may already have taken effect.",
+      "common_causes": "The result did not match the request, or the client could not retrieve or verify the associated events or material.",
+      "handling": "Use req_id, receipt_state and client_code to reconcile the receipt, ledger and current state through a usable connection. Check the reported effect if available. Do not resend unless non-execution is established."
     }
   }
 }

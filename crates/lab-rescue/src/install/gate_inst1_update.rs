@@ -414,10 +414,11 @@ fn inst1_it_6_the_update_plan_refuses_what_may_not_change() {
     let refused = plan_update(&host, &root, C2, &[]);
     assert_refused(&refused, "install_update_plan", "foreign_part");
 
-    // A running image other than the renamable ones that would change.
-    let root = prepared(temp.path(), "ledger-reader", &live, &target, &host);
+    // A running image other than the renamable ones that would change (LAB-DECOUPLE, 0.12.190: the
+    // ledger reader, which this test ran before, is one of those now).
+    let root = prepared(temp.path(), "other-image", &live, &target, &host);
     host.processes
-        .replace(vec![image(&root, "tools/actingledger.exe", 51, false)]);
+        .replace(vec![image(&root, "runtime/actingctl.exe", 51, false)]);
     let refused = plan_update(&host, &root, C2, &[]);
     assert_refused(&refused, "install_update_plan", "running_image_blocks");
     assert_eq!(refused.outcome.value("pid"), Some(&json!(51)));

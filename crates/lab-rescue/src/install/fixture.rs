@@ -326,6 +326,8 @@ pub(super) struct FakeHost {
     pub(super) crash_after_undone: Cell<Option<usize>>,
     pub(super) stopped: RefCell<Vec<(String, usize)>>,
     pub(super) processes: RefCell<Vec<RunningImage>>,
+    /// LAB-DECOUPLE fix 1: a process that starts while an operation runs (none by default).
+    pub(super) visitor: RefCell<Option<Visitor>>,
     /// Workflow #434 LAB-3 fix 1: the process id the host answers as its own (none by default).
     pub(super) own_pid: Cell<Option<u32>>,
     /// Workflow #444 NOTICES-2: the `package` range the installer declares instead of
@@ -357,6 +359,16 @@ pub(super) struct FakeHost {
     /// does not answer (`process_probe_failed`); shared, so that a test's step hook can set it
     /// (unset by default).
     pub(super) probe_fails: Rc<Cell<bool>>,
+}
+
+/// LAB-DECOUPLE fix 1: a process that runs from the moment the fake Runtime's `calls` or the host's
+/// `log` hold an entry that begins with `after`, for `lasts_ms` on the fake clock from the first probe
+/// that finds it, or, without `lasts_ms`, to the end of the test.
+pub(super) struct Visitor {
+    pub(super) after: String,
+    pub(super) image: RunningImage,
+    pub(super) lasts_ms: Option<u64>,
+    pub(super) found_at: Option<u64>,
 }
 
 /// Workflow #479 INST-H fix round 1: per `acib` run, its variables and the variables removed.
@@ -462,6 +474,7 @@ impl FakeHost {
             crash_after_undone: Cell::new(None),
             stopped: RefCell::new(Vec::new()),
             processes: RefCell::new(Vec::new()),
+            visitor: RefCell::new(None),
             own_pid: Cell::new(None),
             installer_package: Cell::new(None),
             programs: Programs {
@@ -596,6 +609,23 @@ impl Host for FakeHost {
                 mcp_serve: false,
                 parent_pid: None,
             });
+        }
+        // LAB-DECOUPLE fix 1: the process that started meanwhile, until its time is over.
+        if let Some(visitor) = self.visitor.borrow_mut().as_mut() {
+            let after = visitor.after.as_str();
+            let calls = self.runtime.calls.borrow();
+            let log = self.log.borrow();
+            if calls
+                .iter()
+                .chain(log.iter())
+                .any(|entry| entry.starts_with(after))
+            {
+                let now = self.clock.get();
+                let found_at = *visitor.found_at.get_or_insert(now);
+                if visitor.lasts_ms.is_none_or(|lasts| now < found_at + lasts) {
+                    images.push(visitor.image.clone());
+                }
+            }
         }
         Ok(images)
     }
@@ -1273,6 +1303,13 @@ pub(super) struct FakeRuntime {
     /// PAUSE-EXPIRY fix round 1: the deadline, by alias, of a pause of `pauses_at_start` that has
     /// one (another tool's or an agent's hold that ends by itself); none by default.
     pub(super) deadlines_at_start: RefCell<BTreeMap<String, u64>>,
+    /// DECOUPLE B-1: whether an instance pause whose deadline the fake clock has reached is gone, as
+    /// the real Runtime lifts it while it runs and does not restore it at a start (unset by default:
+    /// a deadline is then only shown, whatever the clock).
+    pub(super) lifts_at_deadline: Cell<bool>,
+    /// DECOUPLE B-1: the aliases whose pause its owner lifts right after the next start came ready,
+    /// before anyone reads the status (an agent's hand-back, a person's resume); none by default.
+    pub(super) lifted_when_ready: RefCell<Vec<String>>,
     /// Workflow #453 S3: the aliases whose next resume the Runtime answers by holding the instance
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
@@ -1447,6 +1484,8 @@ impl FakeRuntime {
             status_reads: RefCell::new(Vec::new()),
             pauses_at_start: RefCell::new(Vec::new()),
             deadlines_at_start: RefCell::new(BTreeMap::new()),
+            lifts_at_deadline: Cell::new(false),
+            lifted_when_ready: RefCell::new(Vec::new()),
             holds_at_release: RefCell::new(Vec::new()),
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
@@ -1625,6 +1664,25 @@ impl FakeRuntime {
             .and_then(|pause| pause.expires_at_unix_ms)
     }
 
+    /// DECOUPLE B-1: with `lifts_at_deadline`, every instance pause whose deadline the fake clock has
+    /// reached is gone.
+    fn lift_due(&self) {
+        if !self.lifts_at_deadline.get() {
+            return;
+        }
+        let now = self.clock.get();
+        for instance in self.instances.borrow_mut().iter_mut() {
+            let due = instance
+                .pause
+                .as_ref()
+                .and_then(|pause| pause.expires_at_unix_ms)
+                .is_some_and(|deadline| deadline <= now);
+            if due {
+                instance.pause = None;
+            }
+        }
+    }
+
     /// Whether `alias` has a queued request now, on the fake clock.
     fn queued(&self, alias: &str) -> bool {
         self.queued_until
@@ -1774,6 +1832,7 @@ impl RuntimeLink for FakeRuntime {
         if !self.running.get() {
             return Ok(None);
         }
+        self.lift_due();
         let owner = self.owner.borrow().clone();
         let mut instances = self.instances.borrow().clone();
         for instance in &mut instances {
@@ -2166,6 +2225,12 @@ impl RuntimeLink for FakeRuntime {
                 match deadline {
                     Some(deadline) => self.pause_until(&alias, &reason, deadline),
                     None => self.pause_as(&alias, &reason),
+                }
+            }
+            let lifted = std::mem::take(&mut *self.lifted_when_ready.borrow_mut());
+            for instance in self.instances.borrow_mut().iter_mut() {
+                if lifted.contains(&instance.alias) {
+                    instance.pause = None;
                 }
             }
             let lost = std::mem::take(&mut *self.drops_at_start.borrow_mut());
