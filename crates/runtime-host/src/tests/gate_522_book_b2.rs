@@ -136,6 +136,7 @@ pub(super) fn in_force(
         base_event: base_event.to_owned(),
         base_value,
         base_observed_at_unix_ms,
+        regenerated: 0,
         gains,
         losses,
         value: base_value + gains - losses,
@@ -182,7 +183,7 @@ pub(super) fn plan(
         .iter()
         .map(|(fact_key, base)| ((*fact_key).to_owned(), base.clone()))
         .collect();
-    book_run(book, run, &bases, NOW_MS, false)
+    book_run(book, run, &bases, NOW_MS, false).write
 }
 
 // A success on a listed outcome books its run: on a new row on each key's real reading observed
@@ -2510,7 +2511,7 @@ pub(super) fn key_a_catalog() -> CatalogSources {
 // recorded) with the request of the package at `package`. The pool reads a `ledger_fact`, so the
 // evaluation's inputs hold no reading of the pool and no fact of its key: either would be a second
 // authority beside the store (`policy_pool_authority_conflict`).
-fn admitted_key_a_run(
+pub(super) fn admitted_key_a_run(
     host: &RuntimeHost,
     package: &Path,
 ) -> (Box<PolicyRunContext>, ContainedTaskRequest) {
@@ -2557,7 +2558,7 @@ fn admitted_key_a_run(
 }
 
 // The procedure binding of `fixture.observe`'s procedure to the package at `package`.
-fn key_a_manifest(package: &Path) -> ProcedureManifest {
+pub(super) fn key_a_manifest(package: &Path) -> ProcedureManifest {
     ProcedureManifest::new([ProcedureBinding::new(
         "procedure.observe",
         "operation.observe",

@@ -602,8 +602,9 @@ fn unread_pools(
         &bundle.pools.pools,
         facts,
         &GivenPoolReadings::default(),
-        &bundle.tasks.tasks,
+        (&bundle.tasks.tasks, &facts.tasks),
         handed,
+        time(NOW),
     )
 }
 

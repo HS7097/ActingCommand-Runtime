@@ -49,6 +49,10 @@ use crate::{
 #[path = "gate_522_book_b5.rs"]
 mod gate_522_book_b5;
 
+// Workflow #522 BOOK-B4b-3: the runs told their turns that a row covers, over this module's world.
+#[path = "gate_522_book_b4b.rs"]
+mod gate_522_book_b4b;
+
 const A: &str = "instance-a";
 const B: &str = "instance-b";
 const GAME: &str = "game-a";
@@ -322,7 +326,13 @@ fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
             .value("amount_after"),
         Some(&json!(90))
     );
+    assert_no_gate_passes_more(World::book);
+}
 
+/// t3's spread over every gate, each row given by `give`: whenever `task_a` passes with its pool's key's
+/// row in force it passes without it, told no larger an allowance and no more turns, and with the row
+/// stopped it never passes.
+fn assert_no_gate_passes_more(give: impl Fn(&mut World, &str, GivenBookState)) {
     let mut on_a_line = judged_of(10_000, "task_a", hourly(), json!([consume(CURRENCY, 20)]));
     on_a_line["reserves"] = json!([{"pool_id": CURRENCY, "at_least": 10}]);
     let gates = [
@@ -380,7 +390,8 @@ fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
                         .collect();
                     world.books = None;
                     let without = passed(&world.evaluate(), "task_a");
-                    world.book(
+                    give(
+                        &mut world,
                         key,
                         GivenBookState::in_force(
                             unsigned(record),
@@ -391,7 +402,7 @@ fn t3_no_spending_gate_passes_with_a_book_what_it_holds_without() {
                         ),
                     );
                     let with = passed(&world.evaluate(), "task_a");
-                    world.book(key, stopped());
+                    give(&mut world, key, stopped());
                     assert_eq!(passed(&world.evaluate(), "task_a"), None, "stopped, {case}");
                     match (with, without) {
                         (None, None) => {}

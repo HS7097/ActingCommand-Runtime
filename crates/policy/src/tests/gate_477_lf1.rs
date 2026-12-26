@@ -1019,6 +1019,7 @@ fn reserve_of(projected: Option<u64>) -> ReserveView {
         next_change_unix_ms: None,
         booked: false,
         lower_after: None,
+        row: None,
     }
 }
 

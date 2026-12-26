@@ -10341,12 +10341,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor instance unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Monitor work could not match an allowed or registered instance, and the Runtime halted.",
+      "common_causes": "The alias is outside the registry's allowed set or no registered instance matches a due probe. This build is not expected to reach either: a request for an unknown or removed alias is refused earlier as instance_unknown and a probe of a removed instance is skipped, so seeing this means the monitor registry and the instance registry disagree.",
+      "handling": "Report an internal defect and check retirement and registration records. The receipt of a monitor request that met this has host_halted true; after restart verify the restored monitor list and instance binding before resuming probes."
     },
     "monitor_journal_too_large": {
       "category": "fatal",
@@ -10541,12 +10541,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports monitor state invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not construct a monitor schedule or attach its next state to a probe result. The Runtime halted.",
+      "common_causes": "The system clock may have moved back between a probe's due time, start and end, or read zero when the monitor was configured; a time or run count may also have overflowed. Attaching the state to the probe result is not expected to fail, because the same fact was validated just before.",
+      "handling": "Check the system clock and any time correction first, then schedule times, prior state and probe events. After restart reconcile recorded work with the current monitor state before allowing further recovery actions."
     },
     "monotonic_clock_overflow": {
       "category": "error",
@@ -10642,12 +10642,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports nemu application identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Backend registration rejected the application identity while binding an explicit Nemu application index.",
+      "common_causes": "The identifier was blank, exceeded 256 bytes or contained a null byte. This build does not reach it: building the registration has already refused the same identifier as invalid_application_identity, and actingd reports a failure of either check as instance_registration_invalid.",
+      "handling": "Seeing this code means an internal invariant broke: keep the configuration as evidence and report a defect. Do not change an identifier that already passed the registration's own check."
     },
     "nemu_close_instance_missing": {
       "category": "error",
@@ -10662,12 +10662,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports nemu close instance missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find the alias needed for a resource close guard. This halts the Runtime.",
+      "common_causes": "The instance identifier was absent from the registration map when the close path looked it up. Removing an instance closes its session before its registration goes, so this is not expected; seeing it means the open sessions and the registrations disagree.",
+      "handling": "Report an internal defect; the receipt of a request that met this has host_halted true. After restart, reconcile the registration, lease, fence and actual resource state before continuing cleanup. Do not assume the session was closed."
     },
     "nemu_input_capability_unsupported": {
       "category": "error",
@@ -10702,12 +10702,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports nemu input deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not calculate the Nemu command deadline before applying the lease or task limit. This halts the Runtime.",
+      "common_causes": "Adding the configured input timeout to monotonic time exceeded the unsigned 64-bit range. This build does not reach it: the configuration refuses a timeout above 120000 ms as timeout_invalid and the time is counted from the host's start, so seeing it means the clock reading or an internal invariant broke.",
+      "handling": "Keep the evidence and report an internal defect; no accepted timeout setting can cause this. The receipt of a request that met this has host_halted true; after restart verify current leases and session state before another input or close attempt."
     },
     "nemu_input_requires_paired_capture": {
       "category": "error",
@@ -10810,12 +10810,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports nonfatal error marked fatal.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host rejected an attempt to latch a nonfatal error as the fatal shutdown cause. The refusal is itself a fatal error, so a request that meets it usually halts the Runtime under this code.",
+      "common_causes": "The caller passed an error whose host projection was not fatal to the fatal-state recorder.",
+      "handling": "Report an internal defect of the calling code. The original error is normally not attached to this one, so look for it in the daemon log and ledger records of the same moment. Check host_halted on the receipt, or the daemon log for the latched failure, before assuming the host stopped or repeating work."
     },
     "ledger_opened": {
       "category": "info",
@@ -11130,12 +11130,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports observation evidence encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime halted when the evidence of a page observation, whatever its recognition status, could not be encoded for storage. The frame may already be recorded.",
+      "common_causes": "The assembled observation evidence could not be serialized by the host encoder.",
+      "handling": "Preserve frame and recognition records and report the encoding defect. The receipt has host_halted true; after restart distinguish missing evidence from a negative match."
     },
     "observation_evidence_limit_exceeded": {
       "category": "error",
@@ -11150,12 +11150,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports observation evidence limit exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host rejected observation, Lab or realtime control evidence larger than 256 KiB before storing that artifact. This halts the Runtime.",
+      "common_causes": "A page projection, a prepared or terminal Lab record, or the control record of a realtime takeover exceeded the evidence byte limit.",
+      "handling": "Check the encoded size and report the oversized projection or record. The receipt has host_halted true; after restart reconcile prior input, release and terminal records before continuing. Do not replay actions for evidence."
     },
     "observation_frame_context_missing": {
       "category": "error",
@@ -11170,12 +11170,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports observation frame context missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The capture pipeline could not link a persistence or recognition failure to its frame context. This can halt the Runtime.",
+      "common_causes": "A pressure failure lacked a frame lookup, or recognition recording failed without a failure context or indexed frame. This build is not expected to reach either: the pipeline registers a frame's context before it stores the frame and never removes it, so seeing this means an internal invariant broke.",
+      "handling": "Report an internal defect. On a recognition failure this code is only attached to the original artifact error, which stays on top. Preserve the original artifact error and frame indices. After any halt reconcile capture and run events before continuing; do not replay actions to reconstruct links."
     },
     "observation_frame_hash_invalid": {
       "category": "error",
@@ -11230,12 +11230,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports observation package deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not represent the deadline for admitting a contained page observation.",
+      "common_causes": "Adding the default response allowance to the current instant overflowed. The allowance is a fixed 60 seconds in the program and the instant is monotonic, so this is a defensive check that a working machine does not reach.",
+      "handling": "Report an internal defect; no setting changes the allowance. Only this observation was denied, before its package was loaded or a frame captured, and the Runtime goes on."
     },
     "observation_path_not_absolute": {
       "category": "error",
@@ -11390,12 +11390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner compaction cleanup failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not delete the owner compaction side file, or could not sync its directory after deleting it. This can block startup or halt active service.",
+      "common_causes": "Removal may have failed after staging, rewriting or recovery, or the parent directory sync may have failed.",
+      "handling": "Preserve both files; the owner journal itself is consistent. Find out why owner.lock.compact could not be deleted, such as its access rights or another program holding it open, and clear that; the next start or unlock-owner deletes the file itself. If this code is only attached to owner_compaction_stage_failed, handle that failure first. After any halt verify exclusive ownership, the recovered revision and outstanding leases before another owner change."
     },
     "owner_compaction_rewrite_failed": {
       "category": "error",
@@ -11430,12 +11430,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner compaction side read failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not open or read the owner compaction side file during recovery.",
+      "common_causes": "A file access or read error other than a missing file occurred during the bounded read.",
+      "handling": "Check storage access and preserve both files. Clear what keeps owner.lock.compact from being read, then start again or repeat the command that failed; each runs this recovery itself before it reads the owner journal, and no separate command does."
     },
     "owner_compaction_stage_failed": {
       "category": "error",
@@ -11470,12 +11470,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner epoch issue failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not initialize or mint the owner epoch required to take ownership of the state root.",
+      "common_causes": "The handover command could not create an identifier issuer, or the owner guard could not mint an epoch. This build is not expected to reach either: a system clock before 1970 is refused earlier, when the handover reads the clock, as system_clock_invalid, and the counters of a new process start at 1 and do not run out.",
+      "handling": "Check the last owner record. Repeat the start or the command, since a new process makes a new issuer; if the code returns, report an internal defect. Do not invent an epoch."
     },
     "owner_file_missing": {
       "category": "error",
@@ -11490,12 +11490,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner file missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An owner operation lacked the open journal handle it required. This can halt the Runtime; it does not mean the disk file is missing.",
+      "common_causes": "Retention or compaction found no primary file handle, or the guard could supply neither a regular nor a retained handle. An open owner guard always holds one of the two, and nothing writes through it after a failed close, so this build is not expected to reach this.",
+      "handling": "Preserve the owner journal with its last durable revision and report the broken internal invariant. Reconcile ownership after recovery before another mutation."
     },
     "owner_file_open_failed": {
       "category": "error",
@@ -11775,12 +11775,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance context invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A performance context for a summary or policy settlement failed validation. A running Runtime halts; during startup the start fails instead.",
+      "common_causes": "The context broke one of its contract's checks: window order, metric ranges, counts, duplicate entries, health against the samples or missing metrics, or a pressure's times or value. This build is not expected to fail one, because each sample is validated before it enters the window and the host derives the rest, so seeing this means that assembly broke.",
+      "handling": "Report an internal defect. Preserve the window, metrics and related event references. After restart verify the run and settlement history before taking any further action; do not replay the task."
     },
     "performance_context_query_invalid": {
       "category": "error",
@@ -11815,12 +11815,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control candidates overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Performance control could not count the instances eligible for suspension or recovery. A failed control tick halts the Runtime.",
+      "common_causes": "The arbitration candidate list exceeded 65,535 entries. Nothing in this build reaches that: an instance gets a control level only through an admitted policy dispatch, and a policy evaluation of more than 1,024 instances is refused.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and report a defect. Check which instances were above the global level for recovery or below the requested level for suspension. Reconcile those counts with the 65,535 limit and verify the rebuilt control levels after restart."
     },
     "performance_control_config_invalid": {
       "category": "error",
@@ -11855,12 +11855,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control duration overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not represent a performance control duration in milliseconds. A failed control tick can halt the Runtime.",
+      "common_causes": "The cooldown or clock jump conversion would have to overflow, which nothing in this build can cause: the cooldown is fixed at 4,000 ms and the clock jump threshold is configured in unsigned 64-bit milliseconds. The freshness product also has a guard, but monitor setup normally rejects that overflow first.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. Preserve any contradictory freshness result and verify current control levels after restart before resuming work."
     },
     "performance_control_instance_invalid": {
       "category": "error",
@@ -11875,12 +11875,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control instance invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The performance controller rejected a directive lookup with an empty instance identifier.",
+      "common_causes": "The caller supplied an empty string instead of a workload identity. No caller in this build does: the lease gates and the live view look up registered aliases, registration refuses an empty alias, and the dispatch gate refuses an empty identifier with its own code first.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and report a defect. If the failure came from an internal lease gate and halted the host, verify registration and active leases after restart before dispatching."
     },
     "performance_control_instance_missing": {
       "category": "error",
@@ -11915,12 +11915,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control observation invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The controller rejected a zero timestamp or out-of-range percentage. The sampling path normally validates source data and bounds computed scores first.",
+      "common_causes": "The Unix timestamp was zero or a supplied responsiveness or third-party pressure value exceeded 10,000 basis points.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Preserve the source times and percentage values, report the inconsistency and verify fresh observations after restart."
     },
     "performance_control_sample_identity_conflict": {
       "category": "error",
@@ -11935,12 +11935,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control sample identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Different observations shared the controller's last sample time. Normal sampling excludes already consumed timestamps.",
+      "common_causes": "A second observation reused the previous timestamp but differed in at least one value.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Preserve both observations and the sample cursor, report the inconsistency and verify fresh evidence after restart."
     },
     "performance_control_sample_missing": {
       "category": "error",
@@ -11975,12 +11975,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control sample time invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A performance control read found a system or pipeline sample dated later than the requested observation time.",
+      "common_causes": "Nothing in this build causes it. The host already raises the cutoff to cover the samples retained before that tick, the tick's own system sample takes the tick's time, and no other thread can add a sample during the tick.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Seeing it means an internal invariant is broken: keep the ledger and report a defect, then verify the newest samples after restart."
     },
     "performance_control_tick_invalid": {
       "category": "error",
@@ -12015,12 +12015,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control time invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Performance sampling or pacing could not proceed with a zero observation time.",
+      "common_causes": "A control observation request or enabled pacing evaluation supplied zero Unix milliseconds.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Check the monitor clock and verify fresh timestamps and pacing after restart."
     },
     "performance_control_time_overflow": {
       "category": "error",
@@ -12035,12 +12035,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control time overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The controller could not set a cooldown deadline after a clock jump or control transition decision.",
+      "common_causes": "Adding the converted cooldown to the observation or tick time exceeded the unsigned 64-bit range.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Verify the system clock, since the cooldown is a fixed 4,000 ms, then check controller state after restart before allowing dispatch."
     },
     "performance_control_workload_invalid": {
       "category": "error",
@@ -12055,12 +12055,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance control workload invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Performance control found an empty or repeated instance identity in the active workload list.",
+      "common_causes": "The controller checks for empty or duplicate identifiers. Normal policy construction rejects duplicate admitted workloads before synchronization, and the check of a dispatch record refuses an empty instance before the dispatch is admitted.",
+      "handling": "This error halts the whole Runtime, not only sampling; requests answered after it report host_halted true. Preserve the admission identities and workload list, report the inconsistency and verify unique workloads after restart."
     },
     "performance_dispatch_gate_invalid": {
       "category": "error",
@@ -12075,12 +12075,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance dispatch gate invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Invalid instance, urgency or time data prevented the performance admission check. This error ends the policy cycle and stops the whole Runtime.",
+      "common_causes": "The instance identifier was empty, urgency exceeded 1,000 thousandths or the Unix timestamp was zero. Earlier steps rule out all three in this build: the instance is resolved in the registry first, the evaluator computes at most 1,000 thousandths and a policy cycle refuses a zero time.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and report a defect. After recovery verify the original intent before resuming scheduling; this is not an ordinary pressure deferral."
     },
     "performance_duration_overflow": {
       "category": "error",
@@ -12095,12 +12095,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance duration overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A performance monitoring duration could not be represented in unsigned 64-bit milliseconds.",
+      "common_causes": "A monitoring window or summary interval converted to more milliseconds than the counter can hold. No interval in this build can: each is configured in unsigned 64-bit milliseconds or is a fixed constant.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. If the sampling loop halted the host, verify sample retention and summary timing after restart."
     },
     "performance_event_type_encode_failed": {
       "category": "error",
@@ -12190,12 +12190,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance monitor disabled.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A monitoring operation required configuration that was absent. The normal sampling and event paths skip disabled counters before these checks.",
+      "common_causes": "A sampling, metrics or event-recording path ran without an enabled monitor configuration. The one entry without that skip takes a directly submitted timing signal, and no component in this build uses it.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. From sampling or from the recording of a pipeline event it halts the whole Runtime; verify monitor state after restart."
     },
     "performance_monitor_failure_invalid": {
       "category": "error",
@@ -12210,12 +12210,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance monitor failure invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor rejected a failure report before advancing its degradation counters.",
+      "common_causes": "The report time was zero or the unavailable metrics list was empty or contained duplicates. No report in this build is like that: the metrics come from two fixed lists, and a zero time is refused earlier, by the pacing evaluation for a sample and by the event envelope for a record.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and report a defect. Check the original failure, timestamp and affected metrics. From sampling or from the recording of a pipeline event it halts the whole Runtime; verify degradation reporting after restart."
     },
     "performance_monitor_unavailable": {
       "category": "error",
@@ -12230,12 +12230,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance monitor unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The configured monitor rejected a direct pipeline signal because pipeline monitoring had already stopped.",
+      "common_causes": "Consecutive pipeline failures reached the configured terminal threshold. Nothing in this build emits this code: recorded events skip a stopped pipeline before this check, and no component submits signals directly.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and report a defect. Review the first and terminal degradation events. A stopped pipeline monitor runs again only after a Runtime restart; do not treat unavailable measurements as zero."
     },
     "performance_pipeline_action_missing": {
       "category": "error",
@@ -12250,12 +12250,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline action missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor could not time a task effect because its intent or completion lacked an action identity.",
+      "common_causes": "A tracked task effect event had no action link. No record in this build is like that: the host writes task effect intents and completions in one place each, both with the step's action identity.",
+      "handling": "Compare the stored intent and completion links, keep both records and report a defect in the host. Leave latency unknown; do not repeat an effect for timing."
     },
     "performance_pipeline_frame_missing": {
       "category": "error",
@@ -12270,12 +12270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline frame missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor could not associate a capture or recognition event with its required frame identity.",
+      "common_causes": "A run's frame store pressure check failed while its captures were paused, with an error tied to no single frame, so its capture.failed record has no frame link. The other capture and recognition records of an instance carry one in this build.",
+      "handling": "For that capture.failed record the missing frame link is expected: read the storage failure recorded with it and the run's receipt. For any other record keep the ledger and report a defect. Leave the timing unknown; do not replay the work."
     },
     "performance_pipeline_identity_conflict": {
       "category": "error",
@@ -12290,12 +12290,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A pipeline timing event disagreed with its pending start about the instance or recognition frame. No path in this build emits it.",
+      "common_causes": "None in this build: capture, recognition and step action identifiers are issued fresh, and a recognition starts and ends on the same frame. If it appears, the matching identifier belonged to another instance, or a completed recognition named a different frame.",
+      "handling": "Seeing it means an internal invariant broke. Keep both recorded endpoints and report a defect; ledger records cannot be corrected. Discard the disputed timing; do not rerun an input to recover it."
     },
     "performance_pipeline_identity_reused": {
       "category": "error",
@@ -12370,12 +12370,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline observation invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The performance monitor rejected a pipeline event's instance alias or timestamp before pairing measurements. No path in this build emits it.",
+      "common_causes": "None in this build: registration refuses the same invalid aliases, and an event with time zero is refused before it is recorded. If it appears, the resolved alias failed validation or the event time was zero.",
+      "handling": "Seeing it means an internal invariant broke. Keep the event and the instance's registration and report a defect. Do not use the affected timings."
     },
     "performance_pipeline_recognition_missing": {
       "category": "error",
@@ -12390,12 +12390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline recognition missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor could not time a recognition event because its recognition identity was absent. No path in this build emits it.",
+      "common_causes": "None in this build: every recognition record of an instance carries its recognition identity, and a saved-image recognition, which has none, belongs to no instance and gets performance_pipeline_instance_missing instead. If it appears, a recognition request, completion or failure had no recognition link.",
+      "handling": "Seeing it means an internal invariant broke. Keep the recorded recognition chain and report a defect. Leave duration unknown; do not infer a failed match."
     },
     "performance_pipeline_signal_invalid": {
       "category": "error",
@@ -12410,12 +12410,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline signal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor rejected a pipeline timing signal with an invalid identity, time or set of measurements. No path in this build emits it.",
+      "common_causes": "None in this build: the monitor checks an event's alias, time and frame gap before it builds a signal, always with one measurement, and no component submits signals directly. If it appears, the alias or time was invalid, or the signal had no metric or an explicit zero frame gap.",
+      "handling": "Seeing it means an internal invariant broke. Keep the event the signal was built from and report a defect. Code that submitted a signal directly would have to check alias, time and metrics, and omit an unknown gap rather than report zero."
     },
     "performance_pipeline_start_missing": {
       "category": "error",
@@ -12550,12 +12550,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance sample invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host rejected a raw system sample before storing it or updating pressure, and the whole Runtime halts.",
+      "common_causes": "The sampler keeps shares, process lists and process names within bounds, and a zero time is refused earlier in the tick, so this normally means a defect in the sampler. An empty process name is the one case it does not screen.",
+      "handling": "This stops the Runtime, not only sampling, and receipts carry host_halted true. No setting corrects it: keep the daemon's log and report a sampler defect. After restart check unsettled dispatches and leases first, then verify the first valid sample."
     },
     "performance_sampler_unavailable": {
       "category": "error",
@@ -12570,12 +12570,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance sampler unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The enabled performance monitor had no sampler and no pending startup error to report on this tick. The sampler is built only when the Runtime starts, so it stays absent until the next start.",
+      "common_causes": "The sampler could not be built when the Runtime started. The first tick reported that original error; later ticks have only this one to report, until repeated failures stop sampling.",
+      "handling": "Find the original sampler error in the first sampler degradation event after the Runtime started, correct its cause and restart the Runtime; nothing builds the sampler while it runs. Then verify fresh measurements before treating metrics as available. The Runtime itself keeps running without them."
     },
     "performance_threshold_invalid": {
       "category": "error",
@@ -12690,12 +12690,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy activity profile missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not resolve an activity profile for a dispatch, detection plan or recorded admission. In a detection plan the whole policy evaluation is skipped, so no instance gets a dispatch from it. An unresolved historical profile can halt processing.",
+      "common_causes": "Usually a task trigger has an unknown fact on an instance that no activity profile of the active catalog covers by instance, server or game; the catalog check does not refuse such a catalog. Otherwise the referenced profile was absent.",
+      "handling": "Compare the catalog, instance and admission. When this is the cause of policy_evaluation_skipped, refreshing the plan does not help: evaluations keep failing while that fact stays unknown. Put into effect a catalog with an activity profile that covers the instance, its server or its game. If host_halted is true, verify restored admissions against their catalog after restart."
     },
     "policy_activity_time_overflow": {
       "category": "error",
@@ -12790,12 +12790,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy admission context untrusted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The supplied admission context disagreed with the trusted evaluation snapshot, ledger position or current owner epoch. No path in this build emits it.",
+      "common_causes": "None in this build: the decision check just before requires the evaluated intent unchanged, and actingd, the only caller, fills the context from that intent and this host's owner epoch. If it appears, the context carried stale fact coordinates or an owner epoch other than the host's.",
+      "handling": "Seeing it means an internal invariant broke. Keep the decision and its records and report a defect. This admission took no lease and dispatched nothing; do not edit the old context, the next policy evaluation decides again."
     },
     "policy_admission_event_invalid": {
       "category": "error",
@@ -12810,12 +12810,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy admission event invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted while applying admission records that did not form a consistent intent and outcome pair. No path in this build emits it.",
+      "common_causes": "None in this build: the critical write records one intent and one outcome and checks the outcome's type first, and a decision already seen is refused before its pin is checked. If it appears, the stored pair disagreed with the critical receipt, had incompatible payloads or tried to pin an already pinned decision.",
+      "handling": "Preserve any receipt and both events and report the inconsistent admission projection. After restart verify committed records, leases and pins before dispatching further work; never replay blindly."
     },
     "policy_approval_fact_missing": {
       "category": "error",
@@ -12914,12 +12914,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy budget receipt invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not reconcile a policy budget receipt with its reservation, accounting group or runtime limits.",
+      "common_causes": "None expected in this build: the record check refuses a runtime limit without its reservation or a reservation above its limit, and each receipt total already includes the usage and duration subtracted from it. If it appears, a total was smaller than the usage to subtract, or a runtime limit and reservation did not form a usable pair.",
+      "handling": "An internal accounting invariant broke: preserve the admission and execution records and report a defect. Compare admission, group usage and actual duration. If host_halted is true, verify the lease and restored totals after restart before deciding on further work."
     },
     "policy_budget_receipt_mismatch": {
       "category": "error",
@@ -12934,12 +12934,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy budget receipt mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The admission budget record disagreed with the host's recomputation or with the admission returned for the same dispatch. When a start finds it while replaying recorded admissions, the Runtime does not start.",
+      "common_causes": "Replaying a recorded admission at its original time under its own catalog generation produced different terms. A live admission cannot cause it in this build: it is recomputed with the same catalog, time and policy lock, and its event is built from the receipt it is compared with.",
+      "handling": "If the Runtime does not start, restarting does not help: every start replays the same records. Keep the whole state root, compare the admission in a copy of runtime-state.sqlite with the catalog generation its dispatch names, and report both. If host_halted is true it stopped while running: after restart verify the lease, stored admission and usage against the original catalog before any new dispatch."
     },
     "policy_catalog_approval_conflict": {
       "category": "error",
@@ -13094,12 +13094,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection budget receipt mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The detection signal's usage figures did not support the reservation or quota exhaustion it claimed. The planner runs the same check on a new signal first, so a live mismatch means a broken internal invariant.",
+      "common_causes": "None in this build for a new signal: the planner builds the figures from the current usage, and the record check refuses figures that break the limits. When a start applies stored signals, a reservation did not add exactly one dispatch and its duration to the stored usage, or an exhaustion record changed that usage.",
+      "handling": "Keep the signal and report a defect. For a reservation, verify one additional dispatch and its reserved duration. For exhaustion, verify unchanged totals and an exceeded limit. Restarting does not help while a start refuses the stored signal. After a halt reconcile the original signal with restored usage before permitting another charge."
     },
     "policy_detection_budget_window_mismatch": {
       "category": "error",
@@ -13114,12 +13114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection budget window mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not resolve an active profile window at the detection signal's timestamp. The planner skips a closed window before it makes a signal, so a live failure means a broken internal invariant.",
+      "common_causes": "None in this build for a new signal: a closed window ends the planning of that suggestion, and a failed window calculation is reported first as policy_activity_day_overflow. When a start checks a stored signal again, its profile had no open occurrence at the signal's time, or the occurrence calculation failed.",
+      "handling": "Do not change the schedule for it: an ordinary closed window never causes it. Keep the signal and its catalog generation and report a defect. For a stored signal, check the recorded profile's schedule and offset against the signal time; restarting does not help while a start refuses it. If host_halted is true, verify recovered window identities after restart."
     },
     "policy_detection_instance_missing": {
       "category": "error",
@@ -13134,12 +13134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection instance missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A detection suggestion named an instance absent from the evaluation facts. The evaluator takes each suggestion's instance from those same facts, so this means a broken internal invariant.",
+      "common_causes": "None in this build: evaluation and detection planning read one facts snapshot. If it appears, the decision had suggestions and no ordinary dispatch for that instance, but the instance lookup failed.",
+      "handling": "Preserve the evaluation and facts and report the inconsistent instance reference. Check driver state and verify restored instance facts after any restart before scheduling detection."
     },
     "policy_detection_quota_cache_invariant": {
       "category": "error",
@@ -13154,12 +13154,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection quota cache invariant.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Quota eviction found no valid oldest window. Each insertion normally refreshes recency first; inconsistent cache state can halt the Runtime.",
+      "common_causes": "The recency list was empty or its oldest key was absent from the usage map.",
+      "handling": "The recency list and usage map exist only in memory and no command shows them. Keep the daemon's log line of this failure and the detection signals recorded before the stop, and report the invariant failure. After restart the cache is filled again from stored usage; check the usage in the newest recorded detection signals."
     },
     "policy_detection_signal_runtime_owned": {
       "category": "error",
@@ -13174,12 +13174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection signal runtime owned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host refused an external attempt to record a detection reservation or quota-exhausted signal. In this version only tests call this entry; the host records its own signals through an internal writer without this refusal.",
+      "common_causes": "The submitted planning signal used a kind reserved for the host's detection planner.",
+      "handling": "Let the host evaluate the detection suggestion and account for its quota. Do not submit a replacement reservation or exhaustion signal."
     },
     "policy_detection_time_invalid": {
       "category": "error",
@@ -13194,12 +13194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy detection time invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Detection planning received a zero evaluation timestamp and could not preview its signals. No path in this version emits it: the cadence check at the start of the same evaluation refuses a zero time first with invalid_policy_time.",
+      "common_causes": "None in this version. An evaluation time that reads zero after the cadence check accepted it would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Check the evaluation clock and driver status. After recovery verify positive evaluation time and restored planning state before scheduling further detections."
     },
     "policy_dispatch_admission_missing": {
       "category": "error",
@@ -13214,12 +13214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch admission missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not obtain an admission record required to interpret or settle a policy dispatch. No path in this version emits it: the event contract refuses an admitted or completed dispatch record without its admission, both when it is written and when it is read back, and a settlement checks the run's dispatch before it looks up the admission time.",
+      "common_causes": "None in this version. A dispatch or event without admission details, or an admission-time lookup that finds no matching dispatch with a receipt, would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Check the intent, admission, lease and execution records. If host_halted is true, reconcile them after restart before resuming; never infer nonexecution or resend blindly."
     },
     "policy_dispatch_clock_identity_conflict": {
       "category": "error",
@@ -13234,12 +13234,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch clock identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a dispatch clock already existed for a new admission or disagreed with the recorded admission time. No path in this version emits it: a repeated decision is refused with policy_decision_identity_conflict before its clock is stored, and both admission times come from the same admission record.",
+      "common_causes": "None in this version. A decision already in the clock map when it is admitted, or a clock whose admission time differs from the admission record at settlement, would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Preserve any host_halted=true receipt. After restart compare the admission, lease and execution records before resuming; do not dispatch again. The clocks are held in memory only, so the conflicting ones cannot be compared after a restart."
     },
     "policy_dispatch_clock_missing": {
       "category": "error",
@@ -13274,12 +13274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch clock regressed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted during settlement because it could not derive a valid runtime from the dispatch clock and timing adjustments.",
+      "common_causes": "Elapsed time was negative, or switch or pacing deductions exceeded the available time or could not be represented.",
+      "handling": "Check any host_halted=true receipt. After restart check the admission, how the start settled the run or whether it left the dispatch open, and the task effects; never rerun on this basis. The clock's monotonic start and the switch and pacing adjustments are held in memory only and are gone after the restart."
     },
     "policy_dispatch_completion_incomplete": {
       "category": "error",
@@ -13414,12 +13414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch not pinned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not complete a policy dispatch because its catalog generation was not pinned for that decision. No path in this version emits it: an admitted dispatch is pinned when it is applied or recovered and keeps its pin until it completes.",
+      "common_causes": "None in this version. A pin missing when completion data is read or a completion event is applied would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Reconcile the catalog generation, decision and existing completion. If host_halted is true, verify after restart that the dispatch was completed; do not rerun the task."
     },
     "policy_dispatch_order_corrupt": {
       "category": "error",
@@ -13454,12 +13454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch sequence conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A new dispatch intent would reuse an occupied ledger sequence in the dispatch order index. No path in this version emits it: a ledger sequence belongs to one record, and the same intent applied again is refused first with policy_decision_identity_conflict.",
+      "common_causes": "None in this version. A sequence already indexed for a decision identity that had not been seen would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Compare both intent records. If host_halted is true, verify the restored order and leases after restart before allowing another dispatch."
     },
     "policy_dispatch_snapshot_invalid": {
       "category": "error",
@@ -13494,12 +13494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch state incomplete.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find the dispatch state required to read an execution or finish a completion. No path in this version emits it: the decision is taken from that same dispatch map, or was found in it a step earlier, under one lock.",
+      "common_causes": "None in this version. A decision selected for settlement but absent from the in-memory dispatch map would cause it; the map would then contradict itself.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Reconcile the intent, admission and any execution or completion. If host_halted is true, verify restored state after restart and do not repeat the task."
     },
     "policy_dispatch_unknown": {
       "category": "error",
@@ -13514,12 +13514,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy dispatch unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find a tracked dispatch for a policy decision. No path in this version emits it: a run exists only for an admitted dispatch, a run whose dispatch is unknown is refused at its start with policy_run_dispatch_unknown, and an open dispatch is never pruned. Met while an execution is committed, a worker run's registration ends or an abandoned run is cleaned up, it would halt the Runtime; met while a start reads its open dispatches, it would fail the start.",
+      "common_causes": "None in this version. A decision absent from the dispatch map while its run is open or being settled would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Check the operation, intent, lease and execution history. After a halt verify restored dispatches and abandoned runs before continuing; do not infer nonexecution or repeat work."
     },
     "policy_evaluation_measurement_overflow": {
       "category": "error",
@@ -13641,12 +13641,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host attempted to commit an execution to a dispatch that already had one. No path in this version emits it: under the same lock, an execution already recorded is replayed, or refused with policy_execution_identity_conflict, before any commit.",
+      "common_causes": "None in this version. An execution slot already populated when commit begins would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke. Preserve the old and new execution and completion records and report the duplicate commit. The live path halts the Runtime; verify restored state after restart without repeating the run."
     },
     "policy_execution_identity_conflict": {
       "category": "error",
@@ -13661,12 +13661,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The supplied execution result or failure identity conflicted with the execution already recorded for the decision. No path in this version emits it: each dispatch's run is settled once, and the reconciliation records an outcome only for a run that no worker holds and that has no execution yet.",
+      "common_causes": "None in this version. A second settlement whose input does not match the recorded outcome, or whose failure code or identity disagrees with the stored failure, would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Reconcile the original execution, budget rewrite and failure identity. If host_halted is true, verify the restored record after restart; do not submit another result or rerun."
     },
     "policy_execution_lifecycle_invalid": {
       "category": "error",
@@ -13681,12 +13681,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution lifecycle invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not apply an execution record at the dispatch's current lifecycle stage. In this version only a replay of stored records can meet it: a start that replays the record fails, and a request that rebuilds the dispatch history, such as a decision page, or a re-alignment after a failed append halts the Runtime. A live commit is refused earlier with policy_dispatch_not_admitted.",
+      "common_causes": "The dispatch was not admitted, or recovery encountered another execution where it expected the first one.",
+      "handling": "Check the admission, execution sequence and completion. The record stays in the ledger, so a restart does not clear it: a start that replays it fails again, and so does the read that halted the Runtime. Keep the state root and report a defect; do not repeat the task or edit the ledger."
     },
     "policy_execution_outcome_missing": {
       "category": "error",
@@ -13701,12 +13701,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution outcome missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The dispatch lacked the execution outcome needed for completion, replay or policy state projection. No path in this version emits it: a completion without an execution is refused first with policy_dispatch_completion_incomplete, and the other readers take only dispatches that already have an execution.",
+      "common_causes": "None in this version. A completed dispatch with no execution in memory, or a completion requested before the execution was recorded, would cause it; that breaks an internal invariant.",
+      "handling": "Seeing it means an internal invariant broke: report a defect. Check execution and completion history. If host_halted is true, verify restored dispatch state after restart; do not infer that the task never ran."
     },
     "policy_execution_record_mismatch": {
       "category": "error",
@@ -13721,12 +13721,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution record mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An execution record or its condition did not match the policy settlement rules for that run. In this version only a replay of stored records can meet it: a start that replays the record fails, and a re-alignment after a failed append halts the Runtime. A live settlement commits the record it has just computed under the same lock and gives no condition to a stopped run or an ineligible failure.",
+      "common_causes": "The stored record differs from the settlement this version recomputes for it, for example because it was written under other settlement rules, or a stored failure carries a condition it is not eligible for.",
+      "handling": "Compare the original result, condition, sensitivity, runtime and reservation with the settlement rules of the running version. A restart of the same version replays the same record and fails again, so keep the state root and report a defect. Do not replay work or edit the ledger."
     },
     "policy_execution_recovery_conflict": {
       "category": "error",
@@ -13761,12 +13761,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy execution recovery outcome conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The reconstructed execution did not match the recovered task outcome under the applicable runtime budget rules. No path in this version emits it: the record is built from the same input, runtime and budget rule that it is then compared with.",
+      "common_causes": "None in this version. A success, failure or stop identity that differs, or a budget rewrite inconsistent with the reported result, would cause it; the reconstruction would then contradict itself.",
+      "handling": "Seeing it means an internal invariant broke. Preserve terminal, timing and budget evidence and report the inconsistent reconstruction. Startup isolates this run; after any online halt verify settlement after restart without replay."
     },
     "policy_execution_time_overflow": {
       "category": "error",
@@ -13821,12 +13821,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy fact position mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The dispatch facts did not match the admission snapshot or referred to a position beyond the ledger head.",
+      "common_causes": "None expected in this build: a submitted intent must equal the one the host evaluated, the host rebuilds the context from that intent, and the ledger head never falls below an evaluated position. Seeing it means an internal invariant broke. The earlier trusted-context check normally excludes a caller-supplied position or snapshot mismatch.",
+      "handling": "Compare the trusted evaluation with the ledger head. Report inconsistent host-generated coordinates and obtain a fresh evaluation before another admission."
     },
     "policy_facts_stale": {
       "category": "error",
@@ -13921,12 +13921,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy fencing mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Dispatch validation rejected the owner epoch or found that the intent did not require fencing.",
+      "common_causes": "None expected in this build: every evaluated intent requires fencing, and a submitted intent must equal the evaluated one. The host checks stale caller epochs earlier and uses its current owner for the inner validation.",
+      "handling": "Treat it as a broken internal invariant, not as a stale caller. Preserve and report any mismatch in the host-built context before another admission; do not bypass lease checks."
     },
     "policy_identifier_issue_failed": {
       "category": "error",
@@ -13981,12 +13981,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy input position unavailable.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The requested policy input position was zero or beyond the latest ledger sequence.",
+      "common_causes": "The caller requested a point the ledger had not reached. A zero position is refused earlier as invalid_policy_input_position or strategic_report_invalid, so this code for zero would mean that check was bypassed.",
+      "handling": "Read the current ledger head and select an available positive position before requesting a projection."
     },
     "policy_inputs_unconfigured": {
       "category": "error",
@@ -14021,12 +14021,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy instance dispatch conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not maintain a unique active dispatch and ownership generation for an instance.",
+      "common_causes": "Workload projection found duplicate admissions, or worker registration or release conflicted with the current run or exhausted its generation counter. Admission normally refuses a second dispatch on a held instance, so any of these means the host's own bookkeeping broke.",
+      "handling": "Any of these errors halts the host, the workload projection's included; preserve the records and report it. After restart reconcile the in-flight decision, worker and lease before permitting any new work on the instance."
     },
     "policy_instance_metadata_untrusted": {
       "category": "error",
@@ -14041,12 +14041,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy instance metadata untrusted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The configured policy instance aliases did not exactly match the host's registered instances.",
+      "common_causes": "An alias was present only in the policy snapshot or only in the active registry. The configuration check of every start and live instance change refuses that first as policy_instance_set_mismatch, and a live change replaces both sets under one lock, so none is expected in this build.",
+      "handling": "Seeing it means an internal invariant broke: the two sets differ in memory. Keep the configuration and the registered instance list and report it; a start builds both sets from the configuration again."
     },
     "policy_instance_seed_encode_failed": {
       "category": "error",
@@ -14101,12 +14101,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy intent catalog mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The dispatch intent did not match the active task declaration or its admission requirements.",
+      "common_causes": "The configured expected duration of a fact refresh changed between evaluation and admission, or a configured catalog's instance override gives the task another load_profile than the task declares. The operation, procedure, yield points, limits, urgency, approvals, activity profile and instance scope are checked too, but the evaluation takes them from the same catalog or keeps them in range, so they normally pass.",
+      "handling": "Compare the submitted expected duration, operation, yield points, workload, limits and approval references with the active declaration. Resolve any difference and let policy issue a new intent; do not alter the old one. A load_profile override that differs is refused at every attempt: set it to null or to the task's own value in the catalog."
     },
     "policy_lease_result_invalid": {
       "category": "error",
@@ -14181,12 +14181,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy outcome identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not construct a valid scheduling outcome identity for a terminal event.",
+      "common_causes": "The terminal sequence was zero or a decision, catalog task or instance label was invalid. None is expected in this build: recording the dispatch intent already checks those labels, and the terminal sequence comes from a recorded event.",
+      "handling": "Seeing it means an internal invariant broke: preserve the records, check terminal and admission links and report it. If host_halted is true, verify the reconstructed identity after restart before using the outcome; do not replay the task."
     },
     "policy_outcome_projection_mismatch": {
       "category": "error",
@@ -14201,12 +14201,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy outcome projection mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger projection did not cover the task terminal or disagreed with the expected scheduling outcome.",
+      "common_causes": "The result projected from the ledger differed from the host's cached scheduling outcome, although both come from the same recorded terminal. A position before the terminal is refused earlier as outcome_projection_not_ready and another terminal identity by the ledger projection itself, so neither is expected here.",
+      "handling": "Compare the terminal and projected result with the cached scheduling outcome. If host_halted is true, verify the restored projection after restart before scheduling dependents."
     },
     "policy_outcome_replay_order_conflict": {
       "category": "error",
@@ -14221,12 +14221,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy outcome replay order conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not order completed runs or apply a distinct scheduling outcome in increasing terminal order for a task and instance.",
+      "common_causes": "Two completed runs had equal admission order, or a different incoming result had no newer terminal sequence. Neither is expected in this build: a repeated intent sequence is refused earlier as policy_dispatch_sequence_conflict, and a task runs once at a time on an instance, so its next result has a later terminal.",
+      "handling": "Seeing it means an internal invariant broke: check the admission and terminal ordering for the pair and report it. If host_halted is true, reconcile the rebuilt history after restart before using the latest result."
     },
     "policy_outcome_snapshot_changed": {
       "category": "error",
@@ -14241,12 +14241,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy outcome snapshot changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy outcome snapshot changed between collection and validation during an evaluation.",
+      "common_causes": "The catalog generation, referenced outcome keys or relevant completed runs changed before the guarded recheck. Dispatch admission makes the same check, but captures and rechecks under one policy lock, so no change is expected there.",
+      "handling": "Let the driver resample within its limit; past it the round is given up and evaluated again at its next trigger. If a dispatch admission was denied with it, an internal invariant broke: preserve the intent and report it."
     },
     "policy_outcome_terminal_invalid": {
       "category": "error",
@@ -14261,12 +14261,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy outcome terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The unique completion event selected for scheduling lacked the expected semantic task payload.",
+      "common_causes": "The matching task completion had a payload variant the scheduling outcome reader could not interpret. None is expected in this build: a successful run's terminal payload is checked first (policy_run_receipt_terminal_mismatch), and the only other completion payloads, from Lab debug runs and evidence exports, carry no scheduled run's lease. Seeing it means an internal invariant broke.",
+      "handling": "Preserve the recorded task terminal, admission and links and report the unexpected payload. After a halt verify recovered state before trusting the projection; never repeat the task."
     },
     "policy_outcome_terminal_not_unique": {
       "category": "error",
@@ -14342,12 +14342,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.13",
-      "description": "ROUT-L RL-1b: the scheduler workbench composes the rules, and policy.resources.pools gives a reading for a pool that no composed game declares. The reading is left out of every evaluation, so the other instances are scheduled as before; recorded once per pool.",
-      "common_causes": "A game's schedule.json that declared the pool was removed or changed, or its instances are no longer configured, while the configuration still gives the pool's reading.",
-      "handling": "Remove the reading from policy.resources.pools, or restore the pool in the game's schedule.json."
+      "description": "The composed schedule did not declare a configured pool, so its reading was left out of standard-pack evaluation. It is reported once per pool while the Runtime runs.",
+      "common_causes": "A game's schedule.json that declared the pool was removed or changed, or its instances are no longer configured, while policy.resources.pools still gives a reading for it.",
+      "handling": "Check pool_id against the composed declarations. Remove its reading from policy.resources.pools, or restore the pool in the game's schedule.json if the reading should contribute; other scheduling can continue."
     },
     "policy_reason_chain_mismatch": {
       "category": "error",
@@ -14382,12 +14382,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy recompute position regressed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger head read after settlement was behind the scheduling projection's position.",
+      "common_causes": "The latest sequence returned for recomputation was lower than the position already used to project this outcome. The ledger head only advances, so none is expected in this build and seeing it means an internal invariant of the ledger or host broke.",
+      "handling": "Check the original settlement and both ledger positions and report them. If host_halted is true, verify restored ordering after restart; do not repeat the completed task."
     },
     "policy_recompute_projection_invalid": {
       "category": "error",
@@ -14422,12 +14422,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy recovery failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not reconstruct or reconcile required policy history from ledger records and saved control values.",
+      "common_causes": "A history read failed or yielded missing or inconsistent records, or saved values did not match the reconstructed control state.",
+      "handling": "Preserve ledger and control evidence and check the operation. At a start the Runtime does not start: a failed read can pass at the next start, but records that do not match are refused at every start, so report them and do not edit the ledger. If a running host halted, verify recovered decisions and outstanding leases after restart before dispatch. Only an on-demand history read names the ledger's own error, as its caused_by link."
     },
     "policy_resource_metadata_untrusted": {
       "category": "error",
@@ -14442,12 +14442,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy resource metadata untrusted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Policy input validation found an instance assigned to a host missing from the resource snapshot.",
+      "common_causes": "A configured instance referred to a host identifier absent from the declared host list. The configuration check of every start and live instance change refuses that first as policy_instance_host_unknown, so none is expected in this build and seeing it means an internal invariant broke.",
+      "handling": "Keep the configuration and report it. Check each policy instance's host_id against policy.resources.hosts with actingd check-config before another policy projection."
     },
     "policy_retry_backoff_active": {
       "category": "error",
@@ -14563,12 +14563,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run catalog identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The catalog loaded for the scheduled run did not match the generation stored in its context.",
+      "common_causes": "Not expected in this version: loading a generation already checks its hash, ID, version and source hashes, and a live run first requires the pinned generation to match its context (policy_run_not_admitted). Seeing this means an internal invariant broke.",
+      "handling": "Keep the dispatch records and the stored generation and report the defect. Compare the pinned and loaded generations with the dispatch history. If host_halted is true, verify restored catalog bindings after restart before resuming without replay."
     },
     "policy_run_completed_context_mismatch": {
       "category": "error",
@@ -14583,12 +14583,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run completed context mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A completed run replay failed to match the stored dispatch, admission or final pin state.",
+      "common_causes": "Not expected in this version: the host has just confirmed that the dispatch completed, completion removes its catalog pin, and the event data and admission were already compared with the context before the run started. Seeing this means an internal invariant broke.",
+      "handling": "Keep the dispatch records and report the defect. Compare the saved context, completion and catalog pin. If host_halted is true, verify replay after restart without reexecuting the task."
     },
     "policy_run_context_mismatch": {
       "category": "error",
@@ -14603,12 +14603,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run context mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The live run context disagreed with the dispatch data or admission held for that decision.",
+      "common_causes": "Not expected in this version: one admission creates both the dispatch record and the run context from the same intent, reason chain and admission, and a differing admission record is refused first (policy_budget_receipt_mismatch). Seeing this means an internal invariant broke.",
+      "handling": "Keep the dispatch, admission and lease records and report the defect. Reconcile the run context, admission and lease. If host_halted is true, verify restored dispatch and execution history after restart before deciding whether any work remains."
     },
     "policy_run_decision_mismatch": {
       "category": "error",
@@ -14643,12 +14643,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run dispatch unknown.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find the dispatch named by a policy run context.",
+      "common_causes": "Not expected in this version: the context and its dispatch record come from one admission, and an admitted dispatch is never pruned from the tracked history. Settlement and completed replay refuse a missing decision first, with policy_dispatch_unknown. Seeing this means an internal invariant broke.",
+      "handling": "Keep the run context and dispatch records and report the defect. Compare the run context with the original intent, admission and completion; do not issue a duplicate run. The settlement that follows can halt the Runtime with policy_dispatch_unknown; if it does, check the dispatch history and lease after restart before further work."
     },
     "policy_run_execution_identity_mismatch": {
       "category": "error",
@@ -14663,12 +14663,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run execution identity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The instance validated for execution differed from the instance or backend provenance resolved earlier for the scheduled run.",
+      "common_causes": "Not expected in this version: the resolved instance was already compared with the lease (policy_run_lease_instance_mismatch), and the second read uses the lease's instance. Provenance is set only when an instance is registered; endpoint rebinding leaves it alone. Seeing this means an internal invariant broke.",
+      "handling": "Keep the registration and admission records and report the defect. Check registration, provenance, admission and lease cleanup; do not reuse the stale context."
     },
     "policy_run_failure_severity_ambiguous": {
       "category": "error",
@@ -14723,12 +14723,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run failure terminal conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Failure settlement found conflicting task terminals or an unsupported cancellation terminal for the scheduled run.",
+      "common_causes": "Multiple terminals matched or a single cancellation event appeared. Neither is expected in this version: a second terminal for a run is refused before it is written (contained_task_terminal_already_committed), and the scheduled path records cancellation as a failure terminal. Seeing this means an internal invariant broke.",
+      "handling": "Keep the run's records and report the defect. Compare all linked terminals with the request failure and release. If the host halted, verify the unresolved run after restart and do not replay it."
     },
     "policy_run_failure_terminal_invalid": {
       "category": "error",
@@ -14743,12 +14743,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run failure terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The sole failed-task event did not contain the committed semantic failure needed to settle the scheduled run.",
+      "common_causes": "Not expected in this version: the event contract refuses a failed terminal without an outcome before it is recorded (invalid_task_terminal), and the ordinary failed-task records of Lab debug runs and evidence exports carry no lease link, so this lookup cannot select them. Seeing this means an internal invariant broke.",
+      "handling": "Keep the run's records and report the defect. Inspect the failed event, result and original receipt. If the host halted, verify the reconstructed failure after restart; do not rerun it."
     },
     "policy_run_failure_terminal_mismatch": {
       "category": "error",
@@ -14803,12 +14803,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run identity missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host lacked a required run, request, correlation, instance or lease link in scheduling history.",
+      "common_causes": "An intent or completion lacked required links, or a lease grant or task terminal did not carry its required identifier.",
+      "handling": "Compare the complete intent, grant, task and terminal chain. If the Runtime did not start, restarting does not help: every start reads the same records, so keep the ledger and report the defect. If it started, check the runs it isolated. If host_halted is true, verify unresolved settlements after restart without replay."
     },
     "policy_run_lease_fact_not_unique": {
       "category": "error",
@@ -14843,12 +14843,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run lease instance mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduled instance resolved to a different identifier from the instance covered by the lease.",
+      "common_causes": "Not expected in this version: an alias gets another identifier only when its instance is removed and added again, and a removal is refused while the instance has a registered policy run or holds a lease. Seeing this means an internal invariant broke.",
+      "handling": "Keep the lease and registration records and report the defect. Verify the alias, registered identity and lease release; do not reuse this lease."
     },
     "policy_run_not_admitted": {
       "category": "error",
@@ -14863,12 +14863,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run not admitted.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The run context's dispatch was not in the admitted state or was not pinned to the context's catalog generation.",
+      "common_causes": "Not expected in this version: admission marks the dispatch admitted and pins its catalog before it creates the run context, each context is run once, and settling a dispatch that already has its record returns that record first. Seeing this means an internal invariant broke.",
+      "handling": "Keep the dispatch, admission and completion records and report the defect. Check admission, catalog pin and any existing completion. Do not dispatch this run again; reconcile earlier task effects before another run."
     },
     "policy_run_outcome_declaration_mismatch": {
       "category": "error",
@@ -14963,12 +14963,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run receipt terminal mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduled completion receipt could not be matched to one consistent successful task terminal in the ledger.",
+      "common_causes": "The run had zero or multiple matching terminals, or the recorded result, event identity or request links differed. None of these is expected in this version: a completed run commits one terminal, its receipt names that terminal, and a second one is refused (contained_task_terminal_already_committed). Seeing this means an internal invariant broke.",
+      "handling": "Keep the receipt and the run's records and report the defect. Compare the receipt and all matching task terminals. If host_halted is true, verify recovered terminal and release records after restart without replaying work."
     },
     "policy_run_receipt_terminal_missing": {
       "category": "error",
@@ -15083,12 +15083,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run task request not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery could not identify exactly one task request from which to time a scheduled run.",
+      "common_causes": "No matching request was found or multiple matching requests were found among Lab requests or the scheduler fallback. Neither is expected in this version: each scheduled run records its request once, under a newly issued request ID, before any terminal. Seeing this means the run's records are incomplete or an internal invariant broke.",
+      "handling": "Keep the ledger and report the defect. Compare the request and terminal links. Inspect isolated runs at startup; after an online halt verify the recovered timing evidence without replaying work."
     },
     "policy_run_terminal_conflict": {
       "category": "error",
@@ -15103,12 +15103,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Recovery found competing task terminals or a terminal kind it could not use to reconstruct the scheduled outcome.",
+      "common_causes": "Multiple events matched the run, or settlement found a lone cancellation instead of a completion or failure. Neither is expected in this version: a second terminal is refused before it is written (contained_task_terminal_already_committed), and a stopped scheduled run records a failure terminal. Seeing this means an internal invariant broke.",
+      "handling": "Keep the ledger and report the defect. Compare all terminal links and the lease end. If the Runtime did not start, a completed run's terminals conflict and restarting does not help: every start reads the same records. If it started, check startup isolation; if the host halted, verify reconstructed outcomes after restart without repeating the task."
     },
     "policy_run_terminal_disposition_missing": {
       "category": "error",
@@ -15143,12 +15143,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not interpret a recovered task terminal as the semantic result required for that run.",
+      "common_causes": "A failure lacked a committed failure outcome, or a completion lookup returned a nonsemantic or unexpected task fact. Neither is expected in this version: the event contract refuses a failed terminal without an outcome (invalid_task_terminal), scheduled runs write only semantic terminals, and completion lookups read only runs settled as successful. Seeing this means an internal invariant broke.",
+      "handling": "Keep the ledger and report the defect. Inspect the stored terminal and run links. If the Runtime did not start, a completed run's terminal is invalid and restarting does not help: every start reads the same records. If it started, check isolated startup decisions; after a host halt verify recovered settlements before allowing more work without replay."
     },
     "policy_run_terminal_missing": {
       "category": "error",
@@ -15183,12 +15183,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal not unique.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Online settlement selection found more than one task terminal matching the same scheduled run.",
+      "common_causes": "The matching completion, failure and cancellation events totaled at least two. This is not expected in this version: a second terminal for a run is refused before it is written (contained_task_terminal_already_committed). Seeing this means an internal invariant broke.",
+      "handling": "The whole Runtime halts, not only the reconciliation, and host_halted is true. Keep the run's records and report the defect. Compare terminal and release links; after restart check whether the run was isolated with policy_run_terminal_conflict and its instance paused before further work. Do not repeat the task."
     },
     "policy_runtime_contract_invalid": {
       "category": "error",
@@ -15203,12 +15203,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy runtime contract invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy host could not build or validate the internal lease request for a proposed dispatch.",
+      "common_causes": "Normally none in this build: the instance alias passed the same check when it was registered, the actor and source are fixed allowed values and the evaluation time is never zero. If it appears, an internal invariant broke while the request was generated.",
+      "handling": "Preserve the generated request details, instance and admission time and report any validation inconsistency. If the driver stopped, verify current admissions and request construction after restart before allowing new work."
     },
     "policy_scheduling_outcome_capacity_exceeded": {
       "category": "error",
@@ -15303,12 +15303,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy settlement missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host halted because a non-stopped policy execution had no latest settlement for its task and instance.",
+      "common_causes": "Normally none: a recorded run that was not stopped is itself a settlement of its pair, and pruning keeps each pair's latest one. Its absence means an internal invariant of the in-memory dispatch projection broke.",
+      "handling": "After restart reconcile the execution, completion and latest pair settlement before using facts or allowing another run. Do not replay the task for missing facts."
     },
     "policy_settlement_outcome_overflow": {
       "category": "error",
@@ -15363,12 +15363,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy task missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not find the task or instance-specific refresh binding required by a policy decision.",
+      "common_causes": "The instance was removed, or its recognition package was unbound, after an evaluation requested its fact refresh and before the driver reached that dispatch. The catalog lookups read the same compiled generation the dispatch came from, so a missing task there would mean an internal invariant broke.",
+      "handling": "With operation admit_policy_dispatch the policy driver ended and the Runtime stopped: check whether the instance still exists and has a recognition package bound, then let a fresh evaluation decide after restart. Any other operation is a catalog lookup: keep the catalog generation and report the invariant failure, and after any halt verify restored dispatch references before resuming."
     },
     "policy_task_paused": {
       "category": "error",
@@ -15405,12 +15405,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy task request invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not construct or validate a contained task request for scheduled work.",
+      "common_causes": "Normally none in this build: configured, composed and refresh requests are all built by constructors that apply the same checks, and a refresh is requested only after its package was read at that path. If it appears, a request bypassed those constructors or another internal invariant broke.",
+      "handling": "Keep the bound package path and the task request and report the invariant failure. If building the refresh request failed, the policy driver ended and the Runtime stopped. Reconcile any admission and lease release before requesting fresh work; do not reuse a stale run context."
     },
     "policy_task_request_origin_mismatch": {
       "category": "error",
@@ -15445,12 +15445,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy time overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not derive a scheduling deadline for reconciliation, cooldown, randomized start or a skipped evaluation.",
+      "common_causes": "Normally none in this build: the cadence intervals are built-in defaults and the random delay and evaluation retry interval are range-checked settings, so adding them to the current time does not overflow. The reconciliation guard also checks for missing history, but initial full recomputation normally sets that time first.",
+      "handling": "Keep the failure record and the system clock reading of that time and report the invariant failure. After a driver stop verify restored cadence and outstanding decisions before admitting work."
     },
     "policy_trusted_context_mismatch": {
       "category": "error",
@@ -15465,12 +15465,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy trusted context mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The submitted intent or reason chain differed from the host's retained evaluation for the same decision.",
+      "common_causes": "Normally none in this build: the only caller is the daemon's policy driver, which hands back the intent and reason chain of the evaluation the host just retained, and no client request carries an intent. A difference means a decision changed inside the Runtime between evaluation and admission.",
+      "handling": "Keep the refusal record with its decision identifier and report the invariant failure. Let a fresh host evaluation decide new work; do not replay the old decision."
     },
     "pool_fact_invalidation_binding_missing": {
       "category": "error",
@@ -15505,12 +15505,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports ppocr diagnostic invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host rejected a PPOCR node placement report before opening its diagnostic artifact stream.",
+      "common_causes": "Normally none in this build: the built-in PPOCR provider applies the same check before it returns a report, so a failing one never reaches the host. The check covers the report identity, provider and node details and the diagnostic bounds.",
+      "handling": "Preserve the report, check its schema, provider and node counts and report the invariant failure. If the Runtime halted, verify retained diagnostics and the original operation after restart without repeating inputs."
     },
     "ppocr_diagnostic_verified_event_missing": {
       "category": "error",
@@ -15585,12 +15585,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports preempted transfer remained destructive.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A lease holder's handover check was still deferred by the scheduler when the host expected no unfinished step or lend on that lease. It can appear with no preemption request waiting.",
+      "common_causes": "At the start or end of the holder's input or application command a destructive step was still open on the lease, or the lease was still marked lent. A step is closed, or its own failure reported, before the end check, and a lend ends with its external step, so this normally means an internal invariant broke.",
+      "handling": "Preserve the queue and active lease evidence. Check the holder, current step and lending state. After a halt verify ownership and the last input result after restart before another transfer or action."
     },
     "preemption_active_lease_missing": {
       "category": "error",
@@ -15645,12 +15645,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure binding digest mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The dispatch's procedure digest did not match the resolved manifest binding after its operation and yield points were checked.",
+      "common_causes": "Normally none in this build: the digest is derived only from the procedure reference, operation and yield points, which have just matched, and the intent must equal the host's own evaluation. A mismatch means the digest was computed or kept wrongly. Fresh admission checks for a missing digest earlier while building the event.",
+      "handling": "Keep the refusal record with its decision identifier and the catalog version and report the invariant failure. Let a fresh evaluation decide; never substitute a digest or replay the old intent."
     },
     "procedure_binding_digest_missing": {
       "category": "error",
@@ -15685,12 +15685,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure binding encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not encode the validated procedure descriptor for its binding digest. Its string fields normally serialize directly.",
+      "common_causes": "The JSON encoder returned an error for the binding domain, procedure reference, operation and ordered yield points. These are normally serializable strings. For a configured binding the daemon reports procedure_binding_invalid instead of this code.",
+      "handling": "This build drops the encoder's text. Keep the reported code and operation and the configuration or composed rules in use, and report the invariant failure. If startup or refresh stopped, verify the selected catalog and installed bindings after recovery before dispatch."
     },
     "procedure_binding_event_invalid": {
       "category": "error",
@@ -15725,12 +15725,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure decision identity duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The manifest binder encountered the same original decision identifier twice in one evaluation. This ends the policy driver and stops the Runtime.",
+      "common_causes": "Normally none in this build: the evaluator selects at most one task per instance in a round, and the identifier covers the task and the instance. Two intents with one identifier mean an internal invariant broke.",
+      "handling": "The evaluation is only in memory, so keep the failure record with its code and operation and the catalog version and report the duplicate. After restart verify fresh identities before resuming; never dispatch either copy."
     },
     "procedure_decision_identity_encode_failed": {
       "category": "error",
@@ -15745,12 +15745,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure decision identity encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not encode a decision and binding digest for rebinding. Both inputs are normally serializable strings; this failure ends the policy driver and stops the Runtime.",
+      "common_causes": "The encoder returned an error for the two strings used to derive the new identity.",
+      "handling": "This build drops the encoder's text and the decision is only in memory. Keep the failure record with its code and operation and the catalog version and report the invariant failure. Verify fresh identity generation after restart before resuming dispatch."
     },
     "procedure_decision_identity_invalid": {
       "category": "error",
@@ -15765,12 +15765,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure decision identity invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The binder would reject a generated decision identity without its required prefix. The current generator always adds that prefix, so this guard normally cannot fire. If it did, the policy driver would end and the Runtime would stop.",
+      "common_causes": "The generator and reason-chain builder would have to disagree on the decision: prefix.",
+      "handling": "The identities are only in memory, so keep the failure record with its code and operation and the catalog version and report the internal inconsistency. Verify regenerated bindings after restart before dispatch."
     },
     "procedure_intent_already_bound": {
       "category": "error",
@@ -15785,12 +15785,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure intent already bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The binder would reject an intent that already carried a procedure digest. The current evaluator produces unbound intents, so this guard normally cannot fire. If it did, the policy driver would end and the Runtime would stop.",
+      "common_causes": "A previously bound evaluation would have to enter the binding pass again or the evaluator would have to supply a digest unexpectedly.",
+      "handling": "The evaluation is only in memory, so keep the failure record with its code and operation and the catalog version and report the duplicate binding pass. Check fresh evaluation output after restart; do not strip the digest or dispatch the copied intent."
     },
     "procedure_manifest_alias_duplicate": {
       "category": "error",
@@ -15805,12 +15805,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure manifest alias duplicate.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The procedure manifest contained a repeated reference or collided with the built-in fact refresh procedure.",
+      "common_causes": "Normally not seen in this build. A configured duplicate or reserved reference is reported as procedure_manifest_invalid, or as procedure_task_duplicate when both entries are scheduled, and the composer keeps one entry per reference. What remains is a stored composition record that was altered or damaged on disk.",
+      "handling": "Check the procedure references in standard-packs.json of the active composed generation. Keep that file and report it; while it is unchanged every start fails, so restarting alone does not help. After recovery verify the installed bindings against the active catalog."
     },
     "procedure_manifest_empty": {
       "category": "error",
@@ -15845,12 +15845,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure manifest token invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A procedure reference, operation identifier or yield point failed the manifest token rules.",
+      "common_causes": "The token was empty, exceeded 256 bytes or contained characters other than ASCII letters, digits, period, underscore, colon or hyphen. Normally not seen in this build: a configured token is reported as procedure_binding_invalid, and a composed reference first passes the catalog's stricter identifier rule. What remains is a stored composition record that was altered or damaged on disk.",
+      "handling": "Check the procedure references in standard-packs.json of the active composed generation against the character and length limits; for a configured token look for procedure_binding_invalid. Keep that file and report it; while it is unchanged every start fails. After recovery verify the active catalog and manifest before resuming dispatch."
     },
     "procedure_manifest_unconfigured": {
       "category": "error",
@@ -15865,12 +15865,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports procedure manifest unconfigured.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host had no procedure manifest for policy evaluation or a new dispatch. The scheduler can skip the cycle or deny admission before acquiring a lease. The Runtime daemon of this build does not reach it: every start with a policy installs a manifest before the first evaluation, nothing clears it afterwards, and a start without a policy evaluates nothing.",
+      "common_causes": "A program that embeds the host started it with neither a procedure manifest nor the standard pack schedule. From the daemon, the start step that installs the manifest broke its invariant.",
+      "handling": "From the daemon, treat it as a broken internal invariant: keep the failure record and the startup configuration, report the defect, and do not infer a bad catalog or package from it. In an embedding program, give the host a procedure manifest that matches its catalog, or enable the standard pack schedule, before starting it. Check a fresh evaluation before permitting dispatch. If refusal recording also halted service, verify restored bindings after restart."
     },
     "procedure_operation_mismatch": {
       "category": "error",

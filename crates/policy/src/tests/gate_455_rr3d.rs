@@ -27,9 +27,9 @@ use super::selection_catalog::{DAY_MS, HOUR_MS, NOW, instance};
 use crate::evaluator::produced_unread;
 use crate::resource_targets::SpendValues;
 use crate::{
-    CatalogDocumentSource, CatalogSources, CompiledCatalog, EvaluationFacts, FactValue,
-    GivenPoolReadings, HandedRuns, ObservedFact, PolicyCode, SCHEDULING_SCHEMA_VERSION_V2,
-    ScopeSelector, compile_catalog,
+    CatalogDocumentSource, CatalogSources, CompiledCatalog, EvaluationFacts, EvaluationTime,
+    FactValue, GivenPoolReadings, HandedRuns, ObservedFact, PolicyCode,
+    SCHEDULING_SCHEMA_VERSION_V2, ScopeSelector, compile_catalog,
 };
 
 const A: &str = "instance-a";
@@ -273,8 +273,12 @@ fn unread_pools(
         &bundle.pools.pools,
         facts,
         &GivenPoolReadings::default(),
-        &bundle.tasks.tasks,
+        (&bundle.tasks.tasks, &facts.tasks),
         handed,
+        EvaluationTime {
+            unix_ms: NOW,
+            monotonic_ms: NOW,
+        },
     )
 }
 

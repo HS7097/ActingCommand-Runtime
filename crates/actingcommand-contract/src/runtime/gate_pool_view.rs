@@ -232,6 +232,10 @@ fn pool_view_b1_a_view_asked_without_the_book_is_the_one_before() {
         (stopped(PoolBookStop::Takeover), word("takeover")),
         (stopped(PoolBookStop::OutsideInput), word("outside_input")),
         (stopped(PoolBookStop::Restart), word("restart")),
+        (
+            stopped(PoolBookStop::TurnsUncounted),
+            word("turns_uncounted"),
+        ),
         (stopped(PoolBookStop::BookUnwritten), word("book_unwritten")),
         (stopped(PoolBookStop::PastCapacity), word("past_capacity")),
         (

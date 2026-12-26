@@ -25,6 +25,13 @@
 //! - **The record rules.** A row counts only while it rests on the record the evaluation reads, and
 //!   only as long as that record does: its expiry, its age and the timeline's resets are the
 //!   record's own.
+//! - **Covering** (Workflow #522 BOOK-B4b-3, the coordinator's rulings of 12-26 on B4b). A row in force
+//!   the host marks so ([`GivenBooks::give_covering`]) holds what every run of its instance that ended
+//!   before it was last set took and gave. A run told its turns that the row holds
+//!   ([`super::covered`]) no longer leaves the key's pool unread, and a candidate a spending gate holds
+//!   that what the row holds ([`super::PoolValues::covering_row`]) would let pass, its record's reading
+//!   too low or a gain no reading showed yet all it lacks, asks for the key's reading
+//!   ([`LiftingReads`]); it is still held by the lower amount. No row is marked by itself.
 //!
 //! A capacity, a comparand, a line's reference and a consumption read from a fact read the record
 //! alone. Without a book given, every reader reads as before, byte for byte.
@@ -46,7 +53,16 @@ pub struct GivenBooks {
     /// gate or a selection document holds because a pool's amount is unknown asks for its reading.
     instances: BTreeSet<String>,
     /// By instance alias and then fact key.
-    keys: BTreeMap<String, BTreeMap<String, GivenBook>>,
+    keys: BTreeMap<String, BTreeMap<String, GivenRow>>,
+}
+
+/// One key's row as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GivenRow {
+    book: GivenBook,
+    /// Workflow #522 BOOK-B4b-3: the run that last set the row, where the row covers the runs before it
+    /// ([`GivenBooks::give_covering`]); `None` on an unmarked row.
+    covering_run: Option<String>,
 }
 
 /// What one key's row says on the record it rests on.
@@ -140,14 +156,41 @@ impl GivenBooks {
     /// same key replaces it. An instance a row is given for counts as one whose books are in use. A
     /// row is never set before the record it rests on was observed.
     pub fn give(&mut self, instance_id: &str, fact_key: &str, book: GivenBook) {
+        self.give_row(instance_id, fact_key, book, None);
+    }
+
+    /// Workflow #522 BOOK-B4b-3: [`Self::give`] of a row the host says covers the runs before it: each
+    /// run of the instance that ended was booked on it as it did, or stopped it, or does not touch the
+    /// key, so what such a run took and gave is in the row once the row was set after it was
+    /// dispatched. `last_run` is the run that last set the row, its identifier's text as the row names
+    /// it (`last_run` of a `session.book` row): the row tells its own run from another by it
+    /// ([`super::HandedRuns::note_dispatch_at`]). Only a row in force covers anything.
+    pub fn give_covering(
+        &mut self,
+        instance_id: &str,
+        fact_key: &str,
+        book: GivenBook,
+        last_run: &str,
+    ) {
+        self.give_row(instance_id, fact_key, book, Some(last_run.to_owned()));
+    }
+
+    fn give_row(
+        &mut self,
+        instance_id: &str,
+        fact_key: &str,
+        book: GivenBook,
+        covering_run: Option<String>,
+    ) {
         self.use_on(instance_id);
-        self.keys.entry(instance_id.to_owned()).or_default().insert(
-            fact_key.to_owned(),
-            GivenBook {
-                state: book.state.set_no_earlier(book.record_observed_at_unix_ms),
-                ..book
-            },
-        );
+        let book = GivenBook {
+            state: book.state.set_no_earlier(book.record_observed_at_unix_ms),
+            ..book
+        };
+        self.keys
+            .entry(instance_id.to_owned())
+            .or_default()
+            .insert(fact_key.to_owned(), GivenRow { book, covering_run });
     }
 
     /// Whether no instance's books are in use.
@@ -164,6 +207,10 @@ impl GivenBooks {
     /// on this very record and the record holds an integer. `None` reads the record as without a
     /// book.
     pub(crate) fn on(&self, fact: &ObservedFact) -> Option<GivenBookState> {
+        self.row_on(fact).map(|row| row.book.state)
+    }
+
+    fn row_on(&self, fact: &ObservedFact) -> Option<&GivenRow> {
         let (ScopeSelector::Instance { instance_id }, FactValue::Integer(_)) =
             (&fact.scope, &fact.value)
         else {
@@ -172,8 +219,18 @@ impl GivenBooks {
         self.keys
             .get(instance_id)?
             .get(&fact.fact_key)
-            .filter(|book| book.record_observed_at_unix_ms == fact.observed_at_unix_ms)
-            .map(|book| book.state)
+            .filter(|row| row.book.record_observed_at_unix_ms == fact.observed_at_unix_ms)
+    }
+
+    /// Workflow #522 BOOK-B4b-3: when the row of the key `fact` holds was last set, and by which run,
+    /// while it is in force on this record and covers the runs before it ([`Self::give_covering`]).
+    pub(super) fn covering_since(&self, fact: &ObservedFact) -> Option<(u64, &str)> {
+        let row = self.row_on(fact)?;
+        let last_run = row.covering_run.as_deref()?;
+        match row.book.state {
+            GivenBookState::InForce { as_of_unix_ms, .. } => Some((as_of_unix_ms, last_run)),
+            GivenBookState::Stopped { .. } => None,
+        }
     }
 
     /// The booked value of the key `fact` holds and when it was last set, while its row is in force
@@ -229,17 +286,17 @@ impl GivenBooks {
             let scope = ScopeSelector::Instance {
                 instance_id: instance_id.clone(),
             };
-            keys.retain(|fact_key, book| {
+            keys.retain(|fact_key, row| {
                 survives_resets(
                     resets,
                     instances,
                     &scope,
                     fact_key,
-                    book.record_observed_at_unix_ms,
+                    row.book.record_observed_at_unix_ms,
                     &mut None,
                 )
             });
-            for (fact_key, book) in keys {
+            for (fact_key, GivenRow { book, .. }) in keys {
                 let GivenBookState::InForce {
                     value,
                     spendable,
@@ -266,6 +323,58 @@ pub(crate) fn with_amount_source(mut reason: DecisionReason, booked: bool) -> De
     if booked {
         reason.outcome = reason.outcome.pool_amount_source(PoolAmountSource::Book);
         reason.detail.push_str(" pool_amount_source=book");
+    }
+    reason
+}
+
+/// Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b, question 3;
+/// `contracts/scheduling/README.md`, "Fact Refresh", *A hold its row would lift*): the pools, by id,
+/// whose readings a candidate a spending gate holds asks for. The gate read the lower of two amounts and
+/// held it; what the covering rows of these pools' keys hold ([`super::PoolValues::covering_row`]) would
+/// let it pass. It is held all the same. Empty where they would not, and without a covering row.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LiftingReads {
+    pub(crate) pools: Vec<String>,
+    /// Of these, the pools whose row alone, without the gain no reading showed, is short too: that gain
+    /// is what the candidate lacks. Of the others the record's reading alone is short.
+    pub(crate) gains: Vec<String>,
+}
+
+impl LiftingReads {
+    /// The reading of `pool_id` is asked for, for the `gain` its row holds or for its record's reading.
+    pub(crate) fn note(&mut self, pool_id: &str, gain: bool) {
+        self.pools.push(pool_id.to_owned());
+        if gain {
+            self.gains.push(pool_id.to_owned());
+        }
+    }
+
+    pub(crate) fn join(&mut self, other: &Self) {
+        self.pools.extend_from_slice(&other.pools);
+        self.gains.extend_from_slice(&other.gains);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pools.is_empty()
+    }
+}
+
+/// Workflow #522 BOOK-B4b-3: `reason` with `pool_amount_source` `book_gain_unread` when it names one of
+/// `pools`, the pools whose gains no reading showed are what the held candidate lacks
+/// ([`LiftingReads::gains`]); as it is otherwise.
+pub(crate) fn with_gain_unread(mut reason: DecisionReason, pools: &[String]) -> DecisionReason {
+    let named = reason
+        .outcome
+        .value("pool_id")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|named| pools.iter().any(|pool_id| pool_id == named));
+    if named {
+        let source = PoolAmountSource::BookGainUnread;
+        reason.outcome = reason.outcome.pool_amount_source(source);
+        reason.detail = reason.detail.replace(" pool_amount_source=book", "");
+        reason
+            .detail
+            .push_str(&format!(" pool_amount_source={}", source.as_str()));
     }
     reason
 }

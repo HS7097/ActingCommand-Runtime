@@ -2932,7 +2932,7 @@
     },
     "pool_amount_source": {
       "type": "vocab:pool_amount_source",
-      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record: book, the row in force of the pool's key in the instance's resource book. Absent for the record's reading (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\")."
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record: book, the row in force of the pool's key in the instance's resource book. Absent for the record's reading. On a hold a gain only booked would lift, book_gain_unread, whichever of the two the amount is (Workflow #522 BOOK-B4a-2 and BOOK-B4b-3, contracts/scheduling/README.md \"Pool lines\")."
     },
     "state_problem": {
       "type": "vocab:state_problem",
@@ -4411,7 +4411,7 @@
       }
     },
     "resource_book_problem": {
-      "description": "Why a stored resource book record (session.book) cannot be read whole by the version 1 format, or a row cannot be written into a book (Workflow #522 BOOK-B1, contracts/instance-fact-store.md \"Resource book facts\"). A record of any of them is read as no book: no row of it is taken.",
+      "description": "Why a stored resource book record (session.book) cannot be read whole by the book's format, or a row cannot be written into a book (Workflow #522 BOOK-B1, contracts/instance-fact-store.md \"Resource book facts\"). A record of any of them is read as no book: no row of it is taken.",
       "tokens": {
         "not_record_list": {
           "description": "The record holds no inline record_list: another value, or an artifact."
@@ -4420,7 +4420,7 @@
           "description": "The record holds no row, or its first row is no header row (row header)."
         },
         "version_unknown": {
-          "description": "The header names a schema_version other than actingcommand.resource-book.v1 (schema_version names it): a later or an unknown version, whatever members it holds."
+          "description": "The header names a schema_version other than actingcommand.resource-book.v1 and actingcommand.resource-book.v2 (schema_version names it): a later or an unknown version, whatever members it holds."
         },
         "instance_mismatch": {
           "description": "The header's instance is not the instance whose record it is (member instance)."
@@ -4432,7 +4432,7 @@
           "description": "A row lacks a member its kind holds (member names it; fact_key names the row's key when it could be read)."
         },
         "member_unknown": {
-          "description": "A row holds a member that no version 1 row of its kind has (member names it)."
+          "description": "A row holds a member that no row of its kind has in the header's version (member names it)."
         },
         "member_type_wrong": {
           "description": "A member holds another type of value than its own: a text, an integer or a timestamp in place of another (member names it)."
@@ -4441,7 +4441,7 @@
           "description": "A member holds a value of its type outside its range (member names it): an unknown state or end_reason word, a negative integer, an empty or overlong text, or a fact_key that is no reading key (resource. or inventory., never under inventory.list.)."
         },
         "row_inconsistent": {
-          "description": "A row's members contradict each other (member names the first that does): value is not base_value + gains - losses; first_run or last_run on a row of no run, or missing on a row of runs; end_reason on a row in force, or missing on an ended or held row; end_by without end_reason."
+          "description": "A row's members contradict each other (member names the first that does): value is not base_value + regenerated + gains - losses; first_run or last_run on a row of no run, or missing on a row of runs; end_reason on a row in force, or missing on an ended or held row; end_by without end_reason."
         },
         "key_duplicate": {
           "description": "Two rows name one fact_key (fact_key names it)."
@@ -4644,35 +4644,35 @@
       }
     },
     "pool_line_hold": {
-      "description": "The pool_line_hold on pool_line_held explains a scheduling restriction on a pool consumer or the end of a capped spending episode.",
-      "review": "pending",
+      "description": "The pool_line_hold on pool_line_held says why a pool's lines or its capped spending episode keep a task back in this evaluation, that such an episode ended, or that a goal's pool must be read first. A consumer here is a benefit-judged task, not a manual request, that spends the pool. While the pool's reading is at or above its trigger line (its capacity when none is written), lines under which not even the cheapest consumer's run fits from a full pool give its candidates pool_lines_unspendable instead; below the trigger line such lines still hold a candidate that would otherwise pass, as would_cross_hard_line.",
+      "review": "settled",
       "tokens": {
         "would_cross_hard_line": {
-          "description": "Outside a capped round, subtracting this run's consumption would leave less than the hard line."
+          "description": "No capped episode of the pool is under way, and the candidate would otherwise pass, but one run would take the pool's current reading below its hard line (amount_after). A pool without written lines has a hard line of 0; ending exactly on the line is allowed."
         },
         "capped_not_dispatchable": {
-          "description": "The consumer is absent from the candidates or the round passed it at a gate; gate_code identifies the gate when available."
+          "description": "A capped episode is under way, but the consumer is no candidate in this evaluation, or a later gate of its own refused it earlier in this round, which goes on without it. gate_code names that other reason when it is a registered code."
         },
         "capped_limited_spent": {
-          "description": "A task marked benefit_limited is excluded after the first round of this episode."
+          "description": "The consumer is a candidate, but it is marked benefit_limited and the episode is past its first round, the only one that lists limited tasks. A new episode can list it again."
         },
         "capped_would_cross_hard_line": {
-          "description": "Using the balance left at this position in the capped order, the run would cross the hard line and is skipped."
+          "description": "The consumer is in the round's frozen order, but the plan skips it: counted down from the reading at the round's start through the runs planned before it, its run would end below the hard line (amount_after). Unlike would_cross_hard_line, this is not judged from the current reading alone."
         },
         "capped_round_empty": {
-          "description": "Candidates exist but none qualifies for the order or fits above or at the hard line, ending the episode."
+          "description": "A new round had candidates but could list or plan none of them: too little value without the pool's cost, benefit_limited after the first round, or a run that would end below the hard line. The episode ends. Every consumer gets this reason, which by itself holds none: the candidates are then judged as outside an episode."
         },
         "capped_not_head": {
-          "description": "This consumer cannot take the current turn in the capped order, for example because another task leads or this one already ran."
+          "description": "A candidate waits behind another consumer in the capped order, named by task_id when there is one. It comes later in the order, is not needed to reach the stop line, or was already dispatched in this round; or the order does not list it, because it became a candidate later or has too little value without the pool's cost, and then it is held only if it would otherwise pass."
         },
         "capped_cap_unknown": {
-          "description": "A required capacity, balance or line value is unknown; written lines cannot be enforced or an active episode must wait for the reading."
+          "description": "The pool's capacity, its reading or the fact behind one of its lines gives no value, so its lines cannot be applied; fact_key and unknown_reason name the fact when there is one. An episode under way waits and holds all its candidates. Without an episode it holds only a candidate that would otherwise pass, and only when lines are written or the pool's row in the resource book stopped, or counts as stopped as described for goal_pool_book_stopped."
         },
         "lines_invalid": {
-          "description": "The evaluated lines violate the required order: 0 <= hard line < stop line <= trigger line <= capacity."
+          "description": "The capacity, the reading and every line have values, but the lines break the order 0 <= hard line < stop line <= trigger line <= capacity, an unwritten trigger line counting as the capacity. Candidates that would otherwise pass are held, and an episode under way ends."
         },
         "goal_pool_book_stopped": {
-          "description": "No line of a pool it consumes: a goal on a pool it produces (pool_id) bounds the turns its dispatch would be told, and the row of that pool's key in the instance's resource book (session.book) stopped, so what the goal lacks is not known; it waits for a reading of the key (fact_key, unknown_reason), which it asks for in the same round (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Task Reserves\"). A capped round passes it and goes on without it."
+          "description": "No line holds the candidate. Its dispatch would be told how many turns to run, a goal on a pool it produces (pool_id) bounds that number, and that pool's row in the instance's resource book stopped while the record it rests on is still current, so what the goal lacks is unknown until the pool is read. A row also counts as stopped when the stored book cannot be read and, though the book may still show it in force, after a write of the book failed, after the books were just turned off, or while its amount is above the constant capacity of a pool read from the same key. In a capped round it can also follow a capped_not_dispatchable reason. It arises only where resource books are in use (scheduling.resource_book.enabled, off by default) or were just turned off."
         }
       }
     },
@@ -4704,11 +4704,14 @@
       }
     },
     "pool_amount_source": {
-      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record, a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
+      "description": "Where the pool amount a reason names comes from when it is not the reading of the pool's record (book), or that a gain only booked is all the held candidate lacks (book_gain_unread), a value of pool_line_held, capped_spend, spend_line_pressed, resource_reserve_insufficient and instance_asleep_below_trigger_line, and of a basis reading of policy_no_progress (Workflow #522 BOOK-B4a-2, contracts/scheduling/README.md \"Pool lines\"). The record's reading carries none.",
       "review": "pending",
       "tokens": {
         "book": {
           "description": "The row in force of the pool's key in the instance's resource book (session.book): what the runs that succeeded since the reading booked is counted. On a spending gate it is the reading without the gains no page showed, taken where it leaves less than the reading of the pool's record does; in a basis reading, the booked value."
+        },
+        "book_gain_unread": {
+          "description": "The lower of the reading of the pool's record and the row's amount, both without a gain the row booked and no reading showed yet: with that gain the candidate would pass, so its reading is asked for (fact_refresh_requested, fact_stale), and until it is read the candidate stays held. Only on a hold: pool_line_held would_cross_hard_line, resource_reserve_insufficient, and spend_line_pressed of a candidate held as not positive (Workflow #522 BOOK-B4b-3, contracts/scheduling/README.md \"Fact Refresh\")."
         }
       }
     },
@@ -12689,66 +12692,66 @@
       }
     },
     "idle_hold": {
-      "description": "What held an instance whose idle action rests it (return_home, or auto that can only rest) from a rest it had been free for idle.return_home_min_gap_ms, the value idle_hold of instance_idle_rest_withheld: one word for each way the idle planner decides no rest, in the order it reads them; the words of a pause and of a device's member in front are the host's reading of what holds the instance (Workflow #526 rest withheld, the coordinator's ruling of 12-20, contracts/runtime-config.md \"The idle section\", since 0.12.181).",
-      "review": "pending",
+      "description": "The idle_hold on instance_idle_rest_withheld names the first thing the idle check found keeping an instance from its rest at home, once it had been free for at least idle.return_home_min_gap_ms. It covers only an idle action that can do no more than rest there (return_home, or auto without a startup package); a withheld close or stop has its own codes. idle_hold_alias, when present, names the member of a device group of several that the word is about.",
+      "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
         "enum": "IdleHold"
       },
       "tokens": {
         "paused": {
-          "description": "A scheduling pause holds the instance: its own (any stage), the global pause, or its resume's reconnect that still waits in its queue. The resume ends it."
+          "description": "The instance's own scheduling pause, in any stage, or the global pause holds it. It is also the answer when a hold ended before it could be named, and for a resume's reconnect still waiting, though a queued reconnect normally counts as use and gives no record. Another group member's pause does not give it."
         },
         "player_held": {
-          "description": "A player holds the instance or, on a device group of several, a member of its device (idle_hold_alias names it). The end of the player's hold ends it."
+          "description": "Meant for a player's hold of the instance or of a member of its device group (idle_hold_alias). This version has no way to take a player hold, both of its requests being refused as not implemented, so the word does not appear."
         },
         "person_wait": {
-          "description": "A person's wait holds the instance or another member of its device (a page only a person can deal with). A person's resume with person_dealt_with ends it."
+          "description": "An application page that only a person can deal with holds the instance or another member of its device, and no scheduling pause does. The record does not say which member waits; a resume of that member with person_dealt_with ends the wait."
         },
         "fenced": {
-          "description": "A resource fence holds the instance or, on a device group of several, a member of its device (idle_hold_alias names it). The preparation that lifts the fence ends it."
+          "description": "A resource fence that no recovery ladder is working on holds the instance itself (no idle_hold_alias), or, for the member in front of a device group of several, a member of the device is fenced in any stage (idle_hold_alias names the first, possibly this one). A preparation of the fenced member that passes its self-check lifts the fence."
         },
         "blackout": {
-          "description": "A blackout covers the instance (complete silence): no idle step runs inside it. Its end ends it."
+          "description": "A scheduling blackout covers the instance now, and no pause, person's wait or fence was found first. A blackout that has not started yet does not give this word."
         },
         "emulator_off": {
-          "description": "The instance's emulator does not run as the Runtime last read it (on, its endpoint bound); a handset has none and never reads so."
+          "description": "The Runtime's registry does not show the instance's emulator running with its endpoint bound, so no rest is tried. This is the Runtime's last reading, not a fresh look at the emulator, and a handset never gives it."
         },
         "front_unknown": {
-          "description": "A device group of several: what is in front of the device is not known (after a start, after a switch that failed before its stops were done, after a stop, launch or restart of the member in front that a request or a step of its run asked for and whose command failed, or after a scheduling pause that ended on a front the Runtime had left down, until the next switch), so none rests. Since 0.12.189 a front the Runtime left down (a switch that failed after its stops, the ladder's failed application restart, the stop at a maintenance page and the idle action's close whatever that stop's result, or a stop a request or a step asked for that succeeded) has nothing to rest and gives no record. The record goes under the device's first member in id order whose idle action is return_home."
+          "description": "Device group of several only: the Runtime does not know which member's application is in front, for example since its start, since a switch read the front and failed before its stops were done, since a stop, launch or restart command on the member in front failed, or since a pause ended on a front that was down. A front the Runtime itself left down has nothing to rest and gives no record."
         },
         "other_in_front": {
-          "description": "A device group of several: the member in front (idle_hold_alias) names an idle action that rests nothing, and the device rests only by its member in front. The record goes under the device's first member in id order whose idle action is return_home."
+          "description": "Device group of several only: another member (idle_hold_alias) is known to be in front and its own idle action rests nothing. The device rests only through its member in front, so the record stands under the first member in id order whose action is return_home."
         },
         "no_plan": {
-          "description": "No evaluated plan yet since the start: of the instance or, on a device group of several, of a member whose plan its rest reads (idle_hold_alias)."
+          "description": "No policy evaluation has completed since the Runtime started, so no plan says when work is due. On a device group of several idle_hold_alias is only the first member read, not one at fault."
         },
         "run_uncounted": {
-          "description": "The plan does not count the end of a run the policy dispatched on the instance or on such a member (idle_hold_alias): a dispatch was still open as the evaluation read its inputs, or one was opened since."
+          "description": "A plan exists but does not count the end of a run the policy dispatched on the instance, or on the group member idle_hold_alias names: the dispatch was still open when the evaluation read its inputs, or was opened later. This is read from the policy's dispatches, plan_outdated from times; neither is recorded after task_due or reading_due while the selected work stays undispatched."
         },
         "plan_outdated": {
-          "description": "The plan (on a device group of several, the earliest-evaluated member's, idle_hold_alias) was evaluated before the last idle check that found the instance in use; the next evaluation brings a plan that counts that work."
+          "description": "The plan counts every run the policy dispatched, but it was evaluated before the last idle check that found the instance or its device in use, so it may miss what that work changed. On a device group of several all the plans read come from the same evaluation, so idle_hold_alias is only the first member read, not one whose plan is older. The next evaluation after the work replaces it."
         },
         "task_due": {
-          "description": "The latest evaluation counts a task due (task_id; on a device group of several the member's, idle_hold_alias): it was selected, or its trigger is true and nothing that holds it names a later time. That is not always a task that can be dispatched now: gate_code (since 0.12.188) is the code it waits with. next_occurrence_unix_ms is the evaluation's time. Since 0.12.188 another member of the device whose every task that evaluation held for its instance's sake (instance_unavailable, instance_entry_blocked, activity_profile_missing) is not read, so its tasks give no such word. Since 0.12.189 a task due while that evaluation selected work of the instance or its device, whose dispatch takes it next, gives the word only once the instance has stayed free so for idle.return_home_min_gap_ms."
+          "description": "The latest plan counts a task (task_id) of the instance, or of the group member idle_hold_alias names, as due now: it was selected, or it is eligible with no later time named and no net-benefit, pool-line or similar hold leaving it out. gate_code, absent for a selected task, is the last reason it was not dispatched. While the evaluation has work of the device selected, the word is recorded only after that has lasted idle.return_home_min_gap_ms."
         },
         "reading_due": {
-          "description": "A fact-refresh reading of the instance (or of such a member, idle_hold_alias) is due; gate_code (since 0.12.188) is the code it waits with. Another member whose instance is so held gives no such word either. Since 0.12.189 a reading due while the latest evaluation selected work of the instance or its device, whose dispatch takes it next, gives the word only once the instance has stayed free so for idle.return_home_min_gap_ms, as a task due does."
+          "description": "No task is due, but the latest plan counts a fact-refresh reading of the instance, or of the group member idle_hold_alias names, as due now. gate_code and the delay while work is selected are as for task_due; there is no task_id."
         },
         "next_work_close": {
-          "description": "The next task or reading (next_occurrence_unix_ms; on a device group of several the earliest member's, idle_hold_alias) is closer than idle.return_home_min_gap_ms."
+          "description": "No task or reading was due at the evaluation, but the next one planned (next_occurrence_unix_ms) is nearer than idle.return_home_min_gap_ms. On a device group of several idle_hold_alias names the member whose work comes first."
         },
         "device_cannot_rest": {
-          "description": "A handset under auto: only return_home rests a handset, so auto takes no step on it."
+          "description": "The instance is a handset whose idle action is auto and which has no startup package. Only return_home rests a handset, so auto takes no step on it. This is found before every other hold, so the record says nothing about pauses, plans or due work."
         },
         "handset_unready": {
-          "description": "A handset that may not rest now (unbound, a device-link or device-state hold, its stored self-check failed, a fence, or an Android screen not known awake and fresh), as the check that would have rested it or the rest's key read it: it gave the idle stretch up, and nothing rests in it."
+          "description": "A handset under return_home gave up this idle stretch because it could not rest when the rest was decided or on the rest's key: unbound, a device-link or device-state hold, a stored self-check not passed, a fence, or an Android screen not known to be awake. It still applies after the handset recovers, until work starts a new stretch."
         },
         "failed_stop_hold": {
-          "description": "The hold of a failed idle stop of the instance holds its idle actions back, the rest among them, until its end (instance_idle_held_after_failed_stop names it)."
+          "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, since the present idle action never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
         },
         "abandoned_on_key": {
-          "description": "A rest decided in this stretch was given up on its claim's key (a pause, a blackout, a queued request, a later plan, or the device's member in front changed between the check and the key), and the next check decided it again: the stretch's rests are decided and given up in turn."
+          "description": "Unlike with every other word, this check did decide a rest. An earlier rest of the same idle stretch had been given up when its claim got the key, for example because a pause, a blackout or a queued request had come, the plan no longer left the gap, or the device's member in front had changed. The record does not say how the new rest ended."
         }
       }
     },

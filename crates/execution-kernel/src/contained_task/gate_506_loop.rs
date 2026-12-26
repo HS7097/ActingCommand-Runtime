@@ -49,6 +49,11 @@ use serde_json::{Value, json};
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::FileOptions};
 
+// Workflow #522 BOOK-B4b-1: how a package makes the turns its run is told to make, on this file's
+// device, pack and paths.
+#[path = "gate_522_book_b4b1.rs"]
+mod gate_522_book_b4b1;
+
 const LINEAR_INVALID: &str = ExecutionKernelCode::ContainedTaskLinearInvalid.as_str();
 const NOT_MET: &str = ExecutionKernelCode::ContainedTaskLoopConditionNotMet.as_str();
 const REACHED: &str = ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();

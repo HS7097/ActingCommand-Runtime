@@ -65,6 +65,8 @@ mod spend_bounded;
 // Workflow #522 BOOK-B4a-2: what the host gives of its instances' resource books, and how a key
 // with a row is read.
 mod books;
+// Workflow #522 BOOK-B4b-3: the runs told their turns that a key's row already holds.
+mod covered;
 
 use benefit::KnownBenefit;
 pub(crate) use benefit::manual_request;
@@ -72,9 +74,9 @@ pub use blackout::{
     Blackout, BlackoutEntry, BlackoutSources, BlackoutWindow, DayBoundaryDeferral, blackout_at,
     day_boundary_fit, next_blackout_start,
 };
-pub(crate) use books::with_amount_source;
 use books::with_book_keys;
 pub use books::{GivenBook, GivenBookState, GivenBooks};
+pub(crate) use books::{LiftingReads, with_amount_source, with_gain_unread};
 pub use capped::{
     CappedMemory, CappedRestore, CappedStateProblem, InstanceLineSet, InstancePoolLines,
     KeptConsumer, KeptEpisode, KeptMember, KeptRound, instance_valued_pool_ids,
@@ -83,6 +85,7 @@ pub use chain_handover::{ChainEntryHolds, ChainHandoverInputs, RestingPage};
 pub(crate) use consumption::{
     Amounts, ConsumptionAmounts, resolve as resolve_consumptions, with_values,
 };
+use covered::{CoveringRow, NotedRun};
 pub(crate) use expected_runtime::snapshot_expected_runtime;
 pub use expected_runtime::{
     ExpectedRuntime, ExpectedRuntimeSettings, ExpectedRuntimeSource, MAX_EXPECTED_RUNTIME_RUNS,
@@ -327,11 +330,16 @@ pub struct LeftOutFacts {
 /// no longer erases what an earlier one was told: the production told under a pool's gap adds up
 /// since the pool's reading ([`HandedRuns::produced_unshown`]). Bounded by what the host's journal
 /// keeps of a pair (its latest admitted dispatches); an older one is not counted.
+///
+/// Workflow #522 BOOK-B4b-3 (`contracts/scheduling/README.md`, "Pool lines", *A run its row covers*):
+/// a run the resource book row of the pool's key already holds is passed over by both rules
+/// ([`covered`]), when the host noted which run it was and when it was dispatched
+/// ([`HandedRuns::note_dispatch_at`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HandedRuns {
     /// #477 LF-1: by instance alias and then task id, the pairs whose latest noted dispatch carried
-    /// a `run_cap`, each with the time that run ended, `None` while it has not.
-    capped: BTreeMap<String, BTreeMap<String, Option<u64>>>,
+    /// a `run_cap`, each with that run.
+    capped: BTreeMap<String, BTreeMap<String, NotedRun>>,
     /// #455 RR3c and RR3d: every noted dispatch that carried `gaps_remaining` with a gap of at
     /// least 1, in the order noted (their admission's).
     told: Vec<ToldRun>,
@@ -350,8 +358,10 @@ struct ToldRun {
     place: u64,
     /// Its task's id, as the pair's task snapshot is keyed.
     task_id: String,
-    /// When its run ended, `None` while it has not.
-    ended_at_unix_ms: Option<u64>,
+    /// Workflow #522 BOOK-B4b-3: its instance, by alias.
+    instance_id: String,
+    /// Its run, with when it was dispatched and ended.
+    run: NotedRun,
     /// The turns it was told: its `run_cap`, 1 without one.
     turns: u64,
     /// Its `gaps_remaining` records of a gap of at least 1, `(effect_index, gap)`.
@@ -386,12 +396,49 @@ impl HandedRuns {
     /// the pair has none (a later dispatch handed no `run_cap` takes the place of the one that
     /// was). #455 RR3c: one that carries `gaps_remaining` there with a gap of at least 1 is kept
     /// too, with the turns it was told (its `run_cap`, 1 without one) and those gaps, after every
-    /// such dispatch noted before it, of its pair or another.
+    /// such dispatch noted before it, of its pair or another. Workflow #522 BOOK-B4b-3: it says
+    /// nothing of which run it was and when it was dispatched, so no resource book covers it
+    /// ([`Self::note_dispatch_at`]).
     pub fn note_dispatch<'r>(
         &mut self,
         task_id: &str,
         instance_id: &str,
         ended_at_unix_ms: Option<u64>,
+        reasons: impl IntoIterator<Item = &'r Outcome>,
+    ) {
+        let run = NotedRun {
+            dispatched: None,
+            ended_at_unix_ms,
+        };
+        self.note(task_id, instance_id, run, reasons);
+    }
+
+    /// Workflow #522 BOOK-B4b-3: [`Self::note_dispatch`] of the dispatch of the run `run_id`, admitted
+    /// at `dispatched_at_unix_ms`, the time its pair's task snapshot names as `last_dispatched_unix_ms`
+    /// while it is the latest: once its run ended, the row of a key the host marked so covers it
+    /// ([`covered`]). `run_id` is the run identifier's text, as the row names the run that last set it
+    /// ([`GivenBooks::give_covering`]). Without such a row it is noted as by [`Self::note_dispatch`].
+    pub fn note_dispatch_at<'r>(
+        &mut self,
+        task_id: &str,
+        instance_id: &str,
+        run_id: &str,
+        dispatched_at_unix_ms: u64,
+        ended_at_unix_ms: Option<u64>,
+        reasons: impl IntoIterator<Item = &'r Outcome>,
+    ) {
+        let run = NotedRun {
+            dispatched: Some((dispatched_at_unix_ms, run_id.to_owned())),
+            ended_at_unix_ms,
+        };
+        self.note(task_id, instance_id, run, reasons);
+    }
+
+    fn note<'r>(
+        &mut self,
+        task_id: &str,
+        instance_id: &str,
+        run: NotedRun,
         reasons: impl IntoIterator<Item = &'r Outcome>,
     ) {
         // #455 RR3e (register §1.560): its place in the order noted, the pair's latest.
@@ -426,7 +473,7 @@ impl HandedRuns {
             self.capped
                 .entry(instance_id.to_owned())
                 .or_default()
-                .insert(task_id.to_owned(), ended_at_unix_ms);
+                .insert(task_id.to_owned(), run.clone());
         } else if let Some(pairs) = self.capped.get_mut(instance_id) {
             pairs.remove(task_id);
             if pairs.is_empty() {
@@ -437,7 +484,8 @@ impl HandedRuns {
             self.told.push(ToldRun {
                 place,
                 task_id: task_id.to_owned(),
-                ended_at_unix_ms,
+                instance_id: instance_id.to_owned(),
+                run,
                 turns: run_cap.unwrap_or(1),
                 gaps,
             });
@@ -446,23 +494,25 @@ impl HandedRuns {
 
     /// #477 LF-1: whether a reading of `pool_id` observed at `observed_at_unix_ms` misses a pair's
     /// latest noted run that carried a `run_cap` (one that has not ended, or ended after the
-    /// reading), of a task of `tasks` that consumes the pool.
+    /// reading), of a task of `tasks` that consumes the pool. Workflow #522 BOOK-B4b-3: but one the
+    /// row of the pool's key covers (`covering`).
     fn consumed_unshown(
         &self,
         tasks: &[TaskSpec],
         pool_id: &str,
         observed_at_unix_ms: u64,
+        covering: Option<&CoveringRow<'_>>,
     ) -> bool {
-        self.capped
-            .values()
-            .flatten()
-            .any(|(task_id, &ended_at_unix_ms)| {
-                ended_at_unix_ms.is_none_or(|ended| ended > observed_at_unix_ms)
+        self.capped.iter().any(|(instance_id, pairs)| {
+            pairs.iter().any(|(task_id, run)| {
+                run.after(observed_at_unix_ms)
                     && tasks.iter().any(|task| {
                         task.id == *task_id
                             && task.consumes.iter().any(|effect| effect.pool_id == pool_id)
                     })
+                    && !covering.is_some_and(|row| row.covers(task_id, instance_id, run))
             })
+        })
     }
 
     /// #455 RR3c ruling 1 and RR3d ruling 2 (register §1.543, §1.548): whether a reading of
@@ -474,12 +524,15 @@ impl HandedRuns {
     /// each one's turns and `y` its task's production of the pool per run in thousandths, read as
     /// the goal term of `run_cap` reads it ([`crate::resource_targets::production_milli`]; a task
     /// that yields nothing per run, its amount pending, is passed over). Checked: an overflow
-    /// counts as reached. With one such dispatch this is RR3c's `n·y ≥ g·1000`.
+    /// counts as reached. With one such dispatch this is RR3c's `n·y ≥ g·1000`. Workflow #522
+    /// BOOK-B4b-3: what a run the row of the pool's key covers (`covering`) was told is no part of the
+    /// sum: the row holds what it gave.
     fn produced_unshown(
         &self,
         tasks: &[TaskSpec],
         pool_id: &str,
         observed_at_unix_ms: u64,
+        covering: Option<&CoveringRow<'_>>,
     ) -> bool {
         if self.told.is_empty() {
             return false;
@@ -493,9 +546,8 @@ impl HandedRuns {
             .collect::<BTreeMap<_, _>>();
         let mut sum = Some(0_u128);
         self.told.iter().any(|run| {
-            if run
-                .ended_at_unix_ms
-                .is_some_and(|ended| ended <= observed_at_unix_ms)
+            if !run.run.after(observed_at_unix_ms)
+                || covering.is_some_and(|row| row.covers(&run.task_id, &run.instance_id, &run.run))
             {
                 return false;
             }
@@ -531,7 +583,8 @@ impl HandedRuns {
     /// ([`Self::produced_unshown`]), every dispatch that sum counts. `None` when none leaves it
     /// unread. An unread episode of the pool is what these dispatches leave: it lasts until a
     /// reading observed at or after their end, and a dispatch admitted after the latest of them is
-    /// after the episode began.
+    /// after the episode began. It is asked of a pool read from rows of a list alone, which no
+    /// resource book covers a run of.
     fn unread_since(
         &self,
         tasks: &[TaskSpec],
@@ -540,21 +593,19 @@ impl HandedRuns {
     ) -> Option<u64> {
         let mut since = None::<u64>;
         for (instance_id, pairs) in &self.capped {
-            for (task_id, &ended_at_unix_ms) in pairs {
+            for (task_id, run) in pairs {
                 let consumes = tasks.iter().any(|task| {
                     task.id == *task_id
                         && task.consumes.iter().any(|effect| effect.pool_id == pool_id)
                 });
-                if consumes && ended_at_unix_ms.is_none_or(|ended| ended > observed_at_unix_ms) {
+                if consumes && run.after(observed_at_unix_ms) {
                     since = since.max(self.latest_noted(task_id, instance_id));
                 }
             }
         }
-        if self.produced_unshown(tasks, pool_id, observed_at_unix_ms) {
+        if self.produced_unshown(tasks, pool_id, observed_at_unix_ms, None) {
             for run in &self.told {
-                let counted = run
-                    .ended_at_unix_ms
-                    .is_none_or(|ended| ended > observed_at_unix_ms)
+                let counted = run.run.after(observed_at_unix_ms)
                     && tasks.iter().any(|task| {
                         task.id == run.task_id
                             && crate::resource_targets::production_milli(&task.produces, pool_id)
@@ -1774,6 +1825,20 @@ struct BookedPool<'a> {
     /// Fix round 1: the tasks, by id, whose reserve on the pool reads the spendable value: the lower
     /// of the two by the reserves' own count, which leaves the task's own dispatch out.
     reserved_by: BTreeSet<String>,
+    /// Workflow #522 BOOK-B4b-3: whether the row covers the runs before it
+    /// ([`GivenBooks::give_covering`]).
+    covers: bool,
+}
+
+/// Workflow #522 BOOK-B4b-3: the two amounts of a covering row, which say to a spending gate that holds
+/// a candidate whether a reading would lift the hold ([`PoolValues::covering_row`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CoveringAmounts<'v, 'a> {
+    /// The row's amount without a gain no reading showed, which a spending gate may count on: the
+    /// spendable value.
+    pub(crate) without_gain: &'v PoolReading<'a>,
+    /// The row's amount with such a gain, which only a reading makes good: the booked value.
+    pub(crate) with_gain: &'v PoolReading<'a>,
 }
 
 /// The pool values an evaluation reads ([`evaluation_pool_values`]), by pool id, and (#455 P2)
@@ -1859,6 +1924,22 @@ impl<'a> PoolValues<'a> {
                 .booked
                 .get(pool_id)
                 .is_some_and(|booked| booked.reserved_by.contains(task_id))
+    }
+
+    /// Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b, question 3;
+    /// `contracts/scheduling/README.md`, "Fact Refresh", *A hold its row would lift*): the two amounts of
+    /// the row of the pool `pool_id`'s key, where it covers the runs before it. No gate lets anything
+    /// through by them: it takes [`Self::spend`] or [`Self::reserve`], the lower of the record's reading
+    /// and the row's amount without a gain no reading showed. One that holds a candidate asks for the
+    /// key's reading where either of them would let it pass ([`LiftingReads`]). `None` for every other
+    /// pool.
+    pub(crate) fn covering_row(&self, pool_id: &str) -> Option<CoveringAmounts<'_, 'a>> {
+        self.values.get(pool_id)?;
+        let booked = self.booked.get(pool_id).filter(|row| row.covers)?;
+        Some(CoveringAmounts {
+            without_gain: &booked.spendable,
+            with_gain: &booked.read,
+        })
     }
 
     /// Workflow #522 BOOK-B4a-2: whether the pool `pool_id` is unknown because its key's row stopped,
@@ -1977,6 +2058,8 @@ fn evaluation_pool_values<'a>(
                     spendable: set_to(spendable),
                     spends: false,
                     reserved_by: BTreeSet::new(),
+                    covers: pool_fact(pool, facts)
+                        .is_some_and(|fact| given.books.covering_since(fact).is_some()),
                 },
             );
         }
@@ -2020,20 +2103,24 @@ impl<'a> PoolValues<'a> {
     /// unknown, `fact_stale`, for every reader of the evaluation ([`Self::unknown_reason`]), until
     /// a reading observed at or after that run's end. #455 RR3c (register §1.543): less every pool
     /// the production told under a goal's gap since its reading left unread ([`produced_unread`],
-    /// kept as [`Self::produced`]); a pool both name is unread once.
+    /// kept as [`Self::produced`]); a pool both name is unread once. Workflow #522 BOOK-B4b-3: a run
+    /// the row of the pool's key covers at `time` leaves it unread by neither ([`covered`]); `runs`
+    /// are each pair's latest dispatch, as the inputs hold them.
     fn without_unshown(
         mut self,
         pool_specs: &BTreeMap<&str, &PoolSpec>,
         facts: &EvaluationFacts,
-        tasks: &[TaskSpec],
+        (tasks, runs): (&[TaskSpec], &[TaskRuntimeSnapshot]),
         handed: &HandedRuns,
+        time: EvaluationTime,
     ) -> Self {
         let produced = produced_unread(
             pool_specs.values().copied(),
             facts,
             self.given,
-            tasks,
+            (tasks, runs),
             handed,
+            time,
         );
         let unshown = self
             .values
@@ -2042,9 +2129,19 @@ impl<'a> PoolValues<'a> {
             .filter(|pool_id| {
                 produced.contains(*pool_id)
                     || pool_specs.get(pool_id).is_some_and(|pool| {
+                        let covering =
+                            CoveringRow::of(pool, facts, self.given, (tasks, runs), time);
                         read_pool(pool)
                             && pool_record_times(pool, facts, self.given).is_some_and(
-                                |(observed, _)| handed.consumed_unshown(tasks, &pool.id, observed),
+                                |(observed, _)| {
+                                    let pool_id = pool.id.as_str();
+                                    handed.consumed_unshown(
+                                        tasks,
+                                        pool_id,
+                                        observed,
+                                        covering.as_ref(),
+                                    )
+                                },
                             )
                     })
             })
@@ -2146,13 +2243,16 @@ fn read_pool(pool: &PoolSpec) -> bool {
 /// readers take: the evaluation's pool values ([`PoolValues::without_unshown`]), a resource
 /// target's observation of its pool (`crate::resource_targets::resolve_instance_targets`) and the
 /// holdings of the needs computed from the records ([`crate::NeedsProjection`]). Workflow #522
-/// BOOK-B4a-2: and the pools whose key's row stopped (`given`), for the same readers.
+/// BOOK-B4a-2: and the pools whose key's row stopped (`given`), for the same readers. BOOK-B4b-3: but
+/// for what the runs the row of the pool's key covers at `time` were told ([`covered`]), by the
+/// catalog's `tasks` and the inputs' `runs`, each pair's latest dispatch.
 pub(crate) fn produced_unread<'p>(
     pools: impl IntoIterator<Item = &'p PoolSpec>,
     facts: &EvaluationFacts,
     given: &GivenPoolReadings,
-    tasks: &[TaskSpec],
+    (tasks, runs): (&[TaskSpec], &[TaskRuntimeSnapshot]),
     handed: &HandedRuns,
+    time: EvaluationTime,
 ) -> BTreeSet<String> {
     pools
         .into_iter()
@@ -2166,7 +2266,8 @@ pub(crate) fn produced_unread<'p>(
             read_pool(pool)
                 && (stopped()
                     || pool_record_times(pool, facts, given).is_some_and(|(observed, _)| {
-                        handed.produced_unshown(tasks, &pool.id, observed)
+                        let covering = CoveringRow::of(pool, facts, given, (tasks, runs), time);
+                        handed.produced_unshown(tasks, &pool.id, observed, covering.as_ref())
                     }))
         })
         .map(|pool| pool.id.clone())
@@ -3347,6 +3448,9 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
         .map(|state| ((state.task_id.as_str(), state.instance_id.as_str()), state))
         .collect();
 
+    // Workflow #522 BOOK-B4b-3: each pair's latest dispatch as the input holds it, by which a chain's
+    // steps are known to have gone by: a timeline reset takes no run back.
+    let latest_runs = facts.tasks.as_slice();
     let mut effective_facts = project_time_validity(catalog, facts, time)?;
     // #455 P2 (register §1.505): the readings the host gave the pools read from rows of a list,
     // as the same resets leave them.
@@ -3378,8 +3482,9 @@ fn evaluate_round<E: From<PolicyEvaluationError>>(
         .without_unshown(
             &pool_specs,
             facts,
-            &catalog_bundle.tasks.tasks,
+            (&catalog_bundle.tasks.tasks, latest_runs),
             &left_out.handed_runs,
+            time,
         );
     // #428 SCHED-C1f1 (register §1.303 SC1F-2): every consumption read from a fact, resolved once
     // from the facts this evaluation pins, for each task and instance its scope covers; every
@@ -6177,7 +6282,8 @@ fn apply_priority_selection(
     {
         // SS-2b: the benefit gate still judges a marked candidate; with no valued pool its
         // weights are the pools' (absent) valuations, so it touches no known value. A catalog
-        // without a mark passes it untouched.
+        // without a mark passes it untouched. Workflow #522 BOOK-B4b-3: no task here declares a
+        // reserve, so none holds what the gate would let through once a pool is read.
         let mut affected = Vec::new();
         let ranked = benefit::gate(
             context,
@@ -6191,6 +6297,7 @@ fn apply_priority_selection(
             &mut affected,
             memory,
             waits,
+            &|_: &PlacementCandidate| Ok(true),
         )?;
         // #455 SL3 (register §1.559, as corrected on 11-29): no spend values here, a line in
         // effect or not: the line's turns are a term only among other terms, and with no reserve
@@ -6849,6 +6956,24 @@ fn apply_priority_selection(
             })
             .collect::<BTreeMap<_, _>>()
     };
+    // Workflow #522 BOOK-B4b-3: whether a candidate the gate holds, and what its pools' covering rows
+    // hold would let through, would pass its own reserves once they are read; asked for such a
+    // candidate alone.
+    let reserves_would_pass = |candidate: &PlacementCandidate| -> PolicyEvaluationResult<bool> {
+        let Some(views) = reserves.get(&candidate.work_index) else {
+            return Ok(true);
+        };
+        crate::resource_targets::passes_once_read(
+            &crate::resource_targets::ReserveCandidate {
+                task: catalog_task(catalog, &candidate.task_id)?,
+                instance_id: candidate.instance_id.as_str(),
+                effective_milli: candidate.rank.effective_milli,
+                views: Some(views.as_slice()),
+            },
+            &reserve_unshown(catalog, facts, context, &reserves)?,
+            context.amounts,
+        )
+    };
     // SS-2b (register §1.225): a judged candidate whose net benefit is unknown or not positive
     // takes no part in the allocation, so it holds no reserve room from another candidate.
     let mut ranked = benefit::gate(
@@ -6863,6 +6988,7 @@ fn apply_priority_selection(
         &mut affected,
         memory,
         waits,
+        &reserves_would_pass,
     )?;
     // LF-1 (register §1.509): the consumed pools whose lines take part in each judged candidate's
     // spend values, read once the capped order has given its blocks.
@@ -7019,6 +7145,46 @@ fn asking_for_pools<'p>(
     asking_candidate(context, candidate, task_work, instance, &suggestions, false)
 }
 
+/// Workflow #522 BOOK-B4b-3 (the coordinator's rulings of 12-26 on B4b, question 3;
+/// `contracts/scheduling/README.md`, "Fact Refresh", *A hold its row would lift*): `candidate`, held by a
+/// spending gate though the rows of the keys of `pools` (by id) hold enough ([`LiftingReads::pools`]),
+/// as the fact refresh takes it: asking for the readings of those keys, `fact_stale`. The pools are
+/// known, so [`resource_suggestion`] would name none of them. `held_not_positive` as
+/// [`AffectedCandidate::held_not_positive`] says. `None` without a pool.
+fn asking_for_reads(
+    context: &PlacementContext<'_>,
+    candidate: &PlacementCandidate,
+    task_work: &TaskWork,
+    pools: &[String],
+    held_not_positive: bool,
+) -> Option<AffectedCandidate> {
+    let suggestions = pools
+        .iter()
+        .filter_map(|pool_id| context.pool_specs.get(pool_id.as_str()))
+        .filter_map(|pool| match &pool.observation {
+            ObservationRef::Fact { fact_key } => Some(DetectionSuggestion {
+                scope: pool.scope.clone(),
+                fact_key: fact_key.clone(),
+                reason: unknown_token(UnknownReason::FactStale).to_owned(),
+            }),
+            ObservationRef::ListRows { .. } | ObservationRef::Outcome { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    let instance = context
+        .facts
+        .instances
+        .iter()
+        .find(|instance| instance.instance_id == candidate.instance_id)?;
+    asking_candidate(
+        context,
+        candidate,
+        task_work,
+        instance,
+        &suggestions,
+        held_not_positive,
+    )
+}
+
 /// The judged or held `candidate` as the fact refresh takes it, asking for the readings
 /// `suggestions` name ([`fact_refresh::predicate_keys`]), with the rank it lends the reader: its
 /// catalog rank before the score stage, with its manual offset (D2 model §3.4); `None` when no
@@ -7094,6 +7260,7 @@ fn reserve_views(
             for view in &mut reserved {
                 view.booked = context.pool_values.reserves_book(&view.pool_id, &task.id);
                 view.lower_after = lower_after(context, view)?;
+                view.row = row_amounts(context, &view.pool_id)?;
             }
             views.insert(candidate.work_index, reserved);
         }
@@ -7121,6 +7288,28 @@ fn lower_after(
         .checked_sub(other)
         .filter(|less| *less > 0)
         .and_then(|less| after.checked_sub(i64::try_from(less).ok()?)))
+}
+
+/// Workflow #522 BOOK-B4b-3: the amounts of the covering row of the pool `pool_id`'s key at the
+/// evaluation, without and with a gain no reading showed ([`PoolValues::covering_row`]), as a reserve
+/// reads an amount: projected, no task's consumption off.
+fn row_amounts(
+    context: &PlacementContext<'_>,
+    pool_id: &str,
+) -> PolicyEvaluationResult<Option<crate::resource_targets::RowAmounts>> {
+    let (Some(spec), Some(row)) = (
+        context.pool_specs.get(pool_id),
+        context.pool_values.covering_row(pool_id),
+    ) else {
+        return Ok(None);
+    };
+    let projected = |reading: &PoolReading<'_>| {
+        project_pool_value(spec, reading.bound, &reading.snapshot, context.time.unix_ms)
+    };
+    Ok(Some(crate::resource_targets::RowAmounts {
+        without_gain: projected(row.without_gain)?,
+        with_gain: projected(row.with_gain)?,
+    }))
 }
 
 fn catalog_task<'a>(
@@ -7373,7 +7562,8 @@ fn hold_unbounded_turns(
 /// Workflow #411 B16 part 2: the consumption the reserved pools' latest readings do not show yet
 /// (`crate::resource_targets::unshown_consumption`), which the reserve gate's step 3 takes and,
 /// SS-6, the allowances take too. Workflow #522 BOOK-B4a-2 fix round 1: by the readings of the
-/// pools' records, and by the rows of those a reserve reads its row's amount of.
+/// pools' records, and by the rows of those a reserve reads its row's amount of; BOOK-B4b-3: and of
+/// those whose row covers the runs before it, which a held candidate's reserve is judged by again.
 fn reserve_unshown<'a>(
     catalog: &'a CompiledCatalog,
     facts: &'a EvaluationFacts,
@@ -7384,7 +7574,7 @@ fn reserve_unshown<'a>(
         let pools = reserves
             .values()
             .flatten()
-            .filter(|view| view.booked == row)
+            .filter(|view| view.booked == row || (row && view.row.is_some()))
             .map(|view| view.pool_id.as_str())
             .collect::<BTreeSet<_>>();
         crate::resource_targets::unshown_consumption(
@@ -7417,7 +7607,9 @@ fn reserve_unshown<'a>(
 ///
 /// Workflow #522 BOOK-B4a-2 (ruling 2): where the resource books are in use, one held because a
 /// reserved pool's amount is unknown asks for the readings of its reserved pools of unknown amount
-/// through `asks`, when the fact refresh takes any.
+/// through `asks`, when the fact refresh takes any. BOOK-B4b-3: so does one its reserves hold though
+/// what its pools' covering rows hold would let it run, for the readings of those pools
+/// ([`asking_for_reads`]).
 #[allow(clippy::too_many_arguments)]
 fn apply_reserves(
     catalog: &CompiledCatalog,
@@ -7505,6 +7697,15 @@ fn apply_reserves(
                 .filter(|view| view.after.is_none())
                 .map(|view| view.pool_id.as_str());
             affected.extend(asking_for_pools(context, &candidate, task_work, unknown));
+        }
+        if let Some(affected) = &mut asks {
+            affected.extend(asking_for_reads(
+                context,
+                &candidate,
+                task_work,
+                &hold.reads.pools,
+                false,
+            ));
         }
     }
     Ok(admitted)

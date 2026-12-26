@@ -3182,6 +3182,62 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a-3"]
 
+# Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 5; contracts/resource-readings.md, "Bookings", Counting and Stopping), the plan of a run's end: what a dispatch's run_cap and spend_bounded tell of one turn; for each way a package makes its turns, told one, told several and with a number told elsewhere, whether a booking per confirmation and one per run is booked (every confirmation, or one run) or ends the row turns_uncounted by the run, its sums kept; fix round 1: with a constant cap above 1, one per confirmation of any operation is booked and one per run is not; a failure of such a run ends it run_unbooked, without a row nothing is written and none opens, and the run's own reading gets an ended row that says turns_uncounted
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_p1_a_run_told_its_turns_books_only_what_counts_them",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1 (contracts/resource-readings.md, "Stopping"), through the host's own path of a scheduled contained task on a manual Runtime clock: a catalog that no longer holds the run's task put in force just before the run's terminal; the key the task produces by the catalog its dispatch was judged by still ends its row in force (run_unbooked, end_by the run, its sums kept), the run settles; no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_p2_a_run_whose_task_left_the_catalog_stops_its_keys",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 4; contracts/resource-readings.md, "Reconciliation", Proved): a real reading that matches proves for the key on the instance each package content that booked a change on the row, and the reading's own when its run changed the key before it; a reading not compared, a drift, a run that booked no change and turns its bookings do not count prove nothing; another content proves itself; a drift takes back the contents on the row and no other, every one where the row's are not known; a write the store refused proves nothing and still takes back; a new memory knows none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_p3_only_a_matched_reading_proves_a_package",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1, through the host's own path of a scheduled contained task whose dispatch its evaluation tells run_cap 3: a package that presses "+" twice on one page and confirms once ends the row of the key its confirmation books turns_uncounted by the run, its sums kept; a loop's three rounds are booked three times by a booking of an operation of its body, and a booking of the run ends the row alike
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_e1_turns_set_on_one_page_are_never_booked_as_one",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1, end to end on a manual Runtime clock: direct runs of a package that reads and books a key prove its content by the first reading that matches what an earlier run booked, not before; a reading that drifts takes it back and the next match proves the same content again; another start of the Runtime knows none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_e2_a_package_is_proved_by_its_own_readings_until_one_drifts",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1 fix round 1 (contracts/resource-readings.md, "Bookings", Counting), through the host's own path of a scheduled contained task whose dispatch tells one turn: a package whose select chooses how many at once by its choice variable, a name, and confirms once ends the row of the key its confirmation books turns_uncounted by the run, its sums kept; the same package whose policy writes the same choice down is booked; both choose the second slot, no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_e3_a_run_that_chooses_by_a_variable_is_never_booked_as_one",
+]
+incident = ["#522 BOOK-B4b-1"]
+
+# Workflow #522 BOOK-B4b-1 fix round 1 (contracts/resource-readings.md, "Reconciliation", Proved), through the host on a manual Runtime clock: a reading that matches proves nothing when the store refuses its run's write of the book, which stays as it was; a reading compared with nothing after it proves nothing, the next match proves the package; a reading that drifts takes that back though its run's write is refused, and is told (one resource_book_drift, two resource_book_unwritten)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b1::book_b4b1_e4_a_refused_write_proves_nothing_and_still_takes_back",
+]
+incident = ["#522 BOOK-B4b-1"]
+
 # Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"): PoolView without with_book, ResourceTargetView and GoalView answer the same, member for member, with the switch on and a row in force as with it off, the pools' view with the members of before and the record's amount, and read no book; with with_book the same view is answered with book_in_use and the row's book beside
 [[gate]]
 coverage = "Y"
@@ -3198,7 +3254,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
-# Workflow #522 BOOK-B5-1: the view that asks says a row in force with its amount and whether a gain no reading showed is in it, and each of the ten words of stopped_by once: the six ends of a row, past_capacity, book_unwritten (a stop the store refused), book_unreadable (no base, no runs) and switched_off (book_in_use false, until the key is read); a row that ended says its own end after an unreadable book too; a drifted row, a held one, one no run booked on, one on another record and a key read since stand beside nothing
+# Workflow #522 BOOK-B5-1: the view that asks says a row in force with its amount and whether a gain no reading showed is in it, and each of the eleven words of stopped_by once: the seven ends of a row (turns_uncounted, Workflow #522 BOOK-B4b-1, among them), past_capacity, book_unwritten (a stop the store refused), book_unreadable (no base, no runs) and switched_off (book_in_use false, until the key is read); a row that ended says its own end after an unreadable book too; a drifted row, a held one, one no run booked on, one on another record and a key read since stand beside nothing
 [[gate]]
 coverage = "Y"
 tests = [

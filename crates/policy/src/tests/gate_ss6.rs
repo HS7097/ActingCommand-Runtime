@@ -1048,5 +1048,6 @@ fn view(pool_id: &str, at_least: u64, consumes: u64, projected: Option<u64>) -> 
         next_change_unix_ms: None,
         booked: false,
         lower_after: None,
+        row: None,
     }
 }

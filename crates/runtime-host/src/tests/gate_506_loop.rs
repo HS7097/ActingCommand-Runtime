@@ -558,10 +558,10 @@ fn loop_h_two_rounds_that_read_differently_leave_the_last_rounds_reading() {
 // ---- A policy dispatch, through the host's path of a scheduled contained task.
 
 // The policy instance's configured game and server, which a policy run's package declares.
-const POLICY_GAME: &str = "fixture-game-a";
-const POLICY_SERVER: &str = "fixture-server-a";
-const POLICY_TASK: &str = "t_loop";
-const POLICY_PROCEDURE: &str = "procedure.loop";
+pub(super) const POLICY_GAME: &str = "fixture-game-a";
+pub(super) const POLICY_SERVER: &str = "fixture-server-a";
+pub(super) const POLICY_TASK: &str = "t_loop";
+pub(super) const POLICY_PROCEDURE: &str = "procedure.loop";
 const REACHED: &str =
     actingcommand_execution_kernel::ExecutionKernelCode::ContainedTaskLoopRoundsReached.as_str();
 // Fix round 2: the pool the capped task consumes, the list it is read from, when that list is read
@@ -674,7 +674,7 @@ fn policy_package() -> Vec<u8> {
 // `capped` it is `gate_477_lf1`'s: due while `pool.listed` holds at least 1000, consuming 400 of it
 // a run and reserving 200, producing nothing, the catalog's pools that pool alone and its profiles
 // without goals; read at 1400, SS-6 hands its dispatch `run_cap` ⌊(1400 − 200) ÷ 400⌋ = 3.
-fn policy_catalog(capped: bool) -> CatalogSources {
+pub(super) fn policy_catalog(capped: bool) -> CatalogSources {
     let mut sources = policy_sources(1);
     for source in [
         &mut sources.tasks,
@@ -770,7 +770,7 @@ fn listed_pool() -> serde_json::Value {
 
 // Fix round 2: the list of `pool.listed`, `item_a` 3 and `item_b` 2 (so the pool reads 1400), read
 // at `READ_AT` and fresh for `FRESH_MS` (`gate_477_lf1`'s reading).
-fn listed_read() -> FactRecord {
+pub(super) fn listed_read() -> FactRecord {
     let row = |key: &str, count: i64| {
         BTreeMap::from([
             ("id".to_owned(), FactScalar::String(key.to_owned())),

@@ -420,8 +420,9 @@ fn fixv_t5_the_goal_s_runs_bound_the_turns_beside_a_priced_product() {
         &bundle.pools.pools,
         &facts,
         &GivenPoolReadings::default(),
-        &bundle.tasks.tasks,
+        (&bundle.tasks.tasks, &facts.tasks),
         &handed,
+        time(NOW),
     );
     assert!(unread.contains(LACKING), "{unread:?}");
     assert!(!unread.contains(PRICED), "{unread:?}");

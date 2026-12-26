@@ -1074,6 +1074,20 @@ read it, and the candidate waits.
   whose trigger or feedback stop read a booked value lists the keys as
   `fact_keys` (`trigger_false`, `task_eligible`, `feedback_stop_true`).
   Given no book, every evaluation is the one before.
+  *A hold its row would lift* (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b): a
+  spending gate reads the lower of the record's reading and the row's amount and never counts on a
+  gain a row only booked, so it may hold a candidate that what the row holds would let run. Where the
+  row is marked as covering the runs before it ("Pool lines", *A run its row covers*), such a candidate
+  raises demand for the pool's key, `fact_stale`: one a reserve holds (`resource_reserve_insufficient`),
+  a pool's hard line below its trigger line (`pool_line_held` `would_cross_hard_line`), or a line a
+  person set (`spend_line_pressed` of a candidate held as `policy_benefit_nonpositive` or
+  `benefit_within_tolerance`, which is not due). Either the record's reading alone is too low and the
+  row's amount without any such gain is enough, as after a run told its turns that made none of them;
+  or the row's amount is too low as well and only the gain in it makes it enough, and the hold then
+  carries `pool_amount_source` `book_gain_unread`. By what the rows hold the candidate must pass that
+  gate, the pools' other lines and its own reserves, an unknown amount aside. It stays held until the
+  key is read, and then asks no more. A booked value that is too low too asks for nothing, nor does a
+  hold on an unmarked row.
   Workflow #411 6438574534 follow-up 2 (since 0.12.26): a task's own placement
   never holds back the demand its undecided trigger or feedback stop raises.
   Whether the reading can be placed is R_I's own gates' to decide (below): an
@@ -1886,7 +1900,10 @@ gives the member's rules). The reserve is a hard gate, never a score penalty (re
   The fields `task.after.<pool>` and `task.reserve_gap.<pool>`, which take no other task's
   consumption off, read the lower of the two amounts themselves. A hold by the row's amount carries
   `pool_amount_source` `book`. Where the instance's books are in use a hold of case 1 asks for the
-  pool's reading ("Fact Refresh").
+  pool's reading ("Fact Refresh"). BOOK-B4b-3: a run told its turns that a marked row covers makes no
+  reserved pool unknown ("Pool lines", *A run its row covers*), and a hold that what a marked row holds
+  would lift asks for the pool's reading, saying `book_gain_unread` where a gain only booked is what it
+  lacks ("Fact Refresh", *A hold its row would lift*).
 - **Turns a goal bounds, its pool's row stopped** (Workflow #522 BOOK-B4a-2, the coordinator's ruling
   after its review). A candidate whose dispatch would be told a `run_cap` of at least 1, and that
   produces a pool on which a goal in force covering it would give the goal term of that `run_cap`, is
@@ -3372,12 +3389,39 @@ SCHED-C1c (register §1.299, since 0.12.53) adds a third member in the same two 
   record's value less the losses booked, plus what a page already showed taken since the base: a
   gain only booked is not in it. Each gate takes the lower by its own count: the lines and a line a
   person set of every task's dispatches, a reserve of the other tasks' ("Task Reserves"). A reading
-  either rule above leaves unread stays unread by its record's own time.
+  either rule above leaves unread stays unread by its record's own time, but for a run its row covers
+  (next).
   Each reason that names the row's amount carries `pool_amount_source` `book` (`pool_line_held`,
   `capped_spend`, `spend_line_pressed`, `resource_reserve_insufficient`,
   `instance_asleep_below_trigger_line`). A pool whose key's row stopped is unknown: `pool_line_held`
   `capped_cap_unknown`, also for a valued pool that writes no lines, whose hard line of 0 its reading
   kept.
+- **A run its row covers** (Workflow #522 BOOK-B4b-3; the coordinator's rulings of 12-26 on B4b). The
+  host may mark a row in force as covering the runs before it: every run of the instance that ended was
+  booked on it as what it really took and gave, or stopped it, or does not touch the key. No Runtime
+  marks one yet, and without the mark every evaluation is the one before. A run told its turns, or a
+  goal's gap, that a marked row covers leaves the pool unread by neither rule above, for none of their
+  readers: what it took and gave is in the row, once. Covered is a run of the key's own instance that
+  has ended, was dispatched before the row was last set (strictly before), and whose identifier and
+  dispatch time the host gives, while the row rests on the pool's own record and that record is
+  current; and that either set the row itself, the run the row's `last_run` names, or had ended when
+  another run set it. A row that stopped, a pool read from rows of a list and an expired reading cover
+  nothing.
+  - *In a chain.* The head declares what the whole chain takes, though a later step may be the one that
+    takes and books it ([../standard-pack-schedule.md](../standard-pack-schedule.md), "A chain is judged
+    once, at its head"). So a run is covered when it set the row itself (`last_run`); or, once another
+    run set it, when every step its success hands the instance over to by a chain link ("Ties and
+    chain heads"), directly or further down, has succeeded in a dispatch of its own since. A row a run
+    beside the chain moves while the chain is on its way covers nothing of it. A step that does not run
+    in that round leaves the head uncovered: its pools wait for one reading, as without the mark.
+  - *What this keeps, in two parts.* Where no run was told its turns since the reading, nothing above
+    changes: every spending gate reads the lower of the two amounts and lets nothing through that the
+    reading alone would hold. Where one was, the pool would be unknown until it is read; with its row
+    covering it, a spending gate lets through only what it would let through had the key been truly
+    read when the row was last set. The second part rests on every run having been booked as what it
+    really took, which the host answers for with the mark; what no book can see (a price that changed,
+    a spending outside the Runtime) shows at the next reading. What *What a book keeps, and what it
+    does not* says below holds in both.
 - **What a book keeps, and what it does not** (Workflow #522 BOOK-B4a-2, the coordinator's ruling after
   its review). Kept: the amount every gate of a hard line, a reserve or a spend line reads is never
   above the one it would read without the book. So counted from that amount no dispatch takes a pool
