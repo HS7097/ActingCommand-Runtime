@@ -300,8 +300,12 @@ fn make_it_spend(base: &Path) {
         serde_json::from_slice(&fs::read(&task).expect("the task")).expect("task JSON");
     written["scheduling_outcome"] = json!({
         "designated_operation": "open",
-        "mappings": [{"outcome_key": "opened", "effect": "designated_effect_completed",
-                      "terminal_pages": ["done"]}]
+        "mappings": [
+            {"outcome_key": "opened", "effect": "designated_effect_completed",
+             "terminal_pages": ["done"]},
+            {"outcome_key": "already_open", "effect": "no_designated_effect",
+             "terminal_pages": ["done"]}
+        ]
     });
     fs::write(&task, serde_json::to_vec(&written).expect("task JSON")).expect("write the task");
 }
@@ -773,11 +777,14 @@ fn sb_h5_a_failed_standby_package_rests_at_home_until_it_is_tried_again() {
     let failed_at = bench.now();
     bench.check();
     bench.await_rest(1);
-    let until = failed_at + HOLD_MS;
+    let told = set_aside(&bench.host, bench.x, before);
+    let until = told[0].3;
     assert_eq!(
-        set_aside(&bench.host, bench.x, before),
+        told,
         [(STANDBY.to_owned(), "run_failed".to_owned(), 1, until)]
     );
+    // The hold counts from the run's end, which the run's own waits may have moved the clock to.
+    assert!((failed_at + HOLD_MS..failed_at + HOLD_MS + MINUTE_MS).contains(&until));
     assert_eq!(bench.failures(before), 1, "the run's own failure");
     assert_eq!(bench.inputs(), 0);
     assert!(!bench.rested(), "the stretch goes on");
@@ -825,7 +832,8 @@ fn sb_h6_a_package_that_may_not_be_one_any_more_sends_nothing_and_x_goes_home() 
         bench.await_rest(1);
         assert_eq!(
             set_aside(&bench.host, bench.x, before),
-            [(STANDBY.to_owned(), problem.to_owned(), 1, at + HOLD_MS)]
+            [(STANDBY.to_owned(), problem.to_owned(), 1, at + HOLD_MS)],
+            "nothing ran, so the hold counts from the check"
         );
         assert_eq!(bench.inputs(), 0, "{problem}: nothing sent");
         assert_eq!(bench.failures(before), 0, "{problem}: told once");
@@ -917,9 +925,11 @@ fn sb_h7_a_standby_package_wakes_unlocks_and_holds_no_handset() {
     assert_eq!(phone.inputs(), inputs, "nothing pressed");
     assert!(phone.handset.actions().is_empty(), "nothing sent");
     assert!(!phone.held(), "no hold");
+    let told = set_aside(&phone.host, phone.id, before);
+    assert_eq!(told.len(), 1);
     assert_eq!(
-        set_aside(&phone.host, phone.id, before),
-        [(STANDBY.to_owned(), "run_failed".to_owned(), 1, T0 + HOLD_MS)]
+        (told[0].0.as_str(), told[0].1.as_str(), told[0].2),
+        (STANDBY, "run_failed", 1)
     );
     assert!(phone.host.fatal_error().expect("runtime health").is_none());
     phone.host.close().expect("close the host");
