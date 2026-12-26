@@ -103,6 +103,10 @@ pub(crate) enum CountedTurns {
     /// The run made one turn: every booking counts it.
     #[default]
     Every,
+    /// Fix round 1: it made one turn, in which it may have done an operation several times, up to a
+    /// constant cap ([`PackageTurns::repeats`]): a booking counted on any operation counts what was
+    /// done, each time confirmed; one of the run does not.
+    Confirmed,
     /// It may have made several, one after another: a booking counted on one of these operations,
     /// which each turn finishes once, counts them; no other does.
     By(BTreeSet<String>),
@@ -114,9 +118,14 @@ impl CountedTurns {
     /// What the bookings of a run count whose package makes its turns as `package` says, `one_turn`
     /// whether the run was told to make one ([`told_one_turn`]).
     pub(crate) fn of(package: &PackageTurns, one_turn: bool) -> Self {
+        let one_run = if package.repeats {
+            Self::Confirmed
+        } else {
+            Self::Every
+        };
         match &package.turns {
-            TurnUse::OneRun => Self::Every,
-            _ if one_turn && !package.told_elsewhere => Self::Every,
+            TurnUse::OneRun => one_run,
+            _ if one_turn && !package.told_elsewhere => one_run,
             TurnUse::OneByOne { operations } => Self::By(operations.clone()),
             TurnUse::OnOnePage => Self::Unknown,
         }
@@ -126,6 +135,7 @@ impl CountedTurns {
     fn counts(&self, booking: &ResourceBookingDeclaration) -> bool {
         match self {
             Self::Every => true,
+            Self::Confirmed => booking.operation_id().is_some(),
             Self::By(operations) => booking
                 .operation_id()
                 .is_some_and(|counted| operations.contains(counted)),

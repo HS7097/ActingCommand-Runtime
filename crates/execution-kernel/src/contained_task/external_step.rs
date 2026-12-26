@@ -236,17 +236,6 @@ impl TaskExternalEffect {
         &self.runner
     }
 
-    /// Workflow #522 BOOK-B4b-1: the names of the variables its arguments carry (`{var:<name>}`), as
-    /// the package writes them.
-    pub(super) fn variables(&self) -> impl Iterator<Item = &str> {
-        self.args.iter().flatten().filter_map(|written| {
-            written
-                .strip_prefix('{')
-                .and_then(|rest| rest.strip_suffix('}'))
-                .and_then(|inner| inner.strip_prefix(VARIABLE_PREFIX))
-        })
-    }
-
     /// Admission of the external step `operation` of a task whose control is `control` (K1 to K3;
     /// the order of the module's header); a refusal is built by `invalid`, the step plan's own.
     pub(super) fn admit(

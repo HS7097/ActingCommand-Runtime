@@ -6,24 +6,37 @@
 //! confirmations of its operations count them ([`PreparedContainedTask::turns`]).
 //!
 //! What a dispatch tells its run of its turns is `session.dispatch.schedule.run_cap` and
-//! `spend_bounded`. A package takes them, or a number from elsewhere, in these places alone:
+//! `spend_bounded`. A package takes these two in these places:
 //!
 //! - **One after another**, each turn finishing its operations again, so each one is confirmed: the
 //!   rounds of a bounded loop (`loop`), and the designated effects whose cap is read from a fact
 //!   (`max_repeats: {"fact_key"}`).
 //! - **On one page, confirmed once** whatever the number: a press step whose count is read from a
-//!   fact or that presses the dialog's maximum (`presses`); a select step whose policy reads a value
-//!   of the dispatch, which may choose how many as well as which; an external step whose arguments
-//!   carry a variable.
+//!   fact or that presses the dialog's maximum (`presses`); a select step whose policy reads one of
+//!   the two, which may choose how many as well as which.
 //!
-//! What cannot be told from the package counts as the second: a select step's value of the dispatch is
-//! never read further. A constant (a press count, a cap) is part of what one run does.
+//! Every other value a step goes by may set a number of turns as well, whatever its type: a name
+//! chooses which, or a multiplier by its name (fix round 1). It is taken for one that does, and what
+//! the run is told of its turns then says nothing of how many it made
+//! ([`PackageTurns::told_elsewhere`]):
+//!
+//! - any other value of the dispatch, wherever the package reads it: a variable, a capability's
+//!   parameter or another schedule value, read by a press count, a cap, a select step's policy or the
+//!   page its scan seeks;
+//! - a fact of the store a press count or a select step's policy reads (or a round's own reading in
+//!   its place);
+//! - an external step, with a variable or without one: what its runner does is not in the package.
+//!
+//! A select step that goes by its frame and the constants of its policy alone takes none, and a
+//! constant press count is part of what one run does. A constant cap above 1 is not: the run does the
+//! operation at most that often ([`PackageTurns::repeats`]).
 
 use super::linear_loop::{RUN_CAP_KEY, SPEND_BOUNDED_KEY};
 use super::remedies::RUN_PARAMETERS_KEY_PREFIX;
+use super::scan::ScanDeclaration;
+use super::selection::TaskSelect;
 use super::{PreparedContainedTask, TaskOperation, TaskProgram};
-use actingcommand_contract::{PackageVariable, VariableKind};
-use actingcommand_selection_policy::ValueType;
+use actingcommand_contract::DesignatedEffectRepeats;
 use std::collections::BTreeSet;
 
 /// How a package makes the turns of its run.
@@ -42,32 +55,67 @@ pub enum TurnUse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageTurns {
     pub turns: TurnUse,
-    /// A value other than the dispatch's `run_cap` and `spend_bounded` gives a number too (an
-    /// `integer` variable, an amount the dispatch hands, a stored fact): a run told to make one turn
-    /// may make more.
+    /// A value other than the dispatch's `run_cap` and `spend_bounded` may give a number too (a
+    /// variable of any type, another value of the dispatch, a stored fact, what an external step's
+    /// runner does): a run told to make one turn may make more.
     pub told_elsewhere: bool,
+    /// Fix round 1: a constant above 1 caps how often the run does one of its operations (a
+    /// designated effect's `max_repeats`, an operation's `max_runs`). Each time is confirmed, but how
+    /// often one run did it is not known from the package.
+    pub repeats: bool,
 }
 
 impl PreparedContainedTask {
     /// Workflow #522 BOOK-B4b-1: how the package makes the turns of its run.
     pub fn turns(&self) -> PackageTurns {
-        self.program.turns(&self.control.variables)
+        self.program.turns()
     }
 }
 
 impl TaskProgram {
-    /// [`PreparedContainedTask::turns`] of the task of a package that declares `variables`.
-    pub(super) fn turns(&self, variables: &[PackageVariable]) -> PackageTurns {
-        let on_one_page = self
+    /// [`PreparedContainedTask::turns`] of the task.
+    pub(super) fn turns(&self) -> PackageTurns {
+        let effects = self
+            .scheduling_outcome
+            .iter()
+            .filter_map(|declaration| declaration.designated_effects())
+            .flatten()
+            .collect::<Vec<_>>();
+        let repeats = effects.iter().any(|effect| {
+            matches!(effect.max_repeats(), Some(DesignatedEffectRepeats::Constant(cap)) if *cap > 1)
+        }) || self
             .operations
             .iter()
-            .flat_map(|operation| numbers_on_its_page(operation, variables))
+            .any(|operation| operation.max_runs.is_some_and(|runs| runs > 1));
+        let capped = effects
+            .iter()
+            .filter_map(|effect| Some((effect.operation_id(), effect.cap_fact_key()?)))
             .collect::<Vec<_>>();
+        let (turns, told_elsewhere) = self.turn_use(&capped);
+        PackageTurns {
+            turns,
+            told_elsewhere,
+            repeats,
+        }
+    }
+
+    /// [`PackageTurns::turns`] and [`PackageTurns::told_elsewhere`] of the task, whose designated
+    /// effects `capped` read their caps from a fact, each its operation and the fact's key.
+    fn turn_use(&self, capped: &[(&str, &str)]) -> (TurnUse, bool) {
+        let mut on_one_page = self
+            .operations
+            .iter()
+            .flat_map(numbers_on_its_page)
+            .collect::<Vec<_>>();
+        if capped.iter().any(|(_, fact_key)| {
+            fact_key.starts_with(RUN_PARAMETERS_KEY_PREFIX) && !tells_turns(fact_key)
+        }) {
+            // Each repeat is confirmed, but the cap is another value of the dispatch: a package that
+            // reads one, wherever it does, is not told apart.
+            on_one_page.push(true);
+        }
         if !on_one_page.is_empty() {
-            return PackageTurns {
-                turns: TurnUse::OnOnePage,
-                told_elsewhere: on_one_page.contains(&true),
-            };
+            return (TurnUse::OnOnePage, on_one_page.contains(&true));
         }
         if let Some(rounds) = &self.linear_loop {
             // Admission refuses a loop whose ids name no body: it then has no operation here.
@@ -80,33 +128,19 @@ impl TaskProgram {
                         .collect()
                 })
                 .unwrap_or_default();
-            return PackageTurns {
-                turns: TurnUse::OneByOne { operations },
-                told_elsewhere: false,
-            };
+            return (TurnUse::OneByOne { operations }, false);
         }
-        let capped = self
-            .scheduling_outcome
-            .iter()
-            .filter_map(|declaration| declaration.designated_effects())
-            .flatten()
-            .filter_map(|effect| Some((effect.operation_id(), effect.cap_fact_key()?)))
-            .collect::<Vec<_>>();
         if capped.is_empty() {
-            return PackageTurns {
-                turns: TurnUse::OneRun,
-                told_elsewhere: false,
-            };
+            return (TurnUse::OneRun, false);
         }
-        PackageTurns {
-            turns: TurnUse::OneByOne {
-                operations: capped
-                    .iter()
-                    .map(|(operation_id, _)| (*operation_id).to_owned())
-                    .collect(),
-            },
-            told_elsewhere: capped.iter().any(|(_, fact_key)| !tells_turns(fact_key)),
-        }
+        let operations = capped
+            .iter()
+            .map(|(operation_id, _)| (*operation_id).to_owned())
+            .collect();
+        (
+            TurnUse::OneByOne { operations },
+            capped.iter().any(|(_, fact_key)| !tells_turns(fact_key)),
+        )
     }
 }
 
@@ -117,7 +151,7 @@ fn tells_turns(fact_key: &str) -> bool {
 
 /// Each value that may set how many turns `operation` makes on its one page: `true` when it is
 /// another than those that tell the run its turns ([`PackageTurns::told_elsewhere`]).
-fn numbers_on_its_page(operation: &TaskOperation, variables: &[PackageVariable]) -> Vec<bool> {
+fn numbers_on_its_page(operation: &TaskOperation) -> Vec<bool> {
     let mut numbers = Vec::new();
     if let Some(presses) = &operation.presses {
         if let Some(fact_key) = presses.fact_key() {
@@ -129,26 +163,22 @@ fn numbers_on_its_page(operation: &TaskOperation, variables: &[PackageVariable])
         }
     }
     if let Some(select) = operation.prepared_select.as_deref() {
+        // A policy declares every fact it reads; what it chooses by one may be how many.
         numbers.extend(
             select
                 .policy()
                 .facts
                 .iter()
-                .filter(|fact| fact.fact_key.starts_with(RUN_PARAMETERS_KEY_PREFIX))
-                // A number that is not the turns told may be one all the same; a name or a list of
-                // names chooses which, or a multiplier by its name.
-                .map(|fact| {
-                    !tells_turns(&fact.fact_key) && matches!(fact.value_type, ValueType::Integer)
-                }),
+                .map(|fact| !tells_turns(&fact.fact_key)),
         );
     }
-    if let Some(external) = &operation.external {
-        numbers.extend(external.variables().map(|name| {
-            variables
-                .iter()
-                .find(|variable| variable.name == name)
-                .is_none_or(|variable| matches!(variable.kind, VariableKind::Integer { .. }))
-        }));
+    let seeks_by_a_variable = operation
+        .select
+        .as_ref()
+        .and_then(TaskSelect::scan)
+        .is_some_and(ScanDeclaration::declares_seek);
+    if seeks_by_a_variable || operation.external.is_some() {
+        numbers.push(true);
     }
     numbers
 }

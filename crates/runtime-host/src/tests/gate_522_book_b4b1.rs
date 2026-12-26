@@ -10,11 +10,14 @@
 // - End to end: a run told three turns that sets them on one page is never booked as one, while a
 //   loop's rounds are booked each, and only by a booking of its operations; a catalog put in force
 //   while a run goes on hides no key of the run's task; a direct run's own readings prove its package,
-//   take it back and prove it again, and a start knows none.
+//   take it back and prove it again, and a start knows none. Fix round 1: a run whose select goes by a
+//   variable is never booked, told one turn as it was; a write of the book the store refused proves
+//   nothing and still takes back.
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock: the
 // Runtime clock is a manual one.
 
+use super::gate_411_b8::selections;
 use super::gate_506_loop::{
     POLICY_GAME, POLICY_PROCEDURE, POLICY_SERVER, POLICY_TASK, listed_read, policy_catalog,
 };
@@ -71,6 +74,19 @@ fn counted(package: TurnUse, told_elsewhere: bool, one_turn: bool) -> CountedTur
         &PackageTurns {
             turns: package,
             told_elsewhere,
+            repeats: false,
+        },
+        one_turn,
+    )
+}
+
+// The same of a package that caps one of its operations by a constant above 1, nothing told elsewhere.
+fn repeating(package: TurnUse, one_turn: bool) -> CountedTurns {
+    CountedTurns::of(
+        &PackageTurns {
+            turns: package,
+            told_elsewhere: false,
+            repeats: true,
         },
         one_turn,
     )
@@ -87,9 +103,11 @@ fn one_by_one(operation: &str) -> TurnUse {
 // takes it from nowhere else, books both. Told several, one that makes them one after another books
 // what `confirm` counts where `confirm` is an operation each turn finishes, and nothing else; one that
 // sets them on one page books nothing. One whose number is told elsewhere is read as told several.
-// What is not booked ends the row `turns_uncounted`, its sums kept; a failure ends it as before, and
-// without a row nothing is written and none opens. The run's own reading before it turned anything is
-// kept from opening a row, and says so too.
+// Fix round 1: one that may do an operation again, up to a constant cap, books what is counted on an
+// operation, whichever it is, and never a booking of the run. What is not booked ends the row
+// `turns_uncounted`, its sums kept; a failure ends it as before, and without a row nothing is written
+// and none opens. The run's own reading before it turned anything is kept from opening a row, and says
+// so too.
 #[test]
 fn book_b4b1_p1_a_run_told_its_turns_books_only_what_counts_them() {
     let run_cap = |cap: i64| vec![("run_cap".to_owned(), ContractFactValue::Integer(cap))];
@@ -155,6 +173,24 @@ fn book_b4b1_p1_a_run_told_its_turns_books_only_what_counts_them() {
             "on one page, a number told elsewhere",
             counted(TurnUse::OnOnePage, true, true),
             false,
+            false,
+        ),
+        (
+            "a constant cap, told one",
+            repeating(TurnUse::OneRun, true),
+            true,
+            false,
+        ),
+        (
+            "a constant cap, told several",
+            repeating(TurnUse::OneRun, false),
+            true,
+            false,
+        ),
+        (
+            "a constant cap beside another operation's, told one",
+            repeating(one_by_one("other"), true),
+            true,
             false,
         ),
     ] {
@@ -383,11 +419,23 @@ fn book_b4b1_p3_only_a_matched_reading_proves_a_package() {
 type Screens = fn(usize) -> Vec<(usize, [u8; 3])>;
 
 // A `linear_steps` package of the policy instance's game over `shop` (red), `reward` (blue) and `done`
-// (white), its three `operations` from `shop` to `done`, with `linear_loop` as its loop where given,
-// that spends 10 of `resource.neutral_a` `per` on `done`.
+// (white), its `operations` from `shop` to `done`, with `linear_loop` as its loop where given, that
+// spends 10 of `resource.neutral_a` `per` on `done`.
 fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Vec<u8> {
+    package_of(operations, linear_loop, per, None)
+}
+
+// [`told_package`], and with `chooses` the policy of its select step over the layout `times`, the
+// variable it may read, `times`, a name, `x1` or by default `x6`.
+fn package_of(
+    operations: Value,
+    linear_loop: Option<Value>,
+    per: Value,
+    chooses: Option<Value>,
+) -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
-    let control = json!({
+    let max_steps = operations.as_array().map_or(0, Vec::len);
+    let mut control = json!({
         "schema_version": "Lab-1y.control.v2",
         "package_id": "neutral.book.told",
         "execution_mode": "linear_steps",
@@ -398,7 +446,7 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
         "capture_interval_ms": 1,
         "step_timeout_ms": 2_000,
         "timeout_ms": 20_000,
-        "max_steps": 3
+        "max_steps": max_steps
     });
     let mut task = json!({
         "schema_version": "0.9",
@@ -408,7 +456,7 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
         "coordinate_space": space,
         "entry_page": "shop",
         "target_page": "done",
-        "max_steps": 3,
+        "max_steps": max_steps,
         "operations": operations,
         "scheduling_outcome": {"mappings": [
             {"outcome_key": "done", "effect": "no_designated_effect", "terminal_pages": ["done"]}
@@ -425,7 +473,7 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
         json!({"type": "color", "id": id,
                "region": {"x": x, "y": 0, "width": 1, "height": 1}, "expected": expected})
     };
-    let pack = json!({
+    let mut pack = json!({
         "schema_version": "0.7",
         "game": POLICY_GAME,
         "server": POLICY_SERVER,
@@ -435,7 +483,8 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
             color("page/shop", 0, [255, 0, 0]),
             color("page/reward", 0, [0, 0, 255]),
             color("page/done", 0, [255, 255, 255]),
-            color("mark/can_buy", 1, [0, 255, 0])
+            color("mark/can_buy", 1, [0, 255, 0]),
+            color("mark/none", 1, [0, 0, 255])
         ]
     });
     let page = |id: &str| {
@@ -445,6 +494,22 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
     let pages = json!({
         "schema_version": "0.3",
         "pages": [page("shop"), page("reward"), page("done")]
+    });
+    if chooses.is_some() {
+        control["variables"] = json!([
+            {"name": "times", "type": "choice", "title": {"en": "Times"},
+             "options": [{"value": "x1", "title": {"en": "Once"}},
+                         {"value": "x6", "title": {"en": "Six times"}}],
+             "default": "x6"}
+        ]);
+        task["candidate_layouts"] = json!([times_layout()]);
+        pack["candidate_layouts"] = json!([times_layout()]);
+    }
+    let policy = chooses.map(|policy| {
+        (
+            "resources/operations/task/policies/select.json".to_owned(),
+            policy,
+        )
     });
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -463,7 +528,10 @@ fn told_package(operations: Value, linear_loop: Option<Value>, per: Value) -> Ve
             format!("resources/recognition/{POLICY_GAME}.{POLICY_SERVER}.pages.json"),
             pages,
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(policy)
+    {
         zip.start_file(name, options).expect("package entry");
         zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
             .expect("package content");
@@ -477,6 +545,90 @@ fn tap(id: &str, from: &str, to: &str) -> Value {
            "click": {"kind": "point", "x": 1, "y": 0},
            "unguarded_trusted_coordinate": true,
            "expect_after": {"page_id": to, "timeout_ms": 1_000}})
+}
+
+// Two choices on `shop` as fixed slots, how many at once: the first pixel, whose `one` passes, and the
+// second, whose does not.
+fn times_layout() -> Value {
+    let slot = |x: u32, target: &str| {
+        json!({"rect": {"x": x, "y": 0, "width": 1, "height": 1},
+               "click": {"x": x, "y": 0, "width": 1, "height": 1},
+               "targets": {"one": target}})
+    };
+    json!({
+        "id": "times", "page_id": format!("{POLICY_GAME}/shop"), "kind": "fixed_slots",
+        "features": [{"name": "one", "value": "passed"}],
+        "slots": [slot(0, "mark/can_buy"), slot(1, "mark/none")]
+    })
+}
+
+// A policy over [`times_layout`] that reads `facts` and takes the one choice `predicate` holds for.
+fn times_policy(facts: Value, predicate: Value) -> Value {
+    json!({
+        "schema_version": "actingcommand.selection-policy.v1",
+        "policy_id": "times",
+        "applies_to": {
+            "candidate_layout_id": "times",
+            "outcome_keys": {"selected": "times_selected", "empty": "times_empty",
+                             "insufficient": "times_insufficient",
+                             "ambiguous": "times_ambiguous", "unknown": "times_unknown"}
+        },
+        "fields": [{"name": "one", "value_type": {"type": "boolean"}}],
+        "facts": facts,
+        "gates": [{"gate_id": "times", "predicate": predicate,
+                   "on_unknown": {"kind": "abort_evaluation"}}],
+        "scoring": [],
+        "selection": {"mode": "exactly_one", "required_count": 1},
+        "tie_break": [{"kind": "candidate_id", "direction": "lowest_first"}]
+    })
+}
+
+// Whether a choice of [`times_layout`] is the first (`one`) or the second.
+fn is_one(one: bool) -> Value {
+    json!({"kind": "boolean_equals", "value": {"source": "field", "field": "one"}, "expected": one})
+}
+
+// The host on the policy instance whose catalog task, which produces the pool read from
+// `resource.neutral_a` (`key_a_catalog`), runs the package at `package` on the device `state`. The key
+// was read at 100 and one run booked a loss of 30 since: with that row.
+fn key_a_host(
+    root: &TempDir,
+    package: &Path,
+    instance: InstanceId,
+    state: &Arc<FakeState>,
+) -> (RuntimeHost, ResourceBookRow) {
+    let host = RuntimeHost::start(
+        config(root)
+            .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+            .with_procedure_manifest(key_a_manifest(package)),
+        Arc::new(
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(state))
+                .fixture_simulation(),
+        ),
+    )
+    .expect("runtime host");
+    host.activate_policy_catalog(&key_a_catalog())
+        .expect("the fixture catalog");
+    let event = host
+        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
+        .expect("the reading of a");
+    let live = in_force(
+        &event_text(&event),
+        100,
+        POLICY_NOW_UNIX_MS,
+        0,
+        30,
+        1,
+        ("run-1", "run-1"),
+        POLICY_NOW_UNIX_MS,
+    );
+    write_rows(
+        &host,
+        POLICY_INSTANCE_ALIAS,
+        "run-1",
+        &[(KEY_A, live.clone())],
+    );
+    (host, live)
 }
 
 // One run of `package` as the scheduler runs it, its dispatch told `run_cap` 3 by its evaluation
@@ -694,6 +846,119 @@ fn book_b4b1_e1_turns_set_on_one_page_are_never_booked_as_one() {
     );
 }
 
+// Fix round 1, through the host's own path of a scheduled run its dispatch tells one turn (no
+// `run_cap`): `pick` chooses how many at once on `shop`, and `confirm` confirms them once, which the
+// package books at 10. Where `pick` goes by the package's variable `times`, a name whose value here is
+// `x6`, how many `confirm` stands for is not known: nothing is booked and the row ends
+// `turns_uncounted` by the run, its sums kept. Where its policy writes the same choice down, every run
+// confirms the same and is booked.
+#[test]
+fn book_b4b1_e3_a_run_that_chooses_by_a_variable_is_never_booked_as_one() {
+    let times = "session.dispatch.parameter.times";
+    let chosen = |value: &str, one: bool| {
+        json!({"kind": "all", "of": [
+            {"kind": "string_in", "value": {"source": "fact", "fact_key": times},
+             "allowed": [value]},
+            is_one(one)
+        ]})
+    };
+    let by_variable = times_policy(
+        json!([{"fact_key": times,
+                "value_type": {"type": "enum_string", "allowed": ["x1", "x6"]},
+                "max_age_ms": 60_000, "minimum_confidence_milli": 900}]),
+        json!({"kind": "any", "of": [chosen("x1", true), chosen("x6", false)]}),
+    );
+    let written_down = times_policy(json!([]), is_one(false));
+    let operations = json!([
+        {"id": "pick", "from": "shop", "to": "reward",
+         "expect_after": {"page_id": "reward", "timeout_ms": 1_000},
+         "guard": {"page_id": "shop", "target_id": "page/shop",
+                   "expected_rect": {"x": 0, "y": 0, "width": 1, "height": 1},
+                   "color_probe": "page/shop"},
+         "select": {"layout_id": "times", "policy": {"path": "policies/select.json"}}},
+        tap("confirm", "reward", "done")
+    ]);
+
+    for (case, policy, booked) in [
+        ("by the variable", by_variable, false),
+        ("written down", written_down, true),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let package = root.path().join("times.zip");
+        let confirmed = json!({"operation_id": "confirm"});
+        fs::write(
+            &package,
+            package_of(operations.clone(), None, confirmed, Some(policy)),
+        )
+        .expect("write the package");
+        let state = Arc::new(FakeState::default());
+        *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+            |_capture: usize, inputs: usize| -> Vec<(usize, [u8; 3])> {
+                match inputs {
+                    0 => Vec::new(),
+                    1 => vec![(0, [0, 0, 255])],
+                    _ => vec![(0, [255, 255, 255])],
+                }
+            },
+        ));
+        let (host, before) = key_a_host(&root, &package, instance_id(), &state);
+        let (context, request) = admitted_key_a_run(&host, &package);
+        let receipt = host
+            .run_scheduled_contained_task(&context, &request)
+            .expect("the scheduled run");
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{case}: {receipt:?}"
+        );
+        let picks = selections(
+            &host,
+            EventQuery {
+                run_id: Some(context.run_id()),
+                ..EventQuery::default()
+            },
+        );
+        host.complete_scheduled_policy_run(&context, &receipt)
+            .expect("the run settles");
+        let [pick] = picks.as_slice() else {
+            panic!("{case}: one select record: {picks:?}");
+        };
+        assert_eq!(pick.selected, ["times#01"], "{case}: the second");
+        assert_eq!(state.input_count.load(Ordering::Acquire), 2, "{case}");
+
+        let after = stored_book(&host, POLICY_INSTANCE_ALIAS)
+            .row(KEY_A)
+            .cloned()
+            .expect("the row of a");
+        if booked {
+            assert_eq!(
+                (after.state, after.losses, after.value, after.runs),
+                (ResourceBookState::InForce, 40, 60, 2),
+                "{case}"
+            );
+        } else {
+            let by = after.end.as_ref().and_then(|end| end.by.clone());
+            assert!(
+                by.as_ref().is_some_and(|by| by.starts_with("run_")),
+                "{case}: {after:?}"
+            );
+            assert_eq!(
+                after,
+                stopped(
+                    &before,
+                    ResourceBookState::Ended,
+                    ResourceBookEndReason::TurnsUncounted,
+                    by.as_deref()
+                ),
+                "{case}"
+            );
+        }
+        assert!(warnings_of(&host, UNWRITTEN).is_empty(), "{case}");
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        host.close().expect("close the host");
+    }
+}
+
 // A catalog that no longer holds the run's task is put in force while the run goes on, just before its
 // terminal: the key the task produces, by the catalog the dispatch was judged by, still ends its row
 // (`run_unbooked`, by the run), the package booking nothing.
@@ -714,39 +979,8 @@ fn book_b4b1_p2_a_run_whose_task_left_the_catalog_stops_its_keys() {
         },
     ));
     let instance = instance_id();
-    let host = Arc::new(
-        RuntimeHost::start(
-            config(&root)
-                .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
-                .with_procedure_manifest(key_a_manifest(&package)),
-            Arc::new(
-                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
-                    .fixture_simulation(),
-            ),
-        )
-        .expect("runtime host"),
-    );
-    host.activate_policy_catalog(&key_a_catalog())
-        .expect("the fixture catalog");
-    let event = host
-        .publish_fact(policy_reading(KEY_A, 100, POLICY_NOW_UNIX_MS))
-        .expect("the reading of a");
-    let live = in_force(
-        &event_text(&event),
-        100,
-        POLICY_NOW_UNIX_MS,
-        0,
-        30,
-        1,
-        ("run-1", "run-1"),
-        POLICY_NOW_UNIX_MS,
-    );
-    write_rows(
-        &host,
-        POLICY_INSTANCE_ALIAS,
-        "run-1",
-        &[(KEY_A, live.clone())],
-    );
+    let (host, live) = key_a_host(&root, &package, instance, &state);
+    let host = Arc::new(host);
     let (context, request) = admitted_key_a_run(&host, &package);
 
     let mut next = key_a_catalog();
@@ -850,4 +1084,47 @@ fn book_b4b1_e2_a_package_is_proved_by_its_own_readings_until_one_drifts() {
     .expect("another start");
     assert!(proved(&host).is_empty(), "a start knows none");
     host.close().expect("close the host");
+}
+
+// Fix round 1, the same runs through the host, the store refusing the book's write of two of them. A
+// reading that matches (105 where 105 is booked) proves nothing when its run's write is refused, and
+// the stored book stays as it was. The next (200) replaces another record than the row rests on, so
+// it is compared with nothing and opens a row; the one after (205) matches and proves the package. A
+// reading that drifts (90 where 210 is booked) takes that back though its run's write is refused and
+// the stored row still stands in force; the drift is told all the same.
+#[test]
+fn book_b4b1_e4_a_refused_write_proves_nothing_and_still_takes_back() {
+    let bench = ReadBench::new(&key_a_catalog_with(json!({"kind": "none"})));
+    let both = bench.package("both", true, true);
+    bench.at(POLICY_NOW_UNIX_MS + 1_000);
+    for (shows, refused, known) in [
+        (100, false, 0),
+        (105, true, 0),
+        (200, false, 0),
+        (205, false, 1),
+        (90, true, 0),
+    ] {
+        let stands = refused.then(|| bench.row());
+        if refused {
+            bench
+                .host
+                .refuse_book_write_for_test()
+                .expect("refuse the next write");
+        }
+        let (receipt, _) = bench.run(&both, shows);
+        assert!(succeeded(&receipt), "{shows}: {receipt:?}");
+        let proved = bench
+            .host
+            .proved_book_contents_for_test(POLICY_INSTANCE_ALIAS, KEY_A)
+            .expect("the proofs");
+        assert_eq!(proved.len(), known, "{shows}: {proved:?}");
+        if let Some(stands) = stands {
+            assert_eq!(stands.state, ResourceBookState::InForce, "{shows}");
+            assert_eq!(bench.row(), stands, "{shows}: nothing written");
+        }
+    }
+    assert_eq!(warnings_of(&bench.host, UNWRITTEN).len(), 2);
+    assert_eq!(bench.drifts(None).len(), 1);
+    assert!(bench.host.fatal_error().expect("runtime health").is_none());
+    bench.host.close().expect("close the host");
 }

@@ -3140,7 +3140,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B2"]
 
-# Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 5; contracts/resource-readings.md, "Bookings", Counting): how a package makes the turns its run is told to make, read from its task: no number, a constant press count and a constant cap are one run; a loop's rounds by its body's operations and designated effects whose cap a fact gives by those effects, one by one; a press count a fact gives, the dialog's maximum, a select whose policy reads a value of the dispatch and an external step's variable on one page, inside a loop too; a number another value than run_cap and spend_bounded gives (a variable, a stored fact, another amount of the dispatch) is told apart from a name
+# Workflow #522 BOOK-B4b-1 (the coordinator's rulings of 12-26 on B4b, question 5; contracts/resource-readings.md, "Bookings", Counting): how a package makes the turns its run is told to make, read from its task: no number, a constant press count and a select that goes by its frame and its policy's constants are one run; a loop's rounds by its body's operations and designated effects whose cap run_cap or a stored fact gives by those effects, one by one; a press count a fact gives, the dialog's maximum and a select whose policy reads run_cap on one page, inside a loop too; fix round 1: any other value of the dispatch, a name as well as a number, in a select's policy, a press count, a cap and the page a scan seeks, a stored fact (or a round's own reading) in a select's policy, and an external step whatever its arguments are told elsewhere; a constant cap above 1 of a designated effect (max_repeats) or of an operation (max_runs) says the run may repeat, one of 1 does not
 [[gate]]
 coverage = "Y"
 tests = [

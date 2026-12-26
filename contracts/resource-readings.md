@@ -733,15 +733,31 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
 
   | The package | A booking per confirmation | A booking per run |
   |---|---|---|
-  | takes no number of turns: a run is one turn (a constant press count or cap is part of it) | books | books |
-  | makes them one after another: the rounds of a `loop`, or designated effects whose `max_repeats` is read from a fact | books, on an operation of the loop's body or on such an effect; on any other, not | does not book |
-  | sets the number on one page and confirms once, or cannot be told: `presses` read from a fact or `{"maximum": true}`, a select step whose policy reads a value of the dispatch, an external step's `{var:<name>}` argument | does not book | does not book |
+  | 1. takes no number of turns: a run is one turn (a constant press count is part of it) | books | books |
+  | 2. as 1, but may do one of its operations again, up to a constant cap above 1 (`max_repeats`, an operation's `max_runs`): the cap says at most how often, not how often | books | does not book |
+  | 3. makes them one after another: the rounds of a `loop`, or designated effects whose `max_repeats` is read from `run_cap` or a stored fact | books, on an operation of the loop's body or on such an effect; on any other, not | does not book |
+  | 4. sets the number on one page and confirms once: `presses` read from `run_cap` or `{"maximum": true}`, a select step whose policy reads `run_cap` or `spend_bounded` | does not book | does not book |
+  | 5. goes by another value that may be a number of turns, so how many it made is not known: any other value of the dispatch, wherever the package reads it (a variable of any type, a capability's parameter, another schedule value; in `presses`, `max_repeats`, a select step's policy, the page its scan seeks); a stored fact in `presses` or in a select step's policy; an external step, with a `{var:<name>}` argument or without one | does not book | does not book |
 
-  The last two rows hold for a run that may make more than one: one its dispatch told a `run_cap`
-  other than 1 or `spend_bounded` `false`, one no policy dispatched, and every run of a package that
-  takes a number from elsewhere too (an `integer` variable, another number of the dispatch, a stored
-  fact). Any other run made one turn and books as the first row. What is not booked is never booked as
-  one turn: it stops the row ("Stopping" below, `turns_uncounted`). The declaration is not refused.
+  Rows 2 and 5 hold for every run, and so does row 3 where a stored fact gives the cap. Rows 3 and 4
+  otherwise hold for a run that may make more than one turn: one its dispatch told a `run_cap` other
+  than 1 or `spend_bounded` `false`, and one no policy dispatched; any other run of them made one turn
+  and books as row 1, or as row 2 with such a cap too. What is not booked is never booked as one turn:
+  it stops the row ("Stopping" below, `turns_uncounted`). The declaration is not refused.
+
+  A select step, then, by what its policy goes by (a name chooses which, or a multiplier by its name):
+
+  - a value of the dispatch, a variable's option among them: not counted, whatever the run was told
+    (row 5; `run_cap` and `spend_bounded` alone say the turns, row 4);
+  - a stored fact, a balance or a stock, or a loop round's own reading in its place: not counted
+    (row 5);
+  - its frame and what the policy itself writes down (a name, an order), nothing else: counted
+    (row 1), as it chooses the same thing every run.
+
+  The kernel does not see that a package of the last kind chooses a multiplier by what its page shows,
+  nor that a page graph goes round by itself with no cap declared. **A package that chooses how many at
+  once by a reading or by what its page shows declares no `resource_bookings`**, and one that goes
+  round books per confirmation, never per run.
 - **Booking.** A run whose terminal is a success on an outcome every booking of the key lists books
   its changes in the order they were confirmed (a booking of the run at the run's end) on the row
   in force that rests on the record the key held before the run. A run counts once even with no
