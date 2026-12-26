@@ -55,7 +55,7 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `projection_entry_sequence_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry sequence conflict. |
 | `projection_entry_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection entry write failed. |
 | `projection_sequence_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports projection sequence overflow. |
-| `release_active_history_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active history mismatch. |
+| `release_active_history_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active history mismatch. |
 | `release_active_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release active missing. |
 | `release_already_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release already active. |
 | `release_artifact_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact cleanup failed. |
@@ -68,28 +68,28 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_artifact_sources_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact sources mismatch. |
 | `release_artifact_stage_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact stage failed. |
 | `release_artifact_unavailable` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release artifact unavailable. |
-| `release_baseline_active_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline active mismatch. |
+| `release_baseline_active_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline active mismatch. |
 | `release_baseline_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline changed. |
-| `release_baseline_digest_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline digest mismatch. |
-| `release_baseline_member_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
+| `release_baseline_digest_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline digest mismatch. |
+| `release_baseline_member_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member conflict. |
 | `release_baseline_member_limit` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member limit. |
 | `release_baseline_member_size_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline member size invalid. |
-| `release_baseline_members_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
+| `release_baseline_members_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline members missing. |
 | `release_baseline_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release baseline query failed. |
 | `release_boundary_already_present` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary already present. |
 | `release_boundary_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary fact mismatch. |
-| `release_boundary_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
-| `release_boundary_migration_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration conflict. |
+| `release_boundary_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary history conflict. |
+| `release_boundary_migration_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration conflict. |
 | `release_boundary_migration_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration invalid. |
 | `release_boundary_migration_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary migration mismatch. |
 | `release_boundary_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary missing. |
 | `release_boundary_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary query failed. |
 | `release_boundary_source_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source mismatch. |
 | `release_boundary_source_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary source missing. |
-| `release_boundary_state_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary state missing. |
+| `release_boundary_state_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release boundary state missing. |
 | `release_critical_outcome_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release critical outcome mismatch. |
 | `release_generation_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation identity conflict. |
-| `release_generation_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation integrity mismatch. |
+| `release_generation_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation integrity mismatch. |
 | `release_generation_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation missing. |
 | `release_generation_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation query failed. |
 | `release_generation_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation read failed. |
@@ -97,17 +97,17 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_generation_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release generation write failed. |
 | `release_history_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history query failed. |
 | `release_history_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history read failed. |
-| `release_history_transition_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history transition missing. |
+| `release_history_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release history transition missing. |
 | `release_intent_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release intent identity mismatch. |
 | `release_legacy_member_unknown` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release legacy member unknown. |
 | `release_manifest_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest encode failed. |
 | `release_manifest_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest hash mismatch. |
 | `release_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release manifest invalid. |
 | `release_pointer_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer changed. |
-| `release_pointer_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history conflict. |
-| `release_pointer_history_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history missing. |
+| `release_pointer_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history conflict. |
+| `release_pointer_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history missing. |
 | `release_pointer_history_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer history write failed. |
-| `release_pointer_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer integrity mismatch. |
+| `release_pointer_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer integrity mismatch. |
 | `release_pointer_missing_after_transition` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer missing after transition. |
 | `release_pointer_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer query failed. |
 | `release_pointer_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release pointer revision overflow. |
@@ -121,32 +121,32 @@ hand. The [summary](README.md) says what each column means. 176 codes.
 | `release_rollback_without_active` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release rollback without active. |
 | `release_source_already_bound` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source already bound. |
 | `release_source_effect_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source effect mismatch. |
-| `release_source_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
+| `release_source_fact_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact mismatch. |
 | `release_source_fact_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source fact missing. |
 | `release_source_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source identity conflict. |
 | `release_source_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source origin invalid. |
 | `release_source_payload_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source payload mismatch. |
 | `release_source_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source query failed. |
-| `release_source_set_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source set mismatch. |
+| `release_source_set_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source set mismatch. |
 | `release_source_unclosed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release source unclosed. |
 | `release_stage_fact_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release stage fact mismatch. |
 | `release_state_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state changed. |
-| `release_state_decode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state decode failed. |
+| `release_state_decode_failed` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state decode failed. |
 | `release_state_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state encode failed. |
 | `release_state_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release state owner required. |
 | `release_transaction_owner_required` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transaction owner required. |
 | `release_transition_encode_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition encode failed. |
-| `release_transition_history_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition history conflict. |
+| `release_transition_history_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition history conflict. |
 | `release_transition_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition identity conflict. |
-| `release_transition_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition integrity mismatch. |
+| `release_transition_integrity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition integrity mismatch. |
 | `release_transition_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition invalid. |
 | `release_transition_manifest_changed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition manifest changed. |
-| `release_transition_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
-| `release_transition_pointer_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition pointer missing. |
+| `release_transition_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition missing. |
+| `release_transition_pointer_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition pointer missing. |
 | `release_transition_query_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition query failed. |
 | `release_transition_read_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition read failed. |
 | `release_transition_write_failed` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports release transition write failed. |
-| `state_document_history_missing` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
+| `state_document_history_missing` | fatal | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document history missing. |
 | `state_document_integrity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document integrity mismatch. |
 | `state_document_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document invalid. |
 | `state_document_json_invalid` | error | none | 0.12.0 | active | pending | TBD | The runtime state store reports state document json invalid. |
