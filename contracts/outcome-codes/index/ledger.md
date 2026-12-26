@@ -153,7 +153,7 @@ means. 294 codes.
 | `ledger_view_schema_mismatch` | error | none | 0.12.0 | active | settled | written | The installed ledger views or indexes differ from this build's required definitions. |
 | `ledger_write_failed` | fatal | none | 0.12.0 | active | settled | written | The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. |
 | `ledger_write_retried` | warning | none | 0.12.0 | active | settled | written | The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write. |
-| `malformed_owner_metadata` | error | none | 0.12.0 | active | pending | TBD | The ledger reports malformed owner metadata. |
+| `malformed_owner_metadata` | error | none | 0.12.0 | active | settled | written | The ledger was not opened because its writer file does not read as owner records. |
 | `migration_binding_mismatch` | error | none | 0.12.0 | active | settled | written | The migration record given to a segment import differs from the one recomputed from the same frozen source. |
 | `migration_canonical_mismatch` | error | none | 0.12.0 | active | settled | written | The events read back inside a segment import's uncommitted transaction differ from the source events plus the completion record. |
 | `migration_completion_missing` | error | none | 0.12.0 | active | settled | written | The imported prefix is long enough, but the migration completion event that must follow it is absent. |
@@ -194,7 +194,7 @@ means. 294 codes.
 | `planning_recovery_interval_invalid` | error | none | 0.12.0 | active | settled | written | The ledger refused a page of planning recovery whose bounds, checkpoint or event count did not fit its interval. |
 | `planning_recovery_sequence_overflow` | error | none | 0.12.0 | active | settled | written | The planning page check could not increment its expected sequence. |
 | `planning_recovery_upper_missing` | error | none | 0.12.0 | active | settled | written | Planning recovery during a start found no single event at the ledger head it was to recover up to. |
-| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | pending | TBD | The ledger reports prior epoch close admission conflict. |
+| `prior_epoch_close_admission_conflict` | error | none | 0.12.0 | active | settled | written | A start refused a ledger dump an earlier run left: it holds a record that closes a prior owner, which only a start's own reconciliation may write. |
 | `prior_epoch_close_deadline` | error | none | 0.12.0 | active | settled | written | Prior-owner reconciliation reached its deadline before the operation could finish. |
 | `prior_epoch_close_invalid` | error | none | 0.12.0 | active | settled | written | A prior-owner closure fact failed validation against its writer. |
 | `prior_epoch_cursor_conflict` | error | none | 0.12.0 | active | settled | written | Prior-owner recovery received a cursor that did not advance. |

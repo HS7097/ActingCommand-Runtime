@@ -21,7 +21,7 @@ column means. 48 codes.
 | `package_list_check_not_whole` | error | none | 0.12.91 | active | settled | written | The offline package list check completed its scans, but at least one selected step did not yield a whole list. |
 | `recognition_regression_evidence_invalid` | error | none | 0.12.0 | active | settled | written | Lab could not build a single run's frame list from the supplied recognition regression evidence. |
 | `recognition_regression_evidence_unreadable` | error | none | 0.12.0 | active | settled | written | Lab could not open or read a saved run evidence page for offline recognition regression. |
-| `recognition_regression_frame_invalid` | error | none | 0.12.0 | active | pending | written | A frame that the evidence of actinglab recognition-regression references is not a PNG image, or its material does not read for another reason than its absence,… |
+| `recognition_regression_frame_invalid` | error | none | 0.12.0 | active | settled | written | actinglab recognition-regression found a referenced frame with recorded targets but could not read its stored material as a verified PNG. |
 | `recognition_regression_frame_unknown` | error | none | 0.12.0 | active | settled | written | A recognition regression reference did not match a verified capture frame of the selected run in the supplied ledger. |
 | `recognition_regression_ledger_unreadable` | error | none | 0.12.0 | active | pending | written | actinglab recognition-regression could not read the ledger of --state-root: it does not open, it is incomplete or corrupt, an artifact does not verify, or the… |
 | `replay_facts_invalid` | error | none | 0.12.0 | active | settled | written | Offline replay read the facts input but could not accept it as a complete, valid instance snapshot within the size limit. |
@@ -34,18 +34,18 @@ column means. 48 codes.
 | `replay_scan_unreadable` | error | none | 0.12.0 | active | settled | written | Lab could not open or read the selected scan declaration for offline replay. |
 | `resource_build_failed` | error | none | 0.12.61 | active | settled | written | Standard pack build stopped because resource verification did not pass. |
 | `resource_build_output_invalid` | error | none | 0.12.61 | active | settled | written | Lab rejected the standard pack build destination before running the build checks. |
-| `resource_build_readiness_refused` | warning | none | 0.12.63 | active | pending | written | actinglab standard-pack build wrote its product, and the resource tooling's readiness function, called as standard-pack ready --root calls it, refused the… |
-| `resource_build_write_failed` | error | none | 0.12.61 | active | pending | written | actinglab standard-pack build could not write a file of its product into --out under its .part name (the copy of the steps' zip, SHA256SUMS, build.json) or… |
+| `resource_build_readiness_refused` | warning | none | 0.12.63 | active | settled | written | actinglab standard-pack build wrote its complete product, but the readiness judgment refused the installed root in the build's work directory. |
+| `resource_build_write_failed` | error | none | 0.12.61 | active | settled | written | Every step of actinglab standard-pack build passed, but its product (the zip, SHA256SUMS and build.json) could not be completed in the output directory. |
 | `resource_check_release_retired` | error | none | 0.12.4 | retired | settled | written | Older Lab builds refused the retired resource check-release command without verifying a release. |
 | `resource_pool_producer_missing` | warning | none | 0.12.0 | active | settled | written | Lab found no matching declared producer for a pool's ledger fact. |
 | `resource_regression_failed` | error | none | 0.12.69 | active | settled | written | At least one selected resource regression case failed. |
-| `resource_regression_partial` | warning | none | 0.12.69 | active | pending | written | #463 RC-1 fix round 1 (contracts/resource-regression-case.md, the operation): count cases of the run are partial: what of them ran passed and something did not… |
+| `resource_regression_partial` | warning | none | 0.12.69 | active | settled | written | In a run of actinglab resource regression, count cases are partial: at least one check of the case passed, none failed, and at least one did not run. |
 | `resource_table_identity_uncovered` | warning | none | 0.12.37 | active | settled | written | A policy table lacks rows for some declared layout identities. |
 | `resource_verify_base_invalid` | error | none | 0.12.4 | active | settled | written | Lab could not verify the supplied comparison base as a commit ancestral to the resource checkout's HEAD. |
-| `resource_verify_bundle_mismatch` | error | none | 0.12.4 | active | pending | written | actinglab resource verify's bundle step: the bundle package bundle wrote under --work is not its source. |
+| `resource_verify_bundle_mismatch` | error | none | 0.12.4 | active | settled | written | The bundle that actinglab resource verify or standard-pack build just wrote, or the root installed from it, does not match the checkout, or a file needed for… |
 | `resource_verify_checkout_dirty` | error | none | 0.12.4 | active | settled | written | The resource checkout did not pass the clean-tree or input byte checks. |
 | `resource_verify_checkout_invalid` | error | none | 0.12.4 | active | settled | written | The resource checkout could not be verified as the requested repository root at the expected commit. |
-| `resource_verify_failed` | error | none | 0.12.4 | active | pending | written | actinglab resource verify ran every step and one or more failed. |
+| `resource_verify_failed` | error | none | 0.12.4 | active | settled | written | actinglab resource verify accepted the checkout and ran every step, and at least one step failed. |
 | `resource_verify_git_failed` | error | none | 0.12.4 | active | settled | written | Resource verification could not obtain a usable result from a required Git command. |
 | `resource_verify_layout_invalid` | error | none | 0.12.4 | active | settled | written | Lab found an invalid resource repository layout or a pack identity inconsistent with its location or application declarations. |
 | `resource_verify_output_exists` | error | none | 0.12.4 | active | settled | written | Lab refused the verification work directory, report or temporary report path before starting the checks. |
