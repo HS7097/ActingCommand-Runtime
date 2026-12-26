@@ -21,9 +21,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4105 |
+| active | 4107 |
 | retired | 168 |
-| all | 4273 |
+| all | 4275 |
 
 ## Active codes by category
 
@@ -31,7 +31,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 |---|---:|
 | success | 127 |
 | info | 275 |
-| warning | 254 |
+| warning | 256 |
 | error | 3381 |
 | fatal | 68 |
 
@@ -39,12 +39,12 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 2353 |
+| `common_causes` and `handling` both written | 2355 |
 | one of the two written, the other `TBD` or empty | 4 |
 | neither written (`TBD` or empty) | 1748 |
 | `settled` | 1686 |
-| `pending` | 2419 |
-| all active codes | 4105 |
+| `pending` | 2421 |
+| all active codes | 4107 |
 
 ## By owner
 
@@ -56,7 +56,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [actinglab-mcp](actinglab-mcp.md) | 4 | 3 | 3 | 2 |
 | [actingledger](actingledger.md) | 4 | 4 | 3 | 3 |
 | [artifact-store](artifact-store.md) | 78 | 78 | 20 | 18 |
-| [contract](contract.md) | 963 | 923 | 923 | 923 |
+| [contract](contract.md) | 965 | 925 | 925 | 923 |
 | [device](device.md) | 40 | 40 | 39 | 37 |
 | [display-adapter](display-adapter.md) | 4 | 4 | 4 | 2 |
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 54 | 0 |
@@ -79,4 +79,4 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 11 | 11 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 0 | 0 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4273 | 4105 | 2353 | 1686 |
+| all | 4275 | 4107 | 2355 | 1686 |

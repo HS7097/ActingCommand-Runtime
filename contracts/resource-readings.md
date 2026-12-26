@@ -798,6 +798,31 @@ reads the book.
   still writes nothing. An input no run sent and a takeover read the
   instance's book and stop there unless it holds a row in force (the second fix round's ruling
   16).
+- **The Lab's checks** (Workflow #522 BOOK-B6, since 0.12.190). `actinglab standard-pack check` and
+  `package bundle --schedule` answer `resource_bookings`, every booking the packages declare, each
+  entry as written beside its `package_id`: `{package_id, id, fact_key, direction, amount, per,
+  on_outcomes, max_runs}`, in the registry's order and then the package's; the member is absent when
+  no package books. Among their `warnings`, refusing nothing:
+  - `standard_pack_booking_key_unread`, once per package and booked key (`game`, `package_id`,
+    `server`, `fact_key`, `json_pointer` its first booking in the entry task): no reading mark writes
+    the key, neither one of the package itself nor one of the recognition maintenance package
+    `bundle.json` declares for its server, so once the book of the key stops nothing the scheduler
+    runs for it reads it again;
+  - `standard_pack_booking_amount_differs`, once per rule of `schedule.json` (held or not), side and
+    pool (`game`, `path`, `json_pointer` the rule's amount, `task_id`, `package_id`, `pool_id`,
+    `fact_key`, `booked_amount`, `effect_amount`): the rule's `consumes` (for `consume`) or
+    `produces` (for `gain`) writes another whole `amount` of a `ledger_fact` pool read from the key
+    than its package books `per` `"run"`; several entries of the pool on that side are added up, and
+    a rule that takes its business part from `pack-catalog.json` is told there. Not compared: a key
+    the package also books per confirmation of an operation on that side, an amount that is
+    `"pending"`, read from a fact or in thousandths (`expected_amount_milli`), and a pool the rule
+    does not name on that side.
+
+  `actinglab package dry-run` books nothing and adds nothing up: its answer, its result file's
+  `simulation` and the details of a refused decision carry `resource_bookings` `{executed: false,
+  pending_real_execution: true, bookings}`, the entries as declared, which only a real run books
+  (absent for a task that books nothing), and `post_admission_ocr.pending_real_execution` is `true`
+  as for a task with marks.
 
 ### Reconciliation
 
