@@ -4522,3 +4522,61 @@ test = "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unk
 ruling = "The coordinator's rulings of 12-26 on the unknown screen, items 37 and 46 (0.12.188: a screen that goes on moving is dealt with by its words alone, which item 43 left to them)"
 reason = "Removed: its whole point was that a screen left as one that moves is not read again and nothing of it is pressed while it goes on moving, its one close word included; that word is now pressed once two looks have it at one place."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_a_screen_left_as_moving_is_pressed_by_its_word_as_it_goes_on, in the host.toml row of unknown screen S3b: the same screen on every frame and on every other one is pressed by its word, and without a word never, on neither rhythm, its reads bounded; that they are bounded on a screen whose looks have nothing in common in us3b_a_screen_that_moves_is_pressed_by_nothing_less of the same gate and us3b_a_long_animation_leaves_the_time_for_the_dialog_after_it of the one after it."
+
+# Workflow #501 E1 (0.12.190): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 38]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_37"
+ruling = "Workflow #501 E1 (the coordinator's rulings of 12-26 on adding and removing external runners; contracts/component-interfaces.md, the runtime-client row of revision 38: ApplyInstanceChange answers the kind external_runners, declared [18, 38])"
+reason = "Renamed: the name gave the range [18, 37] the build declared since the named tap was removed, while the test asserts [18, 38] (runtime-client max 38), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_38, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 38]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_37_and_its_rows_say_so"
+ruling = "Workflow #501 E1 (the coordinator's rulings of 12-26 on adding and removing external runners; contracts/component-interfaces.md, the runtime-client row of revision 38: ApplyInstanceChange answers the kind external_runners, declared [18, 38])"
+reason = "Renamed: the name gave the range [18, 37] and the row of revision 37, while the test asserts the declaration [18, 38] and the rows of revision 25 (its floor 18) and 38 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_38_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 38], the row of revision 25 says min is 18 and the row of revision 38 declares [18, 38]."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_back_is_one_key_down_and_one_key_up_with_the_vendors_code_on_the_frame"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its feature is removed: it pinned the emulator library's own key down and key up of the back key."
+covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_key_and_a_text_are_one_adb_shell_input_command_each, in the exec.toml row of the keys and the texts of the Nemu input: the back key by each spelling is one input keyevent KEYCODE_BACK."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_back_is_refused_before_any_call_off_its_frame_or_its_deadline"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its feature is removed: it pinned the frame's geometry fence and the final up's reserve before the library's own key calls; adb's one command keeps the fence and has no final up to reserve time for."
+covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_the_back_key_is_held_to_its_steps_frame, in the exec.toml row of the keys and the texts of the Nemu input: without a frame or on one that is no longer the display's no command is sent; a step whose check stops it sends nothing either (nemu_typing_a_step_that_ended_sends_nothing there). The host still refuses the back key without a frame: actingcommand-runtime-host::lib::tests::gate_463_kb1::kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_rest."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_another_key_and_text_are_refused_before_any_call"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its requirement changed on purpose: it pinned that every other key and every text are refused, which are sent now."
+covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_what_adb_cannot_send_as_it_is_given_is_refused_before_anything_is_sent, in the exec.toml row of the keys and the texts of the Nemu input: a key of another spelling and a text adb cannot type as it is are refused, adb asked nothing."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_a_library_without_the_key_calls_answers_as_before"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its feature is removed: the library's key calls are not looked for any more."
+covered_by = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::nemu_typing_a_key_and_a_text_are_one_adb_shell_input_command_each, in the exec.toml row of the keys and the texts of the Nemu input: the back key is sent whatever the library offers."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_fix1_a_failed_key_down_still_sends_the_key_up"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its feature is removed: input keyevent presses and releases the key in one command, so the Runtime sends no key up of its own."
+covered_by = "None: no key can be left down by the Runtime."
+
+[[retired]]
+fragment = "exec"
+test = "actingcommand-device::lib::capture::nemu_input::gate_463_kb1::kb1_fix1_a_key_left_down_is_lifted_by_the_next_reset_and_fences_input_until_then"
+ruling = "The coordinator's work order of 12-26 on the keys and the texts of a Nemu instance (0.12.190: they go out through the instance's adb)"
+reason = "Its feature is removed: the input records no pressed key, since input keyevent presses and releases it in one command."
+covered_by = "None: no key can be left down by the Runtime. The reset's lift of a finger stays with actingcommand-device::lib::capture::nemu_input::gate_hs4::hs4_nemu_reset_releases_unconfirmed_contact."

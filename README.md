@@ -63,7 +63,7 @@ Components ship independently; compatibility is governed by declared interface r
 | `install-selection` | `[1, 1]` | Installation root version selection |
 | `install-control` | `[0, 0]` | Installation control surface |
 | `ledger` | `[3, 18]` | SQLite event ledger (pairs with UI `v0.12.87` `[3, 18]`) |
-| `runtime-client` | `[18, 37]` | Local IPC client protocol (pairs with UI `v0.12.87` `[12, 36]`) |
+| `runtime-client` | `[18, 38]` | Local IPC client protocol (pairs with UI `v0.12.87` `[12, 36]`) |
 | `package` | `[3, 57]` | Standard pack and task package schema |
 | `runtime-outcomes` | `[1, 1]` | Standard outcome code set |
 | `external-proxy` | `[1, 1]` | External backend proxy contract |

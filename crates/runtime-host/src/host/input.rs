@@ -25,7 +25,8 @@ pub(super) enum ApplicationKey {
 /// The refusal of an input the instance's input does not perform, nothing sent
 /// (`nemu_input_capability_unsupported`): HS-4's for the Nemu input before any intent, and
 /// (Workflow #463 KB-1 fix round 1, the coordinator's ruling R2 of 11-16) for the Nemu input's own
-/// refusal made before it sent anything (a library without the key calls).
+/// refusal made before it sent anything. Since 0.12.190 it refuses only a key that is not spelled
+/// as Android's key code and a text `adb shell input text` cannot type as it is.
 fn input_capability_refusal() -> RuntimeHostError {
     RuntimeHostError::request(
         HostCode::NemuInputCapabilityUnsupported,
@@ -282,15 +283,16 @@ impl HostShared {
         // the Nemu input performs as it performs the vertical-brake drag; Workflow #406 T3: and
         // the path drag. HS-4 (#402, design §4.4): and the long tap and the swipe, on their
         // step's frame as the tap; the reset needs no frame. Workflow #463 KB-1: and the back key,
-        // on its step's frame as the tap; every other key and `text` stay refused.
+        // on its step's frame as the tap. Since 0.12.190 every key given by Android's code and a
+        // text of printable ASCII go out through the instance's adb and need no frame, as on the
+        // other inputs that send them; any other key or text stays refused.
         let nemu_support = input_check
             .as_ref()
             .map(|_| actingcommand_device::NemuInputSupport::of(action));
         // Workflow #463 KB-1 fix round 1 (the coordinator's ruling R3 of 11-16): an input that
-        // sends the keys of the key vocabulary alone (`DeviceKey::sent_alone_by`: the Nemu input
-        // and `adb_shell_input`) refuses every other key here, before anything is sent and before
-        // an intent is written. The key train: the Nemu input with its own refusal, which covers
-        // that key there; `adb_shell_input` with `input_key_unsupported`.
+        // sends the keys of the key vocabulary alone (`DeviceKey::sent_alone_by`:
+        // `adb_shell_input`) refuses every other key here, before anything is sent and before an
+        // intent is written, with `input_key_unsupported` (the key train).
         let key_outside_vocabulary = match action {
             InputAction::Key { key } if actingcommand_device::DeviceKey::named(key).is_none() => {
                 self.sends_key_vocabulary_alone(&resolved.instance_alias)?
@@ -577,7 +579,7 @@ impl HostShared {
                                     // Workflow #463 KB-1 fix round 1 (the coordinator's ruling R2
                                     // of 11-16): an input its backend refused before it sent
                                     // anything, because it does not perform it (the Nemu input's
-                                    // key on an emulator library without the key calls), its
+                                    // refusal of a key or a text it does not send), its
                                     // resources not left unconfirmed and nothing merged into it,
                                     // is the input capability's refusal, as the host's own before
                                     // an intent: denied, its effect not performed, the lease kept.

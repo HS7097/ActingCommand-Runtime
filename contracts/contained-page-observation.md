@@ -305,7 +305,9 @@ itself; without the member every run is as before.
   on the display as an input's box is. Last, where `back_key` is true, the device's back key, unless
   the instance's input sends none by its capability table (`minitouch`, and every iOS handset): it is
   passed over then, with nothing recorded, and so is a key the input answers it does not perform, nothing
-  sent (an emulator's library without the calls). The positions and the key are blind, and wait until the
+  sent. On an emulator's own input (`nemu_ipc`) it goes, since 0.12.190, through the instance's adb, on
+  the frame taken last as before: where that frame is no longer the display's, or adb fails, the key fails
+  and ends the run as any failed input does. The positions and the key are blind, and wait until the
   screen itself stood unchanged for the
   whole of `settle_ms`, one a press brought as well as the first; its text is read again after that
   wait. Unchanged is told by the frames alone: where that read says something else and the frame did

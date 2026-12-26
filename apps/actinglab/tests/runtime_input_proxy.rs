@@ -68,6 +68,8 @@ struct FakeState {
     capture_fails_at: AtomicUsize,
     // Workflow #463 KB-1: the keys the fake performed.
     keys: AtomicUsize,
+    // Since 0.12.190: the texts the fake performed, in order.
+    texts: Mutex<Vec<String>>,
     // Workflow #392 DA-5ab fix round 1: the point of every tap the fake performed, in order.
     tap_points: Mutex<Vec<(i32, i32)>>,
     // Workflow #392 DA-5cd fix round 1: when set, the width and height of every frame served
@@ -2111,8 +2113,13 @@ impl InputBackend for FakeBackend {
     fn text(
         &mut self,
         _witness: &actingcommand_contract::FencedWrite,
-        _text: &str,
+        text: &str,
     ) -> DeviceResult<()> {
+        self.state
+            .texts
+            .lock()
+            .expect("the fake's texts")
+            .push(text.to_owned());
         Ok(())
     }
 
@@ -4275,8 +4282,8 @@ fn s11_tap_record_sends_its_input_on_the_frame_captured_before_it() {
 /// Workflow #434 LW-1: the capability table the Runtime's backend registry gives an instance whose
 /// input is `input`, one that presses only on a frame the Runtime captured (`nemu_ipc`, `acipb`),
 /// and whose capture is `nemu_ipc` (`runtime-host` `provider.rs`, `capability_profile`): each
-/// input row names the input as its evidence, `text` unsupported; neutral values. Workflow
-/// #463 KB-1 (register §1.447): `key` supported (the back key alone).
+/// input row names the input as its evidence; neutral values. Workflow #463 KB-1 (register
+/// §1.447): `key` supported. Since 0.12.190 `text` is supported on `nemu_ipc` and not on `acipb`.
 fn frame_input_capabilities(input: &str) -> actingcommand_contract::EmulatorCapabilityProfile {
     use actingcommand_contract::{
         EmulatorCapability, EmulatorCapabilityAvailability, EmulatorCapabilityEvidence,
@@ -4287,7 +4294,7 @@ fn frame_input_capabilities(input: &str) -> actingcommand_contract::EmulatorCapa
         .into_iter()
         .map(|capability| {
             let (supported, source) = match capability {
-                EmulatorCapability::InputText => (false, input),
+                EmulatorCapability::InputText => (input == "nemu_ipc", input),
                 EmulatorCapability::InputTap
                 | EmulatorCapability::InputLongTap
                 | EmulatorCapability::InputSwipe
@@ -4945,20 +4952,15 @@ fn lw1_fix2_a_plain_press_whose_frame_cannot_be_captured_again_answers_the_first
 }
 
 /// Workflow #434 LW-1 fix round 2 (the second review's (f); fix round 1's `details.hint`): `key
-/// back` and `text neutral` on an instance whose input is the emulator's own (`nemu_ipc`, which
-/// sends neither; the status's capability table says `input.key` and `input.text` unsupported,
-/// with that input as their evidence): the Runtime refuses each
-/// (`nemu_input_capability_unsupported`, nothing sent), and the refusal's `details.hint` names
-/// that input, says which of the two it does not send and names what presses instead (`tap x y`,
-/// `do --capture`). Adapted by Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of
-/// 11-16, a refused key's hint follows the capability table as that slice changes it): the Nemu
-/// input sends the back key and its row says `input.key` supported, so the key is `home`, which it
-/// does not send: refused `nemu_input_capability_unsupported` as before, nothing captured (no
-/// frame is taken for a key the input does not send on one); `text` as before. Adapted by KB-1 fix
-/// round 1 (the coordinator's rulings R3 and R5 of 11-16: a refused key no longer answers with no
-/// hint at all): the table saying the input implements `input.key` and the input sending the key
-/// vocabulary alone, the hint of `key home` says that this input sends only `back`, and what
-/// presses instead.
+/// home` and `text neutral` on an instance whose input sends neither (`acipb`, which sends the back
+/// key alone; the status's capability table says `input.text` unsupported, with that input as its
+/// evidence): the Runtime refuses each (`input_acipb_unsupported`, nothing sent, nothing captured:
+/// no frame is taken for a key the input does not send on one), and the refusal's `details.hint`
+/// names that input, says which of the two it does not send, or (Workflow #463 KB-1 fix round 1,
+/// the coordinator's rulings R3 and R5 of 11-16) that of the keys it sends only `back`, and names
+/// what presses instead (`tap x y`, `do --capture`). Adapted for 0.12.190: until then the input was
+/// `nemu_ipc`, which sends both now
+/// (`nemu_typing_key_and_text_are_sent_on_an_instance_whose_input_is_the_emulators_own`).
 #[test]
 fn lw1_fix2_key_and_text_on_an_input_that_sends_neither_hint_what_presses_instead() {
     let root = TempDir::new().expect("tempdir");
@@ -4967,7 +4969,7 @@ fn lw1_fix2_key_and_text_on_an_input_that_sends_neither_hint_what_presses_instea
     let config = root.path().join("actinglab.json");
     fs::write(&config, "{}").expect("write config");
     let state = Arc::new(FakeState::default());
-    state.nemu_input.store(true, Ordering::Release);
+    state.refused_input.store(true, Ordering::Release);
     let host = l3_host(&runtime_root, &state, b"lab-lw1-fix2-key-and-text-hint");
 
     for (command, word, unsent) in [
@@ -4985,12 +4987,12 @@ fn lw1_fix2_key_and_text_on_an_input_that_sends_neither_hint_what_presses_instea
             "{command}: {failed}"
         );
         assert!(
-            lw1_input_error(&failed).contains("nemu_input_capability_unsupported"),
+            lw1_input_error(&failed).contains("input_acipb_unsupported"),
             "{command}: the Runtime's refusal: {failed}"
         );
         let hint = failed["details"]["hint"].as_str().unwrap_or_default();
         assert!(
-            hint.starts_with("this instance's input (nemu_ipc) ")
+            hint.starts_with("this instance's input (acipb) ")
                 && hint.contains(unsent)
                 && hint.contains("press the screen's own control instead")
                 && hint.contains("tap x y")
@@ -5006,6 +5008,70 @@ fn lw1_fix2_key_and_text_on_an_input_that_sends_neither_hint_what_presses_instea
         0,
         "nothing captured"
     );
+}
+
+/// Since 0.12.190: `key enter` and `text NEUTRAL17` on an instance whose input is the emulator's own
+/// (`nemu_ipc`, which sends both through the instance's adb) are committed, each once and as it is,
+/// nothing captured for either and no frame named. A key of another spelling than Android's code and
+/// a text adb cannot type as it is are refused (`nemu_input_capability_unsupported`, nothing sent),
+/// and the refusal's `details.hint` says what that input takes.
+#[test]
+fn nemu_typing_key_and_text_are_sent_on_an_instance_whose_input_is_the_emulators_own() {
+    let root = TempDir::new().expect("tempdir");
+    let runtime_root = root.path().join("runtime");
+    let local = root.path().join("local");
+    let config = root.path().join("actinglab.json");
+    fs::write(&config, "{}").expect("write config");
+    let state = Arc::new(FakeState::default());
+    state.nemu_input.store(true, Ordering::Release);
+    let host = l3_host(&runtime_root, &state, b"lab-nemu-typing-key-and-text");
+
+    for (command, word) in [("key", "neutral"), ("text", "neutral%s")] {
+        let (_, failed) = run_actinglab_failure_json(
+            &config,
+            &runtime_root,
+            &local,
+            ["--json", "--instance", "node.a", command, word],
+        );
+        assert!(
+            lw1_input_error(&failed).contains("nemu_input_capability_unsupported"),
+            "{command}: the Runtime's refusal: {failed}"
+        );
+        let hint = failed["details"]["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.starts_with("this instance's input (nemu_ipc) ")
+                && hint.contains("Android's key code")
+                && hint.contains("printable ASCII"),
+            "{command}: its hint: {failed}"
+        );
+    }
+    assert_eq!(state.keys.load(Ordering::Acquire), 0);
+    assert!(state.texts.lock().expect("the fake's texts").is_empty());
+
+    for (command, word) in [("key", "enter"), ("text", "NEUTRAL17")] {
+        let sent = run_actinglab_json(
+            &config,
+            &runtime_root,
+            &local,
+            ["--json", "--instance", "node.a", command, word],
+        );
+        assert_eq!(
+            sent["input_outcome"]["input_stage"], "committed",
+            "{command}: {sent}"
+        );
+        assert_eq!(sent["action"]["type"], command, "{sent}");
+        assert!(sent.get("input_frame").is_none(), "{sent}");
+    }
+    let wire = lw1_capture_and_input_wire(&runtime_root);
+    host.close().expect("close host");
+    assert_eq!(wire, [("input", None), ("input", None)], "{wire:?}");
+    assert_eq!(state.keys.load(Ordering::Acquire), 1, "one key");
+    assert_eq!(
+        *state.texts.lock().expect("the fake's texts"),
+        ["NEUTRAL17"],
+        "one text, as it is"
+    );
+    assert_eq!(state.captures.load(Ordering::Acquire), 0, "no capture");
 }
 
 /// Workflow #463 KB-1 (register §1.447; the coordinator's ruling 2 of 11-16): `key back` on an

@@ -56,7 +56,12 @@ same 512 KiB bound one `fact.observed` event may carry — is a write-side rule:
 when a part is sealed and again in `EventDraft::sanitize`. A decoded part is
 never re-serialized for validation (Workflow #191 B1-S1), so a part sealed by an
 older Runtime stays readable after an additive field. A store larger than one
-part is sealed as several parts (see "Periodic snapshot"), never truncated.
+part is sealed as several parts (see "Periodic snapshot"), never truncated. One
+record never spans two parts, so a record too large for a part of its own is
+refused before it is written, with the same code, `fact_key` its key and
+`actual_bytes` against `limit_bytes`
+(`RuntimeFactRecord::validate_for_append`), so that no seal stops the Runtime
+over it.
 
 ## Store
 

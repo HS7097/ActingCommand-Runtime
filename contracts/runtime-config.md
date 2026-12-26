@@ -32,8 +32,9 @@ configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the 
 emulator or fixture instance in no device group removed from the file, once the instance is paused
 at `released` and quiet: its instruction values are dropped as a start of the file drops them
 (`config_override_dropped`), `host.config_overrides` recorded again without them, and the
-instance's own `config.parameters.instance.<instance id>` is recorded empty. Any other change of the file still takes effect
-at the next start.
+instance's own `config.parameters.instance.<instance id>` is recorded empty. Workflow #501 E1
+(since 0.12.190): so does the apply of a file that differs in the section `external_runners` alone
+("External runners" below). Any other change of the file still takes effect at the next start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks
@@ -131,8 +132,8 @@ before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
-`external_runners` (object, default `none`, not settable: read once at assembly; "External
-runners" below), reported in `config.parameters.top_level` only for a file that names it; the
+`external_runners` (object, default `none`, not settable: read at the assembly of a file, a
+start's or, Workflow #501 E1, an applied one's; "External runners" below), reported in `config.parameters.top_level` only for a file that names it; the
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
 `handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
@@ -3039,13 +3040,38 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   renders the row `{}`), console tier `hidden`. **Not settable**, as
   `store_foreground.allowed_application_ids` and for the same reason: only a person widens the
   list, in the configuration file, and the Runtime takes it, and checks its files, at its next
-  start; no instruction can add a program. An instruction that names the key is refused
+  start or when that file is applied ("Changed while the Runtime runs" below); no instruction can
+  add a program. An instruction that names the key is refused
   `config_key_not_settable` whether or not the file names the section (a key with no default
   counts once its section, here the top level, is in the configuration).
+- **Changed while the Runtime runs** (Workflow #501 E1, since 0.12.190; `runtime-client` 38). A
+  runner is added, removed or replaced without a restart by the configuration file and never by an
+  instruction: `config set` and `config clear` of the key stay refused as above, and what changes
+  is the file, which the Runtime reads again at once when it is asked to apply it
+  (`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md), "Changing one instance while
+  the Runtime runs", "The external runners"). The file may differ from the one in use in this
+  section alone; with anything else changed beside it, it is refused and takes effect at the next
+  start as before. No instance is paused and no run is stopped: a run of a package that names none
+  of the changed runners goes on, and a runner that is removed or replaced while a run of a package
+  that names it is registered is refused (`external_runner_in_use`, the runs' instances named),
+  nothing waited for. From the apply on every run reads the new section; a restart of the file
+  leaves the same. An apply completes whatever state the programs' files are in, as a start does:
+  a runner one of whose files does not pass is set aside, and what says so is its
+  `external_runner_unavailable` in the row `external_runners` of the `config.subsystems` the apply
+  records ("The files" below); the apply's answer does not name it, and no daemon line is written as
+  at a start. The working directory the Runtime keeps for a runner goes by its identifier and is
+  never emptied: a program that takes over an identifier, by a replacement or by a removal and a
+  later addition, finds what the one before it left there.
 - **What is recorded.** The section's content goes, as written, into the start's record of its
-  parameters (`config.parameters.top_level`, the row's value) and into `check-config`'s report
+  parameters (`config.parameters.top_level`, the row's value; an apply's record too) and into
+  `check-config`'s report
   (`config_manifest`): every path, digest and argument of every runner. Put no secret (a password,
-  a token, a key) in `args` or anywhere else in the section.
+  a token, a key) in `args` or anywhere else in the section. That record, with every other
+  top-level key in it, fits one snapshot part of the Runtime's facts (524288 bytes,
+  [runtime-fact-store.md](runtime-fact-store.md), "Records"), so a runner names the few files it
+  reads as code or configuration, not a whole folder of resources: past it a start, check-config
+  and the dry run of a change refuse the configuration `runtime_fact_snapshot_payload_too_large`
+  with `fact_key` `config.parameters.top_level`, `actual_bytes` and `limit_bytes`.
 - **A runner.** Its identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`. `program` and each
   `files[].path` are absolute; each `sha256` may be left out (the owner's direction of 12-14: a
   digest never holds up an update of a program or of what it reads; such a file is only checked
@@ -3102,9 +3128,11 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
   `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
-  start found; nothing reads it to hold a run back. External runners E2: the state of every file
-  now, not only the first, is the Lab's `external-runner check`
-  ([install-cli.md](install-cli.md), "The external runners of a configuration").
+  start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run
+  back, and a change of an instance is not refused because it would turn on or off meanwhile.
+  External runners E2: the state of every file now, not only the first, is the Lab's
+  `external-runner check` ([install-cli.md](install-cli.md), "The external runners of a
+  configuration").
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,
@@ -3118,7 +3146,8 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `external_runner_unknown`; a file that does not pass is `external_runner_hash_mismatch` with the
   values above (`external_runner`, `external_runner_file`, `state`). Either way no program starts
   and no device is touched. A runner set aside at the start whose files are back as written
-  passes its recheck without a restart. Workflow #501 S4: the host rechecks a run's runners once
+  passes its recheck without a restart (and one whose files were updated on purpose passes it once
+  the file with their new digests is applied). Workflow #501 S4: the host rechecks a run's runners once
   its start is recorded, before any layer of it runs, and again at each step, whose files it lets
   go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
@@ -3131,7 +3160,7 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 | Fact (scope `runtime`) | Rows | Recorded |
 |---|---|---|
 | `config.subsystems` | unchanged; Workflow #384 D2-S2 adds the row `recognition_packages` when the configuration binds a recognition package: enabled when the start kept one, with one `note` link of `fact_reader_binding_ignored` per binding it runs without; SCH-M CF-1 adds the always-on row `condition_edges` (the catalog edge members, [actingd-check-config.md](actingd-check-config.md)); SCH-M CF-2 adds the always-on row `resource_reading_time` (completion-time readings, [actingd-check-config.md](actingd-check-config.md)); #386 CF-4 adds the always-on row `fact_reference` (a `fact` predicate that compares with another fact plus an offset, [actingd-check-config.md](actingd-check-config.md)); #386 CF-5 adds the always-on row `pool_fact_reference` (a pool's capacity and a `resource_projection`'s value read from a fact, [actingd-check-config.md](actingd-check-config.md)); SS-2h adds the always-on row `pool_lines` (a pool's stop line and hard line, and the capped spending order, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1a adds the always-on row `benefit_fixed_value` (a task's fixed value, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1c adds the always-on row `pool_trigger_line` (a pool's trigger line, [actingd-check-config.md](actingd-check-config.md)); #428 SCHED-C1f1 adds the always-on row `consumption_fact` (a `consumes` entry's `amount` read from a fact with a fallback, [actingd-check-config.md](actingd-check-config.md)); Workflow #437 ORD-1a adds the always-on row `queue_wait` (a task's `max_queue_wait_ms`, [actingd-check-config.md](actingd-check-config.md)); Workflow #411 P19 adds the always-on row `reset_exclusions` (a timeline event's `excludes_fact_prefixes`, and a reset keeps a task's own last result, [actingd-check-config.md](actingd-check-config.md)); SCH-M ED-2 adds the always-on row `expected_runtime` (the run-duration samples and E, [actingd-check-config.md](actingd-check-config.md)); SS-5 adds the always-on row `fact_unknown_probe` (a `fact` predicate's `on_unknown: probe`, [actingd-check-config.md](actingd-check-config.md)); Workflow #501 S2 fix round 2 adds the row `external_runners` when the file names the member: enabled when at least one runner passed the start's look at its files, with one `note` link of `external_runner_unavailable` per runner set aside ("External runners" above) | at start |
-| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start; Workflow #513 B1-1b: also at each applied change of one instance, the applied file's (a Runtime started from an installation's selection applies none, so an applied change records no `config_generation`) |
+| `config.selection` | one: `config_sha256`, `defaults_sha256` (`sha256:<hex>`), `config_generation` (decimal text, installed Runtime only) | at start; Workflow #513 B1-1b: also at each applied change of one instance and (Workflow #501 E1) of the external runners alone, the applied file's (a Runtime started from an installation's selection applies none, so an applied change records no `config_generation`) |
 | `config.catalog` (Workflow #389 MCP-9a, register A5) | one, the active policy catalog generation: `catalog_id`, `catalog_version` (decimal text), `catalog_hash`, `activated_event_id` (the event id of the `catalog.activated` or `catalog.rolled_back` record that made it active), and when known `approval_id` and `approval_disposition` (the latest approval decision whose target is that generation), `previous_catalog_id` and `previous_catalog_version` (decimal text; the generation that record replaced); no fact while no generation is active | at start, after each committed catalog transition and after each approval decision, each time only when it changed |
 | `config.catalog_warnings` (#428 CW-1, register §1.290, since 0.12.47) | the compile warnings of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "The scheduler workbench"): one count row `{warning, game?, count}` per warning code and game (`count` an integer), then one place row `{warning, game?, pointer}` per warning, `pointer` its JSON pointer in that game's `schedule.json`; at most 256 rows, never cut silently (fix 1): past them the place rows are cut first, then the count rows, and the last row `{counts_omitted, places_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a warning | by the scheduler workbench after each composition the active generation holds, only when it changed; recorded empty once the active generation has none |
 | `config.catalog_provenance` (#428 SCHED-C1b, register §1.299, since 0.12.53) | who wrote the values of the active composed generation ([standard-pack-schedule.md](standard-pack-schedule.md), "Provenance"): one count row `{game, kind, origin, count}` per game, kind (`fixed_value`: a judged rule's fixed value; `valuation`: a pool's declared valuation block) and origin (`pack`: no origin member; `model`: the origin member `"model"`) that has at least one value (`count` an integer), in the order game, kind, origin; then one id row `{game, kind, origin, id}` per rule or pool, `id` its id in that game's `schedule.json`, in the same order and each list in file order; at most 256 rows, never cut silently, as `config.catalog_warnings`: the id rows are cut first, then the count rows, and the last row `{counts_omitted, ids_omitted}` (integers, one of them not 0) says how many of each are missing; no fact while no composed generation had a fixed value or a declared valuation; no record of its own | by the scheduler workbench where and when it records `config.catalog_warnings` (also after a composition whose rules digest is the active one's, so when only an origin changed), only when it changed; recorded empty once the active generation has none |
@@ -3160,7 +3189,7 @@ All changes or none:
 | the key is in the key table (a per-instance key of a configured instance); a key whose default is `none` counts whether or not the file writes it, once its instance (a per-instance key) or its section (an exact key) is in the configuration (Workflow #429 R-1, since 0.12.31) | `config_key_unknown` |
 | the key is settable | `config_key_not_settable` |
 | the value has the key's type and range, and is one an instruction may set (not `performance.pacing.mode` `full`, Workflow #429 R-2, since 0.12.31: `out_of_range`); no key is named twice; the changed sections pass their whole-section check (#402 HS-1: an instance's backends, "Backends" above; Workflow #429 R-3, since 0.12.39: an instance's `start_emulator`, "Starting an instance's emulator" above; #428 SCHED-C1e, since 0.12.54: an instance's `scheduling.pool_lines`, and the pools a value of it names are pools the active generation gives the instance with a declared valuation, "Pool lines for one instance" above) | `config_value_invalid` (`config_value_problem`: `wrong_type`, `out_of_range`, `repeated_key`, `section_check`, `backend_kind_unsupported`, `backend_pair_required`, `discovery_binding_required`; `range_min`, `range_max` for a bounded key) |
-| (Workflow #515 CONFIG-PREFLIGHT; last, before anything is recorded or switched) each record the change writes is one the ledger takes: the whole new `host.config_overrides` (one row per instruction value, at most 256), then each `config.parameters.<fact section>` it records again | the record's refusal: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key` (the record), `count` and `limit_count` (its rows against 256, or the fields of its widest row against 64) |
+| (Workflow #515 CONFIG-PREFLIGHT; last, before anything is recorded or switched) each record the change writes is one the ledger takes: the whole new `host.config_overrides` (one row per instruction value, at most 256), then each `config.parameters.<fact section>` it records again | the record's refusal: for a record list past its bound `runtime_fact_record_list_too_large` with `fact_key` (the record), `count` and `limit_count` (its rows against 256, or the fields of its widest row against 64); for a record of more bytes than one snapshot part carries `runtime_fact_snapshot_payload_too_large` with `fact_key`, `actual_bytes` and `limit_bytes` (524288) |
 
 #402 HS-2 (since 0.12.39): a request that passes these checks and changes an instance's backends
 in effect switches the device first and commits only once the new backends opened, with

@@ -63,7 +63,7 @@
 | `install-selection` | `[1, 1]` | 安装根版本选择 |
 | `install-control` | `[0, 0]` | 安装控制面 |
 | `ledger` | `[3, 18]` | SQLite 事件账本（与 UI `v0.12.87` `[3, 18]` 匹配） |
-| `runtime-client` | `[18, 37]` | 本地 IPC 客户端协议（与 UI `v0.12.87` `[12, 36]` 匹配） |
+| `runtime-client` | `[18, 38]` | 本地 IPC 客户端协议（与 UI `v0.12.87` `[12, 36]` 匹配） |
 | `package` | `[3, 57]` | 标准包与任务包格式 |
 | `runtime-outcomes` | `[1, 1]` | 标准结果码集 |
 | `external-proxy` | `[1, 1]` | 外部后端代理契约 |

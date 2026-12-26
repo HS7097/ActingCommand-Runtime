@@ -21,6 +21,12 @@
 //   refusal's values name the record (`fact_key`) and its rows (`count`) against the bound
 //   (`limit_count`); a row past the field bound names its fields against that bound; a record
 //   within both bounds adds nothing, and another refusal is left as it is.
+// - i6 (External runners E0): the bytes a record is measured by are those of a sealed snapshot part
+//   holding it alone with every number at its widest: at exactly one part's bound that part is
+//   sealed and the record passes the check before a write; one byte more passes the read check, as
+//   before, but no part is sealed with it and the check before a write refuses it
+//   `runtime_fact_snapshot_payload_too_large`, its values the record's key and its bytes against the
+//   bound. An observation time does not change the bytes.
 
 use super::*;
 use crate::outcome::Outcome;
@@ -341,4 +347,76 @@ fn instance_facts_i5_a_record_list_past_its_bound_is_refused_naming_its_key_and_
     assert_eq!(within.with_refusal_values(bare.clone()), bare);
     let other = Outcome::new(SanitizationCode::InvalidRuntimeFactKey);
     assert_eq!(record.with_refusal_values(other.clone()), other);
+}
+
+/// i6: the snapshot part that holds `record` alone, every number at its widest.
+fn widest_part(record: &RuntimeFactRecord) -> RuntimeFactSnapshot {
+    RuntimeFactSnapshot {
+        schema_version: RUNTIME_FACT_SCHEMA_VERSION.to_owned(),
+        ledger_position: u64::MAX,
+        taken_at_unix_ms: u64::MAX,
+        snapshot_id: u64::MAX,
+        part: u16::MAX,
+        parts: u16::MAX,
+        records: vec![RuntimeFactRecord {
+            observed_at_unix_ms: u64::MAX,
+            ..record.clone()
+        }],
+    }
+}
+
+#[test]
+fn instance_facts_i6_a_record_no_snapshot_part_carries_is_refused_before_it_is_written() {
+    let record = |bytes: usize| RuntimeFactRecord {
+        scope: RuntimeFactScope::Runtime,
+        key: config_parameters_fact_key(CONFIG_TOP_LEVEL_SECTION),
+        value: FactValue::String("x".repeat(bytes)),
+        observed_at_unix_ms: 0,
+        source: OriginModule::Runtime,
+        ttl_ms: None,
+    };
+    let room = MAX_RUNTIME_FACT_SNAPSHOT_BYTES
+        - record(0).snapshot_part_bytes().expect("the record's bytes");
+
+    let at_the_bound = record(room);
+    let part = widest_part(&at_the_bound);
+    assert_eq!(
+        serde_json::to_vec(&part).expect("the JSON").len(),
+        MAX_RUNTIME_FACT_SNAPSHOT_BYTES
+    );
+    assert_eq!(part.validate_for_append(), Ok(()));
+    assert_eq!(at_the_bound.validate_for_append(), Ok(()));
+    assert_eq!(at_the_bound.refusal(), None);
+    let later = RuntimeFactRecord {
+        observed_at_unix_ms: 1_700_000_000_000,
+        ..at_the_bound
+    };
+    assert_eq!(
+        later.snapshot_part_bytes(),
+        Ok(MAX_RUNTIME_FACT_SNAPSHOT_BYTES)
+    );
+
+    let past = record(room + 1);
+    assert_eq!(past.validate(), Ok(()), "the read check, as before");
+    let too_large = SharedCode::RuntimeFactSnapshotPayloadTooLarge.code();
+    for refused in [
+        widest_part(&past).validate_for_append(),
+        past.validate_for_append(),
+    ] {
+        assert_eq!(refused.expect_err("past the bound").code(), too_large);
+    }
+    let outcome = past.refusal().expect("the refusal");
+    assert_eq!(*outcome.code(), too_large);
+    assert_eq!(
+        outcome.value("fact_key"),
+        Some(&json!("config.parameters.top_level"))
+    );
+    assert_eq!(
+        outcome.value("actual_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES + 1))
+    );
+    assert_eq!(
+        outcome.value("limit_bytes"),
+        Some(&json!(MAX_RUNTIME_FACT_SNAPSHOT_BYTES))
+    );
 }

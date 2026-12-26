@@ -103,6 +103,10 @@ mod gate_503_cyc1;
 // Test-only: #503 CYC-2, the line's slowest calls of the evaluation's setup.
 #[cfg(test)]
 mod gate_503_cyc2;
+// Test-only: Workflow #501 E1, a change of the external runners alone, through the daemon's own
+// reader and backend table, on real files.
+#[cfg(test)]
+mod gate_501_e1;
 // Test-only: Workflow #513 B1-1a, the daemon's reader of its own configuration file for the dry
 // run of a change of one instance, on real files.
 #[cfg(test)]

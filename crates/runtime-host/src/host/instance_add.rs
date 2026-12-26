@@ -15,7 +15,8 @@
 //!   itself, as the start reads it, its sha256 the request's (`config_changed`), and judges it
 //!   with the dry run's own steps; the host makes the dry run's own checks with the same function
 //!   (`check_over_candidate`). The change must be one instance added (Workflow #513 B1-3a: or one
-//!   removed, which goes on as `instance_remove.rs` says once the file is read; `unsupported_change`
+//!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #501 E1: or
+//!   the external runners alone, as `runner_change.rs` says; `unsupported_change`
 //!   otherwise: a change, no change, an iOS handset, an Android handset the private
 //!   binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule holds
 //!   (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
@@ -128,6 +129,16 @@ pub(crate) enum ApplyStep {
     Closed,
     /// Workflow #513 B1-3a: a removal's memory changed, before `command.validated`.
     Retired,
+    /// Workflow #501 E1 (`runner_change.rs`): the configuration facts of a change of the external
+    /// runners recorded up to and including the one of this place, from 1. Such a change stops at
+    /// `Configured` after the last.
+    Recorded(usize),
+    /// Workflow #501 E1: the configuration over the file in effect, the reader still holding the one
+    /// before it.
+    InEffect,
+    /// Workflow #501 E1: the reader took the file as the configuration in use, before
+    /// `command.validated`.
+    Adopted,
 }
 
 /// What an apply took before its first record (module documentation).
@@ -194,6 +205,10 @@ impl HostShared {
         };
         if applied.candidate.kind == InstanceChangeKind::Remove {
             return self.apply_removed_instance(links, applied, registry, config_sha256);
+        }
+        // Workflow #501 E1: a change of no instance, which no backend table takes part in.
+        if applied.candidate.kind == InstanceChangeKind::ExternalRunners {
+            return self.apply_external_runners(links, applied, config_sha256);
         }
         let plan = match self.plan_added_instance(applied, registry)? {
             Ok(plan) => plan,
