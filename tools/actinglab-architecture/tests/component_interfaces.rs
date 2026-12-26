@@ -518,7 +518,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   [18, 37]. Workflow #501 E1 (0.12.190) raises `max` to 38: `ApplyInstanceChange` answers the
 ///   kind `external_runners` for a file that differs in that section alone, which no client of 37
 ///   sends; every other request is answered as before, so `min` stays: [18, 38]. Workflow #522
-///   BOOK-B5-1 (0.12.191) raises `max` to 39: the request member `PoolView.with_book` with the
+///   BOOK-B5-1 (0.12.192) raises `max` to 39: the request member `PoolView.with_book` with the
 ///   answer's `book_in_use` and `book`, which only a view that asks for the book sends and gets; every
 ///   request without it is byte for byte that of 38 and answered as before, so `min` stays: [18, 39].
 ///   External runners E4 (0.12.192) raises `max` to 40: the request member

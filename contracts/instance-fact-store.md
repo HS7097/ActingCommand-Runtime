@@ -534,7 +534,7 @@ beside the facts and never among them ("Resource book facts", "What a row says t
 evaluation and the admission of its intents. Every other reader of these inputs (the pools' view, the
 goal page, the targetable pools, the input identity of a position, the forward projection, the
 strategy report) is given the records alone. The pools' view, when it is asked for the book (Workflow
-#522 BOOK-B5-1, since 0.12.191; [runtime-interface.md](runtime-interface.md), "The pools of an
+#522 BOOK-B5-1, since 0.12.192; [runtime-interface.md](runtime-interface.md), "The pools of an
 application"), also says beside each record what an evaluation then would be given of its key. It
 reads the book in the hold its facts were projected in and notes nothing: what a key still waits for
 ("What a row cannot be trusted for") is forgotten by an evaluation alone.

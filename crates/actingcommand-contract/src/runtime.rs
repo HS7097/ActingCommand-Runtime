@@ -226,7 +226,7 @@ pub use task_pause_lift::*;
 // since 0.12.190): `ApplyInstanceChange` answers `InstanceChangeKind::ExternalRunners` for a file
 // that differs in its section `external_runners` alone, which was refused `not_single_instance`
 // before; no client of 37 sends such a file, and every other request is answered as before; `min`
-// stays 18, declared [18, 38]. Revision 39 (Workflow #522 BOOK-B5-1, since 0.12.191): the request
+// stays 18, declared [18, 38]. Revision 39 (Workflow #522 BOOK-B5-1, since 0.12.192): the request
 // member `PoolView.with_book` and the answer members `PoolView.book_in_use` and `PoolViewRow.book`
 // (`pool_view.rs`), which only a view that asks for the book sends and gets (a view without it is
 // byte for byte that of 38, its answer too); `min` stays 18, declared [18, 39]. Revision 40 (External

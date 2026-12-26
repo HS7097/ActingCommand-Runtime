@@ -4590,7 +4590,7 @@ ruling = "The coordinator's rulings of 12-26 on the two color judgements, questi
 reason = "Renamed: the name gave the range [3, 18] the build declared since Workflow #515 NAMED-TAP, while the test asserts the declaration [3, 19] (ledger max 19), so the name said a range the build no longer declares."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_503_factr::factr_k_the_ledger_row_11_says_3_to_11_and_the_declaration_reads_it_within_3_to_19, in the same host.toml row (#503 FACT-R): the declaration speaks ledger [3, 19], the rows of revisions 11 to 18 still say theirs and the row of revision 19 [3, 19]."
 
-# Workflow #522 BOOK-B5-1 (0.12.191): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# Workflow #522 BOOK-B5-1 (0.12.192): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
 # (runtime-client [18, 39]).
 [[retired]]
 fragment = "apps"
