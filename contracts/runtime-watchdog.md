@@ -216,8 +216,13 @@ other, pass their bounds or cannot be read as what they are, and would refuse ev
 the same root too: of the release history in the state database and the ledger, for example
 `release_pointer_history_missing`, `release_boundary_already_present` (its other records without the
 baseline's document) and `release_transition_effect_unresolved` (a switch without an outcome),
-`state_document_history_missing`, and `catalog_migration_source_missing` (a catalog migration the
-ledger does not record); of the monitor registry's import, `monitor_import_conflict` (the ledger
+`state_document_history_missing`, `catalog_migration_source_missing` (a catalog migration the
+ledger does not record), and of the old catalog pointer file `active.json`, still to import,
+`state_migration_content_conflict` (the state document it becomes already holds something else),
+`state_migration_schema_conflict` (that document is of a schema the import knows neither as its old
+nor as its new one) and `state_migration_state_conflict` (the import is recorded as made while that
+document is still of the old schema); of the monitor registry's import,
+`monitor_import_conflict` (the ledger
 holds an import that does not follow from its earlier records), `monitor_import_source_conflict`
 (`monitor.journal` is not the one imported) and `monitor_journal_too_large`; and of the persisted
 scheduling pauses, `scheduling_pause_fact_invalid`.

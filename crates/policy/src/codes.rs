@@ -258,7 +258,8 @@ actingcommand_contract::outcome_codes! {
         /// Info. The pair's latest run succeeded, and since its admission none of the facts the
         /// admission read for it (its basis) has a reading whose value differs from the one the
         /// admission read: the pair is not dispatched, no wake, until one has (keys
-        /// `basis_readings` one record per basis key with the admission's reading, at most 32;
+        /// `basis_readings` one record per basis key with the admission's reading, at most 32,
+        /// Workflow #522 BOOK-B4a-2: with `pool_amount_source` where it was the key's booked value;
         /// `served_by_dispatch_unix_ms` the run's dispatch).
         PolicyNoProgress => "policy_no_progress": info / none,
         // ---- SS-4: end ----
@@ -511,6 +512,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// The lines read at the evaluation break their rules: the stop line not above the hard
         /// line, or a line above the capacity or below 0.
         LinesInvalid => "lines_invalid",
+        /// Workflow #522 BOOK-B4a-2: no line of a pool it consumes. A goal on a pool it produces
+        /// (`pool_id`) bounds the turns its dispatch would be told, and the row of that pool's key
+        /// in the instance's resource book stopped, so what the goal lacks is not known until the
+        /// key is read.
+        GoalPoolBookStopped => "goal_pool_book_stopped",
     }
 }
 // ---- SS-2h: end ----
@@ -546,6 +552,20 @@ actingcommand_contract::outcome_vocabulary! {
     }
 }
 // ---- #428 SCHED-C1f1: end ----
+
+// ---- Workflow #522 BOOK-B4a-2 (`contracts/scheduling/README.md`, "Pool lines"): begin ----
+actingcommand_contract::outcome_vocabulary! {
+    /// Where the pool amount a reason names comes from when it is not the reading of the pool's
+    /// record (the vocabulary `pool_amount_source`), a value of `pool_line_held`, `capped_spend`,
+    /// `spend_line_pressed`, `resource_reserve_insufficient` and
+    /// `instance_asleep_below_trigger_line`, and of a basis reading of `policy_no_progress`; absent
+    /// for the record's reading.
+    pub enum PoolAmountSource: "pool_amount_source" {
+        /// The row in force of the pool's key in the instance's resource book.
+        Book => "book",
+    }
+}
+// ---- Workflow #522 BOOK-B4a-2: end ----
 
 // ---- SS-2b: begin ----
 actingcommand_contract::outcome_vocabulary! {

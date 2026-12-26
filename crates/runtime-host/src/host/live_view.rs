@@ -39,8 +39,11 @@
 //! - **The spares** (the rulings on S2, item 1). A session's worker copies a frame only into a
 //!   spare frame its view's mailbox holds; the open and then the writer make them, sized by the
 //!   largest latest frame of the device's applications (`FrameMailbox::keep_ready`), and a frame
-//!   the writer has written goes back to them (`TappedFrame::give_back`). A view that follows a
-//!   stream makes none.
+//!   the writer has written goes back to them (`TappedFrame::give_back`). While none of them took a
+//!   frame yet the size is not known, and one spare for any frame of up to
+//!   `live_view.original_max_edge` pixels a side is kept instead (`FrameMailbox::keep_first_ready`,
+//!   since 0.12.190), so the device's first frame is shown. A view that follows a stream makes
+//!   none; one that goes back to the tap makes them before it joins the tap points.
 //! - **The state** (`contracts/live-view.md`, "The words of a view"), read at each wake of the
 //!   writer and at each request. While the device's stream lives: `live`, but `paused`
 //!   `host_busy` while the frames a second the device's performance level allows
@@ -557,6 +560,21 @@ fn spare_bytes(taps: &[Arc<FrameTapPoint>]) -> Option<usize> {
         .max()
 }
 
+/// Makes the spares the next copies for a view of `taps` go into, in its `mailbox`: of the size its
+/// device's frames have (`spare_bytes`), or, before any of its applications took a frame, one for
+/// any frame of up to `settings.original_max_edge` a side. The work of a view's open and its
+/// writer, never of a session's worker; `false` when the memory is not given or the mailbox failed.
+fn ready_spares(
+    mailbox: &Arc<FrameMailbox>,
+    taps: &[Arc<FrameTapPoint>],
+    settings: &LiveViewConfig,
+) -> bool {
+    match spare_bytes(taps) {
+        Some(bytes) => mailbox.keep_ready(bytes),
+        None => mailbox.keep_first_ready(settings.original_max_edge),
+    }
+}
+
 fn greatest_common_divisor(mut first: u32, mut second: u32) -> u32 {
     while second != 0 {
         (first, second) = (second, first % second);
@@ -880,13 +898,13 @@ impl HostShared {
                 next_try_unix_ms: managed.next_try_unix_ms,
             },
         );
-        // The spares the first copies go into, made here, never on a session's worker; when the
-        // device took no frame yet, its first frame finds none and the writer makes them. A view
-        // that follows the device's stream takes no frame of the tap and makes none.
+        // The spares the first copies go into, made here, never on a session's worker, the device's
+        // very first frame's too. A view that follows the device's stream takes no frame of the tap
+        // and makes none.
         let mailbox = Arc::new(FrameMailbox::new());
-        if !streaming && let Some(bytes) = spare_bytes(&taps) {
+        if !streaming {
             // One the memory is not given for now is made by the writer, or the view ends.
-            let _ = mailbox.keep_ready(bytes);
+            let _ = ready_spares(&mailbox, &taps, &settings);
         }
 
         let mut table = self.live_views.table();
@@ -1351,6 +1369,13 @@ impl HostShared {
         if now.unix_ms >= state.expires_at_unix_ms {
             return Err(LiveViewEnd::Expired);
         }
+        // A view that joins the tap points has its spares before the first frame can reach it.
+        if !streaming
+            && !state.subscribed
+            && !ready_spares(&view.mailbox, &view.taps, &view.settings)
+        {
+            return Err(LiveViewEnd::InternalFailure);
+        }
         view.set_subscribed(&mut state, !streaming);
         let taken = view.mailbox.take();
         if taken.failed {
@@ -1407,10 +1432,7 @@ impl HostShared {
         }
         state.beat(now.unix_ms);
         // The spares the next copies go into, made here: never on a session's worker.
-        if state.subscribed
-            && let Some(bytes) = spare_bytes(&view.taps)
-            && !view.mailbox.keep_ready(bytes)
-        {
+        if state.subscribed && !ready_spares(&view.mailbox, &view.taps, &view.settings) {
             return Err(LiveViewEnd::InternalFailure);
         }
         if shown.fps_cap == 0 || !state.subscribed {

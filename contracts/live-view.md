@@ -28,6 +28,15 @@ and of 12-25 on the S6 review, shaped what follows.
   gate is open, and it goes back to the spares once written. A frame that finds no spare large
   enough is left out (`frames_dropped`) and wakes the writer, which makes one. The view's mailbox
   holds the latest frame only.
+- **The device's first frame** (since 0.12.190). Until a session of the device took a frame since
+  the Runtime started, its size is not known. The view's open, or its writer, then makes one spare
+  for any frame of up to `live_view.original_max_edge` pixels a side (four bytes a pixel: 25 MiB at
+  the default 2560, reserved and only written as far as the frame needs), so the first frame taken
+  while the view is open is shown. Once that frame's size is known the writer lets this spare go
+  and keeps the two of the device's size. A view that goes back from the stream to the tap (S3)
+  makes its spares before it joins the tap points. What is still left out for want of a spare: a
+  first frame that needs more than that one holds, and the first frame larger than the latest of
+  each of the device's applications (a display turned is no larger).
 - **What the copy costs** (item 1). What the work records is unchanged: the same records with the
   same content. While a view of the device is open, each frame any session of the device takes
   costs one copy of the whole frame on the session's worker before it answers (about a millisecond

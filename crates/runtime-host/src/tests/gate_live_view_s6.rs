@@ -1546,13 +1546,11 @@ fn s6_h15_an_original_view_of_a_cropped_display_is_not_outgrown_when_the_stream_
 
         managed.displays.stream().end();
         assert_waits(&managed.status(&original), POLICY_NOW_UNIX_MS + RETRY_MS);
-        // The device's own frame, whole. The first of a device that took none finds no spare and
-        // has the view's writer make one.
-        for _ in 0..2 {
-            managed.clock.advance(1_000);
-            managed.status(&original);
-            take_frame();
-        }
+        // The device's own frame, whole: the first one taken since, and of a device that took none
+        // before the very first.
+        managed.clock.advance(1_000);
+        managed.status(&original);
+        take_frame();
         assert_eq!(managed.status(&original).end, None);
         let frame = latest_frame(&reader);
         assert_eq!(frame.meta.source, FrameSource::Work);

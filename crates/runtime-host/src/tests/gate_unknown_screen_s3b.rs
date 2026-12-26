@@ -642,6 +642,76 @@ fn us3b_a_back_key_the_input_does_not_perform_is_passed_over() {
     bench.close();
 }
 
+/// Since 0.12.190, item 36 on an instance configured with the emulator's own input, whose back key the
+/// host refuses without a frame: the handling's key goes out as its taps do, once, each naming the frame
+/// taken right before it. Where the input fails the key, as it fails one whose frame is no longer the
+/// display's, the key is not one the input does not perform: it is not passed over and not recorded as
+/// pressed, nothing is pressed after it, and the run ends failed.
+#[test]
+fn us3b_the_back_key_of_an_emulators_own_input_goes_on_the_frame_taken_last() {
+    for fails in [false, true] {
+        let (nemu, _) = registry_tables();
+        let mut game = Game::declaring(member_with(&[
+            (
+                "positions",
+                json!([{"id": "blank", "x": 0, "y": 6, "width": 2, "height": 2}]),
+            ),
+            ("back_key", json!(true)),
+        ]));
+        game.packs = vec![startup().patient()];
+        let bench = bench_on(&game, BASE, Device::Nemu(nemu));
+        // The input after the second read is the key's.
+        let device = Arc::clone(&bench.state);
+        *bench.reader.own.lock().expect("own texts") =
+            Some(Box::new(move |_: Colour, earlier: usize| {
+                if fails && earlier == 1 {
+                    *device.input_error_once.lock().expect("input error") = Some(
+                        DeviceError::fatal("Nemu input frame target or geometry changed"),
+                    );
+                }
+                None
+            }));
+        let plain = Picture::Of(PLAIN);
+        show_pictures(&bench, vec![plain, plain, Picture::Of(HOME)]);
+        let run = bench.run(STARTUP);
+        assert_eq!(run.succeeded(), !fails, "{fails}: {:?}", run.receipt);
+        let mut said = vec!["pressed 1/8 position blank"];
+        if !fails {
+            said.extend([
+                "pressed 2/8 back_key back_key unchanged",
+                "cleared home after 2",
+            ]);
+        }
+        assert_eq!(run.said(), said, "{fails}");
+        assert_eq!(
+            bench.inputs(),
+            [STEP, BLANK, StepKey::Back.action()],
+            "{fails}"
+        );
+        let mut last = None;
+        let mut taken = Vec::new();
+        for event in &run.events {
+            match event.payload() {
+                EventPayload::Capture(CapturePayload::Completed(_)) => {
+                    last = event.links().frame_id().copied();
+                }
+                EventPayload::Input(InputPayload::Intent(_)) => taken.push(last),
+                _ => {}
+            }
+        }
+        assert!(taken.iter().all(Option::is_some), "{fails}: {taken:?}");
+        assert_eq!(
+            intents(&run.events)
+                .iter()
+                .map(|(_, intent)| intent.before_frame_id)
+                .collect::<Vec<_>>(),
+            taken,
+            "{fails}: the frame right before each input"
+        );
+        bench.close();
+    }
+}
+
 // ---- What comes between a press and the screen after it.
 
 /// Item 28, as the review of the items above asks for it: a press on a dialog does nothing, but another

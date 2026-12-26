@@ -33,9 +33,9 @@ remain unverified.
 
 Workflow #191 H: the Nemu session stays open across leases. Each native call
 (`nemu_connect`, `nemu_get_display_id`, `nemu_capture_display`, the finger down /
-up events, the key down / up events, `nemu_disconnect`) begins (takes the vendor
+up events, `nemu_disconnect`) begins (takes the vendor
 gate), is made, and ends (reads its text, releases the gate). A call that cannot
-begin is skipped, except the release calls (`nemu_disconnect`, finger up, key up),
+begin is skipped, except the release calls (`nemu_disconnect`, finger up),
 which are made anyway; either failure is reported.
 
 ### The opener's own connection

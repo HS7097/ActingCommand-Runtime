@@ -1923,8 +1923,8 @@ fn execute_input(
                     )
                 });
                 // HS-4 (#402, design §4.4): the reset presses nothing, so it reads no frame; it
-                // runs under its step's check alone. Every other input runs on its step's
-                // committed frame.
+                // runs under its step's check alone, as (since 0.12.190) a text and every key but
+                // the back key do. Every other input runs on its step's committed frame.
                 let geometry = if nemu_input_without_frame(&action) {
                     None
                 } else {
@@ -2179,7 +2179,7 @@ fn open_backends(
 }
 
 /// HS-4 (#402, design §4.4): whether the Nemu input performs `action` without a frame (the
-/// reset).
+/// reset and, since 0.12.190, a text and every key but the back key).
 fn nemu_input_without_frame(action: &PreparedInputAction) -> bool {
     matches!(
         action,
@@ -2226,13 +2226,16 @@ fn execute_action(
                 None => backend.segmented_swipe_prepared(witness, plan),
             }
         }
-        // Workflow #463 KB-1: the Nemu input presses the back key on its step's frame, under its
-        // check, as a tap.
+        // Workflow #463 KB-1: the Nemu input takes the key with its step's context; since 0.12.190
+        // it sends a key and a text through the instance's adb, under that context's check.
         PreparedInputAction::Direct(InputAction::Key { key }) => match context {
             Some(context) => backend.key_in_frame(witness, key, context),
             None => backend.key(witness, key),
         },
-        PreparedInputAction::Direct(InputAction::Text { text }) => backend.text(witness, text),
+        PreparedInputAction::Direct(InputAction::Text { text }) => match context {
+            Some(context) => backend.text_with_check(witness, text, context),
+            None => backend.text(witness, text),
+        },
         PreparedInputAction::Direct(InputAction::Reset) => match context {
             Some(context) => backend.reset_with_check(witness, context),
             None => backend.reset(witness),
