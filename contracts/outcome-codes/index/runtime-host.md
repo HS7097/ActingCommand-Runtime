@@ -345,7 +345,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `duplicate_instance_alias` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance alias. |
 | `duplicate_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate instance id. |
 | `duplicate_runtime_instance_id` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports duplicate runtime instance id. |
-| `eligible_since_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
+| `eligible_since_unknown` | info | none | 0.12.0 | active | pending | TBD | The Runtime host reports eligible since unknown. |
 | `empty_execution_backend_registry` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports empty execution backend registry. |
 | `emulator_autostart_commit_ready` | info | none | 0.12.102 | active | pending | written | The host's available commit is back at or above the reserve and a held automatic emulator start goes on (#503 MEM): the short episode… |
 | `emulator_autostart_commit_short` | warning | none | 0.12.102 | active | pending | written | Automatic emulator starts are being held (#503 MEM): the host's available commit (commit_available_bytes, of the commit limit commit_limit_bytes) is below the… |
@@ -581,7 +581,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `lab_arrival_clock_regressed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival clock regressed. |
 | `lab_arrival_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival deadline overflow. |
 | `lab_arrival_observation_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival observation failed. |
-| `lab_arrival_page_absent` | error | pack_logic_mismatch | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
+| `lab_arrival_page_absent` | error | none | 0.12.0 | active | pending | written | A Lab do names an arrival page (after_page) that is not an exact page id of its package; it is refused before any input. |
 | `lab_arrival_shutdown` | error | planned_stop | 0.12.0 | active | pending | TBD | The Runtime host reports lab arrival shutdown. |
 | `lab_frame_hash_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame hash invalid. |
 | `lab_frame_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports lab frame id issue failed. |

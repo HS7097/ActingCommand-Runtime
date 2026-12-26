@@ -6669,7 +6669,7 @@
       "handling": "TBD"
     },
     "eligible_since_unknown": {
-      "category": "error",
+      "category": "info",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -9265,7 +9265,7 @@
     },
     "lab_arrival_page_absent": {
       "category": "error",
-      "ladder_class": "pack_logic_mismatch",
+      "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
       "uncertain": false,

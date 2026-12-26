@@ -30,9 +30,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | Category | Codes |
 |---|---:|
 | success | 127 |
-| info | 274 |
+| info | 275 |
 | warning | 254 |
-| error | 3382 |
+| error | 3381 |
 | fatal | 68 |
 
 ## Text and review of the active codes
