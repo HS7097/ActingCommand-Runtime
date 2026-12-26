@@ -24,7 +24,8 @@
 //!   `job_capacity_exhausted`, its `limit_count` the children's limit.
 //! - **Idle** ([`reap`]): a child idle for `--child-idle` seconds is ended by closing its input,
 //!   by a thread of its own, without waiting for the next call (ruling 5: a resident server keeps
-//!   no idle child, which would block a deploy); with `--child-idle 0` at once after its answer.
+//!   no idle child; one no longer blocks a deploy since 0.12.190, but would answer from the build
+//!   before it); with `--child-idle 0` at once after its answer.
 //! - **A child that fails** ([`Worker::failed`]): one that ends, or whose output ends, before its
 //!   answer, or whose answer is no envelope, is answered `lab_process_failed` (its exit code when
 //!   it exited) caused by the tail of its stderr, as today's server answers a Lab child that

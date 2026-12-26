@@ -4,7 +4,7 @@
 //! `contracts/install-cli.md`, "Update and rollback": Status, Leftovers). Both read only.
 
 use super::files;
-use super::host::Host;
+use super::host::{Host, RunningImage};
 use super::journal::{self, Operation};
 use super::plan::{self, PlanInputs, PlanKind};
 use super::state::{self, CurrentState, Paths, StateProblem};
@@ -323,20 +323,29 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
         })
         .unwrap_or_default();
     // Workflow #421 INST-2: MCP servers still running on an image an update renamed aside
-    // (`<file>.old-<ms>`): their clients reconnect to use the live build.
-    let on_old_images = match host.processes_under(&paths.root) {
-        Ok(images) => json!(
-            images
-                .into_iter()
+    // (`<file>.old-<ms>`): their clients reconnect to use the live build. LAB-DECOUPLE fix 1: and the
+    // Lab's programs and ledger readers (`plan::LAB_IMAGES`) still running on one, a resident
+    // `actinglab serve --stdio` among them, which goes on with the build before until it ends.
+    let (on_old_images, lab_on_old_images) = match host.processes_under(&paths.root) {
+        Ok(images) => {
+            let mcp = images
+                .iter()
+                .filter(|image| image.mcp_serve && renamed_from(image).is_some())
+                .collect::<Vec<_>>();
+            let lab = images
+                .iter()
                 .filter(|image| {
-                    image.mcp_serve
-                        && Path::new(&image.path)
-                            .file_name()
-                            .is_some_and(|name| name.to_string_lossy().contains(".old-"))
+                    !image.mcp_serve
+                        && renamed_from(image)
+                            .is_some_and(|file| plan::LAB_IMAGES.contains(&file.as_str()))
                 })
-                .collect::<Vec<_>>()
-        ),
-        Err(failure) => json!({"failure": crate::cli_line::warning(&failure)}),
+                .collect::<Vec<_>>();
+            (json!(mcp), json!(lab))
+        }
+        Err(failure) => {
+            let failure = json!({"failure": crate::cli_line::warning(&failure)});
+            (failure.clone(), failure)
+        }
     };
     let mut answer = Answer::new(super::done(STATUS))
         .with("root", &paths.plain)?
@@ -357,7 +366,8 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
         .with("last_operations", last)?
         .with("leftovers", leftovers)?
         .with("rollback_window", window)?
-        .with("mcp_servers_on_old_images", on_old_images)?;
+        .with("mcp_servers_on_old_images", on_old_images)?
+        .with("lab_on_old_images", lab_on_old_images)?;
     if let Some(operation_id) = flags.value("--operation") {
         let operation = Operation::load(host, &paths, operation_id, STATUS)
             .map_err(|_| super::unusable("--operation"))?;
@@ -420,6 +430,16 @@ fn check_rollback(host: &dyn Host, paths: &Paths) -> Result<Value, Outcome> {
             .map(|link| crate::cli_line::warning(link.outcome()))
             .collect::<Vec<_>>(),
     }))
+}
+
+/// The name in lower case an update renamed the file of the running `image` aside from
+/// (`<file>.old-<ms>`); `None` for an image under any other name.
+fn renamed_from(image: &RunningImage) -> Option<String> {
+    let name = Path::new(&image.path)
+        .file_name()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    name.split_once(".old-").map(|(file, _)| file.to_owned())
 }
 
 /// The Runtime manifest's declaration of the build below `base`.
