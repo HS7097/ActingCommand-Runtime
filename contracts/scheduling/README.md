@@ -1505,9 +1505,10 @@ key and no per-instance mode: a deployed Runtime judges every marked task.
   under the goal's gap left unread ("Pool lines", "At each evaluation"), it also asks the fact
   refresh for that pool's reading ("Fact Refresh"), as a candidate whose only gap is an unknown
   reading does; its decision then ends with the refresh's reason. A candidate within its rounding
-  bound or held by a pool's lines asks nothing for it. Workflow #522 BOOK-B4a-2: so does one whose
-  goal waits on a pool whose key's resource book row stopped; and `spend_line_pressed` reads the
-  pool as the lines do ("Pool lines", *With a resource book*).
+  bound or held by a pool's lines asks nothing for it. Workflow #522 BOOK-B4a-2: a candidate
+  not positive whose goal waits on a pool whose key's resource book row stopped asks for that
+  pool's reading too; and `spend_line_pressed` reads the pool as the lines do ("Pool lines", *With a
+  resource book*).
 - **The pools' lines** (SS-2h, since 0.12.46, register §1.289; "Pool lines", "Capped spending
   order"). After the judgement and before the decision, the lines of every valued pool a judged
   candidate consumes decide. In a capped pool's round the candidates its order tries pass with

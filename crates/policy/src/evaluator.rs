@@ -1867,7 +1867,7 @@ impl<'a> PoolValues<'a> {
     /// Every reading of every pool, by pool id. Workflow #522 BOOK-B4a-2: of a pool whose key has a
     /// row in force its record's own, its booked and its spendable one, whichever a reader takes.
     fn readings(&self) -> impl Iterator<Item = (&'a str, &PoolReading<'a>)> {
-        self.values.iter().flat_map(|(&pool_id, own)| {
+        self.values.iter().flat_map(move |(&pool_id, own)| {
             let booked = self
                 .booked
                 .get(pool_id)
