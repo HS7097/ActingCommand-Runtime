@@ -3349,6 +3349,8 @@ pub(crate) mod test_spellings {
             // Workflow #522 BOOK-B3: a read of the rules of a run's readings made to fail, as a
             // catalog that cannot be read fails it.
             BookRulesUnreadForTest => "book_rules_unread_for_test": error / none,
+            // Workflow #522 BOOK-B4a-3: a write of a resource book the store does not take.
+            BookWriteRefusedForTest => "book_write_refused_for_test": error / none,
             ContainedTaskCheckpointTestHookAlreadyInstalled => "contained_task_checkpoint_test_hook_already_installed": error / none,
             // Workflow #453 S12: a hand-over of `actingd claim-state-root` stopped after one of
             // its steps, as a process that died there would.
@@ -3501,6 +3503,8 @@ pub(crate) mod test_spellings {
             // Workflow #522 BOOK-B3: a test makes the next read of the rules of a run's readings
             // fail.
             RefuseBookRulesForTest => "refuse_book_rules_for_test",
+            // Workflow #522 BOOK-B4a-3: a test makes the next write of a resource book refused.
+            RefuseBookWriteForTest => "refuse_book_write_for_test",
             ReadFailureDetailForTest => "read_failure_detail_for_test",
             // #71 FLK-07: the test client takes a handle to the Runtime's fatal state.
             ReadFatalStateForTest => "read_fatal_state_for_test",

@@ -77,11 +77,13 @@ pub(crate) const HELD_CODES: [Code; 19] = [
 /// are not held (register §1.322, settled 10).
 const BENEFIT_GAP: &str = "benefit_gap";
 const READING_UNKNOWN: &str = "reading_unknown";
-/// The values of `pool_line_held` that are held: waiting for the order's head, or for a fact that
-/// gives no value; `capped_not_dispatchable` is held when its own `gate_code` is.
+/// The values of `pool_line_held` that are held: waiting for the order's head, for a fact that
+/// gives no value, or (Workflow #522 BOOK-B4a-3) for the reading of a goal's pool whose resource book
+/// row stopped; `capped_not_dispatchable` is held when its own `gate_code` is.
 const POOL_LINE_HOLD: &str = "pool_line_hold";
 const CAPPED_NOT_HEAD: &str = "capped_not_head";
 const CAPPED_CAP_UNKNOWN: &str = "capped_cap_unknown";
+const GOAL_POOL_BOOK_STOPPED: &str = "goal_pool_book_stopped";
 const CAPPED_NOT_DISPATCHABLE: &str = "capped_not_dispatchable";
 const GATE_CODE: &str = "gate_code";
 /// The values a held record carries that its end and the start's end pass read back.
@@ -271,8 +273,8 @@ pub(crate) fn held(row: &ScheduleExplanationCandidate) -> Option<(Code, HeldStat
 
 /// The code of `why` when it is in the held set (register §1.322, the census): one of
 /// [`HELD_CODES`]; `benefit_unknown` with `benefit_gap` `reading_unknown`; `pool_line_held` with
-/// `pool_line_hold` `capped_not_head` or `capped_cap_unknown`, or `capped_not_dispatchable` whose
-/// own `gate_code` is one of [`HELD_CODES`].
+/// `pool_line_hold` `capped_not_head`, `capped_cap_unknown` or `goal_pool_book_stopped`, or
+/// `capped_not_dispatchable` whose own `gate_code` is one of [`HELD_CODES`].
 fn held_code(why: &Outcome) -> Option<Code> {
     if let Some(code) = HELD_CODES.iter().find(|code| why.is(**code)) {
         return Some(*code);
@@ -284,7 +286,7 @@ fn held_code(why: &Outcome) -> Option<Code> {
     }
     if why.is(PolicyCode::PoolLineHeld) {
         let held = match text(POOL_LINE_HOLD) {
-            Some(CAPPED_NOT_HEAD | CAPPED_CAP_UNKNOWN) => true,
+            Some(CAPPED_NOT_HEAD | CAPPED_CAP_UNKNOWN | GOAL_POOL_BOOK_STOPPED) => true,
             Some(CAPPED_NOT_DISPATCHABLE) => text(GATE_CODE)
                 .is_some_and(|gate| HELD_CODES.iter().any(|code| code.as_str() == gate)),
             _ => false,

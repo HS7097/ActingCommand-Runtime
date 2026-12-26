@@ -581,6 +581,46 @@ fn held_t2_a_pair_said_no_waiting_for_its_own_time_or_not_due_is_never_reported(
     }
 }
 
+/// Workflow #522 BOOK-B4a-3: a pair the pools' lines hold for something to come is reported past the
+/// threshold, by each of the three words that say so: it waits for the order's head, for a fact that
+/// gives no value, and for the reading of a goal's pool whose resource book row stopped. That last
+/// one was in no list, so a pair nothing could read for waited without a word.
+#[test]
+fn held_b4a_a_pair_the_lines_hold_for_something_to_come_is_reported() {
+    for hold in [
+        "capped_not_head",
+        "capped_cap_unknown",
+        "goal_pool_book_stopped",
+    ] {
+        let waiting = why(
+            PolicyCode::PoolLineHeld,
+            json!({"pool_line_hold": hold, "pool_id": "pool.neutral"}),
+        );
+        let mut held = Harness::new();
+        assert!(
+            held.cycle(T0, vec![row(HEAD, EligibilityState::True, waiting.clone())])
+                .is_empty(),
+            "{hold}: nothing before the threshold"
+        );
+        let past = T0 + 30 * MINUTE_MS;
+        let signals = held.cycle(
+            past,
+            vec![row(HEAD, EligibilityState::True, waiting.clone())],
+        );
+        assert_held(
+            of(&signals, HEAD),
+            ALIAS,
+            HEAD,
+            PolicyCode::PoolLineHeld.code(),
+            HeldState::Due,
+            T0,
+            past,
+            DEFAULT.after_ms,
+            &waiting,
+        );
+    }
+}
+
 /// Another `why` code ends a reported hold (`why_changed`) and starts a new count, which is
 /// reported once it lasts the threshold again (a move between the three fact refresh waits of one
 /// key excepted: `held_t10`).

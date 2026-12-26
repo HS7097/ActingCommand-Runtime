@@ -353,6 +353,10 @@ mod gate_526_a3a;
 #[cfg(test)]
 mod gate_ss4;
 
+// Workflow #522 BOOK-B4a-3: the resource book switch, off by default and per instance.
+#[cfg(test)]
+mod gate_522_book_b4a;
+
 // Workflow #432 AGT-1a: the `agent_wake` section's checks and settable keys.
 #[cfg(test)]
 mod gate_agt_1a;

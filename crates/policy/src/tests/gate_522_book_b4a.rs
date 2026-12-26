@@ -1489,6 +1489,69 @@ fn t17_a_candidate_waiting_for_its_goal_s_pool_holds_no_capped_round() {
     assert_eq!(dispatched(&read), [("task_a", A)], "{read:#?}");
 }
 
+// t18 (BOOK-B4a-3; what the second fix round's report left open). A capped round that passed a candidate
+// waiting for its goal's pool goes on while another member of it waits at another pool's line, and
+// the passed one is held by the round before the check that would ask for the goal's pool again.
+// `task_a` heads the round and waits for the goal's pool, whose row stopped; `task_b`, next, is held at
+// the hard line of a pool of its own, so the round never ends. The maintenance package waits for its
+// interval in the first round and is free in the second: there `task_a`, still held by the same
+// round, says what it waits for and asks, and the package is dispatched for it.
+#[test]
+fn t18_a_candidate_its_round_passed_for_its_goal_s_pool_goes_on_asking_for_it() {
+    let due = || read_at_least(STOCK_KEY, 1);
+    let mut first = judged_of(2_000_000, "task_a", due(), json!([consume(CAPPED, 20)]));
+    first["produces"] = json!([produce(GOAL, 10)]);
+    let second = judged_of(
+        1_000_000,
+        "task_b",
+        due(),
+        json!([consume(CAPPED, 20), consume(LINED, 20)]),
+    );
+    let mut world = World::new(vec![first, second]).with_goals(vec![goal("stock", GOAL, 300)]);
+    world.read(STOCK_KEY, 200);
+    world.read(CAPPED_KEY, 900);
+    world.read(LINED_KEY, 110);
+    world.read(GOAL_KEY, 290);
+    world.book(GOAL_KEY, stopped());
+    world.tasks = vec![ran(FACT_REFRESH_TASK_ID, world.now - MINUTE_MS)];
+    let mut capped = CappedMemory::default();
+    let before = world.evaluate_in(&mut capped, &NoProgressGuards::default());
+    assert!(dispatched(&before).is_empty(), "{before:#?}");
+
+    world.now += 10 * MINUTE_MS;
+    let evaluation = world.evaluate_in(&mut capped, &NoProgressGuards::default());
+    let passed = &reason(decision(&evaluation, "task_a", A), PolicyCode::PoolLineHeld).outcome;
+    assert_eq!(
+        (
+            passed.value("pool_line_hold"),
+            passed.value("gate_code"),
+            passed.value("capped_round"),
+        ),
+        (
+            Some(&json!("capped_not_dispatchable")),
+            Some(&json!("pool_line_held")),
+            Some(&json!(1)),
+        ),
+        "the first round goes on: {evaluation:#?}"
+    );
+    assert!(
+        decision(&evaluation, "task_a", A)
+            .reasons
+            .iter()
+            .any(|given| given.outcome.value("pool_line_hold")
+                == Some(&json!("goal_pool_book_stopped"))
+                && given.outcome.value("pool_id") == Some(&json!(GOAL))),
+        "{evaluation:#?}"
+    );
+    assert_asked(
+        &evaluation,
+        "task_a",
+        "pool_line_held",
+        (GOAL_KEY, "fact_stale"),
+        "passed for its round",
+    );
+}
+
 // ---- The spread of t3 ----
 
 /// The record's value, what an adjustment of it a page showed changed it by since its base, and the

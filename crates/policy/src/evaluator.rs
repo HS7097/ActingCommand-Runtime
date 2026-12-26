@@ -6186,6 +6186,7 @@ fn apply_priority_selection(
             work,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             refreshing,
             &mut affected,
             memory,
@@ -6821,6 +6822,33 @@ fn apply_priority_selection(
             })
             .collect::<BTreeMap<_, _>>()
     };
+    // Workflow #522 BOOK-B4a-2 fix round 1: the pools whose key's row stopped, and of them those a
+    // goal in force covers a candidate's task on. Nothing is stopped without a book.
+    let stopped = stopped_pools(context, facts);
+    let waiting = |candidate: &PlacementCandidate, task: &TaskSpec| {
+        targets_for(candidate.work_index, candidate.instance_id.as_str())
+            .map(|targets| targets.unread_goal_pools(task, &stopped, context.pool_specs))
+            .unwrap_or_default()
+    };
+    // BOOK-B4a-3: by work index, those whose gap bounds a judged candidate's turns, for one its
+    // capped round passed for them.
+    let stopped_goals = if stopped.is_empty() {
+        BTreeMap::new()
+    } else {
+        let pools = &catalog.catalog().pools.pools;
+        ranked
+            .iter()
+            .filter(|candidate| candidate.judged)
+            .filter_map(|candidate| {
+                let (_, task) = context.tasks.get(candidate.task_id.as_str())?;
+                let mut bounding = waiting(candidate, task);
+                bounding.retain(|pool_id| {
+                    crate::resource_targets::gap_bounds_turns(task, pools, pool_id)
+                });
+                (!bounding.is_empty()).then_some((candidate.work_index, bounding))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
     // SS-2b (register §1.225): a judged candidate whose net benefit is unknown or not positive
     // takes no part in the allocation, so it holds no reserve room from another candidate.
     let mut ranked = benefit::gate(
@@ -6830,6 +6858,7 @@ fn apply_priority_selection(
         work,
         &weights,
         &unread_goals,
+        &stopped_goals,
         refreshing,
         &mut affected,
         memory,
@@ -6840,8 +6869,7 @@ fn apply_priority_selection(
     let lines = spend_lines(catalog, facts, context, &ranked)?;
     // Workflow #522 BOOK-B4a-2 fix round 1: a candidate a goal's gap would bound the turns of waits
     // for the goal's pool while its key's row is stopped, before the reserve gate, so it takes no
-    // room there from another candidate. Nothing is stopped without a book.
-    let stopped = stopped_pools(context, facts);
+    // room there from another candidate.
     if !stopped.is_empty() {
         ranked = hold_unbounded_turns(
             catalog,
@@ -6850,11 +6878,7 @@ fn apply_priority_selection(
             ranked,
             work,
             (&reserves, &lines),
-            |candidate, task| {
-                targets_for(candidate.work_index, candidate.instance_id.as_str())
-                    .map(|targets| targets.unread_goal_pools(task, &stopped, context.pool_specs))
-                    .unwrap_or_default()
-            },
+            waiting,
             refreshing.then_some(&mut affected),
         )?;
     }
