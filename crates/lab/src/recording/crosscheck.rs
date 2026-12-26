@@ -1854,13 +1854,16 @@ struct TargetResult {
 }
 
 /// The margin of a target evaluation: score minus threshold, color distance limit minus
-/// distance, digest mean limit minus mean.
+/// distance, color share minus the least one asked, digest mean limit minus mean.
 fn evaluation_margin(evaluation: &TargetEvaluation) -> Option<f64> {
     if let Some(template) = &evaluation.template {
         return Some(f64::from(template.score) - f64::from(template.threshold));
     }
     if let Some(color) = &evaluation.color {
         return Some(f64::from(color.max_distance) - f64::from(color.distance));
+    }
+    if let Some(share) = &evaluation.color_share {
+        return Some(f64::from(share.share_milli) - f64::from(share.min_milli));
     }
     evaluation
         .color_digest

@@ -515,6 +515,7 @@ lazily (section Task schema `0.9` value tests); the match is the one a full eval
 | Template with color | `anchors[].color_check`, `verify_templates[].color_check` (task schema `0.9`) | one candidate meets the template threshold and the color condition together (`template-relative-color.md`); the color distance is the check's `max_distance`, or the package default when absent; with `alternatives`, the nearest declared color counts (section Task schema `0.9` several expected colors) |
 | Color | `color_probes[]` with `expected` | the mean RGB of its region is within the target's `max_distance` of `expected` (with `alternatives`, of the nearest declared color, section Task schema `0.9` several expected colors); when `max_distance` is absent, the package's `defaults.color_max_distance` applies, taken from the entry task's `defaults` (20 when absent) |
 | Color digest | `color_probes[]` with `digest` | the `color_digest.v1` digest of its region is within the declared `max_mean_milli` (and `max_cell`, when declared) of the declared cells (`color-digest.md`); there is no default |
+| Color share | `color_probes[]` with `share` (task schema `0.9`) | at least `min_milli` thousandths of its region's pixels are within `tolerance` of one of `colors` on each of R, G and B (section Task schema `0.9` a share of an area's pixels); there is no default |
 | OCR | `ocr_targets[]` | the recognized text matches one `expected` value under `match_mode` and `case_sensitive`, with confidence at least `minimum_confidence`; with `preprocess`, the provider reads the target's region after its chain (section Task schema `0.9` recognition preprocessing) |
 | Located text | `ocr_targets[]` with `locate` (task schema `0.9`) | one block read in the region matches one `expected` value under `match_mode` after the identity normalization, with confidence at least `minimum_confidence`, and lies in a declared cell when `cells` is declared (`ocr-fields.md`, section Located text); with `unique`, no other matching block lies within its margin |
 | Check | `checks[]` | `all_of`: every member passes; `any_of`: at least one member passes. Every member is evaluated with its own threshold (`selection-graph.md`, section Checks) |
@@ -542,12 +543,12 @@ game moves that box with on a display of another shape than the base: one of the
 (across, the `left` words keep to the start, `top`, `center` and `bottom` to the middle, the
 `right` words to the end; down, the `top` words to the start, `left`, `center` and `right` to the
 middle, the `bottom` words to the end). In a task file it stands on an `anchors[]`,
-`verify_templates[]`, `color_probes[]` (either kind) or `ocr_targets[]` entry whose `region` is of
+`verify_templates[]`, `color_probes[]` (any kind) or `ocr_targets[]` entry whose `region` is of
 the mode `rect`, and on such an entry's `color_check` whose region is a rectangle; a colour check
 without one of its own takes its entry's. Each field of a reading or a field list is an OCR target
 of its own and writes its own. The derived recognition pack carries the member as written, on the
-target (a `template`, `color`, `color_digest`, `ocr` or `nn` target whose `region` is four numbers)
-and on its `color_check`; a target without it derives byte for byte as before. A value that is no
+target (a `template`, `color`, `color_digest`, `color_share`, `ocr` or `nn` target whose `region` is
+four numbers) and on its `color_check`; a target without it derives byte for byte as before. A value that is no
 text is `InvalidType`, a word outside the nine `InvalidValue`, and the member beside a `full_frame`
 region, a region relative to a match (`template_relative`, between two templates) or a colour check
 relative to its template `UnconsumedField`, each at the member. Workflow #522 S4c: on a translated
@@ -609,16 +610,16 @@ uses none of them derives every document byte for byte as before.
 
 | Declaration | Rule |
 | --- | --- |
-| `checks[]` | `{"id", "all_of": [...]}` or `{"id", "any_of": [...]}`: exactly one of the two, with 2 to 8 distinct member IDs. Each member is a template, color, color digest, OCR or NN target or a value test of the derived pack, never another `all_of` or `any_of` check. Task schema `0.9` also accepts `{"id", "value_test": {...}}` (section Task schema `0.9` value tests). |
+| `checks[]` | `{"id", "all_of": [...]}` or `{"id", "any_of": [...]}`: exactly one of the two, with 2 to 8 distinct member IDs. Each member is a template, color, color digest, color share, OCR or NN target or a value test of the derived pack, never another `all_of` or `any_of` check. Task schema `0.9` also accepts `{"id", "value_test": {...}}` (section Task schema `0.9` value tests). |
 | `color_probes[].max_distance`, `anchors[].color_check.max_distance` | Optional finite number `>= 0`, the target's own color threshold. |
-| `color_probes[].digest` | A color digest entry (`color-digest.md`, section Package declaration). A color probe declares exactly one of `expected` and `digest`; a digest entry has no `max_distance`. |
+| `color_probes[].digest` | A color digest entry (`color-digest.md`, section Package declaration). A color probe declares exactly one of `expected`, `digest` and (task schema `0.9`) `share`; a digest entry has no `max_distance`. |
 | `operations[].guard.check` | A string naming the check, or (task schema `0.9`) the value test, that guards the input; the guard evaluates its `target_id`, which is that check. |
-| `candidate_layouts[]` | `{"id", "page_id", "kind": "fixed_slots", "features": [...], "slots": [...]}`: the candidate layouts of a page the task declares (`selection-graph.md`, section Candidate layouts, Source declaration). Each slot's `rect` and `click` lie inside the task's `coordinate_space`; each slot target is a template, color, color digest, check, OCR or NN target of the derived pack, and a `measure_milli` feature never reads a check. |
+| `candidate_layouts[]` | `{"id", "page_id", "kind": "fixed_slots", "features": [...], "slots": [...]}`: the candidate layouts of a page the task declares (`selection-graph.md`, section Candidate layouts, Source declaration). Each slot's `rect` and `click` lie inside the task's `coordinate_space`; each slot target is a template, color, color digest, color share, check, OCR or NN target of the derived pack, and a `measure_milli` feature never reads a check. |
 | `operations[].select` | `{"layout_id", "policy": {"path": "policies/<name>.json"}}`, the operation's only effect, with a declared `guard` of any accepted kind, an `expect_after` and no trusted coordinate (`selection-graph.md`, section Select step). The layout is one the task declares on the step's `from` page; the policy document is read as a selection-policy document and applies to the layout. A `sha256` the policy may still declare is optional and ignored, whatever its value (Workflow #336 PKG-S2). |
 
-A check, like a color digest, is never clicked and never locates anything. `guard.check`
-requires the guard target to be a `composite` or (Workflow #396 REC-6) `value_test` target. `guard.color_probe` accepts a color or a
-color digest target. A `target` or `offset` click requires a template guard
+A check, like a color digest or a color share, is never clicked and never locates anything. `guard.check`
+requires the guard target to be a `composite` or (Workflow #396 REC-6) `value_test` target. `guard.color_probe` accepts a color, a
+color digest or a color share target. A `target` or `offset` click requires a template guard
 (`guard.verify_template`) or a located-text guard (`guard.verify_text`, below); a
 `target_center` click requires a template guard.
 
@@ -879,7 +880,7 @@ targets in the same build. The derived layout names its page by the full page-se
 `<game>/<page>`.
 
 Only `pack.json` is written at schema `0.7`, and only when it holds a `composite`,
-`color_digest` or (task schema `0.9`) `value_test` target, a per-target `max_distance`, (task
+`color_digest` or (task schema `0.9`) `value_test` or `color_share` target, a per-target `max_distance`, (task
 schema `0.9`) color `alternatives` or a candidate layout. The page set,
 navigation, operation index and primitives stay at `0.6`.
 
@@ -983,6 +984,113 @@ keeps its shape; the read-only and Lab evaluation output also give `expected_ind
 probe or check without `alternatives` evaluates exactly as before. The member belongs to package
 interface revision 6, declared at the end of the 0.12.x B train; until then it is admitted by
 code.
+
+### Task schema `0.9` a share of an area's pixels
+
+`package` 58. A `color` probe judges the mean color of its region, so whatever covers part of the
+region, a glyph over the block, a column of the edge, moves the mean and with it the verdict.
+Task schema `0.9` accepts `share` on a `color_probes[]` entry in place of `expected`: how much of the
+region is near a few colors. An older task schema refuses it with `UnconsumedField`.
+
+```json
+{"id": "state/tab_on", "region": {"mode": "rect", "rect": {"x": 604, "y": 96, "width": 40, "height": 20}},
+ "share": {"colors": [[250, 210, 60]], "tolerance": 16, "min_milli": 700}}
+```
+
+- A pixel is near when the difference to at least one of `colors` is at most `tolerance` on each of
+  R, G and B, which is what `keep_colors` keeps ([recognition-preprocess.md](recognition-preprocess.md)).
+- The share is `floor(1000 * near pixels / pixels)`, and the target passes when it is at least
+  `min_milli`. Everything is integer arithmetic; the same frame gives the same answer on every host.
+- The derived target is `{"type": "color_share", "id", "region", "colors", "tolerance",
+  "min_milli"}`, with `display_anchor` when the entry writes it; a source that uses it derives pack
+  schema `0.7`, and a source that does not derives every document byte for byte as before.
+- Every evaluation gives its numbers, `region`, `pixels`, `near_pixels`, `share_milli`, `min_milli`,
+  `colors`, `tolerance` and `median` (the region's per-channel median), passed or not: in the task
+  diagnostic's target row ([task-diagnostic-stream.md](task-diagnostic-stream.md), `color_share`)
+  and in the offline readers' `evaluation`. A median beside a declared color says that the least
+  share or the place is a little off; another color's, that the thing is not there. A target that
+  does not pass carries no failure code, as a color's does not.
+
+Nothing has a default. The Lab's `color probe` measures all of it on saved frames
+([actinglab-capabilities.md](actinglab-capabilities.md), "Colors of an area"); 16 and 700 are a start.
+A gradient takes several colors, not a wider tolerance.
+
+| Pointer below `/color_probes/<i>` | Refused | Reason |
+| --- | --- | --- |
+| `/share` | an older task schema | `UnconsumedField` |
+| `/share` | beside `expected` or `digest` | `InvalidValue` |
+| `/max_distance`, `/alternatives` | written on the entry | `UnconsumedField` |
+| `/region/mode` | not `rect` | `InvalidValue` |
+| `/region/rect` | not inside `coordinate_space`; a negative origin or a size below 1, at its member | `InvalidValue` |
+| `/share/colors` | no array (`InvalidType`); none or more than 8, or one listed twice; a color that is not three integers from 0 to 255, at the color | `InvalidValue` |
+| `/share/tolerance` | no unsigned integer (`InvalidType`); above 32 | `InvalidValue` |
+| `/share/min_milli` | no unsigned integer (`InvalidType`); outside 1 to 999 | `InvalidValue` |
+| `/share/min_milli` | lost by one pixel: `1000 (w - 1)(h - 1) < min_milli * w * h` for a region of `w` by `h` | `InvalidValue` |
+| `/share/<member>` | left out (`MissingField`); another one | `UnknownField` |
+
+The recognition pack's reader holds a `color_share` target to the same rules
+(`actingcommand_recognition::color_area::ShareRule` is the one place they stand).
+
+**The rule of one pixel.** A frame resampled to the base lies up to a pixel off, so a share that the
+thing moved by one pixel across and down would lose is refused when the package is read: with 700 a
+region of 3 x 12 or 6 x 6 is refused and one of 7 x 7 is taken. A region one pixel wide or high is
+refused whatever it asks. The rule says nothing of the mixed pixels of an edge: draw the region in
+from the thing's edges by 2 pixels. A thin strip (the line two or three pixels high under a selected
+tab, a scroll bar) holds little of its share a pixel off (3 x 12: 611): compare two areas instead,
+once a probe can, or ask a lower `min_milli`; never draw the region past the strip.
+
+**Where it may stand.** A page rule's `required`, `any_of`, `optional` and `forbidden`; a member of a
+check; `guard.color_probe`; an operation's `when`; a linear loop's `continue`
+([linear-steps.md](linear-steps.md), "A bounded loop"), held to the rule of a `when`: not passed,
+`present` does not hold and `absent` does, and an evaluation that fails ends the run with
+`contained_task_loop_condition_unresolved`; `expect_after.target_present` and `target_gone`; a field
+list's `start` and `end`; a `fixed_slots` slot's `targets`; a scan's `start.check`, `end.check` and
+`advance.page_order.checks` ([selection-graph.md](selection-graph.md), "Select over a scan"), whose
+admission asks only that the pack has the target: not passed, the list is not at that end or does not
+show that page, and an evaluation that fails ends the run with `contained_task_recognition_failed`.
+Not a feature a layout reads at an offset, not a target consensus or a feature's `consensus`, not a
+loading page, not a template's `color_check`, and never a click: each refuses it as it refuses a kind
+it does not take.
+
+**What it does not tell.**
+
+- **Not which words are written.** Two labels on one ground have the same colors. The text is read
+  by OCR.
+- **Not alone that something may be spent.** A share is never the only evidence on which a step that
+  spends is judged.
+- **Not alone which page it is.** A loading picture, a dialog or another page may show the color
+  there; write it with an OCR target or an area elsewhere.
+- **Not a translucent thing.** What lies behind it shifts its color: one measured shift added 39 to
+  every channel, more than the largest tolerance, so its share falls to 0. A tolerance wide enough to
+  pass would take in other colors, which is why 32 is the most.
+- **Not a shape.** Another thing of the color passes as well.
+- **Not that the thing is gone.** A share that does not pass says that the color is not there, not why:
+  a screen dimmed by a dialog, or a translucent layer over it, can take the share of a thing that is
+  still there to 0. `target_gone`, an `absent` (of a `when` or a loop's `continue`), a page's `forbidden`
+  and a keyed `on_guard_refused` all take that for the thing not being there. Where a layer may lie
+  over it, let something seen on the same frame say so as well: the page it ends on, a
+  `target_present`.
+
+**A color's region.** Since the same revision a `color_probes[]` entry with `expected`, and a `color`
+target of a recognition pack, whose region is not wholly inside `coordinate_space` is refused when the
+package is read, `InvalidValue` at `/color_probes/<i>/region/rect` (a negative origin or a size below
+1 at its member), as a digest's always was. Before, a region past the right or the lower edge was
+admitted, and what became of it depended on the display:
+
+- on a frame of the base's size, and on one brought to the base as a pure scale, every evaluation of
+  it failed;
+- on a translated frame ([display-adapter.md](display-adapter.md), sections 3 and 4: a wider or a
+  taller display, and under a declared display rule any other whose map is not the base scaled,
+  1334x750 on a 1280x720 base too) it was read. Without `display_anchor` it moved with the zone of
+  its centre, was cut to the frame, and the mean of what was left was judged (nothing left:
+  `outside_frame`); with one it was read where the whole of it lay in the frame.
+
+So a package with such a region that worked because it ran on translated frames alone is refused from
+this revision on. That is meant: the region has no whole place in the picture the package is written
+against, and what it read changed with the display. Write the region wholly inside the base picture,
+where the thing lies there, and beside it the `display_anchor` the thing moves with where the zone of
+the region's centre is not the one it moves with ("A box's display anchor"). The anchor alone does not
+admit a region past the base.
 
 ### Task schema `0.9` brightness and contrast floors
 
@@ -1562,7 +1670,7 @@ that declares neither runs as before.
 
 | Member | Declaration gate | Runtime admission (`contained_task_program_invalid`, `program_problem` as below, the task declaration's `path` and the list entry as `json_pointer`, `/operations/<i>/expect_after/<member>/<j>`) |
 | --- | --- | --- |
-| `expect_after.target_present`, `expect_after.target_gone` | each an array of strings (`InvalidType` otherwise) | the two lists share no target and list none twice (`expect_targets_overlap`, at the later entry); each entry names a target of the package's recognition pack (`expect_target_unknown`) that is judged on one frame: a template or colour target, not under `target_consensus` (`expect_target_kind`; located text, value tests, checks, OCR, model and digest targets are refused, lazy or multi-frame targets being out of this slice); and it stands in the rules (`required`, `any_of`, `optional`, `forbidden`) of the operation's `from` page or of one of its destinations, directly or as a member of a check standing there (`expect_target_unreachable`; `from` `any` names no page of its own) |
+| `expect_after.target_present`, `expect_after.target_gone` | each an array of strings (`InvalidType` otherwise) | the two lists share no target and list none twice (`expect_targets_overlap`, at the later entry); each entry names a target of the package's recognition pack (`expect_target_unknown`) that is judged on one frame: a template, colour or (`package` 58) colour share target, not under `target_consensus` (`expect_target_kind`; located text, value tests, checks, OCR, model and digest targets are refused, lazy or multi-frame targets being out of this slice); and it stands in the rules (`required`, `any_of`, `optional`, `forbidden`) of the operation's `from` page or of one of its destinations, directly or as a member of a check standing there (`expect_target_unreachable`; `from` `any` names no page of its own) |
 
 - **The final state.** A frame after the step's input is the step's final state when its page is
   exactly one of the step's destinations, every `target_present` passes on it and every

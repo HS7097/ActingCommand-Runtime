@@ -8,7 +8,7 @@
 // a layout of either kind takes the `package` revision 55, which `standard-pack build`'s revision
 // table (`apps/actinglab/src/resource_verify/revision.rs`) counts for it, in a pack of either mode,
 // whatever it holds; a pack without it keeps its revision, and the same name on a recognition target
-// or in a click keeps its own row (49, 51). This build declares [3, 57]. The zip entries are built in
+// or in a click keeps its own row (49, 51). This build declares [3, 58]. The zip entries are built in
 // memory as the table reads them; every name is made up.
 
 use actingcommand_contract::package_edge_holds;
@@ -107,7 +107,7 @@ fn rows(anchor: Option<Value>) -> Value {
 /// mode; the same layouts without it stay below the anchors' rows (49, 51 and 55), at what their
 /// other members need (a `repeated_anchor` layout's own are past 3). A colour probe's own anchor
 /// keeps row 49 and a click's row 51, beside a layout that writes none. This build's range,
-/// [3, 57], holds 55, and one that ends at 54, every earlier build's, does not.
+/// [3, 58], holds 55, and one that ends at 54, every earlier build's, does not.
 #[test]
 fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revision() {
     type LayoutOf = fn(Option<Value>) -> Value;
@@ -158,7 +158,7 @@ fn s4e_a_layouts_anchor_needs_revision_55_and_a_pack_without_it_keeps_its_revisi
     );
 
     let own = own_package_range();
-    assert_eq!(own, [3, 57]);
+    assert_eq!(own, [3, 58]);
     assert!(package_edge_holds(own, [55, 55]));
     assert!(!package_edge_holds([3, 54], [55, 55]));
 }

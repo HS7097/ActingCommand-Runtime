@@ -24,7 +24,7 @@ const GENERATED_BY: &str = "actinglab resource convert";
 const CONVERTER_SCHEMA_VERSION: &str = "0.5";
 const OUTPUT_SCHEMA_VERSION: &str = "0.6";
 /// The schema `pack.json` alone is written at, and only when it uses a construct of that
-/// schema: a composite or color digest target, a per-target color `max_distance` or
+/// schema: a composite, color digest or color share target, a per-target color `max_distance` or
 /// `alternatives` (Workflow #411 B3), or a candidate layout.
 const PACK_SCHEMA_0_7: &str = "0.7";
 const FULL_FRAME_SENTINEL: &str = "full_frame";
@@ -976,8 +976,11 @@ impl OperationParser {
                 add_first_target(&mut targets, &mut order, target_id, target);
             }
             for color_probe in array_field(&bundle.data, "color_probes") {
-                // A digest entry derives a `color_digest` target below, with the new families.
-                if color_probe.get("digest").is_some() {
+                // A digest or a share derives its own kind of target below, with the new families.
+                if ["digest", "share"]
+                    .iter()
+                    .any(|member| color_probe.get(member).is_some())
+                {
                     continue;
                 }
                 let target_id = required_string(color_probe, "id")?;
@@ -1059,15 +1062,18 @@ impl OperationParser {
                 add_ocr_target(&mut targets, &mut order, target_id, target)?;
             }
         }
-        // Color digests and checks come after every other family, so an ID they reuse is
-        // found whichever family declared it first.
+        // Color digests, color shares and checks come after every other family, so an ID they
+        // reuse is found whichever family declared it first.
         for bundle in &self.bundles {
             for (index, color_probe) in array_field(&bundle.data, "color_probes").iter().enumerate()
             {
-                if color_probe.get("digest").is_none() {
+                let target = if color_probe.get("digest").is_some() {
+                    color_digest_target(color_probe, &self.coordinate_space)?
+                } else if let Some(share) = color_probe.get("share") {
+                    color_share_target(color_probe, share)?
+                } else {
                     continue;
-                }
-                let target = color_digest_target(color_probe, &self.coordinate_space)?;
+                };
                 add_declared_target(
                     &mut targets,
                     &mut order,
@@ -2846,6 +2852,24 @@ fn color_digest_target(color_probe: &Value, coordinate_space: &Value) -> CliOutc
     Ok(with_display_anchor(color_probe, Value::Object(target)))
 }
 
+/// The `color_share` target of a `color_probes` entry that declares `share`
+/// (`contracts/resource-declarations.md`, "A share of an area's pixels"): its region, a rectangle,
+/// and the share's members as declared.
+fn color_share_target(color_probe: &Value, share: &Value) -> CliOutcome<Value> {
+    let target = ordered_object([
+        ("type", Value::String("color_share".to_string())),
+        ("id", Value::String(required_string(color_probe, "id")?)),
+        (
+            "region",
+            region_to_pack(required_field(color_probe, "region")?)?,
+        ),
+        ("colors", required_field(share, "colors")?.clone()),
+        ("tolerance", required_field(share, "tolerance")?.clone()),
+        ("min_milli", required_field(share, "min_milli")?.clone()),
+    ]);
+    Ok(with_display_anchor(color_probe, target))
+}
+
 /// The `composite` target of one `checks` entry and the field that holds its members, or
 /// (Workflow #396 REC-6) the `value_test` target of an entry that declares `value_test`, whose
 /// `left`, `op` and `right` pass to the pack target as declared.
@@ -2883,7 +2907,7 @@ fn composite_target(check: &Value) -> CliOutcome<(&'static str, Value)> {
     ))
 }
 
-/// Adds a color digest or check target. As for OCR targets, the same ID with an identical
+/// Adds a color digest, color share or check target. As for OCR targets, the same ID with an identical
 /// definition is kept once; any other reuse of an ID is refused at the declaring entry.
 fn add_declared_target(
     targets: &mut HashMap<String, Value>,
@@ -2909,8 +2933,8 @@ fn add_declared_target(
     Ok(())
 }
 
-/// Every member of every check is an existing template, color, color digest, OCR or NN
-/// target or (Workflow #396 REC-6) value test of the pack; a check never nests another
+/// Every member of every check is an existing template, color, color digest, color share, OCR or
+/// NN target or (Workflow #396 REC-6) value test of the pack; a check never nests another
 /// composite check. A refusal names the member entry.
 fn validate_check_members(targets: &HashMap<String, Value>, bundles: &[Bundle]) -> CliOutcome<()> {
     for bundle in bundles {
@@ -2923,7 +2947,10 @@ fn validate_check_members(targets: &HashMap<String, Value>, bundles: &[Bundle]) 
                     .and_then(|target| target.get("type"))
                     .and_then(Value::as_str);
                 let detail = match kind {
-                    Some("template" | "color" | "color_digest" | "ocr" | "nn" | "value_test") => {
+                    Some(
+                        "template" | "color" | "color_digest" | "color_share" | "ocr" | "nn"
+                        | "value_test",
+                    ) => {
                         continue;
                     }
                     Some("composite") => "a check member cannot be another check".to_string(),
@@ -2948,7 +2975,7 @@ fn validate_check_members(targets: &HashMap<String, Value>, bundles: &[Bundle]) 
 /// declaring task itself declares, so every build of that task holds it. Each slot target is
 /// a target of the derived pack that can be evaluated, and a `measure_milli` feature never
 /// reads a composite. A feature's own target, read at an offset, is a template, color,
-/// color_digest or OCR target (an `nn` or composite feature cannot move), and a
+/// color_digest or OCR target (an `nn`, composite or color share feature cannot move), and a
 /// `repeated_anchor` layout's anchor is a template. Workflow #404 FS-2: an `anchor_milli`
 /// feature belongs to a `repeated_anchor` layout and reads no target. As for OCR targets, the
 /// same layout ID with an identical derived definition is kept once; any other reuse of the ID
@@ -3163,7 +3190,13 @@ fn derive_candidate_layouts(
                         (_, None) => {
                             format!("'{name}' is not a feature of candidate layout '{id}'")
                         }
-                        (Some("template" | "color" | "color_digest" | "ocr" | "nn"), _)
+                        (
+                            Some(
+                                "template" | "color" | "color_digest" | "color_share" | "ocr"
+                                | "nn",
+                            ),
+                            _,
+                        )
                         | (Some("composite"), Some("passed")) => {
                             slot_targets.insert(name.clone(), Value::String(target_id.to_owned()));
                             continue;
@@ -3311,7 +3344,7 @@ fn pack_schema_version(targets: &[Value], candidate_layouts: &[Value]) -> &'stat
         || targets.iter().any(|target| {
             matches!(
                 target.get("type").and_then(Value::as_str),
-                Some("composite" | "color_digest" | "value_test")
+                Some("composite" | "color_digest" | "color_share" | "value_test")
             ) || target.get("max_distance").is_some()
                 || target.pointer("/color_check/max_distance").is_some()
                 // Workflow #411 B3.
@@ -5437,8 +5470,8 @@ fn validate_page_rule_targets(pack: &Value, bundles: &[Bundle]) -> CliOutcome<()
 
 /// Workflow #450 FL-1b (`contracts/resource-readings.md`, "Lists from fields", "Declaration"): the
 /// cross-reference of each field list's `start` and `end`: every target they require or forbid is
-/// one template or colour target of the derived recognition pack, so a condition makes no
-/// provider call. The declaration gate has already checked each entry; each error names the
+/// one template, colour or colour share target of the derived recognition pack, so a condition
+/// makes no provider call. The declaration gate has already checked each entry; each error names the
 /// target's pointer.
 fn validate_field_list_targets(pack: &Value, bundles: &[Bundle]) -> CliOutcome<()> {
     let kinds = array_field(pack, "targets")
@@ -5462,12 +5495,16 @@ fn validate_field_list_targets(pack: &Value, bundles: &[Bundle]) -> CliOutcome<(
                         .unwrap_or_default();
                     for (target_index, target) in declared.iter().enumerate() {
                         let target_id = target.as_str().unwrap_or("");
-                        if matches!(kinds.get(target_id), Some(&("template" | "color"))) {
+                        if matches!(
+                            kinds.get(target_id),
+                            Some(&("template" | "color" | "color_share"))
+                        ) {
                             continue;
                         }
                         errors.push(format!(
                             "{}: /field_lists/{index}/{condition}/{member}/{target_index} target \
-                             '{target_id}' is not a template or colour target of the pack",
+                             '{target_id}' is not a template, colour or colour share target of the \
+                             pack",
                             source.display()
                         ));
                     }
@@ -5539,7 +5576,7 @@ fn validate_parsed_guard_references(
         if guard.get("color_probe").and_then(Value::as_str).is_some()
             && !matches!(
                 target.get("type").and_then(Value::as_str),
-                Some("color" | "color_digest")
+                Some("color" | "color_digest" | "color_share")
             )
         {
             errors.push(format!(
@@ -5923,3 +5960,7 @@ mod gate_522_s4d;
 // layout, and a scan that takes its layout's.
 #[cfg(test)]
 mod gate_522_s4e;
+
+// The share of an area's pixels near a few colors at the declaration gate and in the derived pack.
+#[cfg(test)]
+mod gate_color_share;

@@ -12,7 +12,7 @@
 //! - **search hints**, corner by corner: a template's search region, the region of an OCR target
 //!   that locates its text and the region of a candidate layout's shared read;
 //! - **positional boxes**, moved whole with the zone of their centre: a colour probe, a colour
-//!   digest, a template's colour check given as a rectangle, a plain OCR text area, an NN
+//!   digest, a colour share, a template's colour check given as a rectangle, a plain OCR text area, an NN
 //!   target's region, a fixed slot's rectangle and (Workflow #392 DA-2b-S fix round 1, the
 //!   coordinator's ruling of 2026-12-03) a candidate layout's readable band, which a scan measures
 //!   its rows' spacing by, so it moves with the list it measures and keeps its size, in a
@@ -26,7 +26,7 @@
 //! Workflow #522 S4b (`contracts/display-adapter.md` sections 3, 4 and 8, "A declared anchor"): a
 //! target's own box whose package declares its anchor (`display_anchor`: a template's search
 //! region and its rectangular colour check, which without an anchor of its own takes its
-//! template's, a colour probe's, a colour digest's, an OCR target's and an NN target's region) is
+//! template's, a colour probe's, a colour digest's, a colour share's, an OCR target's and an NN target's region) is
 //! placed with that anchor, whole. Such a box that does not fit the scene leaves its target alone
 //! unread ([`ScenePack::unplaced`]); a box without the member that does not fit refuses the whole
 //! pack, as before. A target's `click` and every box of a candidate layout are placed as before.
@@ -144,6 +144,15 @@ fn place_target(
             let anchor = digest.display_anchor;
             boxes.place(
                 &mut digest.region,
+                SceneRegionClass::Positional,
+                anchor,
+                "region",
+            )?;
+        }
+        RecognitionTarget::ColorShare(share) => {
+            let anchor = share.display_anchor;
+            boxes.place(
+                &mut share.region,
                 SceneRegionClass::Positional,
                 anchor,
                 "region",

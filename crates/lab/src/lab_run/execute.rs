@@ -18,7 +18,7 @@ fn target_measurement_stable_with(previous: &TargetEvaluation, current: &TargetE
     if !template_evaluation_stable(previous, current) {
         return false;
     }
-    color_evaluation_stable(previous, current)
+    color_evaluation_stable(previous, current) && color_share_stable(previous, current)
 }
 
 fn template_evaluation_stable(previous: &TargetEvaluation, current: &TargetEvaluation) -> bool {
@@ -43,6 +43,26 @@ fn color_evaluation_stable(previous: &TargetEvaluation, current: &TargetEvaluati
                 .all(|(previous, current)| previous.abs_diff(*current) <= ROI_COLOR_MEAN_EPSILON);
             mean_stable
                 && (previous.distance - current.distance).abs() <= ROI_COLOR_DISTANCE_EPSILON
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Whether two evaluations of a colour share target show one picture: the share and the region's
+/// median, each about as close as a template's score and a colour's mean are held to be.
+fn color_share_stable(previous: &TargetEvaluation, current: &TargetEvaluation) -> bool {
+    match (
+        previous.color_share.as_deref(),
+        current.color_share.as_deref(),
+    ) {
+        (Some(previous), Some(current)) => {
+            previous.share_milli.abs_diff(current.share_milli) <= ROI_COLOR_SHARE_MILLI_EPSILON
+                && previous
+                    .median
+                    .iter()
+                    .zip(current.median)
+                    .all(|(previous, current)| previous.abs_diff(current) <= ROI_COLOR_MEAN_EPSILON)
         }
         (None, None) => true,
         _ => false,

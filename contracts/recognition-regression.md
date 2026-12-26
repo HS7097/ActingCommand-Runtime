@@ -42,6 +42,7 @@ Each target of a frame's original record is evaluated on that frame with the pac
   the original record) and, when its kind has one, `score`:
   - a template: `score_milli` and `threshold_milli`;
   - a colour: `distance_milli` and `max_distance_milli`;
+  - a colour share: `share_milli` and `min_milli`;
   - an OCR read: `confidence_milli`;
   - a classifier: the selected `score_milli`.
 - `absent`: the package declares no target of that id.

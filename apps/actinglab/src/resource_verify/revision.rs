@@ -173,6 +173,9 @@
 //! - **What a run may do on a screen no page is recognised on**, 57 (the owner's direction of
 //!   12-25): the member `unknown_screen` of the root's `interrupts.json` itself, whatever it holds, a
 //!   row of [`ROWS`]; a file without it keeps its revision.
+//! - **The share of an area's pixels near a few colors**, 58 (the coordinator's rulings of 12-26):
+//!   the member `share` of an entry of a task file's `color_probes`, whatever it holds, in a pack of
+//!   either mode, a row of [`ROWS`]; a pack without it keeps its revision.
 //!
 //! Any other file needs nothing here, and so does a JSON file that does not read (the format step
 //! refuses it). A feature that adds a `package` revision adds its row here, in its own slice.
@@ -352,6 +355,9 @@ const LAYOUT_DISPLAY_ANCHOR_REVISION: u64 = 55;
 /// Revision 57: what a run may do on a screen no page is recognised on (the owner's direction of
 /// 12-25), the member `unknown_screen` of `interrupts.json` (a row of [`ROWS`]).
 const UNKNOWN_SCREEN_REVISION: u64 = 57;
+/// Revision 58: the share of an area's pixels near a few colors (the coordinator's rulings of
+/// 12-26), the member `share` of a task file's color probe (a row of [`ROWS`]).
+const COLOR_SHARE_REVISION: u64 = 58;
 /// The member of a scan's drag that declares its pause.
 const PAUSE_MS: &str = "pause_ms";
 /// Revision 43: a select step's own `expect_identity` in a `linear_steps` pack (LINEAR-IDENTITY),
@@ -507,10 +513,10 @@ const fn when(
 /// (READ-LOUD) 46, and (Workflow #501 S3) 47, and (an OCR region between two templates) 48, and
 /// (Workflow #522 S4b) 49, and (Workflow #522 S4d) 51, and (a drag's pause written as a range) 52,
 /// and (Workflow #522 BOOK-B2) 54, and (Workflow #522 S4e) 55, and (the owner's direction of 12-25)
-/// 57, and the register sections they cite, and the B train's sections, put into a revision: each
+/// 57, and (the share of an area's pixels) 58, and the register sections they cite, and the B train's sections, put into a revision: each
 /// with its file, its place, what it holds, its condition and its revision
 /// (`contracts/resource-verify.md`, "The `package` revision", lists them with their sources).
-const ROWS: [Row; 88] = [
+const ROWS: [Row; 89] = [
     // 4, Workflow #411 B15 (register §1.110 B15-10, §1.111): a `scheduling_outcome` mapping's
     // `remedy`, `control.json`'s `provides`.
     row(TASK, "remedy", Place::Under("mappings"), 4),
@@ -1120,6 +1126,17 @@ const ROWS: [Row; 88] = [
         "unknown_screen",
         Place::Top,
         UNKNOWN_SCREEN_REVISION,
+    ),
+    // 58 (contracts/resource-declarations.md, "a share of an area's pixels"): the member `share` of an
+    // element of a task file's `color_probes`, whatever it holds (`null` too), in a pack of either
+    // mode: every Runtime before it refuses the member's name at its declaration gate
+    // (`UnknownField` at `/color_probes/<i>/share`) and knows no recognition target of the kind it
+    // derives.
+    row(
+        TASK,
+        "share",
+        Place::Under("color_probes"),
+        COLOR_SHARE_REVISION,
     ),
 ];
 

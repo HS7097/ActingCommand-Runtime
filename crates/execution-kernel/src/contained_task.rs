@@ -442,6 +442,10 @@ mod gate_act1;
 // `post_delay_ms` on the settled path.
 #[cfg(test)]
 mod gate_act4;
+// The share of an area's pixels near a few colors, on the frame gate, in every place a page graph
+// takes it and in the offline readers.
+#[cfg(test)]
+mod gate_color_share;
 // LOAD-2 (Workflow #407, register §1.258): the admission of `expect_after.loading` and of a step
 // plan's wait page and loading.
 #[cfg(test)]
@@ -11965,8 +11969,8 @@ fn recognition_candidate_scores(
 
 /// The highest score among the page's evaluated targets, in milli: a template's normalised score,
 /// an OCR read's confidence and an NN target's selected score, each converted as elsewhere in the
-/// Runtime. A colour, colour digest, composite or value test target has no score, nor has a
-/// target the page recognition skipped (Workflow #396 REC-6).
+/// Runtime. A colour, colour digest, colour share, composite or value test target has no score, nor
+/// has a target the page recognition skipped (Workflow #396 REC-6).
 fn best_target_score_milli(evaluation: &PageEvaluation) -> Option<u32> {
     evaluation
         .target_results
@@ -11994,6 +11998,7 @@ fn target_score_milli(evaluation: &TargetEvaluation) -> Option<u32> {
             .map(actingcommand_recognition::score_milli),
         TargetKind::Color
         | TargetKind::ColorDigest
+        | TargetKind::ColorShare
         | TargetKind::Composite
         | TargetKind::ValueTest
         | TargetKind::ClickOnly => None,
@@ -12045,7 +12050,7 @@ fn recognized_target_region(
             }),
             _ => declared_target_rect(evaluator, &evaluation.id)?,
         },
-        TargetKind::Color | TargetKind::ColorDigest => {
+        TargetKind::Color | TargetKind::ColorDigest | TargetKind::ColorShare => {
             declared_target_rect(evaluator, &evaluation.id)?
         }
         TargetKind::Ocr => evaluation
@@ -12085,8 +12090,8 @@ fn recognized_target_region(
     .transpose()
 }
 
-/// A template's static search rectangle, or the rectangle a color or color digest target
-/// samples.
+/// A template's static search rectangle, or the rectangle a color, color digest or color share
+/// target samples.
 fn declared_target_rect(
     evaluator: &RecognitionEvaluator,
     target_id: &str,
@@ -12109,6 +12114,7 @@ fn declared_target_rect(
         },
         RecognitionTarget::Color(target) => Some(target.region),
         RecognitionTarget::ColorDigest(target) => Some(target.region),
+        RecognitionTarget::ColorShare(target) => Some(target.region),
         RecognitionTarget::ClickOnly(_)
         | RecognitionTarget::Ocr(_)
         | RecognitionTarget::Nn(_)
@@ -12178,6 +12184,7 @@ pub(crate) fn declared_click_anchor(
                 declared.click_display_anchor.or(declared.display_anchor)
             }
             RecognitionTarget::ColorDigest(declared) => declared.display_anchor,
+            RecognitionTarget::ColorShare(declared) => declared.display_anchor,
             RecognitionTarget::ClickOnly(_)
             | RecognitionTarget::Composite(_)
             | RecognitionTarget::ValueTest(_) => None,
@@ -12199,6 +12206,7 @@ pub(crate) fn declared_display_anchor(
             RecognitionTarget::Template(declared) => declared.display_anchor,
             RecognitionTarget::Color(declared) => declared.display_anchor,
             RecognitionTarget::ColorDigest(declared) => declared.display_anchor,
+            RecognitionTarget::ColorShare(declared) => declared.display_anchor,
             RecognitionTarget::Ocr(declared) => declared.display_anchor,
             RecognitionTarget::Nn(declared) => declared.display_anchor,
             RecognitionTarget::ClickOnly(_)
@@ -12215,6 +12223,7 @@ fn recognition_target_id(target: &RecognitionTarget) -> &str {
         RecognitionTarget::Ocr(target) => &target.id,
         RecognitionTarget::Nn(target) => &target.id,
         RecognitionTarget::ColorDigest(target) => &target.id,
+        RecognitionTarget::ColorShare(target) => &target.id,
         RecognitionTarget::Composite(target) => &target.id,
         RecognitionTarget::ValueTest(target) => &target.id,
     }
@@ -12224,8 +12233,8 @@ fn recognition_target_id(target: &RecognitionTarget) -> &str {
 /// box `target` gives a realtime click when it passed on a frame, as a projection's element of the
 /// same click resolves it: a template target the box its template matched; a colour, OCR or NN
 /// target that declares its `click` that box; every other target (one of those that declares none,
-/// a colour digest, which verifies a place, a click-only target, which reads nothing, a composite
-/// and a value test, which are checks) none. With
+/// a colour digest or share, which verifies a place, a click-only target, which reads nothing, a
+/// composite and a value test, which are checks) none. With
 /// `actingcommand_contract::RealtimeClick::presses_on` it is the one judgement of a click's box,
 /// which the tools' check of a `realtime.json` (through
 /// [`PreparedContainedTask::recognition_target_boxes`]) and the Runtime's judgement of a frame
@@ -12238,6 +12247,7 @@ pub fn realtime_target_box(target: &RecognitionTarget) -> RealtimeTargetBox {
         RecognitionTarget::Nn(target) => target.click.is_some(),
         RecognitionTarget::ClickOnly(_)
         | RecognitionTarget::ColorDigest(_)
+        | RecognitionTarget::ColorShare(_)
         | RecognitionTarget::Composite(_)
         | RecognitionTarget::ValueTest(_) => false,
     };
@@ -14485,6 +14495,7 @@ fn target_kind_name(kind: TargetKind) -> &'static str {
         TargetKind::Ocr => "ocr",
         TargetKind::Nn => "nn",
         TargetKind::ColorDigest => "color_digest",
+        TargetKind::ColorShare => "color_share",
         TargetKind::Composite => "composite",
         TargetKind::ValueTest => "value_test",
     }
@@ -20143,6 +20154,7 @@ mod retry_wiring_tests {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             sample_evaluations: Vec::new(),
             sampling: None,
@@ -20294,6 +20306,7 @@ mod retry_wiring_tests {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             sample_evaluations: Vec::new(),
             sampling: None,

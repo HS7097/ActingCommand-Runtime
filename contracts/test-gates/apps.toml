@@ -4020,3 +4020,11 @@ tests = [
     "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::e1_a4_a_row_bound_since_the_start_does_not_refuse_the_runners_and_is_not_taken_with_them",
 ]
 incident = ["#501 E1"]
+
+# The share of an area's pixels near a few colors (contracts/component-interfaces.md, the package row 58; contracts/resource-verify.md, "The `package` revision"), the tools: a task file whose color probe writes share needs package 58, whatever the member holds and in a pack of either mode; a probe without it and the same name elsewhere in the task file need what they needed, 3; this build declares [3, 58], which holds [58, 58], and a range that ends at 57, every earlier build's, does not (r1).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_color_share::color_share_r1_the_member_needs_package_58_and_a_pack_without_it_keeps_its_revision",
+]
+incident = ["color judgements S3a"]

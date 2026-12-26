@@ -282,7 +282,7 @@ or a grey veil over the whole card. Such a card is read by a check of the card, 
   reading it gives carries the check's score where the check has one and none where it has none;
   a page's reading mark, whose value is published as a fact and must carry a score, refuses a
   check that has none, and that difference is deliberate. On a card any `passed` feature may
-  stand: a colour, colour digest or composite check gives `Integer {value, confidence: null}`, and
+  stand: a colour, colour digest, colour share or composite check gives `Integer {value, confidence: null}`, and
   the integer's own `minimum_confidence_milli`, the floor of its text's read, does not apply to
   it. A grey veil with no text is seen only by such a check.
 - **Evidence.** A feature given by a check has one evidence sample on the transaction's current

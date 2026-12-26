@@ -116,6 +116,7 @@ fn target_payload(
             actingcommand_recognition_pack::TargetKind::Ocr => "ocr",
             actingcommand_recognition_pack::TargetKind::Nn => "nn",
             actingcommand_recognition_pack::TargetKind::ColorDigest => "color_digest",
+            actingcommand_recognition_pack::TargetKind::ColorShare => "color_share",
             actingcommand_recognition_pack::TargetKind::Composite => "composite",
             actingcommand_recognition_pack::TargetKind::ValueTest => "value_test",
         }
@@ -163,8 +164,9 @@ fn target_payload(
             .as_ref()
             .map(|value_test| Box::new(value_test.data.clone())),
         skipped: None,
-        // Ledger revision 19: no target asks for either yet.
-        color_share: None,
+        // Ledger revision 19: present only for a colour share target; no target compares two areas
+        // yet.
+        color_share: target.color_share.clone(),
         color_compare: None,
     }
 }
@@ -1311,6 +1313,7 @@ mod tests {
             })),
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             failure,
             value_test: None,
@@ -1661,6 +1664,7 @@ mod tests {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             failure: Some(failure),
             value_test: None,
@@ -1738,6 +1742,7 @@ mod tests {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             failure: None,
             value_test: None,
@@ -1839,6 +1844,7 @@ mod tests {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             failure: None,
             value_test: None,
@@ -1883,6 +1889,52 @@ mod tests {
         assert_eq!(round_trip(&plain), plain);
         let bytes = serde_json::to_string(&plain).expect("serialize the row");
         assert!(!bytes.contains("smoothed"), "{bytes}");
+    }
+
+    // Ledger revision 19: the row of a colour share target carries its numbers, passed or not, and
+    // round-trips; every other row carries neither of the revision's members, so its bytes are
+    // those of a row made before it.
+    #[test]
+    fn a_colour_share_row_carries_its_numbers_whether_it_passed_or_not() {
+        let guard = || TaskDiagnosticTargetSource::Guard {
+            phase: "guard".to_owned(),
+        };
+        let share = |near_pixels: u64, share_milli: u32| {
+            actingcommand_contract::TaskDiagnosticColorShareData {
+                region: region_rect_of(rect(604, 96, 40, 20)),
+                pixels: 800,
+                near_pixels,
+                share_milli,
+                min_milli: 700,
+                colors: vec![[250, 210, 60]],
+                tolerance: 16,
+                median: [250, 210, 60],
+            }
+        };
+        for (passed, numbers) in [(true, share(640, 800)), (false, share(400, 500))] {
+            let mut target = TargetEvaluation::not_evaluated("tab/on", TargetKind::ColorShare);
+            target.passed = passed;
+            target.color_share = Some(Box::new(numbers.clone()));
+            let written = target_payload(&target, guard());
+            assert_eq!(written.kind, "color_share");
+            assert_eq!(written.passed, passed);
+            assert_eq!(written.color, None);
+            assert_eq!(written.failure, None);
+            assert_eq!(written.color_share.as_deref(), Some(&numbers));
+            assert_eq!(written.color_compare, None);
+            let row = record(1, None, Payload::Target(Box::new(written)));
+            assert_eq!(round_trip(&row), row);
+        }
+        let plain = target_payload(
+            &TargetEvaluation::not_evaluated("tab/mean", TargetKind::Color),
+            guard(),
+        );
+        let bytes = serde_json::to_string(&record(1, None, Payload::Target(Box::new(plain))))
+            .expect("serialize the row");
+        assert!(
+            !bytes.contains("color_share") && !bytes.contains("color_compare"),
+            "{bytes}"
+        );
     }
 
     // Workflow #396 REC-6: a value test's guard row carries its sides, comparison and result, a

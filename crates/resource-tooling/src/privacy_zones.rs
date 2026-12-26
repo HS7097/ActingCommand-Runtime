@@ -724,6 +724,7 @@ fn rect_kind(kind: PackReadKind) -> PrivacyRectKind {
         PackReadKind::ColorCheck => PrivacyRectKind::ColorCheck,
         PackReadKind::Color => PrivacyRectKind::Color,
         PackReadKind::ColorDigest => PrivacyRectKind::ColorDigest,
+        PackReadKind::ColorShare => PrivacyRectKind::ColorShare,
         PackReadKind::Ocr => PrivacyRectKind::Ocr,
         PackReadKind::Nn => PrivacyRectKind::Nn,
         PackReadKind::SharedOcr => PrivacyRectKind::SharedOcr,

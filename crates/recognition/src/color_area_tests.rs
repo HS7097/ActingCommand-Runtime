@@ -4,8 +4,9 @@
 // `keep_colors`' own, on its golden region and at every tolerance; the comparison of two areas does
 // not move under one constant added to both and shrinks where one is cut off at 255; what an area's
 // size still holds a pixel off, by the rule and measured on a frame; an area outside the frame is
-// refused, never clipped; the main colors are those of the pixels, in whatever order they lie. Frames
-// are synthetic.
+// refused, never clipped; the main colors are those of the pixels, in whatever order they lie; the
+// one rule of a declared share refuses what one pixel would lose and passes from its least share on.
+// Frames are synthetic.
 
 use super::*;
 use crate::preprocess::PreprocessErrorReason;
@@ -298,4 +299,65 @@ fn a_color_that_lies_across_two_cubes_is_one_main_color() {
         main_colors(&scene, rect(0, 0, 10, 7), 16),
         Ok(vec![shown([236; 3], 40, 571), shown([100; 3], 30, 428)])
     );
+}
+
+#[test]
+fn a_declared_share_is_refused_when_one_pixel_loses_it_and_passes_from_its_least_on() {
+    let rule =
+        |tolerance, min_milli, size| ShareRule::new(vec![YELLOW], tolerance, min_milli, size);
+    // The colors and the tolerance are refused as [`NearColors`] refuses them.
+    assert_eq!(
+        rule(33, 700, (40, 20)),
+        Err(ShareRuleError::Near(ColorAreaError::ToleranceOutOfRange {
+            tolerance: 33
+        }))
+    );
+    assert!(matches!(
+        ShareRule::new(Vec::new(), 16, 700, (40, 20)),
+        Err(ShareRuleError::Near(ColorAreaError::Colors(_)))
+    ));
+    for min_milli in [0, 1000] {
+        assert_eq!(
+            rule(16, min_milli, (40, 20)),
+            Err(ShareRuleError::MinMilliOutOfRange { min_milli })
+        );
+    }
+    // Too small an area for the share, or too high a share for the area.
+    for (size, min_milli, limit_milli) in [
+        ((3, 12), 700, 611),
+        ((6, 6), 700, 694),
+        ((40, 20), 927, 926),
+    ] {
+        assert_eq!(
+            rule(16, min_milli, size),
+            Err(ShareRuleError::LostByAPixel {
+                min_milli,
+                limit_milli
+            }),
+            "{size:?}"
+        );
+    }
+    assert!(rule(16, 700, (7, 7)).is_ok());
+    assert!(rule(16, 611, (3, 12)).is_ok());
+
+    // 280 of 400 pixels are yellow: 700 passes, 701 does not; the median is the yellow.
+    let square = frame(20, 20, |_, y| if y < 14 { YELLOW } else { [255; 3] });
+    let whole = rect(0, 0, 20, 20);
+    for (min_milli, passed) in [(700, true), (701, false)] {
+        let measured = rule(16, min_milli, (20, 20))
+            .expect("a share twenty by twenty holds")
+            .measure(&square, whole)
+            .expect("measured");
+        assert_eq!(
+            measured,
+            MeasuredShare {
+                share: AreaShare {
+                    pixels: 400,
+                    near_pixels: 280
+                },
+                median: YELLOW,
+                passed
+            }
+        );
+    }
 }

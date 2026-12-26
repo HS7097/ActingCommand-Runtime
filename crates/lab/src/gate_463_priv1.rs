@@ -508,6 +508,7 @@ fn read_regions_before(
             }
             RecognitionTarget::Color(color) => vec![(&color.id, color.region)],
             RecognitionTarget::ColorDigest(digest) => vec![(&digest.id, digest.region)],
+            RecognitionTarget::ColorShare(share) => vec![(&share.id, share.region)],
             RecognitionTarget::Ocr(ocr) => vec![(&ocr.id, fixed_before(&ocr.id, &ocr.region)?)],
             RecognitionTarget::Nn(nn) => vec![(&nn.id, fixed_before(&nn.id, &nn.region)?)],
             RecognitionTarget::ClickOnly(_)

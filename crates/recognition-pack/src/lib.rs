@@ -11,6 +11,7 @@ pub use actingcommand_contract::{
     TemplateAllowance, TemplateAllowanceEvidence, TemplateReach, TemplateSmoothingEvidence,
 };
 use actingcommand_recognition as recognition;
+use recognition::color_area::{ShareRule, ShareRuleError};
 use recognition::color_digest::{
     self, ColorDigest, ColorDigestAlgorithm, ColorDigestError, ColorDigestGrid,
     ColorDigestThresholds,
@@ -73,6 +74,9 @@ mod gate_522_s4d;
 // Workflow #522 S4e: a candidate layout's anchor, as the pack reader takes and refuses it.
 #[cfg(test)]
 mod gate_522_s4e;
+// The share of an area's pixels near a few colors, as the pack reads and evaluates it.
+#[cfg(test)]
+mod gate_color_share;
 pub use ocr_preprocess::{
     OcrPreprocess, OcrPreprocessEvidence, OcrPreprocessScope, OcrSharedReadEvidence,
     PreprocessRefusal, shared_otsu_refusal,
@@ -629,6 +633,8 @@ pub enum RecognitionTarget {
     Ocr(OcrTarget),
     Nn(NnTarget),
     ColorDigest(ColorDigestTarget),
+    /// Schema 0.7: the share of an area's pixels near one of a few colors (`package` 58).
+    ColorShare(ColorShareTarget),
     Composite(CompositeTarget),
     /// Schema 0.7: a comparison of read values (Workflow #396 REC-6).
     ValueTest(ValueTestTarget),
@@ -711,6 +717,39 @@ pub struct ColorDigestTarget {
     /// absent means as before.
     #[serde(default)]
     pub display_anchor: Option<DisplayAnchor>,
+}
+
+/// Schema 0.7 `color_share` verifier of one fixed rectangle (`contracts/resource-declarations.md`,
+/// "A share of an area's pixels"): it passes when at least `min_milli` thousandths of the region's
+/// pixels are near one of `colors`, within `tolerance` on each of R, G and B. It never locates
+/// anything, and nothing of it is defaulted.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ColorShareTarget {
+    pub id: String,
+    pub region: PackRect,
+    pub colors: Vec<[u8; 3]>,
+    pub tolerance: u8,
+    pub min_milli: u32,
+    /// The anchor its region moves with on a translated scene; absent means moved by the zone of
+    /// its centre, as every positional box.
+    #[serde(default)]
+    pub display_anchor: Option<DisplayAnchor>,
+}
+
+impl ColorShareTarget {
+    /// The one rule of a declared share over this target's region; a region without a positive size
+    /// holds no share. On a translated scene a region without an anchor may be cut to the frame, and
+    /// the rule is then asked of what is left of it: what it refuses there is an error of the
+    /// evaluation, never a verdict.
+    fn rule(&self) -> Result<ShareRule, ShareRuleError> {
+        let side = |length: i32| u32::try_from(length).unwrap_or(0);
+        ShareRule::new(
+            self.colors.clone(),
+            self.tolerance,
+            self.min_milli,
+            (side(self.region.width), side(self.region.height)),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1276,6 +1315,7 @@ pub enum TargetKind {
     Ocr,
     Nn,
     ColorDigest,
+    ColorShare,
     Composite,
     ValueTest,
 }
@@ -1291,6 +1331,10 @@ pub struct TargetEvaluation {
     pub nn: Option<NnEvaluation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_digest: Option<Box<ColorDigestEvaluation>>,
+    /// Of a `color_share` target (ledger revision 19): its region, how many of its pixels are near
+    /// its colors, the share and its median, beside what it declares; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_share: Option<Box<actingcommand_contract::TaskDiagnosticColorShareData>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub composite: Option<Box<CompositeEvaluation>>,
     /// Workflow #396 REC-6: a value test's sides, comparison and result.
@@ -1326,6 +1370,7 @@ impl TargetEvaluation {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -2014,6 +2059,7 @@ pub(crate) fn anchor_not_matched(
         })),
         nn: None,
         color_digest: None,
+        color_share: None,
         composite: None,
         value_test: None,
         failure: Some(Outcome::new(RecognitionPackCode::OcrRegionUnresolved)),
@@ -2431,6 +2477,7 @@ impl RecognitionEvaluator {
             RecognitionTarget::Ocr(target) => self.evaluate_ocr(context, target),
             RecognitionTarget::Nn(target) => self.evaluate_nn(scene, target),
             RecognitionTarget::ColorDigest(target) => self.evaluate_color_digest(scene, target),
+            RecognitionTarget::ColorShare(target) => self.evaluate_color_share(scene, target),
             RecognitionTarget::Composite(target) => self.evaluate_composite(context, target),
             RecognitionTarget::ValueTest(target) => self.evaluate_value_test(context, target),
         }
@@ -2803,6 +2850,10 @@ impl RecognitionEvaluator {
                 "color_digest target '{}' has no click field",
                 target.id
             ))),
+            RecognitionTarget::ColorShare(target) => Err(RecognitionPackError::fatal(format!(
+                "color_share target '{}' has no click field",
+                target.id
+            ))),
             RecognitionTarget::Composite(target) => Err(RecognitionPackError::fatal(format!(
                 "composite target '{}' cannot be clicked",
                 target.id
@@ -2835,6 +2886,7 @@ impl RecognitionEvaluator {
             | RecognitionTarget::Ocr(_)
             | RecognitionTarget::Nn(_)
             | RecognitionTarget::ColorDigest(_)
+            | RecognitionTarget::ColorShare(_)
             | RecognitionTarget::Composite(_)
             | RecognitionTarget::ValueTest(_) => Ok(None),
         }
@@ -2849,6 +2901,7 @@ impl RecognitionEvaluator {
             RecognitionTarget::Ocr(_) => TargetKind::Ocr,
             RecognitionTarget::Nn(_) => TargetKind::Nn,
             RecognitionTarget::ColorDigest(_) => TargetKind::ColorDigest,
+            RecognitionTarget::ColorShare(_) => TargetKind::ColorShare,
             RecognitionTarget::Composite(_) => TargetKind::Composite,
             RecognitionTarget::ValueTest(_) => TargetKind::ValueTest,
         })
@@ -2994,6 +3047,7 @@ impl RecognitionEvaluator {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -3250,6 +3304,7 @@ impl RecognitionEvaluator {
                 ocr: None,
                 nn: None,
                 color_digest: None,
+                color_share: None,
                 composite: None,
                 value_test: None,
                 failure: None,
@@ -3295,6 +3350,7 @@ impl RecognitionEvaluator {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -3426,6 +3482,7 @@ impl RecognitionEvaluator {
                 })),
                 nn: None,
                 color_digest: None,
+                color_share: None,
                 composite: None,
                 value_test: None,
                 failure: None,
@@ -3491,6 +3548,7 @@ impl RecognitionEvaluator {
                 labels,
             }),
             color_digest: None,
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -3548,6 +3606,7 @@ impl RecognitionEvaluator {
                 max_cell_threshold: target.max_cell,
                 observed_cells: observed.to_hex(),
             })),
+            color_share: None,
             composite: None,
             value_test: None,
             failure: None,
@@ -3556,6 +3615,60 @@ impl RecognitionEvaluator {
                 "color digest passed".to_string()
             } else {
                 "color digest distance above threshold".to_string()
+            },
+        })
+    }
+
+    /// How much of the target's region is near its colors, with the region's median
+    /// ([`ShareRule`]). A target that did not pass has no `failure`: its numbers say why.
+    fn evaluate_color_share(
+        &self,
+        scene: &Scene,
+        target: &ColorShareTarget,
+    ) -> RecognitionPackResult<TargetEvaluation> {
+        let refused = |error: &dyn fmt::Display| {
+            RecognitionPackError::fatal(format!(
+                "color_share target '{}' failed: {error}",
+                target.id
+            ))
+        };
+        let measured = target
+            .rule()
+            .map_err(|error| refused(&error))?
+            .measure(scene, target.region.into())
+            .map_err(|error| refused(&error))?;
+
+        Ok(TargetEvaluation {
+            id: target.id.clone(),
+            kind: TargetKind::ColorShare,
+            sample_evaluations: Vec::new(),
+            sampling: None,
+            passed: measured.passed,
+            template: None,
+            color: None,
+            ocr: None,
+            nn: None,
+            color_digest: None,
+            color_share: Some(Box::new(
+                actingcommand_contract::TaskDiagnosticColorShareData {
+                    region: target.region.into(),
+                    pixels: measured.share.pixels,
+                    near_pixels: measured.share.near_pixels,
+                    share_milli: measured.share.share_milli(),
+                    min_milli: target.min_milli,
+                    colors: target.colors.clone(),
+                    tolerance: target.tolerance,
+                    median: measured.median,
+                },
+            )),
+            composite: None,
+            value_test: None,
+            failure: None,
+            uniqueness: None,
+            message: if measured.passed {
+                "color share passed".to_string()
+            } else {
+                "color share below the least share".to_string()
             },
         })
     }
@@ -3621,6 +3734,7 @@ impl RecognitionEvaluator {
             ocr: None,
             nn: None,
             color_digest: None,
+            color_share: None,
             composite: Some(Box::new(CompositeEvaluation {
                 mode: target.mode,
                 members,
@@ -3784,6 +3898,7 @@ pub fn unsupported_recognition_targets(
             | RecognitionTarget::Ocr(_)
             | RecognitionTarget::Nn(_)
             | RecognitionTarget::ColorDigest(_)
+            | RecognitionTarget::ColorShare(_)
             | RecognitionTarget::Composite(_)
             | RecognitionTarget::ValueTest(_) => None,
         })
@@ -3799,6 +3914,7 @@ impl RecognitionTarget {
             Self::Ocr(target) => &target.id,
             Self::Nn(target) => &target.id,
             Self::ColorDigest(target) => &target.id,
+            Self::ColorShare(target) => &target.id,
             Self::Composite(target) => &target.id,
             Self::ValueTest(target) => &target.id,
         }
@@ -3935,7 +4051,7 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 DISPLAY_ANCHOR_MEMBER,
                 CLICK_DISPLAY_ANCHOR_MEMBER,
             ][..],
-            "color_digest" | "composite" | "value_test" if schema != SCHEMA_0_7 => {
+            "color_digest" | "color_share" | "composite" | "value_test" if schema != SCHEMA_0_7 => {
                 return Err(RecognitionPackError::fatal_with_code(
                     RecognitionPackErrorCode::UnsupportedTarget,
                     format!(
@@ -3959,6 +4075,15 @@ fn validate_wire_shape(value: &Value, schema: &str) -> RecognitionPackResult<()>
                 "max_mean_milli",
                 "max_cell",
                 // Workflow #522 S4b.
+                DISPLAY_ANCHOR_MEMBER,
+            ][..],
+            "color_share" => &[
+                "type",
+                "id",
+                "region",
+                "colors",
+                "tolerance",
+                "min_milli",
                 DISPLAY_ANCHOR_MEMBER,
             ][..],
             "composite" => &["type", "id", "mode", "members"][..],
@@ -4488,7 +4613,17 @@ fn validate_pack(
                 }
             }
             RecognitionTarget::Color(target) => {
-                validate_rect_shape(target.region, &format!("target[{index}].region"), errors);
+                let label = format!("target[{index}].region");
+                validate_rect_shape(target.region, &label, errors);
+                // A region past the coordinate space is refused here, as a digest's is. Before
+                // `package` 58 it was admitted: its evaluation failed on a frame of base pixels,
+                // and on a translated one it was read, cut to the frame.
+                validate_region_within_coordinate_space(
+                    &PackRegion::Rect(target.region),
+                    pack.coordinate_space,
+                    &label,
+                    errors,
+                );
                 if let Some(click) = target.click {
                     validate_rect_shape(click, &format!("target[{index}].click"), errors);
                 }
@@ -4654,6 +4789,24 @@ fn validate_pack(
                     errors.push(format!("target[{index}] {error}"));
                 }
             }
+            RecognitionTarget::ColorShare(target) => {
+                if !schema_0_7 {
+                    errors.push(format!(
+                        "target[{index}] type=color_share requires schema_version '{SCHEMA_0_7}'"
+                    ));
+                }
+                let label = format!("target[{index}].region");
+                validate_rect_shape(target.region, &label, errors);
+                validate_region_within_coordinate_space(
+                    &PackRegion::Rect(target.region),
+                    pack.coordinate_space,
+                    &label,
+                    errors,
+                );
+                if let Err(error) = target.rule() {
+                    errors.push(format!("target[{index}] {error}"));
+                }
+            }
             RecognitionTarget::Composite(target) => {
                 if !schema_0_7 {
                     errors.push(format!(
@@ -4707,8 +4860,8 @@ fn validate_color_digest_declaration(target: &ColorDigestTarget) -> Result<(), C
     Ok(())
 }
 
-/// 2..=8 distinct members, each an existing template, color, color_digest, OCR or NN target or
-/// (Workflow #396 REC-6) value test.
+/// 2..=8 distinct members, each an existing template, color, color_digest, color_share, OCR or NN
+/// target or (Workflow #396 REC-6) value test.
 fn validate_composite_members(
     pack: &RecognitionPack,
     index: usize,
@@ -4754,6 +4907,7 @@ fn validate_composite_members(
                 RecognitionTarget::Template(_)
                 | RecognitionTarget::Color(_)
                 | RecognitionTarget::ColorDigest(_)
+                | RecognitionTarget::ColorShare(_)
                 | RecognitionTarget::Ocr(_)
                 | RecognitionTarget::Nn(_)
                 | RecognitionTarget::ValueTest(_),

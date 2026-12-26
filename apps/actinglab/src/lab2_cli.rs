@@ -4007,6 +4007,8 @@ fn target_score(evaluation: &TargetEvaluation) -> Value {
         json!(template.score)
     } else if let Some(color) = evaluation.color {
         json!(1.0_f32 - color.distance)
+    } else if let Some(share) = &evaluation.color_share {
+        json!(f64::from(share.share_milli) / 1000.0)
     } else {
         Value::Null
     }
