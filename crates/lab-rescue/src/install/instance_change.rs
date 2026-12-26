@@ -569,7 +569,11 @@ pub(crate) fn apply_step(
     let state_root = loaded.state_root.as_path();
     let step = &operation.journal().steps[n - 1];
     if step.state != StepState::Started {
-        record_instructions(operation, loaded, &intent)?;
+        if intent.change {
+            let root = &operation.paths().root;
+            let config = operation.host().runtime().config(state_root, root)?;
+            record_instructions(operation, &config)?;
+        }
         // From here on the apply counts as sent.
         operation.start(n)?;
         return send(operation, n, loaded, &intent, None, notes);
@@ -601,38 +605,27 @@ pub(crate) fn apply_step(
         let record = json!({"sent": false, "runtime_running": false});
         return Ok(StepEnd::Done(Some(resumed(evidence, record))));
     }
-    if selected(
-        &runtime.config(state_root, &operation.paths().root)?,
-        &intent,
-    ) {
+    let config = runtime.config(state_root, &operation.paths().root)?;
+    if selected(&config, &intent) {
         let evidence = resumed(evidence, json!({"sent": false}));
         return verify(operation, n, state_root, &intent, evidence);
+    }
+    // Workflow #513 B1-4 fix round 1: nothing was applied yet, so the instructions the apply must
+    // keep are those of now: the same read that shows the old file in use, since an apply still being
+    // made may drop one right after it.
+    if intent.change {
+        record_instructions(operation, &config)?;
     }
     // Workflow #513 B1-3b (ruling 94): the old file in use: a removal's target is held again
     // first when nothing holds it any more, recorded before the apply is sent again.
     let evidence = hold_target(operation, n, loaded, &intent, evidence)?;
-    // Workflow #513 B1-4 fix round 1: nothing was applied, so the instructions the apply must keep
-    // are those of now.
-    record_instructions(operation, loaded, &intent)?;
     send(operation, n, loaded, &intent, Some(evidence), notes)
 }
 
-/// Workflow #513 B1-4 fix round 1: the running Runtime's instructions recorded as S0's just before
-/// the apply of a changed entry is sent, as the close of the restart path records them before it asks
-/// the Runtime to stop; nothing for any other apply. A read that fails is the caller's failure, the
-/// apply not sent.
-fn record_instructions(
-    operation: &mut Operation<'_>,
-    loaded: &Loaded,
-    intent: &ApplyIntent,
-) -> Result<(), Outcome> {
-    if !intent.change {
-        return Ok(());
-    }
-    let config = operation
-        .host()
-        .runtime()
-        .config(&loaded.state_root, &operation.paths().root)?;
+/// Workflow #513 B1-4 fix round 1: the instructions the Runtime that answered `config` holds recorded
+/// as S0's before the apply of a changed entry is sent, as the close of the restart path records them
+/// before it asks the Runtime to stop.
+fn record_instructions(operation: &mut Operation<'_>, config: &ConfigSeen) -> Result<(), Outcome> {
     operation.record_s0_instructions(super::hold::instructions_value(&config.instructions))
 }
 
