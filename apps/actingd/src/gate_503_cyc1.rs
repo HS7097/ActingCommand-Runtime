@@ -55,6 +55,9 @@ fn measurement(seq: u64) -> PolicyEvaluationMeasurement {
             before_gates_micros: 1_000,
             gates_wait_micros: 2_000,
             gates_held_micros: 3_000,
+            // LAT-A: a part of the projection's 4 000, so no part of the sum above.
+            projection_outcome_reads: 12,
+            projection_outcome_reads_micros: 1_250,
             cycle_inputs_micros: 5_000,
             policy_lock_wait_micros: 6_000,
             evaluation_setup_micros: 7_000,
@@ -95,7 +98,8 @@ fn cyc1_t1_the_line_prints_every_member_and_what_no_named_stretch_covers() {
              cycle_inputs_ms=5.000 policy_lock_wait_ms=6.000 evaluation_setup_ms=7.000 \
              no_progress_ms=9.000 detection_preview_ms=4800.000 \
              detection_preview_store_reads=600 explanation_ms=10.000 after_held_ms=11.000 \
-             capped_record_ms=12.000 unattributed_ms=1.500 evaluation_setup_slowest=none"
+             capped_record_ms=12.000 unattributed_ms=1.500 projection_outcome_reads=12 \
+             projection_outcome_reads_ms=1.250 evaluation_setup_slowest=none"
         ),
         "every member, the stretches after total_ms, and the 1.5 ms no stretch names"
     );
@@ -123,7 +127,8 @@ fn cyc1_t1_the_line_prints_every_member_and_what_no_named_stretch_covers() {
              cycle_inputs_ms=10.000 policy_lock_wait_ms=12.000 evaluation_setup_ms=14.000 \
              no_progress_ms=18.000 detection_preview_ms=9600.000 \
              detection_preview_store_reads=1200 explanation_ms=20.000 after_held_ms=22.000 \
-             capped_record_ms=24.000 unattributed_ms=3.000 evaluation_setup_slowest=none"
+             capped_record_ms=24.000 unattributed_ms=3.000 projection_outcome_reads=24 \
+             projection_outcome_reads_ms=2.500 evaluation_setup_slowest=none"
         ),
         "one line for both"
     );
@@ -137,7 +142,8 @@ fn cyc1_t1_the_line_prints_every_member_and_what_no_named_stretch_covers() {
         .expect("a line a second after the last");
     assert!(
         line.ends_with(
-            " capped_record_ms=12.000 unattributed_ms=0.000 evaluation_setup_slowest=none"
+            " capped_record_ms=12.000 unattributed_ms=0.000 projection_outcome_reads=12 \
+             projection_outcome_reads_ms=1.250 evaluation_setup_slowest=none"
         ),
         "{line}"
     );

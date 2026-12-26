@@ -7212,6 +7212,38 @@ impl RuntimeHost {
         Ok(())
     }
 
+    /// LAT-A, test only: how many completed runs this host's projections confirmed from the
+    /// ledger since it opened.
+    #[cfg(test)]
+    pub(crate) fn confirmed_policy_runs_for_test(&self) -> RuntimeHostResult<u64> {
+        let shared = self.shared_ref(HostLocation::ProjectPolicySchedulingOutcomes)?;
+        Ok(lock(
+            shared.policy()?,
+            HostLocation::ProjectPolicySchedulingOutcomes,
+        )?
+        .confirmed_run_reads()
+        .runs)
+    }
+
+    /// LAT-A, test only: puts `outcome` in memory as the outcome of its own (task, instance)
+    /// pair, whatever the ledger holds, and gives the one it replaces.
+    #[cfg(test)]
+    pub(crate) fn replace_policy_outcome_in_memory_for_test(
+        &self,
+        outcome: AuthoritativeSchedulingOutcome,
+    ) -> RuntimeHostResult<Option<AuthoritativeSchedulingOutcome>> {
+        let shared = self.shared_ref(HostLocation::UpdatePolicySchedulingOutcome)?;
+        let pair = (
+            outcome.identity().catalog_task_id().to_owned(),
+            outcome.identity().instance_alias().to_owned(),
+        );
+        Ok(lock(
+            &shared.authoritative_policy_outcomes,
+            HostLocation::UpdatePolicySchedulingOutcome,
+        )?
+        .insert(pair, outcome))
+    }
+
     #[cfg(test)]
     pub(crate) fn query_persisted_events_for_test(
         &self,

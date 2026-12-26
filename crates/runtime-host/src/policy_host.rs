@@ -298,6 +298,12 @@ pub struct PolicyCycleStretches {
     /// blocks, the eligibility and queue-wait verdicts, the outcome keys, the clock sample and the
     /// dispatches the projection counted.
     pub gates_held_micros: u64,
+    /// LAT-A: how many completed runs the projection confirmed from the ledger, one per pair
+    /// whose latest completed run or its outcome in memory is not the one confirmed before.
+    pub projection_outcome_reads: u64,
+    /// LAT-A: what those confirmations took, a part of the measurement's `projection_micros` and
+    /// no stretch of its own.
+    pub projection_outcome_reads_micros: u64,
     /// From the gates' release to the wait for the evaluation's policy lock: the left-out lists,
     /// the run limits and the resource overlay, the pauses and fences, the asleep instances, the
     /// queues, device groups and switch cooldowns, the lift view and the configuration in effect.
@@ -2210,13 +2216,32 @@ struct WarnedVariableValue {
     value_sha256: String,
 }
 
+/// LAT-A: how many completed runs a policy host confirmed from the ledger since it opened
+/// ([`PolicyHost::record_completed_run_confirmed`]), and what those reads took, in microseconds on
+/// the lap clock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ConfirmedRunReads {
+    pub(crate) runs: u64,
+    pub(crate) micros: u64,
+}
+
+impl ConfirmedRunReads {
+    /// What was read after `earlier`, a reading of the same host's.
+    pub(crate) const fn since(self, earlier: Self) -> Self {
+        Self {
+            runs: self.runs.saturating_sub(earlier.runs),
+            micros: self.micros.saturating_sub(earlier.micros),
+        }
+    }
+}
+
 /// The policy half of the Runtime host.
 ///
 /// Dispatch projection (Workflow #191 U5-F1):
 /// - I-M: once the host is shared, whenever `HostShared.policy` is idle, `seen_dispatches`,
 ///   `dispatch_order`, `pinned_dispatches` and `control` equal what `recover_dispatches` would
 ///   rebuild from every policy dispatch event in the ledger. `eligibility`, `arbitration` and
-///   `confirmed_run_admissions` are memory-only and not part of it.
+///   `confirmed_runs` are memory-only and not part of it.
 /// - I-W: once the host is shared, code that appends a policy dispatch event (intent, admitted,
 ///   rejected, completed, execution recorded) (a) takes `HostShared.policy` before the append
 ///   and holds it until the event is applied; (b) applies the appended event with the checks
@@ -2252,10 +2277,18 @@ pub(crate) struct PolicyHost {
     /// Memory-only arbitration input per instance (Workflow #308 slice 5c): the latest cycle
     /// that had an Eligible or Selected decision for the instance sets its entry.
     arbitration: BTreeMap<String, InstanceArbitrationRank>,
-    /// Memory-only re-projection cache (Workflow #313 goal 5, #317 item F): per (task,
-    /// instance) pair, the completed run whose admission request the ledger confirmed and the
-    /// terminal sequence it was read through. A host starts with none.
-    confirmed_run_admissions: BTreeMap<(String, String), (CompletedPolicyRunIdentity, u64)>,
+    /// Memory-only confirmation cache (Workflow #313 goal 5, #317 item F; LAT-A: the outcome too):
+    /// per (task, instance) pair, the completed run the ledger confirmed and the whole outcome it
+    /// confirmed for it (its terminal sequence in it). A host starts with none.
+    confirmed_runs: BTreeMap<
+        (String, String),
+        (
+            CompletedPolicyRunIdentity,
+            actingcommand_contract::AuthoritativeSchedulingOutcome,
+        ),
+    >,
+    /// LAT-A: what those confirmations read. Memory only.
+    confirmed_run_reads: ConfirmedRunReads,
     /// Workflow #369 E3 (#670 safety net): the dispatches this start could not settle. They
     /// stay open, out of the pending settlements and the active workloads; a later start that
     /// settles them leaves them out of this set.
@@ -2981,7 +3014,8 @@ impl PolicyHost {
             eligibility: EligibilityAges::default(),
             queue_waits: QueueWaits::default(),
             arbitration: BTreeMap::new(),
-            confirmed_run_admissions: BTreeMap::new(),
+            confirmed_runs: BTreeMap::new(),
+            confirmed_run_reads: ConfirmedRunReads::default(),
             quarantined_dispatches: BTreeSet::new(),
             remedies: crate::remedy::RemedyState::default(),
             random_delays: RandomDelayTable::default(),
@@ -7455,33 +7489,45 @@ impl PolicyHost {
         Ok(())
     }
 
-    /// Whether the admission request of `run` was confirmed through `through_sequence` since
-    /// this host opened (Workflow #313 goal 5, #317 item F). The cache key is the run's
-    /// `(decision_id, completed_sequence)`; a hit needs the pair's entry to hold that same run
-    /// identity (which carries both) and terminal sequence, so any change re-validates.
-    pub(crate) fn completed_run_admission_confirmed(
+    /// Whether the ledger confirmed `run` with `outcome` since this host opened (Workflow #313
+    /// goal 5, #317 item F; LAT-A): the outcome is the one the ledger projects for the run, and
+    /// the run's admission request is its only one through the outcome's terminal. A hit needs the
+    /// pair's entry to hold that same run identity and that same outcome, each compared whole: a
+    /// newer run of the pair, or an outcome that differs in any member from the one confirmed, is
+    /// confirmed again.
+    pub(crate) fn completed_run_confirmed(
         &self,
         run: &CompletedPolicyRunIdentity,
-        through_sequence: u64,
+        outcome: &actingcommand_contract::AuthoritativeSchedulingOutcome,
     ) -> bool {
-        self.confirmed_run_admissions
+        self.confirmed_runs
             .get(&(run.catalog_task_id.clone(), run.instance_alias.clone()))
-            .is_some_and(|(confirmed, confirmed_through)| {
-                confirmed == run && *confirmed_through == through_sequence
+            .is_some_and(|(confirmed, confirmed_outcome)| {
+                confirmed == run && confirmed_outcome == outcome
             })
     }
 
-    /// Records a confirmed admission request. It replaces the pair's previous entry: a pair
-    /// projects only its latest completed run, so the cache holds one entry per pair.
-    pub(crate) fn record_completed_run_admission_confirmed(
+    /// Records that the ledger confirmed `run` with `outcome`, in `read_micros` of reads. It
+    /// replaces the pair's previous entry: a pair projects only its latest completed run, so the
+    /// cache holds one entry per pair.
+    pub(crate) fn record_completed_run_confirmed(
         &mut self,
         run: &CompletedPolicyRunIdentity,
-        through_sequence: u64,
+        outcome: &actingcommand_contract::AuthoritativeSchedulingOutcome,
+        read_micros: u64,
     ) {
-        self.confirmed_run_admissions.insert(
+        self.confirmed_runs.insert(
             (run.catalog_task_id.clone(), run.instance_alias.clone()),
-            (run.clone(), through_sequence),
+            (run.clone(), outcome.clone()),
         );
+        let reads = &mut self.confirmed_run_reads;
+        reads.runs = reads.runs.saturating_add(1);
+        reads.micros = reads.micros.saturating_add(read_micros);
+    }
+
+    /// LAT-A: what this host's confirmations of completed runs read since it opened.
+    pub(crate) const fn confirmed_run_reads(&self) -> ConfirmedRunReads {
+        self.confirmed_run_reads
     }
 
     /// Workflow #191 A2 / #330 H1: each (catalog task, instance) pair's latest completed run.

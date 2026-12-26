@@ -1739,6 +1739,19 @@ tests = [
 ]
 incident = []
 
+# LAT-A (contracts/scheduling/README.md, "Before it projects a completed run"): a completed run is confirmed from the ledger once, with its outcome. On two instances whose producers each ran once and settled, with given times and no clock read, counted by the host's own count and by projection_outcome_reads of the cycle's measurement: the first projection confirms both runs, the second and the next cycle none, with the same outcome records and the same snapshot id; a new run of one pair is confirmed alone and once, and its admission's projection reads neither run again; an outcome changed in memory in one member that is neither its identity nor its terminal's sequence (its time, its key) is read again and is policy_outcome_projection_mismatch at every projection until it is put back; a failed confirmation is not kept (the next projection fails alike, and confirms both runs once the outcome is right); a restarted host confirms again; a position before the terminal still answers outcome_projection_not_ready though the run is confirmed
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_confirmed_run_is_not_read_again_and_projects_the_same",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_pairs_new_run_is_confirmed_alone_and_once",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_an_outcome_changed_in_memory_is_read_again_and_reported",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_failed_confirmation_is_not_kept",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_restarted_host_confirms_again",
+    "actingcommand-runtime-host::lib::tests::gate_lat_a::lat_a_a_position_before_the_terminal_is_not_ready_though_the_run_is_confirmed",
+]
+incident = []
+
 # #407 PF-2 (0.12.37; register §1.252; contracts/task-diagnostic-stream.md): RecognitionStarted's two commits are observed stage by stage in the two recognition stage families; the records, their order and the whole-call spans stay.
 [[gate]]
 coverage = "Y"
