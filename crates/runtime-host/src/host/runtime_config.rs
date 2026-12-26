@@ -247,14 +247,20 @@ impl HostShared {
             before_notes,
             after_notes,
         } = facts;
+        #[cfg(test)]
+        let mut recorded = 0;
         for record in before_notes {
             self.record_config_fact(record)?;
+            #[cfg(test)]
+            self.stop_after_config_fact_for_test(&mut recorded)?;
         }
         for note in notes {
             self.record_restore_note(note)?;
         }
         for record in after_notes {
             self.record_config_fact(record)?;
+            #[cfg(test)]
+            self.stop_after_config_fact_for_test(&mut recorded)?;
         }
         Ok(())
     }
@@ -270,6 +276,22 @@ impl HostShared {
         applied: EffectiveConfig,
         instance_alias: &str,
     ) -> RuntimeHostResult<()> {
+        self.take_applied_config_of_no_instance(applied)?;
+        for (alias, backends) in self.backends_in_effect()? {
+            if alias == instance_alias {
+                self.apply_restored_backends_of(&alias, &backends)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Workflow #501 E1 (`runner_change.rs`): [`Self::take_applied_config`] of a change of no
+    /// instance: the configuration in effect replaced in one move under its own lock, so a reader has
+    /// all of the file's or none of it, and its readers told; no backend of any instance is touched.
+    pub(super) fn take_applied_config_of_no_instance(
+        &self,
+        applied: EffectiveConfig,
+    ) -> RuntimeHostResult<()> {
         *lock(
             &self.runtime_config,
             ConfigHostLocation::RecordRuntimeConfig,
@@ -277,11 +299,6 @@ impl HostShared {
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        for (alias, backends) in self.backends_in_effect()? {
-            if alias == instance_alias {
-                self.apply_restored_backends_of(&alias, &backends)?;
-            }
-        }
         Ok(())
     }
 
@@ -847,9 +864,11 @@ impl HostShared {
     /// `external_runners` section in effect, which a run's external steps read (its runners'
     /// identifiers, device access and probe, and each one's recheck before its program starts).
     /// The section passed its whole-section check when the configuration was assembled and is not
-    /// settable. Fix round 1 (the run-scope tripwire): a refusal here is not fatal, so the run that
-    /// reads the section ends alone with it; only the configuration's lock that failed (fatal, as
-    /// every lock of a table every instance shares) is the Runtime's.
+    /// settable. Workflow #501 E1: an applied file may replace the section between two reads of a
+    /// run, but never the entry of a runner its package names (`runner_change.rs`). Fix round 1 (the
+    /// run-scope tripwire): a refusal here is not fatal, so the run that reads the section ends
+    /// alone with it; only the configuration's lock that failed (fatal, as every lock of a table
+    /// every instance shares) is the Runtime's.
     pub(super) fn external_runners_in_effect(
         &self,
     ) -> RuntimeHostResult<actingcommand_runtime_config::ExternalRunners> {

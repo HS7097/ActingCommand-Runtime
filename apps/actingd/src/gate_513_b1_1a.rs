@@ -1039,3 +1039,77 @@ fn catalog_preflight_515_actingd_an_added_instances_game_and_server_are_read_fro
     assert_eq!(judged.kind, InstanceChangeKind::Change);
     assert_eq!(judged.added_binding, None);
 }
+
+// ---- Workflow #501 E1 (a file that changes the external runners alone) ----
+
+/// Workflow #501 E1: `value` with its section `external_runners` naming one runner, whose program is
+/// a new file under `root`.
+fn with_runner(root: &Path, value: &Value) -> Value {
+    let program = root.join("neutral-runner.bin");
+    fs::write(&program, b"no program").expect("the program's file");
+    let mut value = value.clone();
+    value["external_runners"] = json!({
+        "neutral_one": {"program": program, "max_ms": 1000, "device_access": "lent"}
+    });
+    value
+}
+
+// e1_a4: A and the bound Android handset D in use, D bound again since. A fixture E added is
+// `unsupported_change` naming D, as before, while a runner added is the external runners' change (no
+// instance, the runner's path), in a dry run and in an apply's read alike. Once that file is taken in
+// use, a fixture E added to it is still `unsupported_change` naming D: the rows in use are the
+// start's, not those the runners' file was read beside. With D's row back as the start read it, E is
+// its add against the file with the runner, which is the canonical form in use.
+#[test]
+fn e1_a4_a_row_bound_since_the_start_does_not_refuse_the_runners_and_is_not_taken_with_them() {
+    let ids = vec![instance_id(), instance_id()];
+    let entries = vec![entry(A, ids[0]), handset(D, ids[1])];
+    let in_use = in_use_bound(ids, entries, Some(vec![row(D, BOUND_AT_UNIX_MS)]));
+    bind(in_use.root.path(), vec![row(D, BOUND_AGAIN_UNIX_MS)]);
+    let with_e = |value: &Value| {
+        let mut value = value.clone();
+        value["instances"]
+            .as_array_mut()
+            .expect("the entries")
+            .push(entry(E, instance_id()));
+        value
+    };
+    let names_d = |judged: Result<ReassembledCandidate, InstanceChangeRefusal>| {
+        let refusal = refused(judged);
+        assert_eq!(refusal.problem(), InstanceChangeProblem::UnsupportedChange);
+        assert_eq!(refusal.aliases(), [D.to_owned()]);
+    };
+    names_d(in_use.judge(71, &with_e(&in_use.json())));
+
+    let runners = with_runner(in_use.root.path(), &in_use.json());
+    let judged = in_use
+        .judge(72, &runners)
+        .unwrap_or_else(|refusal| panic!("the runner added: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::ExternalRunners);
+    assert_eq!(judged.instance, None);
+    assert_eq!(judged.changed_members, ["external_runners.neutral_one"]);
+
+    let sha256 = write(&in_use.root.path().join(LIVE), &runners);
+    let configuration = match in_use.reader.reassemble_configuration(&sha256, &[]) {
+        Ok(configuration) => configuration,
+        Err(refusal) => panic!("the apply's read: {}", refusal.problem().as_str()),
+    };
+    assert_eq!(
+        configuration.candidate.kind,
+        InstanceChangeKind::ExternalRunners
+    );
+    assert_eq!(configuration.candidate.instance, None);
+    assert_eq!(
+        configuration.candidate.changed_members,
+        judged.changed_members
+    );
+    assert!(configuration.added.is_none(), "no instance is registered");
+    assert!(in_use.reader.adopt(&sha256), "the applied file is in use");
+
+    names_d(in_use.judge(73, &with_e(&runners)));
+    bind(in_use.root.path(), vec![row(D, BOUND_AT_UNIX_MS)]);
+    let judged = in_use
+        .judge(74, &with_e(&runners))
+        .unwrap_or_else(|refusal| panic!("E added: {}", refusal.problem().as_str()));
+    assert_eq!(judged.kind, InstanceChangeKind::Add);
+}

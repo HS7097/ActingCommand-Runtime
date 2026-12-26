@@ -1072,7 +1072,9 @@ pages under one identity may show the holdings of two evaluations. A moved decla
 Workflow #513 B1-1a (since 0.12.131; `runtime-client` revision 21; the coordinator's shape):
 `ApplyInstanceChange {config_sha256, part?, dry_run}`, a general instruction not on the `ui` list,
 answers `InstanceChangeApplied {change}`: `{dry_run, config_sha256, kind, instance_alias?,
-instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change`. The Runtime
+instance_id?, changed_members?}`, `kind` one of `unchanged`, `add`, `remove`, `change` and
+(Workflow #501 E1, `runtime-client` revision 38) `external_runners`, the one change of no instance
+("The external runners" below). The Runtime
 reads the file as its start reads its configuration (the same reader, assembly, adb requirement
 and recognition bindings; Workflow #513 B1-1b: of the resource packages it admits the one
 instance's alone, so a package of another instance broken on disk since the start is refused only
@@ -1085,7 +1087,9 @@ removed instance's may be anywhere (the place is the configuration order alone; 
 that asks which instances are bound by discovery is answered with the candidate's own, as a start of
 it would answer, never with the instances running. Its subsystems must be those in use, each on or
 off for the same reason's code (their counts and notes are not compared; else `subsystems_changed`,
-so the first instance bound by discovery takes the restart); over its file layer the instruction
+so the first instance bound by discovery takes the restart; Workflow #501 E1: whether the row
+`external_runners` is on is not compared, since it follows the programs' files on disk and not the
+configuration); over its file layer the instruction
 values in effect are restored as a start restores them, and none of another instance or of no
 instance may be dropped or superseded; the rows in effect outside that instance's rows and the
 counts of instances must stay as they are. Workflow #515 CONFIG-PREFLIGHT: last, each configuration
@@ -1272,13 +1276,39 @@ of the removed one, a fence included, comes with it.
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
 `not_single_instance`, `other_instances_affected`, `checks_disagree`, `subsystems_changed`,
-`unsupported_change`, `discovery_failed`, `instance_not_quiet`) and, as the problem names them,
-`alias`, `keys` (the key
+`unsupported_change`, `discovery_failed`, `instance_not_quiet`, `external_runner_in_use`) and, as
+the problem names them, `alias`, `keys` (the key
 paths or configuration keys; the subsystems for `subsystems_changed`), `aliases` (other instances
-a change would reach) and `generation` (an installed Runtime's); a dry run's refusal records
+a change would reach; for `external_runner_in_use` those whose runs use the runner) and `generation` (an installed Runtime's); a dry run's refusal records
 nothing. A failure of the Runtime's own while it
 judges (its configuration's lock, its own instruction values) is no refusal of the candidate: it
 fails the request as any request's own failure does.
+
+**The external runners** (Workflow #501 E1, since 0.12.190; `runtime-client` revision 38; no record
+kind is new; [runtime-config.md](runtime-config.md), "External runners"). The request also takes a
+file that changes no instance: when no instance's entry or row differs and the two canonical forms
+are equal without their top-level section `external_runners`, the change is `external_runners`, with
+no `instance_alias` and no `instance_id`, and `changed_members` names each runner added, removed or
+changed as `external_runners.<runner id>`, in identifier order (`external_runners` alone when one
+file names the section, empty, and the other does not). An instance's part changed beside it, or any
+other top-level key, is `not_single_instance` as before. A private binding row that differs does not
+refuse this change, which is of no handset: the row still waits for the next start, and the next
+change of an instance is still judged against the rows in use. A dry run makes the checks above,
+the subsystem row and the parameter row `external_runners` alone free to differ; it does not judge
+whether a runner is in use. An apply makes them too, builds and checks its records as the ledger
+takes them, and refuses last: a run registered now, one prepared and waiting for its turn too, whose
+own package names a runner the file removes or replaces is `external_runner_in_use`, `aliases` the
+instances of those runs and `keys` the runners they name (`external_runners.<runner id>`), nothing
+waited for, no run stopped and nothing changed. A runner added, and one that no registered run
+names, is changed whatever runs. Then the records a start of the file writes: `config.subsystems`,
+`config.selection`, `config.parameters.top_level`; the configuration in effect is replaced in one
+move, `command.validated` is recorded, and the policy driver is woken once. No instance is paused,
+no run is ended, no device is reached. A run that is prepared while the change is made reads the
+section only once it is in effect, so it runs under the old section, with the change refused, or
+under the new one, never under both: one that names a removed runner ends `external_runner_unknown`
+before any layer of it runs, as one that names a runner never registered. From the first record on a
+failure is the Runtime's own and stops it, and its next start of the file reaches the state the
+apply would have left.
 
 **The client's receipt wait** (Workflow #513 B1-2 fix round 1, since 0.12.132; the coordinator's
 ruling 32; no revision changes). The runtime client waits for the receipt of a dry run 30 s and

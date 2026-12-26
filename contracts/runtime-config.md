@@ -32,8 +32,9 @@ configuration facts recorded. Workflow #513 B1-3a (since 0.12.137): so does the 
 emulator or fixture instance in no device group removed from the file, once the instance is paused
 at `released` and quiet: its instruction values are dropped as a start of the file drops them
 (`config_override_dropped`), `host.config_overrides` recorded again without them, and the
-instance's own `config.parameters.instance.<instance id>` is recorded empty. Any other change of the file still takes effect
-at the next start.
+instance's own `config.parameters.instance.<instance id>` is recorded empty. Workflow #501 E1
+(since 0.12.190): so does the apply of a file that differs in the section `external_runners` alone
+("External runners" below). Any other change of the file still takes effect at the next start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks
@@ -131,8 +132,8 @@ before the ledger opens; since 0.12.28). STORE-FG-2's row: the `store_foreground
 Workflow #432 AGT-1a's rows: the `agent_wake` section below (default `none` on every row: whole or
 absent; since 0.12.37).
 Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-level
-`external_runners` (object, default `none`, not settable: read once at assembly; "External
-runners" below), reported in `config.parameters.top_level` only for a file that names it; the
+`external_runners` (object, default `none`, not settable: read at the assembly of a file, a
+start's or, Workflow #501 E1, an applied one's; "External runners" below), reported in `config.parameters.top_level` only for a file that names it; the
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
 `handshake_ms` among them, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
@@ -3039,11 +3040,25 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   renders the row `{}`), console tier `hidden`. **Not settable**, as
   `store_foreground.allowed_application_ids` and for the same reason: only a person widens the
   list, in the configuration file, and the Runtime takes it, and checks its files, at its next
-  start; no instruction can add a program. An instruction that names the key is refused
+  start or when that file is applied ("Changed while the Runtime runs" below); no instruction can
+  add a program. An instruction that names the key is refused
   `config_key_not_settable` whether or not the file names the section (a key with no default
   counts once its section, here the top level, is in the configuration).
+- **Changed while the Runtime runs** (Workflow #501 E1, since 0.12.190; `runtime-client` 38). A
+  runner is added, removed or replaced without a restart by the configuration file and never by an
+  instruction: `config set` and `config clear` of the key stay refused as above, and what changes
+  is the file, which the Runtime reads again at once when it is asked to apply it
+  (`ApplyInstanceChange`, [runtime-interface.md](runtime-interface.md), "Changing one instance while
+  the Runtime runs", "The external runners"). The file may differ from the one in use in this
+  section alone; with anything else changed beside it, it is refused and takes effect at the next
+  start as before. No instance is paused and no run is stopped: a run of a package that names none
+  of the changed runners goes on, and a runner that is removed or replaced while a run of a package
+  that names it is registered is refused (`external_runner_in_use`, the runs' instances named),
+  nothing waited for. From the apply on every run reads the new section; a restart of the file
+  leaves the same.
 - **What is recorded.** The section's content goes, as written, into the start's record of its
-  parameters (`config.parameters.top_level`, the row's value) and into `check-config`'s report
+  parameters (`config.parameters.top_level`, the row's value; an apply's record too) and into
+  `check-config`'s report
   (`config_manifest`): every path, digest and argument of every runner. Put no secret (a password,
   a token, a key) in `args` or anywhere else in the section.
 - **A runner.** Its identifier is 1 to 32 bytes of `a-z`, `0-9` and `_`. `program` and each
@@ -3102,7 +3117,8 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `env_overrides`: `config_subsystem_configured`, enabled when at least one runner passed, and each
   `external_runner_unavailable` a `note` link of it (as a program a channel of `agent_wake` names
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
-  start found; nothing reads it to hold a run back.
+  start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run
+  back, and a change of an instance is not refused because it would turn on or off meanwhile.
 - **The host's recheck** (`ExternalRunners::recheck`, read from the section in effect) looks at
   one runner's files again, the same way, before each start of its program; it is the check that
   keeps a program from running, whatever the start found. On a match it hands back the program,
@@ -3116,7 +3132,8 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
   `external_runner_unknown`; a file that does not pass is `external_runner_hash_mismatch` with the
   values above (`external_runner`, `external_runner_file`, `state`). Either way no program starts
   and no device is touched. A runner set aside at the start whose files are back as written
-  passes its recheck without a restart. Workflow #501 S4: the host rechecks a run's runners once
+  passes its recheck without a restart (and one whose files were updated on purpose passes it once
+  the file with their new digests is applied). Workflow #501 S4: the host rechecks a run's runners once
   its start is recorded, before any layer of it runs, and again at each step, whose files it lets
   go once its program started.
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove

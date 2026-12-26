@@ -1047,6 +1047,11 @@ pub(super) struct ContainedRunControl {
     /// books on its instance's book, noted as the run goes and taken once by its terminal
     /// (`HostShared::run_book_before_gate`); nothing fails to be noted.
     run_book: super::resource_book::RunBookCell,
+    /// Workflow #501 E1 (`runner_change.rs`): the external runners the run's main package names in
+    /// its external steps (no other package of a run holds one), set once when that package is
+    /// prepared, before the run reads any runner from the configuration; empty for a run whose
+    /// package names none or is not prepared yet.
+    external_runners: std::sync::OnceLock<BTreeSet<String>>,
 }
 
 /// Workflow #490 ENTRY-A fix round 3 (ruling 6; `contracts/policy-suspension.md`, "Where a block's
@@ -1321,7 +1326,23 @@ impl ContainedRunControl {
             policy_dispatch: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
             run_book: super::resource_book::RunBookCell::new(),
+            external_runners: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Workflow #501 E1: notes the external runners the run's main package names, once; a second
+    /// note keeps the first. Only `HostShared::note_run_runners` calls it, under the gate that
+    /// orders it with a change of the runners.
+    pub(super) fn note_external_runners(&self, runners: BTreeSet<String>) {
+        let _ = self.external_runners.set(runners);
+    }
+
+    /// Workflow #501 E1: whether the run's main package names the external runner `runner`, as
+    /// [`Self::note_external_runners`] noted it.
+    pub(super) fn names_external_runner(&self, runner: &str) -> bool {
+        self.external_runners
+            .get()
+            .is_some_and(|runners| runners.contains(runner))
     }
 
     /// Workflow #522 BOOK-B2: what the run notes for its end's book as it goes.
@@ -10423,6 +10444,7 @@ impl HostShared {
             &self.instance_templates(instance_alias)?,
         )?;
         active_run.control.note_package_load(package_load);
+        self.note_run_runners(&active_run.control, &prepared)?;
         // Workflow #373 NAV-6: the run's shared interrupt pages, read in its preparation;
         // Workflow #373 NAV-5: with its navigation data, which replaces the return-home fallback;
         // Workflow #392 DA-2a: with its game's display declaration; Workflow #357 DB-2: and the
@@ -11017,6 +11039,7 @@ impl HostShared {
             | startup_package::HostPackageRun::IdleReturnHome => failure,
         })?;
         active_run.control.note_package_load(package_load);
+        self.note_run_runners(&active_run.control, &prepared)?;
         // Workflow #336 L2d: the registry's return-home package on the ladder's first rung
         // passes the checks of a return-home chain layer against the failed package and
         // declares no prerequisite package, before its chain and any lease. Workflow #336 PKG-S4
@@ -11567,6 +11590,7 @@ impl HostShared {
             )?,
         };
         active_run.control.note_package_load(package_load);
+        self.note_run_runners(&active_run.control, &prepared)?;
         // Workflow #384 D2-S4 (D2 model §3.2 check 1, at dispatch): a fact refresh runs its
         // package only while the package still qualifies as a reader; one that no longer does is
         // refused before any input, `fact_reader_binding_invalid` with its reader problem.

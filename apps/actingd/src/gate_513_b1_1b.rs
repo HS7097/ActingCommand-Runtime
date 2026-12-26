@@ -28,9 +28,9 @@ use tempfile::TempDir;
 const A: &str = "b1_1b.a";
 const C: &str = "b1_1b.c";
 /// The configuration file's name.
-const LIVE: &str = "actingd.config.json";
+pub(super) const LIVE: &str = "actingd.config.json";
 
-fn instance_id() -> InstanceId {
+pub(super) fn instance_id() -> InstanceId {
     *IdentifierIssuer::new()
         .expect("issuer")
         .mint_instance_id()
@@ -39,7 +39,7 @@ fn instance_id() -> InstanceId {
 }
 
 /// A fixture entry (no device) of `alias` and `id`.
-fn entry(alias: &str, id: InstanceId) -> Value {
+pub(super) fn entry(alias: &str, id: InstanceId) -> Value {
     json!({
         "alias": alias,
         "instance_id": id,
@@ -51,7 +51,7 @@ fn entry(alias: &str, id: InstanceId) -> Value {
 }
 
 /// The configuration file's JSON around `entries`, its state root under `root`.
-fn file(root: &Path, entries: Vec<Value>) -> Value {
+pub(super) fn file(root: &Path, entries: Vec<Value>) -> Value {
     json!({
         "schema_version": "actingcommand.actingd.config.v1",
         "state_root": root.join("state"),
@@ -63,7 +63,7 @@ fn file(root: &Path, entries: Vec<Value>) -> Value {
 }
 
 /// Writes `value` to `path` and returns the bytes' `sha256:<hex>`.
-fn write(path: &Path, value: &Value) -> String {
+pub(super) fn write(path: &Path, value: &Value) -> String {
     let bytes = serde_json::to_vec_pretty(value).expect("the file's bytes");
     fs::write(path, &bytes).expect("write the file");
     actingcommand_runtime_config::sha256_text(&bytes)
@@ -80,7 +80,7 @@ fn start(root: &TempDir, a: InstanceId) -> (RuntimeHost, RuntimeClient, Value) {
 
 /// A host running the configuration file under `root` as it is on disk, started as the daemon
 /// starts it (the reader of its file and the provider's backend table), and a client of it.
-fn start_from_file(root: &TempDir) -> (RuntimeHost, RuntimeClient) {
+pub(super) fn start_from_file(root: &TempDir) -> (RuntimeHost, RuntimeClient) {
     let live = root.path().join(LIVE);
     let read_file =
         config::load_for(&live, InstallConfigPurpose::CandidateCheck).expect("the file reads");
@@ -120,7 +120,7 @@ fn start_from_file(root: &TempDir) -> (RuntimeHost, RuntimeClient) {
 /// alias and reason: a restart restores a pause in an epoch of its own, which the row says) and
 /// the instances whose first-start pause was applied (`host.start_pause_applied`), each by its
 /// key.
-fn file_state(host: &RuntimeHost) -> BTreeMap<String, FactValue> {
+pub(super) fn file_state(host: &RuntimeHost) -> BTreeMap<String, FactValue> {
     host.runtime_fact_snapshot()
         .expect("the Runtime's facts")
         .records
@@ -157,7 +157,7 @@ fn file_state(host: &RuntimeHost) -> BTreeMap<String, FactValue> {
 }
 
 /// The problem of a refused apply.
-fn problem(refused: &actingcommand_runtime_client::RuntimeClientError) -> String {
+pub(super) fn problem(refused: &actingcommand_runtime_client::RuntimeClientError) -> String {
     refused
         .outcome()
         .value("instance_change_problem")
