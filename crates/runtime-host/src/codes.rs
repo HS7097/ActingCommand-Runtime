@@ -4961,8 +4961,8 @@ actingcommand_contract::outcome_vocabulary! {
 
 // ---- The owner's direction of 12-25, a screen no page is recognised on (since 0.12.186; the
 // coordinator's rulings of 12-25 on the unknown screen, items 3, 6, 11, 14 and 15, and of 12-26,
-// items 23 to 25, 27, 40 and 42; contracts/contained-page-observation.md, "A screen no page is
-// recognised on"): begin ----
+// items 23 to 25, 27, 33 to 37, 40, 42, 46 to 49, 51 and 52; contracts/contained-page-observation.md,
+// "A screen no page is recognised on"): begin ----
 actingcommand_contract::outcome_codes! {
     /// The host's codes of what a run on its way to the home page did about a screen no page is
     /// recognised on, by its game root's `unknown_screen`. No existing code fits: the shared
@@ -4972,7 +4972,8 @@ actingcommand_contract::outcome_codes! {
         /// Warning (since 0.12.186). The run pressed once: `count` its number in the run,
         /// `limit_count` the run's most, `unknown_screen_gesture` what it pressed by and `label` the
         /// declaration's own name of it, `last_press_changed` whether the press before it changed the
-        /// screen (absent for the first of a handling). Where what is in front could not be read
+        /// screen (absent for the first of a handling, and after one on a screen that moved, which
+        /// changes by itself). Where what is in front could not be read
         /// before it, that read's outcome is its `related` link. Its record names the action of the
         /// input it explains; the text read on the screen goes to the run's diagnostics alone.
         Pressed => "contained_task_unknown_screen_pressed": warning / none,
@@ -4984,10 +4985,10 @@ actingcommand_contract::outcome_codes! {
         /// there is one. The run goes on as without the declaration; where a press brought a frame the
         /// run cannot use, it ends (`contained_task_page_unknown`).
         Left => "contained_task_unknown_screen_left": warning / none,
-        /// Error (since 0.12.186). The screen asks something: a choice word (`choice_words_shown`),
-        /// or more than one close word (`close_words_shown`), each in a box of its own or in a row in
-        /// one. Nothing of it was pressed, whatever the handling pressed before it (`presses`), and
-        /// the run ends.
+        /// Error (since 0.12.186). The screen asks something: more than one of the declared words, close
+        /// words (`close_words_shown`) or choice words (`choice_words_shown`), each in a box of its own
+        /// or in a row in one (one choice word alone does not since 0.12.188). Nothing of it was
+        /// pressed, whatever the handling pressed before it (`presses`), and the run ends.
         Choice => "contained_task_unknown_screen_choice": error / pack_logic_mismatch,
     }
 }
@@ -4998,8 +4999,12 @@ actingcommand_contract::outcome_vocabulary! {
     pub enum UnknownScreenGesture: "unknown_screen_gesture" {
         /// The one button whose whole text is a close word.
         CloseWord => "close_word",
+        /// A declared icon found on the screen (since 0.12.188).
+        Icon => "icon",
         /// A declared position.
         Position => "position",
+        /// The device's back key, where the declaration lets it be pressed (since 0.12.188).
+        BackKey => "back_key",
     }
 }
 
@@ -5013,7 +5018,7 @@ actingcommand_contract::outcome_vocabulary! {
         PressesUsed => "presses_used",
         /// The run spent its `max_ms` on such screens.
         TimeUsed => "time_used",
-        /// The run's own time is too short for the next step.
+        /// The run's own time is too short for the next step; recorded once in a run.
         RunTimeShort => "run_time_short",
         /// Its text could not be read whole.
         TextUnread => "text_unread",
@@ -5039,6 +5044,12 @@ actingcommand_contract::outcome_vocabulary! {
         /// Two looks of it were read with one close word each (since 0.12.187), not the same one at
         /// the same place, whichever of them it shows last.
         ButtonsDiffer => "buttons_differ",
+        /// After a press it went blank and stayed so for `settle_ms` (since 0.12.188): frames of one
+        /// colour alone, or no picture at all.
+        ScreenBlank => "screen_blank",
+        /// It stands still and shows one choice word and no other declared word (since 0.12.188), as a
+        /// download shows beside its progress: nothing of it is pressed, and the run goes on.
+        LoneChoice => "lone_choice",
     }
 }
 // ---- A screen no page is recognised on: end ----

@@ -2,11 +2,14 @@
 
 //! The owner's direction of 12-25 and the coordinator's rulings of 12-25 on the unknown screen,
 //! items 3, 12, 14, 15 and 20, of 12-26 on the review of its loop, and of 12-26 on the unknown
-//! screen, items 22, 23, 32, 39 and 42 (`contracts/contained-page-observation.md`, "A screen no page
-//! is recognised on"): what one frame shows, as a game root's `unknown_screen` reads it. The
-//! judgement ([`unknown_screen_verdict`]) is a pure function of what was read of the frame and of
-//! the declaration: it touches no device, reads no clock and records nothing, so the Runtime's
-//! handling and an offline trial of a stored frame judge alike.
+//! screen, items 22, 23, 32, 34, 37, 39, 42, 47 to 49 and 52
+//! (`contracts/contained-page-observation.md`, "A screen no page is recognised on"): what one frame
+//! shows, as a game root's `unknown_screen` reads it. The judgement ([`unknown_screen_verdict`],
+//! and [`unknown_screen_moving_verdict`] of the two frames of a screen that moves) is a pure function
+//! of what was read of the frame and of the declaration: it touches no device, reads no clock and
+//! records nothing, so the Runtime's handling and an offline trial of a stored frame judge alike. So
+//! is an icon's evaluation ([`PreparedContainedTask::read_unknown_screen_icons`]), of the frame and of
+//! the feature package's own template target.
 //!
 //! A block of text is a button when its whole text equals a declared word, both under the identity
 //! normalization of names ([`normalize_name`]: full width folded, lower case, white space
@@ -32,6 +35,32 @@ use std::collections::{BTreeMap, BTreeSet};
 /// on ([`judged_screen_moved`]), in milli: a third of the measure's default bound, by which a
 /// button that appears, or a dialog whose text is another's, still counts as no change.
 const JUDGED_SCREEN_MAX_MILLI: u32 = 500;
+
+/// The most a colour channel of a blank frame spreads, from its least value to its greatest
+/// ([`blank_screen`]). Every capture but the video stream hands on the pixels it was given, and that
+/// one's decoder leaves a level or two on a plain picture: a few levels of the 256, none of which an
+/// eye tells apart. Chosen so, not measured on stored frames.
+const BLANK_SCREEN_MAX_SPREAD: u8 = 4;
+
+/// Whether `scene` is of one colour alone (the coordinator's rulings of 12-26 on the unknown screen,
+/// item 47), as a game shows while it starts or between two of its screens: no colour channel spreads
+/// by more than [`BLANK_SCREEN_MAX_SPREAD`] over all its pixels. A small patch, a line of text or an
+/// icon of another colour makes it none. Such a frame shows no screen: nothing is read of it or
+/// pressed on it.
+pub fn blank_screen(scene: &Scene) -> bool {
+    let (mut least, mut greatest) = ([u8::MAX; 3], [u8::MIN; 3]);
+    let (pixels, _) = scene.rgb8_pixels().as_chunks::<3>();
+    pixels.iter().all(|pixel| {
+        for ((least, greatest), value) in least.iter_mut().zip(&mut greatest).zip(pixel) {
+            *least = (*least).min(*value);
+            *greatest = (*greatest).max(*value);
+        }
+        least
+            .iter()
+            .zip(&greatest)
+            .all(|(least, greatest)| greatest - least <= BLANK_SCREEN_MAX_SPREAD)
+    })
+}
 
 /// Why a frame's text says nothing of its buttons (ruling 15): nothing may be pressed on it, and a
 /// missing second button may not be concluded from it.
@@ -78,7 +107,8 @@ pub enum UnknownScreenVerdict {
     /// one in two places included, or one block that is two or more declared words in a row.
     /// Nothing of it may be pressed. How many blocks equal a close word and how many a choice word,
     /// a block of several counted once for each of them; a word both lists hold once normalized is
-    /// a choice word.
+    /// a choice word. One choice word and nothing beside it ends no run (the coordinator's rulings of
+    /// 12-26 on the unknown screen, item 49).
     Choice { close_words: u32, choice_words: u32 },
     /// Exactly one close word and no choice word.
     Press(UnknownScreenButton),
@@ -93,9 +123,77 @@ pub fn unknown_screen_verdict(
     declared: &StandardPackUnknownScreen,
     sight: &UnknownScreenSight,
 ) -> UnknownScreenVerdict {
+    judged(declared, sight).0
+}
+
+/// What two frames of a screen that does not stand still show together (the coordinator's rulings
+/// of 12-26 on the unknown screen, items 37, 48 and 52).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnknownScreenMovingVerdict {
+    /// Both were read whole and show exactly one close word and no choice word, the same word at the
+    /// same place ([`unknown_screen_same_button`]): the button as the later frame shows it.
+    Press(UnknownScreenButton),
+    /// Both show the same two or more declared words of either list, each at the same place, those read
+    /// as one box counted each: a dialog of several buttons, which asks something.
+    Choice { close_words: u32, choice_words: u32 },
+    /// Anything else says nothing: nothing is pressed and nothing ends. So does one choice word alone
+    /// on both, as a download that moves shows beside the word that breaks it off: it may be waited
+    /// for. Whether either of them shows a declared word, one read below the target's
+    /// `minimum_confidence` included (item 52): a read that failed or left boxes out shows none.
+    Nothing { words: bool },
+}
+
+/// What `earlier` and `later`, two frames of a screen that moves, no page on either, show together
+/// under `declared`: each is judged as a still screen's one frame is ([`unknown_screen_verdict`]),
+/// and only what both say counts.
+pub fn unknown_screen_moving_verdict(
+    declared: &StandardPackUnknownScreen,
+    earlier: &UnknownScreenSight,
+    later: &UnknownScreenSight,
+) -> UnknownScreenMovingVerdict {
+    let (earlier, words_before) = judged(declared, earlier);
+    let (later, words) = judged(declared, later);
+    let same_words = all_met(&words_before, words);
+    let words = [&earlier, &later].into_iter().any(|verdict| {
+        matches!(
+            verdict,
+            UnknownScreenVerdict::Press(_)
+                | UnknownScreenVerdict::Choice { .. }
+                | UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain)
+        )
+    });
+    match (earlier, later) {
+        (UnknownScreenVerdict::Press(one), UnknownScreenVerdict::Press(other))
+            if unknown_screen_same_button(&one, &other) =>
+        {
+            UnknownScreenMovingVerdict::Press(other)
+        }
+        (
+            UnknownScreenVerdict::Choice { .. },
+            UnknownScreenVerdict::Choice {
+                close_words,
+                choice_words,
+            },
+        ) if close_words.saturating_add(choice_words) > 1 && same_words => {
+            UnknownScreenMovingVerdict::Choice {
+                close_words,
+                choice_words,
+            }
+        }
+        _ => UnknownScreenMovingVerdict::Nothing { words },
+    }
+}
+
+/// [`unknown_screen_verdict`], with the blocks it is made of, normalized, each a declared word or two
+/// or more in a row, with its box.
+fn judged(
+    declared: &StandardPackUnknownScreen,
+    sight: &UnknownScreenSight,
+) -> (UnknownScreenVerdict, Vec<PlacedText>) {
+    let mut shown = Vec::new();
     let (blocks, minimum_confidence) = match sight {
-        UnknownScreenSight::Page(_) => return UnknownScreenVerdict::Recognised,
-        UnknownScreenSight::Unread(why) => return UnknownScreenVerdict::Unread(*why),
+        UnknownScreenSight::Page(_) => return (UnknownScreenVerdict::Recognised, shown),
+        UnknownScreenSight::Unread(why) => return (UnknownScreenVerdict::Unread(*why), shown),
         UnknownScreenSight::Text {
             blocks,
             minimum_confidence,
@@ -134,7 +232,8 @@ pub fn unknown_screen_verdict(
             continue;
         }
         if unsure(block, minimum_confidence) {
-            return UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain);
+            let unread = UnknownScreenVerdict::Unread(UnknownScreenUnread::Uncertain);
+            return (unread, Vec::new());
         }
         match (row, closes) {
             (Some(row), _) => {
@@ -147,8 +246,9 @@ pub fn unknown_screen_verdict(
             }),
             (None, None) => choice_words += 1,
         }
+        shown.push((text, block.rect));
     }
-    match (close_in_rows + choice_words, buttons.as_slice()) {
+    let verdict = match (close_in_rows + choice_words, buttons.as_slice()) {
         (0, []) => UnknownScreenVerdict::NoWord,
         (0, [button]) => UnknownScreenVerdict::Press(button.clone()),
         (_, buttons) => UnknownScreenVerdict::Choice {
@@ -157,7 +257,8 @@ pub fn unknown_screen_verdict(
                 .saturating_add(close_in_rows),
             choice_words,
         },
-    }
+    };
+    (verdict, shown)
 }
 
 /// Two or more declared words one text is made of, how many of each list.
@@ -394,7 +495,65 @@ impl UnknownScreenReading {
     }
 }
 
+/// One read of a frame for an icon of the declaration (the coordinator's rulings of 12-26 on the
+/// unknown screen, item 34): the template target it names and its evaluation, for the run's
+/// diagnostics.
+#[derive(Debug)]
+pub struct UnknownScreenIconReading {
+    pub target: String,
+    pub evaluation: RecognitionPackResult<TargetEvaluation>,
+}
+
+impl UnknownScreenIconReading {
+    /// The box the icon was found in, on the frame as it was read; none where its target did not
+    /// pass or could not be evaluated.
+    pub fn found(&self) -> Option<PackRect> {
+        let evaluation = self.evaluation.as_ref().ok()?;
+        let found = evaluation.template.filter(|_| evaluation.passed)?;
+        Some(PackRect {
+            x: found.x,
+            y: found.y,
+            width: found.width,
+            height: found.height,
+        })
+    }
+}
+
 impl PreparedContainedTask {
+    /// Each of `icon_targets` looked for on `scene` by this package's template target of that id, in
+    /// their order. A target of another kind, which the tools refuse, is looked for nowhere.
+    pub fn read_unknown_screen_icons(
+        &self,
+        scene: &Scene,
+        icon_targets: &[String],
+    ) -> Vec<UnknownScreenIconReading> {
+        if icon_targets.is_empty() {
+            return Vec::new();
+        }
+        let context = self.evaluator.scene_context(scene);
+        let unfit = |id: &String| {
+            let targets = &self.evaluator.pack().targets;
+            targets
+                .iter()
+                .find(|target| recognition_target_id(target) == id)
+                .is_some_and(|target| target_kind(target) != UnknownScreenTarget::Template)
+        };
+        icon_targets
+            .iter()
+            .map(|id| UnknownScreenIconReading {
+                target: id.clone(),
+                evaluation: if unfit(id) {
+                    Err(RecognitionPackError::fatal_with_code(
+                        RecognitionPackErrorCode::UnsupportedTarget,
+                        format!("target '{id}' is no template target"),
+                    ))
+                } else {
+                    context.evaluate_target(id)
+                },
+            })
+            .collect()
+    }
+
     /// The pages of this package, its loading pages included, that match on `scene`, in one scene
     /// evaluation that captures and records nothing ([`Self::matching_pages_on_scene`]).
     pub fn known_pages_on_scene(&self, scene: &Scene) -> Result<Vec<String>, ContainedTaskError> {

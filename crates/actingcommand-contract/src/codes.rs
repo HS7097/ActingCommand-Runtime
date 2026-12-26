@@ -602,6 +602,13 @@ crate::outcome_codes! {
         // (keys `game`, `package_id`, `server`, `timeout_ms`, `required_ms` that time). A warning of
         // `standard-pack check` alone: the root is checked as before.
         StandardPackUnknownScreenTimeShort => "standard_pack_unknown_screen_time_short": warning / declaration_error,
+        // The coordinator's rulings of 12-26 on the unknown screen, items 37 and 52 (since 0.12.188):
+        // the `max_ms` of the `unknown_screen` of a game root's `interrupts.json` leaves a run on an iOS
+        // handset no room to read a screen that does not stand still even once (keys `game`,
+        // `package_id` the feature package whose text target the time is counted with, `server` its
+        // server, `limit_ms` the `max_ms`, `required_ms` the time such a run needs). A warning of
+        // `standard-pack check` alone: the root is checked as before.
+        StandardPackUnknownScreenMovingShort => "standard_pack_unknown_screen_moving_short": warning / declaration_error,
         // #503 SPC-1 (register §1.567): a member of a game root's `schedule.json` (a rule's
         // `trigger` or `feedback_stop`, a pool's `observation`, an activity goal's `metric`)
         // names an outcome key of a rule (held or not) that the rule's package does not declare

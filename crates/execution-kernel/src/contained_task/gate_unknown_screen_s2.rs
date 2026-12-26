@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The coordinator's rulings of 12-25 on the unknown screen, items 3, 14 and 15, of 12-26 on the
-//! review of its loop, and of 12-26 on the unknown screen, items 23, 32, 39 and 42
+//! review of its loop, and of 12-26 on the unknown screen, items 23, 32, 37, 39, 42, 47, 48 and 52
 //! (contracts/contained-page-observation.md, "A screen no page is recognised on"): the judgement of
-//! one frame by a declaration of neutral words, and whether two reads of a screen read the same. No
-//! clock is read here.
+//! one frame by a declaration of neutral words, and of two frames of a screen that moves, whether two
+//! reads of a screen read the same, and which frame is no screen. No clock is read here.
 
+use super::Scene;
 use super::unknown_screen::{
-    UnknownScreenButton, UnknownScreenSight, UnknownScreenUnread, UnknownScreenVerdict,
-    unknown_screen_reads_same, unknown_screen_same_button, unknown_screen_verdict,
-    unknown_screen_word_is_joined,
+    UnknownScreenButton, UnknownScreenMovingVerdict, UnknownScreenSight, UnknownScreenUnread,
+    UnknownScreenVerdict, blank_screen, unknown_screen_moving_verdict, unknown_screen_reads_same,
+    unknown_screen_same_button, unknown_screen_verdict, unknown_screen_word_is_joined,
 };
 use actingcommand_contract::{StandardPackUnknownScreen, UnknownScreenPosition};
 use actingcommand_recognition_pack::{OcrTextEvidence, PackRect};
@@ -388,4 +389,171 @@ fn us3_a_declared_word_of_others_in_a_row_is_told() {
         let choice = declared.choice_words.iter().any(|choice| choice == word);
         assert_eq!(asks, joined || choice, "{word}");
     }
+}
+
+/// Items 37 and 48 of the rulings of 12-26 on the unknown screen: two reads of a screen that moves are a
+/// button where each shows the same one close word alone, its box's middle at most 8 pixels away, and
+/// it is pressed where the later read has it. They are a question where both show the same two or more
+/// declared words at the same places, one box of two counted as two. A choice word alone on both, a word
+/// more or another on one of them, a word farther on, or a read that says nothing of its buttons: they
+/// say nothing, whichever of the two comes first, but whether either shows a declared word, one below the
+/// floor too (item 52): a read that failed or left boxes out shows none.
+#[test]
+fn us3b_two_reads_of_a_screen_that_moves_say_what_both_show() {
+    let sure = 0.9;
+    let shown = |texts: &[(&str, i32, f32)]| UnknownScreenSight::Text {
+        blocks: texts
+            .iter()
+            .map(|(text, x, confidence)| OcrTextEvidence {
+                text: (*text).to_owned(),
+                rect: place(*x),
+                confidence: Some(*confidence),
+                strips: Vec::new(),
+            })
+            .collect(),
+        minimum_confidence: FLOOR,
+    };
+    let button = |x: i32| {
+        UnknownScreenMovingVerdict::Press(UnknownScreenButton {
+            word: "close-a".to_owned(),
+            rect: place(x),
+        })
+    };
+    let asks = |close_words, choice_words| UnknownScreenMovingVerdict::Choice {
+        close_words,
+        choice_words,
+    };
+    let one = [("close-a", 20, sure), ("12 of 90", 60, sure)];
+    let two = [("close-a", 20, sure), ("choice-a", 60, sure)];
+    for (earlier, later, forth, back) in [
+        (
+            shown(&one),
+            shown(&[("a card", 0, sure), ("ＣＬＯＳＥ-a", 28, sure)]),
+            button(28),
+            button(20),
+        ),
+        (
+            shown(&two),
+            shown(&[("choice-a", 52, sure), ("close-a", 21, sure)]),
+            asks(1, 1),
+            asks(1, 1),
+        ),
+        (
+            shown(&[("close-a", 20, sure), ("closeb", 60, sure)]),
+            shown(&[("close-a", 20, sure), ("Close B", 60, sure)]),
+            asks(2, 0),
+            asks(2, 0),
+        ),
+        (
+            shown(&[("close-a choice-a", 20, sure)]),
+            shown(&[("close-achoice-a", 22, sure)]),
+            asks(1, 1),
+            asks(1, 1),
+        ),
+    ] {
+        for (first, second, verdict) in [(&earlier, &later, forth), (&later, &earlier, back)] {
+            assert_eq!(
+                unknown_screen_moving_verdict(&declared(), first, second),
+                verdict,
+                "{first:?} {second:?}"
+            );
+        }
+    }
+    let bare = || shown(&[("a card", 0, sure)]);
+    let unread = UnknownScreenSight::Unread;
+    // No word on either of them.
+    let wordless = [
+        (bare(), bare()),
+        (bare(), unread(UnknownScreenUnread::Incomplete)),
+        (bare(), unread(UnknownScreenUnread::Failed)),
+        (bare(), UnknownScreenSight::Page("home".to_owned())),
+    ];
+    let worded = [
+        // No word on one of them; one below the floor there.
+        (shown(&one), bare()),
+        (bare(), shown(&[("close-a", 20, 0.7)])),
+        // The word 9 pixels on, another one, a second one, a choice word beside it or alone.
+        (shown(&one), shown(&[("close-a", 29, sure)])),
+        (shown(&one), shown(&[("Close B", 20, sure)])),
+        (
+            shown(&one),
+            shown(&[("close-a", 20, sure), ("Close B", 60, sure)]),
+        ),
+        (shown(&one), shown(&two)),
+        (shown(&one), shown(&[("choice-a", 20, sure)])),
+        // One choice word alone on both, and beside a close word on one of them.
+        (
+            shown(&[("choice-a", 60, sure)]),
+            shown(&[("choice-a", 60, sure)]),
+        ),
+        (shown(&[("choice-a", 60, sure)]), shown(&two)),
+        // The same two words, one of them 9 pixels on; two others.
+        (
+            shown(&two),
+            shown(&[("close-a", 20, sure), ("choice-a", 69, sure)]),
+        ),
+        (
+            shown(&two),
+            shown(&[("close-a", 20, sure), ("Close B", 60, sure)]),
+        ),
+        // A read that says nothing of the buttons.
+        (shown(&one), shown(&[("close-a", 20, 0.7)])),
+        (shown(&one), unread(UnknownScreenUnread::Incomplete)),
+        (shown(&two), unread(UnknownScreenUnread::Failed)),
+        (shown(&one), UnknownScreenSight::Page("home".to_owned())),
+    ];
+    for (pairs, words) in [(&wordless[..], false), (&worded[..], true)] {
+        for (one, other) in pairs {
+            for (first, second) in [(one, other), (other, one)] {
+                assert_eq!(
+                    unknown_screen_moving_verdict(&declared(), first, second),
+                    UnknownScreenMovingVerdict::Nothing { words },
+                    "{first:?} {second:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Item 47 of the rulings of 12-26 on the unknown screen: a frame is no screen when none of its colour
+/// channels spreads by more than 4 of the 256 levels, whatever its colour. One pixel of another colour,
+/// in one channel alone and wherever it lies, makes it one.
+#[test]
+fn us3b_a_frame_of_one_colour_alone_is_no_screen() {
+    const SIDE: usize = 12;
+    // A frame of `colour` whose pixel `at` is `other`.
+    let frame = |colour: [u8; 3], at: usize, other: [u8; 3]| {
+        let pixels = (0..SIDE * SIDE)
+            .flat_map(|pixel| if pixel == at { other } else { colour })
+            .collect::<Vec<_>>();
+        let side = u32::try_from(SIDE).expect("a small side");
+        Scene::from_rgb8(side, side, &pixels).expect("a frame")
+    };
+    let last = SIDE * SIDE - 1;
+    for (colour, other, blank) in [
+        ([0, 0, 0], [0, 0, 0], true),
+        ([16, 16, 16], [16, 16, 16], true),
+        ([200, 120, 40], [200, 120, 40], true),
+        ([16, 16, 16], [20, 12, 16], true),
+        ([16, 16, 16], [16, 16, 21], false),
+        ([16, 16, 16], [11, 16, 16], false),
+        ([255, 255, 255], [255, 250, 255], false),
+        ([0, 0, 0], [255, 255, 255], false),
+    ] {
+        for at in [0, SIDE + 1, last] {
+            assert_eq!(
+                blank_screen(&frame(colour, at, other)),
+                blank,
+                "{colour:?} {other:?} at {at}"
+            );
+        }
+    }
+    // Two pixels, each within the bound of the others and not of each other.
+    let mut pixels = [16_u8; 12];
+    (pixels[0], pixels[11]) = (13, 19);
+    let scene = Scene::from_rgb8(2, 2, &pixels).expect("a frame");
+    assert!(blank_screen(&scene), "each in a channel of its own");
+    pixels[9] = 19;
+    let scene = Scene::from_rgb8(2, 2, &pixels).expect("a frame");
+    assert!(!blank_screen(&scene));
 }

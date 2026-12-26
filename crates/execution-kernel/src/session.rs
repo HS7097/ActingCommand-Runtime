@@ -1210,9 +1210,8 @@ fn run_session(
                         outcome
                     })
                     .map_err(|error| error.with_backend_session_generation(generation));
-                let context = match result {
-                    Ok(context) => context,
-                    Err(error) => {
+                let answer = match result {
+                    Err(error) if !error.input_refused_holding_nothing() => {
                         // Workflow #191 H: marked first; the Host may end the lease on this reply.
                         needs_close.store(true, Ordering::Release);
                         if response.send(Err(error.clone())).is_err() {
@@ -1236,8 +1235,11 @@ fn run_session(
                             ResourceCloseOrder::InputFirst,
                         );
                     }
+                    // Since 0.12.188: an input its backend refused before it sent anything, because it
+                    // does not perform it, closes nothing: the session goes on, as after a success.
+                    answer => answer,
                 };
-                if response.send(Ok(context)).is_err() {
+                if response.send(answer).is_err() {
                     return Err(close_after_failure(
                         backends.take(),
                         ExecutionKernelError::fatal(

@@ -1548,6 +1548,11 @@ impl HostShared {
             let _admission = lock(&instance_guard, HostLocation::LockInstanceAdmission)?;
             self.finish_destructive_input(step, connection_id)
                 .map_err(|failure| *failure.error)?;
+            // Since 0.12.188: an input its backend refused before it sent anything, because it does not
+            // perform it, leaves the kernel's session as it was, and nothing is closed.
+            if primary.input_refused_holding_nothing() {
+                return Ok(Ok(()));
+            }
             match self.close_instance_resources_result(token, connection_id, links.clone()) {
                 Ok(closed) => Ok(closed),
                 // Workflow #461 (`contracts/read-session-resource-close.md`): the input's lease

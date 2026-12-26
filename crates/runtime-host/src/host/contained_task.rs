@@ -2337,6 +2337,8 @@ pub(super) struct RuntimeContainedTask<'a> {
     /// saw no picture (`saw_no_picture`), until a capture of the run takes a picture again; a
     /// task failure that ends the run meanwhile names it as its cause.
     last_no_picture: Option<Outcome>,
+    /// Since 0.12.188: how many captures of the run saw no picture so ([`ScreenMoment`]).
+    captures_without_picture: u32,
     input_step_action_id: Option<ActionId>,
     post_input_action_id: Option<ActionId>,
     /// Since 0.12.181 (the coordinator's ruling of 12-19): the backend's span of the last input
@@ -2476,13 +2478,19 @@ pub(super) struct ScreenMoment {
     /// The frames the run took so far, every layer's.
     frames: u32,
     effects: u32,
+    /// The captures that saw no picture so far (since 0.12.188): each stood for a frame of one colour
+    /// alone, which no wait offers.
+    without_picture: u32,
 }
 
 impl ScreenMoment {
     /// Whether the frame of this moment came right after the frame of `earlier`: no effect of the
-    /// run in between, and at most `observation` frames on (the frames one observation takes).
+    /// run in between and no capture that saw no picture, and at most `observation` frames on (the
+    /// frames one observation takes).
     pub(super) fn follows(self, earlier: Self, observation: u32) -> bool {
-        self.effects == earlier.effects && self.frames.saturating_sub(earlier.frames) <= observation
+        self.effects == earlier.effects
+            && self.without_picture == earlier.without_picture
+            && self.frames.saturating_sub(earlier.frames) <= observation
     }
 }
 
@@ -6203,18 +6211,7 @@ impl super::external_step::ProxyService for ProxyRun<'_, '_> {
         self.run.input_step_action_id = self.step;
         match self.run.send_input_mapped(action, frame, false) {
             Ok(()) => Ok(()),
-            Err(failure)
-                if matches!(failure.state, RuntimeReceiptState::Denied)
-                    && spelled(
-                        failure.error.code(),
-                        &[
-                            HostCode::NemuInputCapabilityUnsupported.code(),
-                            HostCode::InputKeyUnsupported.code(),
-                        ],
-                    ) =>
-            {
-                Err(ProxyDenied::Unsupported)
-            }
+            Err(failure) if input_not_performed(&failure) => Err(ProxyDenied::Unsupported),
             Err(failure) => Err(ProxyDenied::Refused(failure)),
         }
     }
@@ -6814,8 +6811,11 @@ impl RuntimeContainedTask<'_> {
                     };
                     // Workflow #479 IOS-BLACK (since 0.12.135): the run's latest capture saw no
                     // picture (its failure, kept), or failed for another cause (nothing kept).
-                    self.last_no_picture =
-                        saw_no_picture(&failure).then(|| failure.error.outcome());
+                    let no_picture = saw_no_picture(&failure);
+                    self.last_no_picture = no_picture.then(|| failure.error.outcome());
+                    self.captures_without_picture = self
+                        .captures_without_picture
+                        .saturating_add(u32::from(no_picture));
                     // ISO-2b (#419 R1): the session's second death in a row holds only this
                     // instance, whatever boundary the run has.
                     if session_died_again {
@@ -7154,6 +7154,7 @@ impl RuntimeContainedTask<'_> {
         ScreenMoment {
             frames: self.frames_retained,
             effects: self.effects_sent,
+            without_picture: self.captures_without_picture,
         }
     }
 
@@ -7222,14 +7223,15 @@ impl RuntimeContainedTask<'_> {
         }
     }
 
-    /// The coordinator's rulings of 12-25 on the unknown screen, items 17 and 18: `tap`, in the
-    /// device's own pixels, sent as the run's input on the frame taken last, and the action its
-    /// `input.committed` names. The frame is pinned as one before an input. The input is no step's:
-    /// its intent names none (a step that sent nothing, an application effect's, leaves its action
-    /// to be taken), and the span a step names as its own last input's stays the step's.
-    pub(super) fn send_screen_tap(
+    /// The coordinator's rulings of 12-25 on the unknown screen, items 17 and 18: `action`, a tap in
+    /// the device's own pixels or (of 12-26 on the unknown screen, item 36) the back key, sent as the
+    /// run's input on the frame taken last, and the action its `input.committed` names. The frame is
+    /// pinned as one before an input. The input is no step's: its intent names none (a step that sent
+    /// nothing, an application effect's, leaves its action to be taken), and the span a step names as
+    /// its own last input's stays the step's.
+    pub(super) fn send_screen_input(
         &mut self,
-        tap: InputAction,
+        action: InputAction,
     ) -> Result<Option<ActionId>, RequestFailure> {
         self.exit_gates()?;
         let frame = match self.last_frame_reference() {
@@ -7240,7 +7242,7 @@ impl RuntimeContainedTask<'_> {
             .pin_last(PinnedFrameReason::PreInput)?;
         self.input_step_action_id = None;
         let step_span = self.step_touch_response_us;
-        let sent = self.send_input_mapped(tap, frame, false);
+        let sent = self.send_input_mapped(action, frame, false);
         self.step_touch_response_us = step_span;
         sent.map(|()| self.post_input_action_id)
     }
@@ -7281,7 +7283,7 @@ impl RuntimeContainedTask<'_> {
     /// where it says it does or where the provider declares no table (a fixture), whose input path
     /// still answers for every key it is sent. The table has one row for every key, so `_key`
     /// decides nothing here.
-    fn key_support(
+    pub(super) fn key_support(
         &mut self,
         _key: actingcommand_execution_kernel::StepKey,
     ) -> Result<actingcommand_execution_kernel::KeyInputSupport, RequestFailure> {
@@ -9361,6 +9363,20 @@ pub(super) fn saw_no_picture(failure: &RequestFailure) -> bool {
         && !failure.error.is_fatal()
         && failure.error.diagnostics().frame_refused().is_some()
         && failure.error.lifecycle.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
+}
+
+/// Whether `failure` is the refusal of an input the instance's input does not perform, nothing sent:
+/// an external step's proxy answers it `unsupported`, and since 0.12.188 a back key on a screen no page
+/// is recognised on is passed over by it.
+pub(super) fn input_not_performed(failure: &RequestFailure) -> bool {
+    matches!(failure.state, RuntimeReceiptState::Denied)
+        && spelled(
+            failure.error.code(),
+            &[
+                HostCode::NemuInputCapabilityUnsupported.code(),
+                HostCode::InputKeyUnsupported.code(),
+            ],
+        )
 }
 
 fn contained_task_declaration_failure(
@@ -11995,6 +12011,7 @@ impl HostShared {
             frames_retained: 0,
             effect_before_first_frame: false,
             last_no_picture: None,
+            captures_without_picture: 0,
             input_step_action_id: None,
             post_input_action_id: None,
             step_touch_response_us: None,

@@ -284,19 +284,74 @@ itself; without the member every run is as before.
   package with such pages always leaves the screen. An offline trial of a stored frame knows
   the feature package's pages alone; a run also knows the running package's own pages, its loading
   pages included, so a frame such a trial takes for an unknown screen may be a page to a run.
+- **A frame of one colour alone** (since 0.12.188) is no screen: one no colour channel of which
+  spreads by more than 4 of its 256 levels over all its pixels, as a game shows while it starts or
+  between two of its screens. A small patch, a line of text or an icon of another colour makes it one.
+  No page is looked for on it, nothing of it is read or pressed, it counts toward no time and no
+  limit, and it is never kept as a screen that was tried; the wait goes on by its own rules, and the
+  screen that follows is first seen when it shows, also where a capture of the wait saw no picture at
+  all. Where the screen of a handling goes blank, or a capture sees no picture, the Runtime looks on
+  every second for `settle_ms` at most, which counts in `max_ms`. What shows within that time is a change
+  as any other, and a new screen: before any press the wait has it back, and after one the handling goes
+  on with it, a page only the feature package knows among it. Where it stays blank the handling ends:
+  with nothing recorded before any press, and after one the screen is left (`screen_blank`). Either way
+  the wait has the time of the handling back, as for a page that came.
 - **What.** The whole screen is read by `text_target`. A box is a word only when its whole
   normalized text equals it. One close word and no choice word: it is pressed in the middle of its
-  box, where it was seen. None of the words: the `positions` are pressed in their order, each placed
-  on the display as an input's box is, and each only once the screen itself stood unchanged for the
+  box, where it was seen. None of the words: what the declaration names beside them is tried, each once
+  on a screen (since 0.12.188). First the icons: each template target of `icon_targets` is looked for on
+  the frame that was read, and those found are pressed in their order, each in the middle of its box
+  there. Two of them are no question. Then the `positions` in theirs, each placed
+  on the display as an input's box is. Last, where `back_key` is true, the device's back key, unless
+  the instance's input sends none by its capability table (`minitouch`, and every iOS handset): it is
+  passed over then, with nothing recorded, and so is a key the input answers it does not perform, nothing
+  sent (an emulator's library without the calls). The positions and the key are blind, and wait until the
+  screen itself stood unchanged for the
   whole of `settle_ms`, one a press brought as well as the first; its text is read again after that
   wait. Unchanged is told by the frames alone: where that read says something else and the frame did
-  not change by more than 500 milli, the time is not counted anew. (One close word is pressed as soon
-  as two looks a second apart show the screen unchanged.) A choice word, even alone, or more than one
-  close word, the same one twice included, or one box whose whole text is two or more of the words in
+  not change by more than 500 milli, the time is not counted anew. (One close word and an icon are
+  pressed as soon
+  as two looks a second apart show the screen unchanged.) Two or more of the words, of either list, the
+  same one twice included, or one box whose whole text is two or more of the words in
   a row and nothing else, as two buttons side by side may be read: nothing is pressed and the run
   ends with `contained_task_unknown_screen_choice`, which the ladder takes by its class; where what is
-  in front, read once first, is another application, the screen is left instead. A word pressed in
-  vain is followed by the positions.
+  in front, read once first, is another application, the screen is left instead. One choice word and
+  none of the other words (since 0.12.188, on the first screen of a handling and on every one after a
+  press): nothing is pressed either, no position, but the run does not end by it, since a download or a
+  connection may show the word that breaks it off beside a progress too slow to tell from a still screen.
+  The screen is left (`lone_choice`, or `other_application` where the one read of what is in front says
+  so) and not tried again, and the wait goes on by its own rules; for `lone_choice` it has the time of
+  the handling back, this once, so that a download has the whole of the step's own limit. A word
+  pressed in vain is followed by the icons, the positions and the key.
+- **A screen that does not stand still** (since 0.12.188). Screens without a page were seen for the whole
+  of `settle_ms`, and none of them stood for it: one goes on moving, or others take its place every
+  other second, as the cards of a dialog do. That time is of all of them together, in the frames of the
+  wait and within a handling alike, and starts with the first screen seen after the run began, a page, a
+  blank frame or a capture that saw no picture, a screen that stood, a press, one that was left, or two
+  reads as follow. A handling that
+  gives the wait back a screen that changed before it stood does not break it. The frames of the wait
+  among them are its own time, which no handling pauses: a step whose own limit is shorter than
+  `settle_ms` ends before such screens are read, as without the member. Then the words alone
+  count: the text of the look that broke the last screen's time is read, and that of one more look a
+  second later, which may show another screen. The button is pressed in the middle of its box on the
+  second look where both were read whole and show exactly one close word, the same one with its box's
+  middle at most 8 pixels away, no choice word is on either, no page is on the second look, and what is
+  in front, read once, is no other application. That the word is there twice stands for the comparison
+  with the screen that was read, below; one more look right before the press is made all the same, whose
+  text is not read: a page on it, a blank frame or one the run cannot use, or more than a second spent on
+  telling whether a page is on it, and nothing is pressed. The run
+  ends with `contained_task_unknown_screen_choice` only where both show the same two or
+  more declared words at the same places (a box of several counts each): one choice word alone on both
+  does not end it, and nothing is recorded of it. In every
+  other case nothing is done or recorded, the wait has the time of the two reads back, and the next two
+  come no sooner than after `settle_ms`; after two reads without any declared word, no sooner than after
+  twice the time before them, up to eight times `settle_ms`, until a word is read or that time starts
+  anew for another cause. Their time counts in `max_ms`, and they are made only where they leave the run
+  the time a still screen takes after them: `settle_ms`, one read, `after_press_ms` and what a press
+  keeps. Else they are passed over, with nothing recorded, and the run goes on with the screens that
+  stand. No icon, no position and no key
+  is ever pressed so. A screen left as two buttons (`buttons_differ`) is not dealt with so, whichever of
+  the looks shows it.
 - **Before a press** what is in front of the device is read once: another application, and the screen
   is left; no answer, and the press is asked for. Then one more frame shows the screen that was read
   and no page: a page that came is never pressed on, and a frame changed by more than 500 milli since
@@ -327,20 +382,25 @@ itself; without the member every run is as before.
   running package, or an interrupt page: the wait goes on. Every other screen is read again before
   the next press, whether or not its frame changed, since one dialog in the place of another changes
   a frame too little to tell. An unchanged frame that reads the same: the press did nothing, and the
-  next thing is tried. It reads the same when the declared words on it are exactly the same ones,
+  next thing is tried. Where another screen or a page showed in between, or screens that did not stand
+  were read, it stands unchanged since it is back, not since before the press; after a blank frame it is
+  a new screen. It reads the same when the declared words on it are exactly the same ones,
   each as often, and the other texts are the same but for their numbers and the separators of a time
   or a date (`:`, `/`, `.` and `-`, in half or full width; a text of nothing else is not compared, nor
   is one read below the target's `minimum_confidence`), each word and each text with its box's middle
   at most 8 pixels from where it was. So a countdown, a speck read as a text once, or a box a detector
   draws a pixel apart is no new screen, and a button more, less, with another word or farther away is
   one. Anything else: a new screen, from the first thing. A page only the feature package knows is
-  pressed by its one close word, never at a position; one without a word, or that goes on moving, is
+  pressed by its one close word, or where it shows none of the words by the first icon found on it,
+  once, never at a position or by the key; one without either, or that goes on moving, is
   handed back to the wait as a page that came, and one that asks something, cannot be read, whose
-  word did nothing or that a limit comes on is left, with that as the reason.
+  word or icon did nothing or that a limit comes on is left, with that as the reason.
 - **When it stops.** Everything was tried; the screen moves, or goes to and fro between two buttons;
   `max_presses` or `max_ms` of the run is used up, after which the run handles no such screen any
-  more; the run's own time is too short for the next step (a press keeps, beside `after_press_ms`,
+  more; the run's own time is too short for the next step, which a run records once (a press keeps, beside
+  `after_press_ms`,
   3000 ms for its three looks, and on an iOS handset 23000, with two reads of what is in front); the
+  screen shows one choice word alone; the
   text could not be read whole (its time ran out, no model, boxes dropped, or a `text_target` the
   tools refuse), or a box below the target's `minimum_confidence` equals a word or is several in a
   row; whether a page is on the screen could not be judged; no position lies on this display. The
@@ -352,13 +412,20 @@ itself; without the member every run is as before.
   wait's frames included, differs by at most 500 milli from the one before it, not by the 1500 of a
   change: a farther one starts the time anew, with nothing read and nothing pressed. It is the same
   screen as long as no look differs from the one before it by a change, however far it moves from where
-  it was left. Its time counts from the frame that starts the handling: what lay between the wait's
-  frames before that, which nobody saw, is no part of it. It counts anew after a press on such a
-  screen, before anything is read again. (Once it stood and was read, a small change before the press
-  is dealt with as on every other screen.) So a dialog that took the place of another is dealt with
-  once it stands, by what is read of it then alone, and a screen that goes on moving, or between its
-  two looks, is not pressed as far as looks a second apart tell. The run goes on as without the member,
-  and the time the handling took counts in the wait it interrupted, which may end with it.
+  it was left. Over the two reads of a screen that does not stand still (above), which may take long, a
+  look after one of such a screen is of the same screen too, whatever it differs by: the second look,
+  the one right before the press and the first after them; not so for one read as two buttons, which is
+  told by that change alone. So is the first look after a press by those reads, unless a page or a blank
+  frame shows first: no position and no key is pressed on what such a press brought before it stood so
+  for the whole of `settle_ms`. Its time counts from the frame that starts the handling: what lay between
+  the wait's frames before that, which nobody saw, is no part of it. It counts anew after a press on
+  such a screen, before anything is read again. (Once it stood and was read, a small change before the
+  press is dealt with as on every other screen.) So a dialog that took the place of another is dealt
+  with once it stands, by what is read of it then alone; a screen that goes on moving is dealt with by
+  its words alone (above), and one that goes on between two buttons is not pressed as far as looks a
+  second apart tell. The run goes on as without the member, and the time the handling took counts in
+  the wait it interrupted, which may end with it, but for a screen that stayed blank and one with a
+  choice word alone (above).
 - **A frame the run cannot use** (of the other orientation than its package's, or of a display not
   calibrated yet): before any press nothing is done, and the wait goes on by its own rules. After
   one, whatever is in front, the screen is left and the run ends with `contained_task_page_unknown`,
@@ -367,12 +434,11 @@ itself; without the member every run is as before.
   what is in front end alike. What is in front, read once, tells only why the screen was left:
   `other_application`, or `frame_unusable` for the instance's own and for no answer.
 - **Records**, each a `navigation_warning` of `task.entry_preflight`:
-  `contained_task_unknown_screen_pressed` for each press, linked to its input's action, with the word
-  or the position's id; `_cleared` with the page that came; `_left` with why
-  (`unknown_screen_stop`). The texts read stand in the run's diagnostics alone, phase
-  `unknown_screen`. None of these codes accumulates toward a pause.
-
-`icon_targets` and `back_key` are not used yet, and a screen that never stands still is only left.
+  `contained_task_unknown_screen_pressed` for each press, linked to its input's action, with what it
+  went by (`close_word`, `icon`, `position` or `back_key`) and its name: the word, the icon's target,
+  the position's id or `back_key`; `_cleared` with the page that came; `_left` with why
+  (`unknown_screen_stop`). The texts read and the icons looked for stand in the run's diagnostics alone,
+  phase `unknown_screen`. None of these codes accumulates toward a pause.
 
 ### The offline trial
 
@@ -380,15 +446,26 @@ itself; without the member every run is as before.
 would make of one saved frame, by a game root's `unknown_screen` and the feature package of one
 server: the page recognised on it, on which a run starts nothing and whose text is not read; or its
 verdict, what would be pressed and where on the device, and why, by the Runtime's own judgement,
-with every box of text read and what each is by the declaration. One box that is several declared
-words in a row is of the class `choice_word`, and its screen a choice. A `text_target` that does not
+with every box of text read and what each is by the declaration. Where the screen has one close word
+or none of the words, the declared icons found on the frame are listed in their order, each with the
+pixel pressed there (since 0.12.188), by the evaluation a run makes. A frame of one colour alone is the
+verdict `blank`: a run takes it for no screen, so nothing is looked for or read on it and no place is
+given. One box that is several declared
+words in a row is of the class `choice_word`, and its screen a choice; where the choice is one choice
+word alone, the reading says that a run leaves the screen and goes on. A `text_target` that does not
 read the whole frame block by block, or merges the boxes of a line within a `gap_factor` above 2,
 reads nothing, as in a run: the verdict is `unread` with that cause. Every other problem of the
 member the tools refuse that package for is refused here too (`standard_pack_root_invalid`). It sees
-that one frame: whether the screen stands still, what is in front of the device and the limits of a
-run are not in it. It looks for the feature package's pages alone, where a run also knows the pages
+that one frame: whether the screen stands still, what is in front of the device, which keys its input
+sends and the limits of a run are not in it, and what a run does by two looks at a screen that does not
+stand still is not tried. It looks for the feature package's pages alone, where a run also knows the
+pages
 and loading pages of the package it runs: on a frame the trial would press, a run may find a page and
-press nothing. The frame of an instance with a display rule is given with that rule; the root's
+press nothing. Since 0.12.188 the frame is mapped as a run maps its frames: by the root's own
+`display-layout.json` where it has one, the answer then naming it (`root_display`). A factor or an anchor
+area given beside it is refused (`validation_failed`, `conflicting`); where it measures on the safe area
+the area's insets are given on the command line. Over a root without that file the frame of an instance
+with a display rule is given with that rule; the root's
 `display-calibration.json` is not read. It reaches no Runtime and no device and writes nothing. Its
 answer holds the screen's whole text, a player's name among it perhaps: it is material of this
 machine, answered to the one who asked and never put into a ledger, a record or a file.

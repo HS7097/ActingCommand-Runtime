@@ -921,13 +921,19 @@ naming this file.
 - **A screen no page is recognised on** (0.12.186; `contracts/contained-page-observation.md`, "The
   offline trial"). `ac_unknown_screen_probe` (`scene`, `root`, a game root, `server`; the template
   options; the rule `factor_milli`, `anchor_area` and the four insets, as `ac_layout_probe` takes
-  it), through a child, offline and reading only: what a run on its way home would make of that
-  saved frame by the root's `unknown_screen`. `verdict` is `recognised` (a page of the server's
+  it, but none beside a game root with a `display-layout.json` of its own, which decides as in a run
+  since 0.12.188 and to whose safe area the insets then belong), through a child, offline and reading
+  only: what a run on its way home would make of that
+  saved frame by the root's `unknown_screen`. `verdict` is `blank` (one colour alone, since 0.12.188:
+  no screen to a run, nothing looked for or read), `recognised` (a page of the server's
   feature package is on it, `pages`; its text is not read), `press` (the word, its box, the device
-  pixel), `positions` (each with its device pixel, null where a run passes it over), `choice` (it
-  asks something, by one box that is several declared words in a row too: nothing is pressed) or
+  pixel), `positions` (each with its device pixel, null where a run passes it over; with either of the
+  two `icons`, the declared ones found on the frame, tried before the positions), `choice` (it
+  asks something, by one box that is several declared words in a row too: nothing is pressed and the run
+  ends, but on one choice word alone, where it goes on since 0.12.188) or
   `unread` (with its cause, a `text_target` that does not read the whole frame block by block among
-  them: never the same as no button); `reading` says it in a sentence. The trial knows the feature
+  them: never the same as no button); `reading` says it in a sentence. What a run does by two looks at
+  a screen that does not stand still is not tried. The trial knows the feature
   package's pages alone; a run also knows the pages and loading pages of the package it runs, so on a
   frame the trial would press a run may find a page and press nothing. `texts` lists every box read,
   from the top of the screen down, with its `class`; an answer over 16 KiB is cut from the end of

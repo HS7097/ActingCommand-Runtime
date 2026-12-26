@@ -159,7 +159,9 @@ pub struct StandardPackCheckResponse {
     /// anchor differs from the first package's on a common page; then (Workflow #411 B15) one
     /// `package_bundle_remedy_invalid` per remedy finding; then (since 0.12.187), with the member
     /// `unknown_screen` of `interrupts.json`, one `standard_pack_unknown_screen_time_short` per
-    /// package that leads to the home page and is too short for one press on an iOS handset. With
+    /// package that leads to the home page and is too short for one press on an iOS handset, and
+    /// (since 0.12.188) one `standard_pack_unknown_screen_moving_short` per feature package by which
+    /// the member's `max_ms` is too short there to read a screen that does not stand still. With
     /// `schedule.json`, the composition's warnings follow, then (SS-2b) one
     /// `standard_pack_benefit_undeclared` per judged rule that declares no value, then (SS-2c) one
     /// `standard_pack_priority_tier_mismatch` per rule whose maintenance declaration disagrees with

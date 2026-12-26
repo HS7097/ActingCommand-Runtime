@@ -18763,6 +18763,31 @@
       "common_causes": "A return-home or recovery chain package with a short timeout_ms, made before the root declared unknown_screen; a long settle_ms or a slow text target.",
       "handling": "Give the package a timeout_ms of at least required_ms beside what its own steps need, or shorten settle_ms, after_press_ms or the text target's timeout_ms. A root whose instances are no iOS handset may leave it."
     },
+    "standard_pack_unknown_screen_moving_short": {
+      "category": "warning",
+      "ladder_class": "declaration_error",
+      "owner": "contract",
+      "layer": "contract",
+      "uncertain": false,
+      "values": {
+        "game": "required",
+        "package_id": "required",
+        "server": "required",
+        "limit_ms": "required",
+        "required_ms": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.188",
+      "description": "The result: the max_ms (limit_ms) of unknown_screen in the interrupts.json of a standard-pack game root is less than the time a run on an iOS handset must have left of it to read screens that do not stand still, required_ms: three times the timeout_ms of the OCR target text_target names in the feature package package_id of server, 1000 ms, settle_ms, after_press_ms and 23000 ms (two reads a second apart, and after them one still screen that stands, is read once and pressed once; the coordinator's rulings of 12-26 on the unknown screen, items 37 and 52; contracts/contained-page-observation.md \"A screen no page is recognised on\"). What is missing is their difference. Such a run deals with still screens as before and passes over every screen that goes on moving, or whose cards take each other's place, with nothing recorded of it; another device keeps 3000 ms in place of the 23000, so a run there may still read them, for as long as it has not spent the time. The operation: the check of the member against each feature package of pages.json, by the sum the run itself holds its time to. actinglab standard-pack check lists one entry in warnings per such feature package, in the page list's order. Nothing is refused, and package bundle does not give it.",
+      "common_causes": "A max_ms set to little more than one press needs (unknown_screen_max_ms_short refuses less than that); a long settle_ms or a slow text target.",
+      "handling": "Raise max_ms to at least required_ms, better by several times as much, since every handling of the run is spent from it; or shorten settle_ms, after_press_ms or the text target's timeout_ms. A root whose instances are no iOS handset needs 20000 less."
+    },
     "standard_pack_rule_stop_uncertain": {
       "category": "error",
       "ladder_class": "declaration_error",

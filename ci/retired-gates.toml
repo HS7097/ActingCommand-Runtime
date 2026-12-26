@@ -4515,3 +4515,10 @@ test = "actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_
 ruling = "The console's live view, the Lab's probe (the coordinator's rulings of 12-20 on the probe, items 10 and 11: a debugging row live-view probe sends the four requests of a view, which replaces the 1.0.0 ruling that no Lab row sends them)"
 reason = "Renamed: the name said no operation sends the four requests and not_exposed lists them as unsent, while since the probe (0.12.183) its row sends them and not_exposed lists them no more; the test keeps the UI list and checks the probe's row as their one sender."
 covered_by = "actingcommand-lab-ops::lib::gate_live_view_s0::live_view_s0_l1_the_four_requests_are_on_the_ui_list_and_only_the_probe_sends_them, in the contract.toml row of live view S0; the probe's sending of them in actingcommand-lab-ops::lib::gate_live_view_probe, in the apps.toml row of the live view probe."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3a::us3_a_screen_that_goes_on_moving_is_not_read_again"
+ruling = "The coordinator's rulings of 12-26 on the unknown screen, items 37 and 46 (0.12.188: a screen that goes on moving is dealt with by its words alone, which item 43 left to them)"
+reason = "Removed: its whole point was that a screen left as one that moves is not read again and nothing of it is pressed while it goes on moving, its one close word included; that word is now pressed once two looks have it at one place."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_unknown_screen_s3b::us3b_a_screen_left_as_moving_is_pressed_by_its_word_as_it_goes_on, in the host.toml row of unknown screen S3b: the same screen on every frame and on every other one is pressed by its word, and without a word never, on neither rhythm, its reads bounded; that they are bounded on a screen whose looks have nothing in common in us3b_a_screen_that_moves_is_pressed_by_nothing_less of the same gate and us3b_a_long_animation_leaves_the_time_for_the_dialog_after_it of the one after it."

@@ -363,9 +363,9 @@ pub use touch::LabTouch;
 // The coordinator's rulings of 12-25 on the unknown screen: the offline trial, its request and its
 // answer.
 pub use unknown_screen_probe::{
-    ScreenChoice, ScreenPoint, ScreenPosition, ScreenPress, ScreenRead, ScreenText, ScreenUnread,
-    ScreenVerdict, TextClass, UnknownScreenProbeRequest, UnknownScreenProbeResponse, UnreadWhy,
-    probe_unknown_screen,
+    DisplayRuleParts, RootDisplay, ScreenChoice, ScreenIcon, ScreenPoint, ScreenPosition,
+    ScreenPress, ScreenRead, ScreenText, ScreenUnread, ScreenVerdict, TextClass,
+    UnknownScreenProbeRequest, UnknownScreenProbeResponse, UnreadWhy, probe_unknown_screen,
 };
 
 pub use actingcommand_artifact_store::{FrameStoreControl, MemorySample, MemorySampleSource};

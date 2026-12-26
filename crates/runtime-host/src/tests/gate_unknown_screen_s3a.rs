@@ -33,20 +33,20 @@ const LIGHT: Colour = [248, 248, 248];
 // The screens that move: each frame is one step of 8 on from the frame before it, below the 1500
 // milli of a change and above the 500 a press asks for. The last channel tells what is written.
 /// The same sentence on every frame.
-const ONE_NOTICE: u8 = 104;
+pub(super) const ONE_NOTICE: u8 = 104;
 /// Another text at each read.
 const MANY_NOTICES: u8 = 112;
 /// `close-a` on every frame.
-const CLOSING: u8 = 120;
+pub(super) const CLOSING: u8 = 120;
 
 /// The frame `step` of the moving screen `shade`.
-fn drift(step: usize, shade: u8) -> Colour {
+pub(super) fn drift(step: usize, shade: u8) -> Colour {
     let steps = u8::try_from(step.min(28)).expect("a few steps");
     [16, 24 + 8 * steps, shade]
 }
 
 /// What is written on a moving screen, after `earlier` reads.
-fn moving_texts(colour: Colour, earlier: usize) -> Option<Vec<Text>> {
+pub(super) fn moving_texts(colour: Colour, earlier: usize) -> Option<Vec<Text>> {
     const NOTICES: [&str; 3] = ["a first notice", "a second notice", "a third notice"];
     let [16, _, shade] = colour else {
         return None;
@@ -98,7 +98,7 @@ fn waiting_bench() -> Bench {
 
 /// How many frames the run took before each of its inputs, since the input before it, and after the
 /// last.
-fn frames_between_inputs(events: &[PersistedEvent]) -> Vec<usize> {
+pub(super) fn frames_between_inputs(events: &[PersistedEvent]) -> Vec<usize> {
     let mut frames = vec![0];
     for event in events {
         match event.payload() {
@@ -481,43 +481,6 @@ fn us3_two_buttons_and_a_third_look_are_never_pressed() {
     }
 }
 
-/// Item 43: a screen left as one that moves goes on moving a little at a time, farther and farther
-/// from where it was left, while the step waits for 30 s: on every frame, on which it never stands for
-/// a second frame of the step's; or on every other one, on which the step's frames start a handling,
-/// whose looks a second apart start the time anew every other time until `max_ms` is used. With its
-/// one button or without a word, its text is not read again and nothing is pressed.
-#[test]
-fn us3_a_screen_that_goes_on_moving_is_not_read_again() {
-    for shade in [CLOSING, ONE_NOTICE] {
-        for (each, notes) in [
-            (1, vec!["left screen_moving after 0"]),
-            (
-                2,
-                vec!["left screen_moving after 0", "left time_used after 0"],
-            ),
-        ] {
-            let bench = waiting_bench();
-            *bench.reader.own.lock().expect("own texts") = Some(Box::new(moving_texts));
-            let frames = AtomicUsize::new(0);
-            paint(&bench.state, move |inputs| match inputs {
-                0 => TITLE,
-                // The first handling takes seven frames.
-                1 => match frames.fetch_add(1, Ordering::AcqRel) {
-                    frame @ 0..7 => drift(frame, shade),
-                    frame => drift(7 + (frame - 7) / each, shade),
-                },
-                _ => HOME,
-            });
-            let run = bench.run(STARTUP);
-            assert!(!run.succeeded(), "{shade}, {each}: {:?}", run.receipt);
-            assert_eq!(run.said(), notes, "{shade}, {each}");
-            assert_eq!(bench.inputs(), [STEP], "{shade}, {each}");
-            assert_eq!(bench.reader.reads(), 2, "{shade}, {each}");
-            bench.close();
-        }
-    }
-}
-
 /// Items 27 and 28: a press brings a screen without a word that goes to and fro between two looks. Its
 /// first position is pressed once it stood for the whole of `settle_ms`. The read after 3000 ms is of
 /// another look than the read before it, and the last look shows that one again. The read after 4000
@@ -721,7 +684,7 @@ fn us3_a_position_is_pressed_only_on_a_screen_that_stood_for_settle_ms() {
 
 /// The startup package, a step of which waits for 30 s, over a feature package whose page `shelf` is
 /// told by a text of its own, so that each look for the feature package's pages is counted.
-fn counted_pages() -> Game {
+pub(super) fn counted_pages() -> Game {
     let mut game = Game::declaring(member());
     game.packs = vec![startup().patient()];
     game.page_text = true;
