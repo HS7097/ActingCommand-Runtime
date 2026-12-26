@@ -3074,12 +3074,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration content conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime refused to start: the old catalog pointer file active.json is still to be imported, but the state document it would become already holds something else. The import was rolled back, so the file, the document policy.catalog.active and the ledger are as they were, and the same records refuse every later start.",
+      "common_causes": "The database already has a policy.catalog.active document while active.json lies in the state root's policy/catalogs directory, and the two name different catalogs. An old file put back by hand is not enough for this code: if the ledger's active catalog differs from the file, the start stops earlier with catalog_migration_source_conflict. Here the ledger has either no active catalog or the one the file names, so the document disagrees with the ledger too, for example after part of the database was replaced or edited.",
+      "handling": "Restarting does not help, and the watchdog holds a refused start down (watchdog_fatal_hold). Keep the whole state root unchanged as evidence. Compare three things: active.json in the state root's policy/catalogs directory (the installer's own install active.json is another file), the policy.catalog.active row of state_documents, and the ledger's catalog records. Moving active.json aside is no repair by itself, because the start then compares the document with the ledger, normally stopping with catalog_active_source_mismatch. No command of this build rewrites the document. Restore the state root as a whole from an earlier backup in which these records agree, or report a defect; do not edit the database by hand. Then start the Runtime yourself."
     },
     "state_migration_encode_failed": {
       "category": "error",
@@ -3234,12 +3234,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration schema conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start importing the old catalog pointer file active.json found the catalog document with the same content under a schema that is neither the import's old one nor its new one. The start is refused and the import is rolled back, so nothing is written. No path in this build can make such a document.",
+      "common_causes": "None in this build. The state document policy.catalog.active is written only by catalog switches and by this import, both under the import's new schema, actingcommand.catalog-state.v1, and the store's general write, migration and rollback refuse that key. A schema changed in the row outside the Runtime is refused earlier, normally as state_document_integrity_mismatch. The other import that uses this check, of the release baseline, stops first with release_boundary_already_present when a baseline document exists.",
+      "handling": "If it appears, an internal invariant broke. The Runtime does not start, a restart meets the same document, and the watchdog holds the refused start down (watchdog_fatal_hold). Keep the whole state root and the daemon output unchanged and report a defect, with the schema_version of the policy.catalog.active row in state_documents and the build that last ran on this state root. The import's two schemas are fixed in the program; no setting or command selects others, and none rewrites the document. The way back is an earlier backup of the whole state root. Do not edit the row or infer from this code which catalog is right."
     },
     "state_migration_schema_unchanged": {
       "category": "error",
@@ -3274,12 +3274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration state conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start importing the old catalog pointer file active.json found that import already recorded, while the catalog document with the same content is still under the import's old schema. The start is refused and the import is rolled back, so nothing is written. No path in this build can leave the records like this.",
+      "common_causes": "None in this build. The import's old schema, actingcommand.catalog-pointer-file.v1, only labels the file; no program writes a state document under it. The import's record and the document under the new schema are written in one transaction, so the one cannot stand without the other. A row changed outside the Runtime is refused earlier, normally as state_document_integrity_mismatch, and the import of the release baseline, which uses the same check, stops first with release_boundary_already_present.",
+      "handling": "If it appears, an internal invariant broke. The Runtime does not start, a restart meets the same records, and the watchdog holds the refused start down (watchdog_fatal_hold). Keep the whole state root and the daemon output unchanged and report a defect, with the policy.catalog.active row of state_documents, its history, the state_migrations row of the import and the ledger's state.migrated records. No command of this build finishes or undoes the import. The way back is an earlier backup of the whole state root. Do not delete the migration record to make the import run again."
     },
     "state_migration_state_missing": {
       "category": "error",

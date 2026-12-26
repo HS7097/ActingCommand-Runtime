@@ -2850,12 +2850,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate sampling of a selection step did not finish within its window, and every observe-only retry (attempts) ran out too. Same rule as recognition_sample_deadline_exceeded: a new timing context per retry, no repeated input, a condition termination with a rerun. Not a recovery ladder trigger. Workflow #469 V0: the condition termination is by name (the default scheduling.rerun.condition_codes lists it); no default trigger item reads its class. SCAN-MEASURED (since 0.12.169): also when the window had passed as one recognition of the projection was to start, which the recognition pack's own time check refused.",
-      "common_causes": "A slow or stalled emulator under host load.",
-      "handling": "Nothing to repair for one occurrence; the rerun follows."
+      "description": "The time of a select step or a list reading ran out while it read the candidates on the screen, so this attempt tapped no candidate and published no list. A select on a single screen reads again on a fresh frame without repeating any input; once no retry is left, attempts is the number of retries made, timeout_ms the window of each reading, and stage is observation_before_input. A select over a scrolled list and a list reading are not retried: attempts and timeout_ms are absent, and stage is read_list for the list reading and absent for the select.",
+      "common_causes": "Slow capture or recognition on a loaded host, a layout with many candidates or costly features, or earlier viewports of the scan that used up its max_ms. On a single screen the time can also run out after the choice was recorded and before its tap.",
+      "handling": "One occurrence needs no repair: by default a scheduled run that ends with it is run again, unless its task is marked sensitive, and no recovery ladder starts. A task.selection_evaluated record of the step is no proof of a tap; do not tap the recorded choice. When attempts is absent the scan may already have moved the list, so check the current screen before starting a run again by hand. If it repeats, lower the host load, or give the step (compare timeout_ms when present) or its scan more time, or a lighter layout, in the package."
     },
     "candidate_sample_page_or_geometry_changed": {
       "category": "error",
@@ -2871,12 +2871,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The page or frame geometry changed between candidate samples.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Frames that have to show the same candidate list did not match, so the candidates read from them were not accepted. In a select step or a list reading a further sample frame showed another page of the package, or a frame had another size, display mapping or input geometry than the first one. stage is read_list when a list reading met it and absent otherwise. In a Lab observe it is one row of the answer, not a failure: that candidate layout was not read and the observation counts as partial, while its other rows stand.",
+      "common_causes": "The application moved to another page, or its display was resized, turned or captured from another source between the frames. In a Lab observe also a further frame on which page recognition failed, matched no page or matched several, even if the screen did not change. In an offline replay, saved frames of different sizes.",
+      "handling": "Do not use the rejected candidates or their positions. In a run this attempt tapped no candidate and published no list, but a scan may already have moved the list, so check the current screen before another run, which reads everything afresh. By default a scheduled run that fails with it can start the instance's recovery ladder; look at what that did first. If it repeats, let the package wait until the page stands still before the step. For a Lab observe, observe again on a still screen; if the page had not changed, check how the package recognizes that page."
     },
     "selection_state_unavailable": {
       "category": "error",
@@ -2972,12 +2972,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's confirmation frame shows another page: a selected candidate's confirmation frame, or (EMPTY-CONFIRM) the frame that confirms the end a single-frame select decided on its one frame (on_empty, a passed-over end or a linear loop's exit).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A later frame of a select step or a list reading did not show the step's page: another page was recognized, or none. It is found on the frame that has to confirm a choice or an ending without a tap, on every new frame of a scan, and on a further sample frame that shows no page. This attempt stopped there without tapping a candidate or publishing a list. stage is read_list when a list reading met it and absent otherwise.",
+      "common_causes": "The application left the page, or a dialog or a loading screen covered it, for example after a drag of the scan. Or the step began before the page had settled, or the package's definition of the page does not match every frame of it. In an offline replay, a saved sequence without the frame that confirms an ending gives it too.",
+      "handling": "A task.selection_evaluated record of the step is no proof of a tap; do not tap the recorded choice. A scan may already have moved the list, so check the current screen before another run, which reads the list and decides afresh. By default a scheduled run that fails with it can start the instance's recovery ladder; look at what that did first. If it repeats, find out which page the frame showed: let the package handle that page, wait until its own page has settled, or correct the definition of the page. For an offline replay, add the missing frame or record the sequence again."
     },
     "selection_projection_mismatch": {
       "category": "error",
