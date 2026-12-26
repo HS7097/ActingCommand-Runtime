@@ -3557,7 +3557,7 @@
       "handling": "TBD"
     },
     "catalog_migration_source_missing": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17192,7 +17192,7 @@
       "handling": "TBD"
     },
     "release_fact_identity_conflict": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17232,7 +17232,7 @@
       "handling": "TBD"
     },
     "release_failure_identity_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17252,7 +17252,7 @@
       "handling": "TBD"
     },
     "release_intent_origin_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17272,7 +17272,7 @@
       "handling": "TBD"
     },
     "release_intent_outcome_order_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17292,7 +17292,7 @@
       "handling": "TBD"
     },
     "release_intent_payload_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17312,7 +17312,7 @@
       "handling": "TBD"
     },
     "release_outcome_identity_mismatch": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17332,7 +17332,7 @@
       "handling": "TBD"
     },
     "release_outcome_payload_invalid": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",
@@ -17392,7 +17392,7 @@
       "handling": "TBD"
     },
     "release_transition_effect_unresolved": {
-      "category": "error",
+      "category": "fatal",
       "ladder_class": "none",
       "owner": "runtime-host",
       "layer": "host",

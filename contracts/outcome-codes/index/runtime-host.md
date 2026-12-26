@@ -131,7 +131,7 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `catalog_manifest_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog manifest invalid. |
 | `catalog_migration_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration missing. |
 | `catalog_migration_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source conflict. |
-| `catalog_migration_source_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
+| `catalog_migration_source_missing` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog migration source missing. |
 | `catalog_outcome_identity_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome identity missing. |
 | `catalog_outcome_intent_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome intent missing. |
 | `catalog_outcome_source_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports catalog outcome source conflict. |
@@ -1084,18 +1084,18 @@ hand. The [summary](README.md) says what each column means. 1305 codes.
 | `recovery_start_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery start missing. |
 | `recovery_stop_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports recovery stop missing. |
 | `recovery_stop_unconfirmed` | error | environment_fault | 0.12.0 | active | pending | TBD | The Runtime host reports recovery stop unconfirmed. |
-| `release_fact_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
+| `release_fact_identity_conflict` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release fact identity conflict. |
 | `release_failure_fact_undurable` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure fact undurable. |
-| `release_failure_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
-| `release_intent_origin_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
-| `release_intent_outcome_order_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
-| `release_intent_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
-| `release_outcome_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
-| `release_outcome_payload_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
+| `release_failure_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release failure identity mismatch. |
+| `release_intent_origin_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent origin invalid. |
+| `release_intent_outcome_order_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent outcome order invalid. |
+| `release_intent_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release intent payload invalid. |
+| `release_outcome_identity_mismatch` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome identity mismatch. |
+| `release_outcome_payload_invalid` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release outcome payload invalid. |
 | `release_recovery_cursor_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery cursor invalid. |
 | `release_recovery_member_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release recovery member invalid. |
 | `release_timeout` | error | none | 0.11.6 | retired | settled | written | Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path… |
-| `release_transition_effect_unresolved` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
+| `release_transition_effect_unresolved` | fatal | none | 0.12.0 | active | pending | TBD | The Runtime host reports release transition effect unresolved. |
 | `request_terminal_event_duplicated` | error | none | 0.12.0 | active | settled | written | The host halted because more than one terminal matched a request lookup. |
 | `request_terminal_event_missing` | error | none | 0.12.0 | active | settled | written | The host halted because a repeated queue request matched a stored context but had no matching queue record. |
 | `resource_book_drift` | warning | none | 0.12.182 | active | pending | written | Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 20 to 24; contracts/resource-readings.md, Reconciliation): a real reading a successful… |

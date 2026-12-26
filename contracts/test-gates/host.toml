@@ -914,6 +914,17 @@ tests = [
 ]
 incident = ["#378 A6a"]
 
+# A start that meets stored release or state records at odds with each other refuses with a fatal top outcome (exit 2, held by the watchdog's row 5′), and the same root, unchanged, refuses its next start the same way: the active release pointer without its history row (release_pointer_history_missing), a state document without its history row (state_document_history_missing), a frozen release member without its projection entry (release_baseline_members_missing), and a release switch whose durable intent has no outcome in the ledger (release_transition_effect_unresolved)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_a_a_release_pointer_without_its_history_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_b_a_state_document_without_its_history_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_c_a_frozen_release_member_without_its_projection_entry_is_fatal",
+    "actingcommand-runtime-host::lib::tests::gate_stored_state_fatal::stored_d_a_release_switch_without_an_outcome_is_fatal",
+]
+incident = []
+
 # Workflow #384 D2-S3: a run's confirmed adjustments write the changed value (current record plus or minus the amount read on the confirmation frame, its expiry kept, the lower confidence) or, when the change or a reading after the operation is not read or the result is below zero, drop the key's record; a missing, expired or newer current record writes nothing; each outcome is a task diagnostic row and the run succeeds
 [[gate]]
 key = "67"
