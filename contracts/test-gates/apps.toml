@@ -3617,7 +3617,7 @@ tests = [
 ]
 incident = ["PAUSE-EXPIRY"]
 
-# DECOUPLE B-1 (0.12.190; the coordinator's ruling 5 of 12-26; contracts/install-cli.md, "The post-start checks (INST-2)", the row pauses, "A takeover that ends during the operation"), a deploy on the rescue module's fake Runtime, which lifts a pause at its deadline on the fake clock: a takeover's hold whose deadline comes between the close, whose S0 records it with its deadline, and the checks, or that is handed back once the new Runtime is ready and before the checks, leaves the deploy done, one start, the row pauses passed and naming it in takeovers_gone (alias, reason, expires_at_unix_ms, expired true and false); a person's pause and one with a takeover's reason but no deadline gone in the same moment fail the row, named by no takeovers_gone, and the deploy ends deploy_rolled_back (failed_checks pauses), the previous build started again; a takeover's hold still there passes on equal pauses and is not named
+# DECOUPLE B-1 (0.12.190; the coordinator's ruling 5 of 12-26; contracts/install-cli.md, "The post-start checks (INST-2)", the row pauses, "A takeover that ends or begins during the operation"), a deploy on the rescue module's fake Runtime, which lifts a pause at its deadline on the fake clock: a takeover's hold whose deadline comes between the close, whose S0 records it with its deadline, and the checks, or that is handed back once the new Runtime is ready and before the checks, leaves the deploy done, one start, the row pauses passed and naming it in takeovers_gone (alias, reason, expires_at_unix_ms, expired true and false); a person's pause and one with a takeover's reason but no deadline gone in the same moment fail the row, named by no takeovers_gone, and the deploy ends deploy_rolled_back (failed_checks pauses), the previous build started again; a takeover's hold still there passes on equal pauses and is not named. Fix round 1 (the coordinator's ruling after the review): a hold gone before its deadline is named at the top of the deploy's answer too (takeovers_gone_early), one that expired is not; a new takeover on an instance the close read no pause of and the operation did not hold, and one in the place of a takeover's hold that is gone, leave the deploy done, one start, the row passed and naming both in takeovers_new (alias, reason, expires_at_unix_ms); a person's pause, and one with a takeover's reason but no deadline, in the place of a takeover's hold that is gone, and a takeover's hold in the place of a person's pause, a recording's and the operation's own, fail the row, which names none of them, and the deploy ends deploy_rolled_back
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3625,6 +3625,9 @@ tests = [
     "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_takeover_handed_back_before_a_deploys_checks_does_not_roll_it_back",
     "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_another_partys_pause_gone_before_a_deploys_checks_still_rolls_it_back",
     "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_takeover_still_held_at_a_deploys_checks_is_expected_and_not_noted",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_another_pause_in_a_takeovers_place_still_rolls_a_deploy_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_new_takeover_at_a_deploys_checks_does_not_roll_it_back",
+    "actingcommand-lab-rescue::lib::install::gate_pause_expiry::pause_expiry_a_takeover_in_another_pauses_place_still_rolls_a_deploy_back",
 ]
 incident = ["DECOUPLE B-1"]
 

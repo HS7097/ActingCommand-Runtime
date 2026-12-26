@@ -269,6 +269,12 @@ pub(crate) fn takeovers_of(value: &Value) -> BTreeMap<String, TakeoverId> {
         .collect()
 }
 
+/// DECOUPLE B-1 fix round 1: the takeover whose hold `pause`, as a status read shows it, is, by the
+/// same judgement as [`takeovers_of`]; `None` for any other pause.
+pub(crate) fn takeover_of(pause: &PauseSeen) -> Option<TakeoverId> {
+    TakeoverId::of_hold(&pause.reason, pause.expires_at_unix_ms)
+}
+
 /// What the hold defers, recorded before its first pause: per instance it takes, its queued
 /// lease requests, whether a run is in flight, and by the Runtime's latest plan its selected
 /// decision, its due tasks and its earliest wake. The owed idle wakes have no read in the builds

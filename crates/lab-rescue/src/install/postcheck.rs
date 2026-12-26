@@ -24,7 +24,7 @@
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
-//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`) | yes |
+//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
 //! | `no_dispatch` | no dispatch on a held instance since the start | yes |
 //! | `new_keys` | each key the update adds `default`, or `explicit` where the file names it | yes |
@@ -38,8 +38,9 @@ use super::host::Host;
 use super::journal::S0;
 use super::runtime::{ConfigSeen, RuntimeSeen};
 use super::state::InstallState;
-use actingcommand_contract::INSTANCE_ADDED_PAUSE_REASON;
 use actingcommand_contract::outcome::{Category, Outcome, OutcomeEnvelope};
+use actingcommand_contract::{INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason};
+use actingcommand_lab_ops::takeover::TakeoverId;
 use actingcommand_runtime_config::START_PAUSED;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -64,6 +65,54 @@ const PHASES: [&str; 8] = [
 /// DECOUPLE B-1: the member of the row `pauses` that names the takeovers' holds S0 recorded and the
 /// started Runtime shows no more, `[{alias, reason, expires_at_unix_ms, expired}]`; absent when none.
 const TAKEOVERS_GONE: &str = "takeovers_gone";
+/// DECOUPLE B-1 fix round 1: the member of the row `pauses` that names the takeovers' holds the
+/// started Runtime shows on an instance nothing else was expected of, `[{alias, reason,
+/// expires_at_unix_ms}]`; absent when none.
+const TAKEOVERS_NEW: &str = "takeovers_new";
+/// DECOUPLE B-1 fix round 1: the member at the top of the answer of `deploy` (and `rollback`) that
+/// repeats the holds [`TAKEOVERS_GONE`] names that ended before their deadline
+/// ([`takeovers_gone_early`]); absent when none.
+pub(crate) const TAKEOVERS_GONE_EARLY: &str = "takeovers_gone_early";
+
+/// A takeover's hold as the row `pauses` names it: the instance, the hold's reason (the takeover
+/// id) and its deadline; of one that is gone, whether that deadline had come when the row was
+/// judged.
+#[derive(Serialize)]
+struct TakeoverRecord<'a> {
+    alias: &'a str,
+    reason: &'a SchedulingPauseReason,
+    expires_at_unix_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expired: Option<bool>,
+}
+
+/// The record of the hold of `takeover` on `alias`.
+fn takeover_value(alias: &str, takeover: &TakeoverId, expired: Option<bool>) -> Value {
+    hold::record_value(TakeoverRecord {
+        alias,
+        reason: takeover.hold_reason(),
+        expires_at_unix_ms: takeover.deadline(),
+        expired,
+    })
+}
+
+/// DECOUPLE B-1 fix round 1: the takeovers' holds the row `pauses` of `post_check` names as gone
+/// before their deadline, as it names them; `post_check` is the evidence of a step of these checks
+/// (`{commit, checks, failed}`) or its rows alone, as an answer carries either.
+pub(crate) fn takeovers_gone_early(post_check: &Value) -> Vec<Value> {
+    post_check
+        .get("checks")
+        .unwrap_or(post_check)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["id"].as_str() == Some("pauses"))
+        .filter_map(|row| row["values"][TAKEOVERS_GONE].as_array())
+        .flatten()
+        .filter(|gone| gone["expired"].as_bool() == Some(false))
+        .cloned()
+        .collect()
+}
 
 /// A check's result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -461,26 +510,52 @@ pub(crate) fn evaluate(
                 })
                 .collect::<Vec<_>>();
             // DECOUPLE B-1 (since 0.12.190; the coordinator's ruling 5 of 12-26): a takeover's hold
-            // S0 recorded that a registered instance shows no more is no failure, with no other
-            // pause in its place: its deadline came while the Runtime was down or after its start,
-            // or its agent handed it back since the start came ready. The row names each in
-            // `takeovers_gone` (absent when none). Every other pause that is missing, and every
-            // extra one, fails the row as before.
-            let takeovers_gone = hold::takeovers_of(pauses)
-                .into_iter()
-                .filter(|(alias, takeover)| {
+            // S0 recorded that a registered instance shows no more is no failure: its deadline came
+            // while the Runtime was down or after its start, or its agent handed it back since the
+            // start came ready. Fix round 1 (the coordinator's ruling after the review): nor is a
+            // takeover's hold more than expected, an agent having taken the instance over since,
+            // but only where nothing else was expected: neither S0 nor the hold expects a pause of
+            // the instance, or what is expected is exactly a takeover's hold S0 recorded, now gone.
+            // A person's, a recording's or the operation's own pause that is now a takeover's is
+            // that pause lost. The row names the first in `takeovers_gone` and the second in
+            // `takeovers_new` (each absent when none). Every other pause that is missing, changed or
+            // more than expected fails the row as before.
+            let recorded = hold::takeovers_of(pauses);
+            let expects_takeover = |alias: &String| {
+                recorded.get(alias).is_some_and(|takeover| {
+                    expected.get(alias).map(String::as_str) == Some(takeover.hold_reason().as_str())
+                })
+            };
+            let takeovers_new = seen
+                .instances
+                .iter()
+                .filter_map(|instance| {
+                    let takeover = hold::takeover_of(instance.pause.as_ref()?)?;
+                    let alias = &instance.alias;
+                    let new = expected.get(alias).is_none_or(|wanted| {
+                        wanted.as_str() != takeover.hold_reason().as_str()
+                            && expects_takeover(alias)
+                    });
+                    new.then(|| (alias.clone(), takeover))
+                })
+                .collect::<BTreeMap<_, _>>();
+            let takeovers_gone = recorded
+                .iter()
+                .filter(|&(alias, _)| {
                     running.contains(alias.as_str())
-                        && !actual.contains_key(alias)
-                        && expected.get(alias).map(String::as_str)
-                            == Some(takeover.hold_reason().as_str())
+                        && expects_takeover(alias)
+                        && (!actual.contains_key(alias) || takeovers_new.contains_key(alias))
                 })
                 .collect::<Vec<_>>();
             let mut judged = expected.clone();
             for alias in &start_paused {
                 judged.insert(alias.clone(), INSTANCE_ADDED_PAUSE_REASON.to_owned());
             }
-            for (alias, _) in &takeovers_gone {
+            for &(alias, _) in &takeovers_gone {
                 judged.remove(alias);
+            }
+            for (alias, takeover) in &takeovers_new {
+                judged.insert(alias.clone(), takeover.hold_reason().as_str().to_owned());
             }
             let global_expected = pauses["global"]["reason"].as_str().map(str::to_owned);
             let global_actual = seen
@@ -497,14 +572,15 @@ pub(crate) fn evaluate(
                 let now = host.now_unix_ms();
                 values[TAKEOVERS_GONE] = takeovers_gone
                     .iter()
-                    .map(|(alias, takeover)| {
-                        json!({
-                            "alias": alias,
-                            "reason": takeover.hold_reason(),
-                            "expires_at_unix_ms": takeover.deadline(),
-                            "expired": takeover.deadline() <= now,
-                        })
+                    .map(|&(alias, takeover)| {
+                        takeover_value(alias, takeover, Some(takeover.deadline() <= now))
                     })
+                    .collect();
+            }
+            if !takeovers_new.is_empty() {
+                values[TAKEOVERS_NEW] = takeovers_new
+                    .iter()
+                    .map(|(alias, takeover)| takeover_value(alias, takeover, None))
                     .collect();
             }
             check(
