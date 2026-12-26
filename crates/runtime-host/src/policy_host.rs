@@ -1205,11 +1205,26 @@ pub(crate) struct CompletedPolicyRunIdentity {
     pub(crate) referenced_outcome_keys: BTreeSet<String>,
 }
 
+/// The outcome keys a catalog names of each of its tasks; a task it names none of is left out.
+pub(crate) type TaskOutcomeKeys = BTreeMap<String, BTreeSet<String>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PolicyOutcomeKeySnapshot {
     pub(crate) generation: Option<CatalogGeneration>,
-    pub(crate) keys: BTreeMap<String, BTreeSet<String>>,
+    /// LATENCY-B: the keys the host keeps of the active catalog, shared, not copied.
+    pub(crate) keys: Arc<TaskOutcomeKeys>,
     pub(crate) completed_runs: BTreeMap<(String, String), CompletedPolicyRunIdentity>,
+}
+
+/// LATENCY-B: the outcome keys as the host last read them out of a catalog, with the generation of
+/// that catalog; none before the first read. Another generation's keys are never answered from it
+/// ([`PolicyHost::catalog_outcome_keys`]).
+#[derive(Default)]
+struct OutcomeKeyMemo {
+    kept: Option<(CatalogGeneration, Arc<TaskOutcomeKeys>)>,
+    /// Tests: how often keys were read out of a catalog.
+    #[cfg(test)]
+    walks: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2256,6 +2271,9 @@ impl ConfirmedRunReads {
 pub(crate) struct PolicyHost {
     store: CatalogStore,
     active: Option<LoadedCatalog>,
+    /// LATENCY-B: the outcome keys the active catalog names of its tasks, read out of it once
+    /// ([`Self::catalog_outcome_keys`]). Memory only; a host starts with none.
+    outcome_keys: Mutex<OutcomeKeyMemo>,
     /// Workflow #361 A: every generation that was active, rebuilt from the ledger at open and
     /// extended by each published transition.
     lineage: CatalogLineage,
@@ -2271,6 +2289,12 @@ pub(crate) struct PolicyHost {
     /// signal of that id ([`Self::note_planning_signal_recorded`]). Each preview replaces it with
     /// the answers it used, so it holds one preview's ids at most.
     detection_signal_answers: BTreeMap<String, Option<PolicyPlanningSignalEventData>>,
+    /// LATENCY-B: the ids of the clock-slot records the last clock-slot preview found written, and
+    /// of each one written since ([`Self::note_planning_signal_recorded`]). Memory only. A written
+    /// record is never removed, so nothing is asked about it again; an id the store did not hold is
+    /// not kept, so every preview asks about it. Each preview replaces it with the ids it found, so
+    /// it holds one preview's ids at most and what was written since.
+    clock_slots_recorded: BTreeSet<String>,
     control: PolicyControlState,
     eligibility: EligibilityAges,
     /// Workflow #437 ORD-1c: the queue waits of the members of a device of several, memory only.
@@ -3005,6 +3029,7 @@ impl PolicyHost {
         let mut host = Self {
             store,
             active,
+            outcome_keys: Mutex::new(OutcomeKeyMemo::default()),
             lineage,
             cadence: PolicyCadenceState::new(cadence)?,
             seen_dispatches: BTreeMap::new(),
@@ -3012,6 +3037,7 @@ impl PolicyHost {
             pinned_dispatches: BTreeMap::new(),
             detection_quota: DetectionQuotaState::default(),
             detection_signal_answers: BTreeMap::new(),
+            clock_slots_recorded: BTreeSet::new(),
             control: PolicyControlState::default(),
             eligibility: EligibilityAges::default(),
             queue_waits: QueueWaits::default(),
@@ -5743,6 +5769,7 @@ impl PolicyHost {
         let detection_preview_micros = micros_between(detection_started, clock_slots_started);
         let (clock_slot_signals, mut clock_slots) = clock_slot::preview(
             &self.store,
+            &mut self.clock_slots_recorded,
             &active.compiled,
             facts,
             resources,
@@ -7414,21 +7441,62 @@ impl PolicyHost {
             .referenced_outcome_keys(context.catalog_task_id()))
     }
 
-    pub(crate) fn outcome_key_snapshot(&self) -> RuntimeHostResult<PolicyOutcomeKeySnapshot> {
-        let Some(active) = &self.active else {
-            return Ok(PolicyOutcomeKeySnapshot {
-                generation: None,
-                keys: BTreeMap::new(),
-                completed_runs: BTreeMap::new(),
-            });
-        };
-        let mut keys = BTreeMap::new();
+    /// LATENCY-B: the outcome keys the active catalog `active` names of each of its tasks. They
+    /// depend on the catalog alone and reading them out walks the whole catalog once per task, so
+    /// they are read out once and kept with the catalog's generation; under any other generation
+    /// than the kept one they are read out again.
+    fn catalog_outcome_keys(
+        &self,
+        active: &LoadedCatalog,
+    ) -> RuntimeHostResult<Arc<TaskOutcomeKeys>> {
+        let mut memo = self.lock_outcome_keys()?;
+        if let Some((generation, keys)) = &memo.kept
+            && *generation == active.generation
+        {
+            return Ok(Arc::clone(keys));
+        }
+        let mut keys = TaskOutcomeKeys::new();
         for task in &active.compiled.catalog().tasks.tasks {
             let referenced = active.compiled.referenced_outcome_keys(&task.id);
             if !referenced.is_empty() {
                 keys.insert(task.id.clone(), referenced);
             }
         }
+        let keys = Arc::new(keys);
+        memo.kept = Some((active.generation.clone(), Arc::clone(&keys)));
+        #[cfg(test)]
+        {
+            memo.walks = memo.walks.saturating_add(1);
+        }
+        Ok(keys)
+    }
+
+    /// LATENCY-B: the kept outcome keys, under their own lock (taken under the policy lock, and
+    /// nothing is locked while it is held).
+    fn lock_outcome_keys(&self) -> RuntimeHostResult<std::sync::MutexGuard<'_, OutcomeKeyMemo>> {
+        self.outcome_keys.lock().map_err(|_| {
+            fatal(
+                HostCode::RuntimeStatePoisoned,
+                HostLocation::ReadPolicyOutcomeKeys,
+            )
+        })
+    }
+
+    /// LATENCY-B, tests: how often this host read outcome keys out of a catalog.
+    #[cfg(test)]
+    pub(crate) fn outcome_key_walks_for_test(&self) -> RuntimeHostResult<u64> {
+        Ok(self.lock_outcome_keys()?.walks)
+    }
+
+    pub(crate) fn outcome_key_snapshot(&self) -> RuntimeHostResult<PolicyOutcomeKeySnapshot> {
+        let Some(active) = &self.active else {
+            return Ok(PolicyOutcomeKeySnapshot {
+                generation: None,
+                keys: Arc::default(),
+                completed_runs: BTreeMap::new(),
+            });
+        };
+        let keys = self.catalog_outcome_keys(active)?;
         // Workflow #399: a pair's latest completion alone decides its outcome. A completion
         // carries a run identity only when its own catalog referenced the task's outcome, so a
         // latest completion without one means the current catalog references an outcome the
@@ -8327,10 +8395,14 @@ impl PolicyHost {
     /// #503 CYC-1 (register §1.526, ruling 2): `signal` is in the planning-signal store, recorded
     /// now or found there by the recorder; an answer of the last detection preview that named no
     /// signal of its id names it now, so the next preview reads it as recorded without asking the
-    /// store. The one thing that ends an answer naming no signal.
+    /// store. The one thing that ends an answer naming no signal. LATENCY-B: a clock-slot record's
+    /// id is kept as recorded, so the next clock-slot preview does not ask about it either.
     pub(crate) fn note_planning_signal_recorded(&mut self, signal: &PolicyPlanningSignalEventData) {
         if let Some(answer) = self.detection_signal_answers.get_mut(&signal.signal_id) {
             *answer = Some(signal.clone());
+        }
+        if clock_slot::is_record_id(&signal.signal_id) {
+            self.clock_slots_recorded.insert(signal.signal_id.clone());
         }
     }
 

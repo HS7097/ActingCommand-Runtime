@@ -4480,6 +4480,10 @@ the admission record. Not behind the switch.
   window takes it, until the Runtime records usage for it. The preview asks each id once, however
   many suggestions name it. What it reserves, records and returns, and in what order, is what
   asking the store each time gives.
+- **The clock slots' preview asks nothing it knows written.** For a clock-slot record the last
+  preview found, or the Runtime wrote since, the preview asks the store nothing; one it did not find
+  it asks about at every cycle, and `clock_slot_store_reads` counts what it asked. What it records is
+  what asking the store each time gives.
 - **The calls of the evaluation's setup** (CYC-2, ruling 1). Each call of `evaluation_setup_ms` is
   timed, each from the end of the one before, on the cycle's lap clock, under a fixed word:
   `outcome_keys`, `blackouts` and `handed_runs` (under the evaluation's policy lock, before the
