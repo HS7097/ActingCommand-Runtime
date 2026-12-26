@@ -7591,3 +7591,18 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_signal_slow_s1::s1_c2_only_the_slow_signal_has_a_record_and_a_warning",
 ]
 incident = []
+
+# REMEDY-FILES (contracts/remedies.md, section 7.1; no new code, no configuration key, no interface revision): while a round is open, a stop is recorded or an instance waits for its client update, scheduling.suspension.lift_check_min_interval_ms has the files of the remedy table's packages compared with those it was built from (the list of each package location's files, taken before the build read them, with lengths and modification times), and the table is built again only when they differ, when a location cannot be listed or when the table holds a package it could not read. On gate_503_placer's composer fixture, its remedy without a default so that a blocked run's round stops for a person, counting the builds and the comparisons: no file changed, each interval compares once and builds nothing, the interval runs again from the comparison and the stop stays (f1); the blocked package's task document alone changed (a default, another length and the same modification time; the two files the workbench compares as they were): nothing before the interval, then one comparison and one build, the stop lifted and the next round's request by the new default (f2); a file more and then less in a package, one build each at its interval and none at the interval between (f3); with an interval of an hour, the workbench's mark of a changed declaration file has the table built at the next check with no comparison, the goal page listing the new options (f4); the task document changed to one of the same length (another need) with another modification time, one comparison and one build at the interval, the table holding the new need (f5); no file changed and the comparison's limit set to no time at all, one comparison and one build at the interval, and with the product's limit again one comparison and no build at the next (f6). On gate_upd1's bench, its instance waiting for its client update: no file changed, compared and not built, and a store update package placed in place, of another length, dispatched from the next interval, one build later (b7); the package's location gone, so not listed, the table built, the package named unreadable and the table's own line saying its files could not be listed, then built at every interval with no comparison until a package placed there reads (b8).
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f1_at_the_interval_unchanged_files_are_compared_and_the_table_is_kept",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f2_a_changed_task_document_is_read_at_the_interval_and_the_stop_follows_it",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f3_a_file_more_or_less_in_a_package_has_the_table_built_at_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f4_the_workbenchs_mark_has_the_table_built_before_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f5_a_file_of_another_time_alone_has_the_table_built_at_the_interval",
+    "actingcommand-runtime-host::lib::tests::gate_503_placer::placer_f6_a_comparison_past_its_limit_has_the_table_built",
+    "actingcommand-runtime-host::lib::tests::gate_upd1::upd1_b7_while_an_instance_waits_the_table_is_rebuilt_only_for_a_changed_file",
+    "actingcommand-runtime-host::lib::tests::gate_upd1::upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until_it_reads",
+]
+incident = []
