@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! LADDER-RENEW (`contracts/emulator-control.md`, "Rungs"; `contracts/runtime-outcomes.md`,
-//! "Failure scope"): a renewal of a recovery ladder's key that the scheduler would refuse, or does
-//! refuse, ends at most that climb. The Runtime does not latch and every other instance goes on.
+//! "Failure scope"): a renewal of a recovery ladder's key is never shorter than the scheduler
+//! takes, and one the scheduler refuses ends at most that climb. The Runtime does not latch and
+//! every other instance goes on.
 //!
 //! The case it was found in: on a recheck of the settle gate whose frame shows an entry page of
 //! the return-home package, the ladder renews its key to `hold.margin_ms` before the rerun. At its
@@ -22,6 +23,7 @@ use super::gate_369s5::direct_run_package;
 use super::gate_387_d1c::ladder_manifest;
 use super::gate_403::status_fence;
 use super::gate_419_iso2::{assert_run_completes, assert_running};
+use super::gate_480_pg2b::hold_next_rung_step;
 use super::instance_workers::{
     all_events, ladder_end_code, ladder_finished, ladder_setup_with_packages, phases,
     rung_outcomes, wait_for_ladder_end, wait_until,
@@ -35,6 +37,8 @@ use actingcommand_scheduler::SchedulerError;
 use actingcommand_scheduler::codes::SchedulerCode;
 use serde_json::json;
 
+/// Bounds a broken run only.
+const GATE_WAIT: Duration = Duration::from_secs(120);
 const Y_ALIAS: &str = "renewal.instance.y";
 const PROBE_FRAMES: usize = 3;
 const PROBE_INTERVAL_MS: u64 = 500;
@@ -192,10 +196,15 @@ fn admit_x(
 }
 
 impl Holding {
-    /// The hold ends and the climb goes to its end: the screen shows the entry page and still
-    /// moves, and the last capture of the recheck's probe takes `spent_ms` more and sets `refusal`,
-    /// when given, for the next renewal.
+    /// [`Self::end_hold`], then the climb goes to its end.
     fn recheck(&self, spent_ms: u64, refusal: Option<SchedulerError>) {
+        self.end_hold(spent_ms, refusal);
+        wait_for_ladder_end(&self.host, POLICY_INSTANCE_ALIAS);
+    }
+
+    /// The hold ends: the screen shows the entry page and still moves, and the last capture of the
+    /// recheck's probe takes `spent_ms` more and sets `refusal`, when given, for the next renewal.
+    fn end_hold(&self, spent_ms: u64, refusal: Option<SchedulerError>) {
         let clock = Arc::clone(&self.clock);
         let next_refusal = self
             .host
@@ -219,7 +228,6 @@ impl Holding {
             .transition_capture_after_input
             .store(true, Ordering::Release);
         self.clock.advance(RECHECK_MS);
-        wait_for_ladder_end(&self.host, POLICY_INSTANCE_ALIAS);
     }
 
     /// X's records of `event_type`.
@@ -232,10 +240,9 @@ impl Holding {
             .count()
     }
 
-    /// The climb ended there: the return-home rung is recorded failed with `code`, the ladder
-    /// `exhausted` after one rung, interrupted by it, and the application was not stopped. Nothing
-    /// is fenced and nothing latched, and a run of Y, then one of X, completes.
-    fn assert_only_the_climb_ended(self, code: SchedulerCode) {
+    /// The return-home rung ran again after the one hold and recovered X, with no refused renewal,
+    /// no application stop and no fence, and the Runtime did not latch.
+    fn assert_rerun_recovered(&self) {
         let events = all_events(&self.host);
         assert_eq!(
             rung_outcomes(&events),
@@ -243,24 +250,17 @@ impl Holding {
                 changing(),
                 (
                     RecoveryRung::ReturnHome,
-                    RecoveryRungOutcome::Failed,
-                    Some(code.as_str().to_owned()),
+                    RecoveryRungOutcome::Recovered,
+                    None
                 ),
             ]
         );
-        let (finished, ladder_result, rungs_tried) =
-            ladder_finished(&events).expect("the ladder's end");
+        let (_, ladder_result, rungs_tried) = ladder_finished(&events).expect("the ladder's end");
         assert_eq!(
             (ladder_result, rungs_tried),
-            (RecoveryLadderOutcome::Exhausted, 1)
+            (RecoveryLadderOutcome::Recovered, 1)
         );
-        assert_eq!(
-            (ladder_end_code(finished), end_cause(finished)),
-            (
-                Some(HostCode::RecoveryLadderInterrupted.as_str()),
-                Some(code.as_str())
-            )
-        );
+        assert_eq!(self.count(EventType::LeaseTransitionFailed), 0);
         assert_eq!(
             self.x_state.application_count.load(Ordering::Acquire),
             0,
@@ -268,10 +268,6 @@ impl Holding {
         );
         assert_eq!(status_fence(&self.host, POLICY_INSTANCE_ALIAS), None);
         assert_running(&self.host);
-        assert_run_completes(&self.host, Y_ALIAS, &self.y_package, 5_261);
-        assert_run_completes(&self.host, POLICY_INSTANCE_ALIAS, &self.x_package, 5_262);
-        assert_running(&self.host);
-        self.host.close().expect("close host");
     }
 }
 
@@ -296,19 +292,33 @@ fn end_cause(finished: &PersistedEvent) -> Option<&str> {
 }
 
 /// LADDER-RENEW 1: one millisecond below what the slack covers, the rerun's renewal is due to the
-/// shipped margin, the heartbeat bound itself. It is not asked for (no refused lease transition is
-/// recorded): the climb ends with the code the scheduler would give, the Runtime does not latch,
-/// and a run of the other instance and one of this one complete.
+/// shipped margin, the heartbeat bound itself. It is made to the shortest time the scheduler takes,
+/// a millisecond above that bound (read where the ladder is about to run the package again): the
+/// return-home rung runs again and recovers the instance, the Runtime does not latch, and a run of
+/// the other instance completes.
 #[test]
-fn ladder_renew_1_a_renewal_no_longer_than_the_heartbeat_bound_ends_only_the_climb() {
+fn ladder_renew_1_a_due_renewal_to_the_heartbeat_bound_is_made_above_it_and_the_rerun_recovers() {
     let held = holding(SHIPPED_MARGIN_MS);
-    held.recheck(1, None);
+    let (at_rerun, go) = hold_next_rung_step(&held.host);
+    held.end_hold(1, None);
+    at_rerun
+        .recv_timeout(GATE_WAIT)
+        .expect("the ladder is about to run the return-home package again");
+    let lease_end = held
+        .host
+        .active_lease_end_for_test(POLICY_INSTANCE_ALIAS)
+        .expect("X's lease")
+        .expect("the ladder holds X");
     assert_eq!(
-        held.count(EventType::LeaseTransitionFailed),
-        0,
-        "the scheduler was not asked"
+        lease_end - held.clock.monotonic_ms(),
+        DEFAULT_MAX_CLIENT_HEARTBEAT_INTERVAL_MS + 1,
+        "renewed to the shortest time the scheduler takes"
     );
-    held.assert_only_the_climb_ended(SchedulerCode::InvalidSchedulerConfig);
+    go.send(()).expect("the ladder waits for the test");
+    wait_for_ladder_end(&held.host, POLICY_INSTANCE_ALIAS);
+    held.assert_rerun_recovered();
+    assert_run_completes(&held.host, Y_ALIAS, &held.y_package, 5_261);
+    held.host.close().expect("close host");
 }
 
 /// LADDER-RENEW 2: as before the change. With the time the slack covers left, the rerun needs no
@@ -320,28 +330,8 @@ fn ladder_renew_2_a_key_with_time_left_or_a_longer_margin_reruns_return_home_as_
     for (margin_ms, spent_ms) in [(SHIPPED_MARGIN_MS, 0), (LONGER_MARGIN_MS, 1)] {
         let held = holding(margin_ms);
         held.recheck(spent_ms, None);
-        let events = all_events(&held.host);
-        assert_eq!(
-            rung_outcomes(&events),
-            [
-                changing(),
-                (
-                    RecoveryRung::ReturnHome,
-                    RecoveryRungOutcome::Recovered,
-                    None
-                ),
-            ],
-            "margin {margin_ms}"
-        );
-        let (_, ladder_result, rungs_tried) = ladder_finished(&events).expect("the ladder's end");
-        assert_eq!(
-            (ladder_result, rungs_tried),
-            (RecoveryLadderOutcome::Recovered, 1),
-            "margin {margin_ms}"
-        );
-        assert_eq!(held.count(EventType::LeaseTransitionFailed), 0);
+        held.assert_rerun_recovered();
         renewals.push(held.count(EventType::LeaseRenewed));
-        assert_running(&held.host);
         held.host.close().expect("close host");
     }
     assert_eq!(
@@ -351,19 +341,53 @@ fn ladder_renew_2_a_key_with_time_left_or_a_longer_margin_reruns_return_home_as_
     );
 }
 
-/// LADDER-RENEW 3: a renewal the scheduler takes for a length it allows, and refuses with one of
-/// its failures of the whole, ends the climb with that code; the refusal is recorded once, the
-/// Runtime does not latch, and a run of the other instance and one of this one complete.
+/// LADDER-RENEW 3: the due renewal before the rerun, refused by the scheduler with one of its
+/// failures of the whole, ends the climb: the refusal is recorded once, the return-home rung is
+/// recorded failed with its code and the ladder `exhausted` after one rung, interrupted by it, with
+/// no application stop. Nothing is fenced and nothing latched, and a run of the other instance,
+/// then one of this one, completes.
 #[test]
 fn ladder_renew_3_a_renewal_the_scheduler_refuses_ends_only_the_climb() {
-    let held = holding(LONGER_MARGIN_MS);
+    let refused = SchedulerCode::LeaseExpiryOverflow.as_str();
+    let held = holding(SHIPPED_MARGIN_MS);
     held.recheck(1, Some(SchedulerError::ExpiryOverflow));
+    assert_eq!(held.count(EventType::LeaseTransitionFailed), 1);
+    let events = all_events(&held.host);
     assert_eq!(
-        held.count(EventType::LeaseTransitionFailed),
-        1,
-        "the scheduler refused the renewal"
+        rung_outcomes(&events),
+        [
+            changing(),
+            (
+                RecoveryRung::ReturnHome,
+                RecoveryRungOutcome::Failed,
+                Some(refused.to_owned()),
+            ),
+        ]
     );
-    held.assert_only_the_climb_ended(SchedulerCode::LeaseExpiryOverflow);
+    let (finished, ladder_result, rungs_tried) =
+        ladder_finished(&events).expect("the ladder's end");
+    assert_eq!(
+        (ladder_result, rungs_tried),
+        (RecoveryLadderOutcome::Exhausted, 1)
+    );
+    assert_eq!(
+        (ladder_end_code(finished), end_cause(finished)),
+        (
+            Some(HostCode::RecoveryLadderInterrupted.as_str()),
+            Some(refused)
+        )
+    );
+    assert_eq!(
+        held.x_state.application_count.load(Ordering::Acquire),
+        0,
+        "no application stop"
+    );
+    assert_eq!(status_fence(&held.host, POLICY_INSTANCE_ALIAS), None);
+    assert_running(&held.host);
+    assert_run_completes(&held.host, Y_ALIAS, &held.y_package, 5_262);
+    assert_run_completes(&held.host, POLICY_INSTANCE_ALIAS, &held.x_package, 5_264);
+    assert_running(&held.host);
+    held.host.close().expect("close host");
 }
 
 /// LADDER-RENEW 4: the same refusal at the renewal right before the rerun's own run fails the

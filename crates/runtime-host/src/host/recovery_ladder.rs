@@ -3543,11 +3543,11 @@ impl HostShared {
 
     /// Q-5: a renewal the ladder could not make fails the step with the renewal's own refusal
     /// (`lease_expired`, `lease_missing`); the next holding check ends the climb. LADDER-RENEW: so
-    /// does a renewal no longer than the scheduler's heartbeat bound, which is not asked for
-    /// (`renew_host_key`), and any other refusal by the scheduler, whatever its severity
-    /// (`ladder_renewal_refusal`): the step fails with its code and the Runtime does not latch.
-    /// The ladder still holds its key then, so a failed rung is climbed past, and a hold, a
-    /// recheck's probe or a rerun ends the climb as its caller says.
+    /// does any other refusal by the scheduler, whatever its severity (`ladder_renewal_refusal`):
+    /// the step fails with its code and the Runtime does not latch. When the ladder still holds
+    /// its key, a failed rung is climbed past, and a hold, a recheck's probe or a rerun ends the
+    /// climb as its caller says. A length the scheduler would refuse as too short is never asked
+    /// for: `renew_host_key` makes it the shortest one the scheduler takes.
     fn ladder_step_renewal(
         &self,
         key: &mut HostKey,

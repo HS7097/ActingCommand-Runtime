@@ -6660,6 +6660,23 @@ impl RuntimeHost {
         ))
     }
 
+    /// LADDER-RENEW, test builds: when the lease the instance `instance_alias` names is held under
+    /// ends, on the Runtime's monotonic clock; `None` for a free instance.
+    #[cfg(test)]
+    pub(crate) fn active_lease_end_for_test(
+        &self,
+        instance_alias: &str,
+    ) -> RuntimeHostResult<Option<u64>> {
+        let shared = self.shared_ref(HostLocation::ReadHostKey)?;
+        let instance_id = shared
+            .resolve_instance(instance_alias)
+            .map_err(|failure| *failure.error)?
+            .instance_id();
+        Ok(lock(&shared.scheduler, HostLocation::ReadHostKey)?
+            .active_lease(instance_id)
+            .map(|lease| lease.token().expires_at_monotonic_ms()))
+    }
+
     /// Workflow #369 S1: a renewal of a Runtime-held lease (Q-5).
     #[cfg(test)]
     pub(crate) fn renew_host_claim_for_test(

@@ -990,14 +990,14 @@ plus `hold.margin_ms`; a claim and each continuation are granted `hold.claim_ttl
 within `host_claims.renewal_slack_ms` of a step's bound is not renewed.
 
 The scheduler takes a renewal only above its heartbeat bound (5 000 ms) and at most the longest
-renewal, a task's longest deadline plus that bound. The ladder asks for none outside these bounds:
-a longer one is cut to the longest renewal, and a due one no longer than the heartbeat bound (at
-the default `hold.margin_ms`, that margin alone) is not asked for and counts as refused with
-`invalid_scheduler_config`, the code the scheduler would give. A renewal that is refused, there or
-by the scheduler, whatever the code, concerns this climb alone and never stops the Runtime
-([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"): before a rung's step or run it
-fails that rung with the refusal's code, and the climb goes on to the next rung while the ladder
-still holds its key; before a hold, a recheck's probe or the settle gate's rerun it ends the
+renewal, a task's longest deadline plus that bound. The ladder asks for none outside these bounds,
+which it takes from the scheduler's own configuration: a longer one is cut to the longest renewal,
+and a due one no longer than the heartbeat bound (at the default `hold.margin_ms`, that margin
+alone) is made to the shortest the scheduler takes, a millisecond above the bound. A renewal the
+scheduler refuses all the same, whatever the code, concerns this climb alone and never stops the
+Runtime ([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"): before a rung's step or run
+it fails that rung with the refusal's code, and the climb goes on to the next rung while the
+ladder still holds its key; before a hold, a recheck's probe or the settle gate's rerun it ends the
 climb, the return-home rung recorded failed with that code and the ladder `exhausted`. The rungs:
 
 - `return_home`: the failed run's bound recovery package (`--recovery-package`) runs as a
@@ -1347,9 +1347,8 @@ declaration, [display-adapter.md](display-adapter.md)). When the frame shows one
 return-home rung runs again at once, as after a settled probe: no changing verdict is recorded
 for that recheck, and the run's end is handled as every return-home end. Since the comparison
 spends part of what the probe's renewal left, the ladder first renews its key to
-`hold.margin_ms`; a renewal refused there ends the climb ("Rungs"), which at the default margin is
-every renewal due there: the rerun needs `hold.margin_ms` less `host_claims.renewal_slack_ms` left
-on the key, or a margin above the heartbeat bound. A page-graph package whose
+`hold.margin_ms`, or to the shortest renewal the scheduler takes when the margin is shorter
+("Rungs"); a renewal refused there ends the climb. A page-graph package whose
 `entry_page` is `any` (a return-home package starts from any screen) is compared too
 (LADDER-ANY, the coordinator's ruling of 12-10), with the pages its run recognises at its entry:
 every page of the package, the ones its first wait for any page evaluates, in one scene
