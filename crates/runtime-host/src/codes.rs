@@ -3333,7 +3333,9 @@ actingcommand_contract::outcome_vocabulary! {
         DiscoveryFailed => "discovery_failed",
         /// Workflow #513 B1-3a: the apply of a removal found the instance not quiet under its
         /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
-        /// or a policy run registered on it, or its guard taken); nothing waited.
+        /// or a policy run registered on it, or its guard taken); nothing waited. Workflow #513
+        /// B1-4: so did the apply of a changed entry whose members need it quiet, or whose session
+        /// could not be closed.
         InstanceNotQuiet => "instance_not_quiet",
         /// Workflow #501 E1: the apply of a change of the external runners found a registered run
         /// whose package names a runner the change removes or replaces; nothing waited.

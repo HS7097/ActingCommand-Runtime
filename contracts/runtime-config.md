@@ -34,7 +34,14 @@ at `released` and quiet: its instruction values are dropped as a start of the fi
 (`config_override_dropped`), `host.config_overrides` recorded again without them, and the
 instance's own `config.parameters.instance.<instance id>` is recorded empty. Workflow #501 E1
 (since 0.12.190): so does the apply of a file that differs in the section `external_runners` alone
-("External runners" below). Any other change of the file still takes effect at the next start.
+("External runners" below). Workflow #513 B1-4 (since 0.12.191): so does the apply of a file that
+differs in one instance's entry alone, in `start_paused`, `resource_package`, `start_emulator`,
+`stuck_recovery`, `stuck_recovery_cooldown_secs`, `recovery_ladder_profile`, `scheduling`,
+`execution`, `idle`, `display_layout` or `display_safe_area`, and, while that instance is paused and
+quiet, in `application_id`, `recognition_package` or `startup_package`
+([runtime-interface.md](runtime-interface.md), "A change of an entry"): the rows of its per-instance
+keys are those a start of the file has. Any other change of the file still takes effect at the next
+start.
 
 - **Defaults file.** `distribution/windows/actingd.defaults.json`, compiled into the program and
   shipped in the Runtime artifact beside the example configuration; the exact-SHA build checks

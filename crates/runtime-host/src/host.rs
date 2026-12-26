@@ -241,6 +241,8 @@ pub use instance_change::{
     InstanceChangeRefusal, InstanceReassembler, ReassembledCandidate,
 };
 mod instance_discovery;
+// Workflow #513 B1-4: the apply of an `ApplyInstanceChange` that changes one instance's entry.
+mod instance_edit;
 // Workflow #513 B1-3a: the apply of an `ApplyInstanceChange` that removes one instance.
 mod instance_remove;
 // Workflow #501 E1: the apply of an `ApplyInstanceChange` that changes the external runners alone.

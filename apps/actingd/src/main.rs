@@ -115,6 +115,10 @@ mod gate_513_b1_1a;
 // and backend table, on real files.
 #[cfg(test)]
 mod gate_513_b1_1b;
+// Test-only: Workflow #513 B1-4, one instance's entry changed, through the daemon's own reader and
+// backend table, on real files.
+#[cfg(test)]
+mod gate_513_b1_4;
 // #486 ASLEEP-5: the daemon's line of each evaluated policy cycle.
 mod policy_cycle_line;
 

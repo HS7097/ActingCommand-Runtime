@@ -1411,6 +1411,12 @@ pub(super) enum FakeChange {
     Judged(Skip),
     /// Denied `instance_change_refused` with this `instance_change_problem`.
     Refused(&'static str),
+    /// Workflow #513 B1-4: Denied so with these `keys` too.
+    RefusedNaming(&'static str, &'static [&'static str]),
+    /// Workflow #513 B1-4: the file the request names (which must hold the request's hash, else
+    /// Denied `config_changed`) is a change of this instance's entry in these members; an apply
+    /// records the file as `config.selection`.
+    Changed(&'static str, &'static [&'static str]),
     /// The apply takes effect as judged, then the answer is Denied with this problem (a Runtime that
     /// came up on the new file answers an apply of no change so).
     AppliedThenRefused(&'static str),
@@ -1434,11 +1440,20 @@ pub(super) type OnceHook = Box<dyn Fn()>;
 /// Workflow #513 B1-2: the Runtime's refusal of a change, `instance_change_refused` with `problem`,
 /// as the module's client receives it.
 fn change_refused(problem: &str) -> Outcome {
+    change_refused_naming(problem, &[])
+}
+
+/// Workflow #513 B1-4: [`change_refused`] naming `keys`, when there are any.
+fn change_refused_naming(problem: &str, keys: &[&str]) -> Outcome {
+    let mut values = json!({"instance_change_problem": problem});
+    if !keys.is_empty() {
+        values["keys"] = json!(keys);
+    }
     serde_json::from_value::<actingcommand_contract::outcome::OutcomeEnvelope>(json!({
         "schema_version": "actingcommand.outcome.v1",
         "code": "instance_change_refused",
         "category": "error",
-        "values": {"instance_change_problem": problem},
+        "values": values,
     }))
     .expect("a received outcome")
     .into_outcome()
@@ -2391,6 +2406,34 @@ impl RuntimeLink for FakeRuntime {
         match answer {
             FakeChange::Judged(skip) => judged(skip),
             FakeChange::Refused(problem) => Err(denied(problem)),
+            FakeChange::RefusedNaming(problem, keys) => Err(ChangeFailed::of(
+                true,
+                change_refused_naming(problem, keys),
+                dry_run,
+            )),
+            FakeChange::Changed(alias, members) => {
+                let root = root.as_ref().expect("the root the Runtime reads");
+                let bytes = fs::read(root.join(part.unwrap_or("actingd.config.json")))
+                    .expect("the file the request names");
+                if format!("sha256:{}", sha256_hex(&bytes)) != config_sha256 {
+                    return Err(denied("config_changed"));
+                }
+                if !dry_run {
+                    *self.selection.borrow_mut() = Some(config_sha256.to_owned());
+                }
+                Ok(InstanceChange {
+                    dry_run,
+                    config_sha256: config_sha256.to_owned(),
+                    kind: InstanceChangeKind::Change,
+                    instance_alias: Some(alias.to_owned()),
+                    instance_id: self
+                        .instance_ids
+                        .borrow()
+                        .get(alias)
+                        .and_then(|id| serde_json::from_value(json!(id)).ok()),
+                    changed_members: members.iter().map(|member| (*member).to_owned()).collect(),
+                })
+            }
             FakeChange::AppliedThenRefused(problem) => {
                 judged(Skip::Nothing)?;
                 Err(denied(problem))

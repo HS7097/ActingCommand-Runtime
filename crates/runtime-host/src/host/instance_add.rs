@@ -15,9 +15,10 @@
 //!   itself, as the start reads it, its sha256 the request's (`config_changed`), and judges it
 //!   with the dry run's own steps; the host makes the dry run's own checks with the same function
 //!   (`check_over_candidate`). The change must be one instance added (Workflow #513 B1-3a: or one
-//!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #501 E1: or
-//!   the external runners alone, as `runner_change.rs` says; `unsupported_change`
-//!   otherwise: a change, no change, an iOS handset, an Android handset the private
+//!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #513 B1-4: or
+//!   one instance's entry changed in the members `instance_edit.rs` takes, as it says; Workflow #501
+//!   E1: or the external runners alone, as `runner_change.rs` says; `unsupported_change`
+//!   otherwise: another change, no change, an iOS handset, an Android handset the private
 //!   binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule holds
 //!   (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
 //!   `unsupported_change` naming the member otherwise), alone on its device
@@ -134,7 +135,7 @@ pub(crate) enum ApplyStep {
     /// `Configured` after the last.
     Recorded(usize),
     /// Workflow #501 E1: the configuration over the file in effect, the reader still holding the one
-    /// before it.
+    /// before it. Workflow #513 B1-4 (`instance_edit.rs`): and all the memory of a changed instance.
     InEffect,
     /// Workflow #501 E1: the reader took the file as the configuration in use, before
     /// `command.validated`.
@@ -205,6 +206,10 @@ impl HostShared {
         };
         if applied.candidate.kind == InstanceChangeKind::Remove {
             return self.apply_removed_instance(links, applied, registry, config_sha256);
+        }
+        // Workflow #513 B1-4: one instance's entry changed.
+        if applied.candidate.kind == InstanceChangeKind::Change {
+            return self.apply_changed_instance(links, applied, registry, config_sha256);
         }
         // Workflow #501 E1: a change of no instance, which no backend table takes part in.
         if applied.candidate.kind == InstanceChangeKind::ExternalRunners {
@@ -439,6 +444,7 @@ impl HostShared {
             candidate,
             host,
             added,
+            ..
         } = applied;
         let (InstanceChangeKind::Add, Some((alias, instance_id)), Some(added)) =
             (candidate.kind, candidate.instance.clone(), added)
@@ -853,8 +859,8 @@ impl HostShared {
 /// resolution of each setting against the registered instances and its own record of one
 /// instance, from what a start of the file hands the host (`host`): a start's refusal of a
 /// setting (a startup package or an emulator start of an instance that is no device) is the
-/// error.
-fn added_instance_record(
+/// error. Workflow #513 B1-4: a changed instance's record is resolved so too.
+pub(super) fn added_instance_record(
     host: &RuntimeHostConfig,
     registered: &RegisteredInstance,
 ) -> RuntimeHostResult<instance_table::InstanceRecord> {

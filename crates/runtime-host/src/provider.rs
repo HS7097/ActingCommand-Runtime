@@ -394,17 +394,25 @@ impl ExecutionBackendRegistration {
     /// a backend switch to Nemu touch opens with it). Only a paired Nemu open uses it, and then
     /// the file's value wins: nothing is read from `MuMuManager`.
     pub fn with_nemu_app_index(mut self, app_index: NemuAppIndex) -> RuntimeHostResult<Self> {
-        NemuApplicationTarget::new(&self.application_id, app_index).map_err(|error| {
+        check_nemu_application(&self.application_id, app_index)?;
+        self.nemu_app_index = Some(app_index);
+        Ok(self)
+    }
+}
+
+/// The registration's check of `application_id` beside a configured `nemu_app_index` (Workflow
+/// #513 B1-4: a changed application's too).
+fn check_nemu_application(application_id: &str, app_index: NemuAppIndex) -> RuntimeHostResult<()> {
+    NemuApplicationTarget::new(application_id, app_index)
+        .map(|_| ())
+        .map_err(|error| {
             RuntimeHostError::fatal(
                 HostCode::NemuApplicationIdentityInvalid,
                 HostLocation::BuildExecutionBackendRegistry,
                 RuntimeErrorCode::RuntimeHalted,
             )
             .with_native_detail(error.to_string())
-        })?;
-        self.nemu_app_index = Some(app_index);
-        Ok(self)
-    }
+        })
 }
 
 /// The registration's own checks of a pair of backends (#402 HS-2: shared by the registration
@@ -474,7 +482,10 @@ impl RegistryEntry {
 
 struct ExecutionBackendEntry {
     instance_id: InstanceId,
-    application_id: String,
+    /// The instance's application, behind its own lock because (Workflow #513 B1-4) a change of the
+    /// configuration while the Runtime runs replaces it ([`Self::set_application`]). A reader
+    /// copies it and lets the lock go, so nothing is taken or run under it.
+    application_id: Mutex<String>,
     application_adb: AdbConfig,
     /// The provider capability profile admitted at startup, whose provider-owned rows every
     /// capability table of the entry keeps (#402 HS-2: a backend switch recomputes the table).
@@ -786,7 +797,7 @@ impl ExecutionBackendEntry {
         endpoint.bind_capture_index();
         Ok(Self {
             instance_id: registration.instance_id,
-            application_id: registration.application_id,
+            application_id: Mutex::new(registration.application_id),
             application_adb,
             provider_profile: registration.provider_profile,
             nemu_app_index: registration.nemu_app_index,
@@ -795,6 +806,33 @@ impl ExecutionBackendEntry {
             ios_touch: Arc::new(actingcommand_device::AcibTouchState::new()),
             handset_application: registration.handset_application,
         })
+    }
+
+    /// The instance's application now. Every writer replaces it whole, so a poisoned lock still
+    /// holds a consistent value.
+    fn application_id(&self) -> String {
+        self.application_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Workflow #513 B1-4 (`InstanceRegistry::set_application`): the entry's application becomes
+    /// `application_id` under the registration's own checks of it, all or nothing, and the Nemu
+    /// application index a paired open resolved for the one before is dropped, so that the next
+    /// paired open reads the new one's. Nothing else of the entry changes: its endpoint, its
+    /// backends and a session already open, which the caller closed before. Opens nothing.
+    fn set_application(&self, application_id: &str) -> RuntimeHostResult<()> {
+        validate_application_id(application_id)?;
+        if let Some(app_index) = self.nemu_app_index {
+            check_nemu_application(application_id, app_index)?;
+        }
+        *self
+            .application_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = application_id.to_owned();
+        self.endpoint().resolved_nemu_app_index = None;
+        Ok(())
     }
 
     /// Workflow #515 T3: the entry's application on an Android handset (bound or not), whose
@@ -1003,7 +1041,7 @@ impl ExecutionBackendEntry {
         actingcommand_device::observe_acib_front(
             source,
             binding.device_key().as_str(),
-            &self.application_id,
+            &self.application_id(),
             (width, height),
             &self.ios_touch,
         )
@@ -1127,7 +1165,7 @@ impl ExecutionBackendEntry {
                 let error = error.with_paired_open_step(
                     actingcommand_device::PairedOpenStep::PortCheck,
                     started.elapsed(),
-                    Some(self.application_id.clone()),
+                    Some(self.application_id()),
                     Some(i64::from(port_check.instance_index)),
                 );
                 actingcommand_device::observe_open_failure(nemu_pair_open_report(), error)
@@ -1148,7 +1186,7 @@ impl ExecutionBackendEntry {
                 index
             }
         };
-        let application = NemuApplicationTarget::new(&self.application_id, app_index)?;
+        let application = NemuApplicationTarget::new(&self.application_id(), app_index)?;
         // #503 NEMU-VER: the version the Nemu input requires is the installation's, read once
         // for the binding; a later paired open reads nothing until a rebinding.
         if version.is_none() {
@@ -1219,10 +1257,11 @@ impl ExecutionBackendEntry {
                 ));
             }
         };
+        let application_id = self.application_id();
         match reader(
             mumu_manager_path.as_path(),
             instance_index,
-            self.application_id.as_str(),
+            application_id.as_str(),
         ) {
             Ok(MumuApplicationState::Running | MumuApplicationState::Stopped) => {
                 NemuAppIndex::try_from(RESOLVED_NEMU_APP_INDEX)
@@ -1230,8 +1269,7 @@ impl ExecutionBackendEntry {
             Ok(MumuApplicationState::NotInstalled) => Err(refused(
                 NemuAppIndexProblem::PackageNotInstalled,
                 format!(
-                    "Nemu application index unresolved: MuMuManager reports package {} not installed on MuMu instance {instance_index}",
-                    self.application_id
+                    "Nemu application index unresolved: MuMuManager reports package {application_id} not installed on MuMu instance {instance_index}",
                 ),
             )),
             Err(error) => {
@@ -1281,7 +1319,7 @@ impl ExecutionBackendEntry {
                         .with_paired_open_step(
                             actingcommand_device::PairedOpenStep::ManagerVersion,
                             started.elapsed(),
-                            Some(self.application_id.clone()),
+                            Some(self.application_id()),
                             capture.nemu.instance_id.map(i64::from),
                         ));
                 }
@@ -1325,7 +1363,7 @@ impl ExecutionBackendEntry {
         adb.control_application(
             witness,
             &serial,
-            &self.application_id,
+            &self.application_id(),
             self.android_handset_application(),
             action,
         )
@@ -1358,6 +1396,7 @@ impl ExecutionBackendEntry {
         // succeeded, settle it, whether as one restart or as two commands. A restart is sent as its
         // stop, then its launch, so its stop counts even when its launch fails.
         let key = binding.device_key().as_str();
+        let application_id = self.application_id();
         let steps: &[ApplicationLifecycleAction] = match action {
             ApplicationLifecycleAction::Restart => &[
                 ApplicationLifecycleAction::Stop,
@@ -1371,7 +1410,7 @@ impl ExecutionBackendEntry {
                 source,
                 witness,
                 key,
-                &self.application_id,
+                &application_id,
                 *step,
             )?;
             match step {
@@ -1448,12 +1487,13 @@ impl ExecutionBackendEntry {
         let ios = self.endpoint().ios_binding();
         if let Some(binding) = ios {
             ios_no_adb_baseline(binding.as_ref())?;
+            let application_id = self.application_id();
             let in_front = match (binding, self.ios_capture.as_ref()) {
                 (Some(binding), Some(source)) => matches!(
                     actingcommand_device::observe_acib_application_front(
                         source,
                         binding.device_key().as_str(),
-                        &self.application_id,
+                        &application_id,
                         &self.ios_touch,
                     )?,
                     actingcommand_device::IosFront::InFront(_)
@@ -1461,9 +1501,9 @@ impl ExecutionBackendEntry {
                 _ => false,
             };
             return Ok(ForegroundApplicationObservation {
-                foreground: in_front.then(|| self.application_id.clone()),
+                foreground: in_front.then(|| application_id.clone()),
                 foreground_user: None,
-                assigned: self.application_id.clone(),
+                assigned: application_id,
                 assigned_user: None,
             });
         }
@@ -1477,7 +1517,7 @@ impl ExecutionBackendEntry {
         let foreground = adb.foreground_package(&serial, application_target.connect)?;
         Ok(android_foreground_observation(
             foreground,
-            &self.application_id,
+            &self.application_id(),
             self.android_handset_application(),
         ))
     }
@@ -1567,7 +1607,7 @@ impl ExecutionBackendEntry {
         };
         let adb = Adb::new(self.application_adb.clone());
         let mut shell = AdbDeviceStateShell::new(&adb, &target);
-        work(&mut shell, &self.application_id);
+        work(&mut shell, &self.application_id());
         Ok(true)
     }
 }
@@ -1914,6 +1954,31 @@ pub trait InstanceRegistry: Send + Sync {
     /// was closed before. An alias the table does not hold with that id is the Runtime's own
     /// failure.
     fn retire_registered(&self, alias: &str, instance_id: InstanceId) -> RuntimeHostResult<()>;
+
+    /// Workflow #513 B1-4: the application of the entry of `alias`, whose instance id is
+    /// `instance_id`, becomes `application_id`, as a start of a configuration that names it registers
+    /// it; nothing else of the entry changes and nothing is opened. Its session was closed before, so
+    /// the next one opens with the new application. An alias the table does not hold with that id,
+    /// an entry that has no application (a fixture) and an application the registration refuses are
+    /// the Runtime's own failures, as is every call on a table that takes no such change.
+    fn set_application(
+        &self,
+        alias: &str,
+        instance_id: InstanceId,
+        application_id: &str,
+    ) -> RuntimeHostResult<()> {
+        let _ = (alias, instance_id, application_id);
+        Err(entry_not_held())
+    }
+}
+
+/// The failure of a change of an entry the table does not hold as the caller names it.
+fn entry_not_held() -> RuntimeHostError {
+    RuntimeHostError::fatal(
+        SharedCode::ExecutionBackendRegistryIncomplete,
+        HostLocation::BuildExecutionBackendRegistry,
+        RuntimeErrorCode::RuntimeHalted,
+    )
 }
 
 /// Workflow #513 B1-1b: an instance [`InstanceRegistry::stage_instance`] built and did not
@@ -2064,14 +2129,24 @@ impl InstanceRegistry for ExecutionBackendRegistry {
             .get(alias)
             .is_some_and(|entry| entry.instance_id() == instance_id)
         {
-            return Err(RuntimeHostError::fatal(
-                SharedCode::ExecutionBackendRegistryIncomplete,
-                HostLocation::BuildExecutionBackendRegistry,
-                RuntimeErrorCode::RuntimeHalted,
-            ));
+            return Err(entry_not_held());
         }
         entries.remove(alias);
         Ok(())
+    }
+
+    fn set_application(
+        &self,
+        alias: &str,
+        instance_id: InstanceId,
+        application_id: &str,
+    ) -> RuntimeHostResult<()> {
+        match self.registered(alias).as_deref() {
+            Some(RegistryEntry::Real(entry)) if entry.instance_id == instance_id => {
+                entry.set_application(application_id)
+            }
+            _ => Err(entry_not_held()),
+        }
     }
 }
 
@@ -2422,7 +2497,7 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
     /// has no assigned application).
     fn assigned_application_id(&self, instance_alias: &str) -> Option<String> {
         match &*self.registered(instance_alias)? {
-            RegistryEntry::Real(entry) => Some(entry.application_id.clone()),
+            RegistryEntry::Real(entry) => Some(entry.application_id()),
             #[cfg(feature = "fixture-backends")]
             RegistryEntry::Fixture(_) => None,
         }

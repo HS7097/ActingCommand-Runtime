@@ -236,6 +236,7 @@ fn adds_c_on(state_root: &Path, ids: [InstanceId; 3], game_c: &str) -> AppliedCo
         },
         host: applied_host(state_root, ids, game_c),
         added: Some(AddedInstance::Registered(spec_of(C, ids[2]))),
+        application_id: None,
     }
 }
 
@@ -1555,6 +1556,7 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
                 .with_instance_order(vec![a.to_owned(), c.to_owned()])
                 .with_start_paused(BTreeSet::from([ids[1]])),
                 added: Some(AddedInstance::Registered(spec_of(c, ids[1]))),
+                application_id: None,
             })
         })
     };
@@ -1660,6 +1662,8 @@ fn b1_1b_5_an_added_games_new_generation_leaves_a_dispatched_run_and_dispatches_
 mod handset;
 // Workflow #513 B1-3a (0.12.137): one instance removed, on this module's bench.
 mod remove;
+// Workflow #513 B1-4: one instance's entry changed, on this module's bench.
+mod edit;
 // Workflow #515 CATALOG-LOUD fix round 1: the scheduler workbench's refusal of a composition as a
 // whole while instances are added and removed, on this module's composer bench.
 mod catalog_loud;

@@ -2,7 +2,7 @@
 
 //! Workflow #513 B1-0 (the coordinator's shape for changing instances while the Runtime runs; this
 //! first slice changes no behaviour): the instance table. One record per registered instance of
-//! what the configuration gives it at the start and nothing changes afterwards: its startup
+//! what the configuration gives it, which only an applied change of the file changes: its startup
 //! package, whether the daemon starts its emulator (`start_emulator`), its stuck-recovery
 //! settings, its admitted default resource package, its device key and the `device_group` it
 //! names, whether its entry declares `start_paused`, and its place in the configuration file.
@@ -13,7 +13,9 @@
 //!   [`HostShared::end_instance_admission_on_start`] then ends the start's admission. The
 //!   admission records nothing in the ledger, so the start's records and their order are as they
 //!   were. Workflow #513 B1-1b: an instance added while the Runtime runs is admitted once after
-//!   that, by [`HostShared::admit_instance_live`], with the same record of one instance.
+//!   that, by [`HostShared::admit_instance_live`], with the same record of one instance. Workflow
+//!   #513 B1-4: an instance whose entry changed while the Runtime runs has its record replaced
+//!   ([`HostShared::replace_instance_record_live`]) by the one a start of the changed file gives it.
 //! - **A short lock, and a leaf.** The table is behind one lock under which nothing else is taken:
 //!   every reader copies what it reads and lets the lock go at once. It may be taken under any
 //!   other lock of the host; no path holds it while it takes another.
@@ -369,6 +371,35 @@ impl HostShared {
         }
         *inputs = policy_inputs;
         Ok(())
+    }
+
+    /// Workflow #513 B1-4 (`instance_edit.rs`): the record of one registered instance replaced by
+    /// `record`, the one a start of the applied file gives it, in one move under the table's lock.
+    /// Its registration, its device key and every other record stay. An instance the table does not
+    /// hold under that alias and device key, and a replacement before the start's admission ended,
+    /// are the Runtime's own failures. Nothing is recorded.
+    pub(super) fn replace_instance_record_live(
+        &self,
+        instance_id: InstanceId,
+        record: InstanceRecord,
+    ) -> RuntimeHostResult<()> {
+        let mut table = self.instance_table(HostLocation::ApplyInstanceChange)?;
+        let admitted = table.admitted;
+        match table.records.get_mut(&instance_id) {
+            Some(held)
+                if admitted
+                    && held.instance_alias == record.instance_alias
+                    && held.device_key == record.device_key =>
+            {
+                *held = record;
+                Ok(())
+            }
+            _ => Err(RuntimeHostError::fatal(
+                HostCode::RuntimeInstanceIdentityMismatch,
+                HostLocation::ApplyInstanceChange,
+                RuntimeErrorCode::RuntimeHalted,
+            )),
+        }
     }
 
     /// Workflow #513 B1-3a: whether `instance_id` is a member of a device group: its entry names a

@@ -3251,6 +3251,25 @@ impl SeedScheduler {
         Ok(Some(dropped))
     }
 
+    /// Workflow #513 B1-4 (an instance's entry changed while the Runtime runs): whether nothing of
+    /// `instance_id` holds its device or waits for it: no lease of it and no queued entry of it of
+    /// any kind, one its pause holds back too (a restart would drop it, a change does not). Another
+    /// member's lease or entry on the same device does not count. Nothing is changed.
+    pub fn instance_is_quiet(&self, instance_id: InstanceId) -> bool {
+        self.instances
+            .get(&self.device(instance_id))
+            .is_none_or(|state| {
+                state
+                    .lease
+                    .as_ref()
+                    .is_none_or(|lease| lease.token.instance_id() != instance_id)
+                    && state
+                        .queue
+                        .iter()
+                        .all(|entry| entry.instance_id != instance_id)
+            })
+    }
+
     /// Workflow #513 B1-3a: the resource-close-only lease of the removal that retired the device of
     /// `instance_id` ([`Self::retire_quiet_device`]), the one lease such a device is granted: it
     /// closes the instance's session before the instance leaves. A device not retired is

@@ -471,6 +471,7 @@ impl InstanceReassembler for WithoutAlias {
                 .with_policy_inputs(PolicyInputSnapshot::new(policy_facts(), policy_resources()))
                 .with_config_manifest(manifest(both_named())),
             added: None,
+            application_id: None,
         })
     }
 

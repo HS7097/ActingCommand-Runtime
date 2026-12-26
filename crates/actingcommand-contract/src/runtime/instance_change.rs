@@ -8,7 +8,9 @@
 //! The shape holds every kind of change (an instance added, removed or changed); which kinds a
 //! Runtime applies, and whether it applies any, is the Runtime's. Workflow #501 E1
 //! (`runtime-client` revision 38): the answer may also be that no instance's part differs and only
-//! the section `external_runners` does.
+//! the section `external_runners` does. Workflow #513 B1-4 (no revision changes): how a Runtime takes
+//! each member of a changed entry ([`instance_member_change`]), the one list the Runtime, the
+//! daemon's reader of the file and the Lab read.
 
 use crate::InstanceId;
 use serde::{Deserialize, Serialize};
@@ -28,6 +30,57 @@ pub enum InstanceChangeKind {
     /// Workflow #501 E1 (`runtime-client` 38): no instance's part differs, and the two files are
     /// equal but for the top-level section `external_runners`.
     ExternalRunners,
+}
+
+/// Workflow #513 B1-4 (`contracts/runtime-interface.md`, "A change of an entry"): how a running
+/// Runtime takes one changed member of an instance's `instances[]` entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceMemberChange {
+    /// In place, whatever the instance does: read at the next decision that needs it.
+    InPlace,
+    /// Only while the instance is quiet: paused at `released`, with nothing of it running, holding
+    /// its device or waiting for it.
+    Quiet,
+}
+
+/// The members of an entry a running Runtime takes in place.
+const IN_PLACE_MEMBERS: [&str; 11] = [
+    "display_layout",
+    "display_safe_area",
+    "execution",
+    "idle",
+    "recovery_ladder_profile",
+    "resource_package",
+    "scheduling",
+    "start_emulator",
+    "start_paused",
+    "stuck_recovery",
+    "stuck_recovery_cooldown_secs",
+];
+
+/// The member of an entry that names its application, which a change takes with the instance's
+/// session closed first.
+pub const APPLICATION_ID_MEMBER: &str = "application_id";
+
+/// The members of an entry a running Runtime takes only while the instance is quiet.
+const QUIET_MEMBERS: [&str; 3] = [
+    APPLICATION_ID_MEMBER,
+    "recognition_package",
+    "startup_package",
+];
+
+/// Workflow #513 B1-4: how a running Runtime takes a change of the member `member` of an instance's
+/// part of the configuration file; `None` for one only a restart takes: every other member of its
+/// entry (its id, its device and its emulator, its device group, its two backends, its adb and tool
+/// settings among them) and its row of `policy.facts.instances`.
+pub fn instance_member_change(member: &str) -> Option<InstanceMemberChange> {
+    if IN_PLACE_MEMBERS.contains(&member) {
+        Some(InstanceMemberChange::InPlace)
+    } else if QUIET_MEMBERS.contains(&member) {
+        Some(InstanceMemberChange::Quiet)
+    } else {
+        None
+    }
 }
 
 /// Workflow #501 E1: the section a change of [`InstanceChangeKind::ExternalRunners`] is of, as the
@@ -92,6 +145,18 @@ impl InstanceChange {
                         .all(|member| of_external_runners(member))
             }
         }
+    }
+
+    /// Workflow #513 B1-4: whether a Runtime applies the change only while its instance is quiet: a
+    /// `change` that names a member taken so ([`InstanceMemberChange::Quiet`]). A caller holds the
+    /// instance before it asks the apply; an apply on one that is not quiet is refused
+    /// `instance_not_quiet`.
+    pub fn needs_quiet(&self) -> bool {
+        self.kind == InstanceChangeKind::Change
+            && self
+                .changed_members
+                .iter()
+                .any(|member| instance_member_change(member) == Some(InstanceMemberChange::Quiet))
     }
 }
 

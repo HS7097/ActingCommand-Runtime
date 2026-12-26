@@ -1147,8 +1147,9 @@ it with the dry run's steps and checks. It applies one change: one emulator or f
 (Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
 `host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
-B1-3a, since 0.12.137) one removed, as "A removal" below says; anything else (a change of an entry,
-no change, an iOS handset, an Android handset the file binds to no device) is
+B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
+0.12.191) one whose entry changed, as "A change of an entry" below says; anything else (no change,
+an iOS handset, an Android handset the file binds to no device) is
 `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
@@ -1279,6 +1280,41 @@ again, so their suspensions stay; the instance leaves what each suspension was c
 store, the ledger's history and the decision memory are not touched, as a restart does not touch
 them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
 of the removed one, a fence included, comes with it.
+
+**A change of an entry** (Workflow #513 B1-4, since 0.12.191; no revision changes, no record kind
+is new). An apply whose file differs from the configuration in use by members of one instance's
+entry, its alias and id as they were, changes the instance where it is: it stays registered, no
+other instance is paused, stopped or touched, nothing is paused globally, and what the Runtime holds
+of it afterwards is what a start of the file would hold. The members fall in three groups:
+
+- taken whatever the instance does, a run reading each at its next use: `start_paused`,
+  `resource_package`, `start_emulator`, `stuck_recovery`, `stuck_recovery_cooldown_secs`,
+  `recovery_ladder_profile`, `scheduling`, `execution`, `idle`, `display_layout`,
+  `display_safe_area`;
+- taken only while the instance is quiet: `application_id`, `recognition_package`,
+  `startup_package`. Quiet is: paused at `released`, no client's reset owed, no contained run, no
+  policy run registered, no lease of it and nothing of it waiting in its device's queue, what its
+  pause holds back too. Otherwise the apply is `instance_not_quiet` naming it, nothing waited for and
+  nothing changed. A dry run never judges quiet;
+- taken by a restart alone, `unsupported_change` naming the instance and each such member by path
+  (`keys`), in a dry run and an apply alike: every other member (`instance_index`, `device`,
+  `device_group`, `touch_backend`, `capture_backend`, `nemu_app_index`, the adb and tool members), the
+  instance's `policy.facts.instances` row, any member of a handset's entry, `application_id` of a
+  member of a device group, and `start_paused` named `true` while the first-start rule was never
+  applied to the instance (a start of the file would pause it). A file that leaves its two backends as
+  they are but over which the backends in effect would be others is refused so too.
+
+A changed `application_id` takes the instance's admission guard, without waiting
+(`instance_not_quiet`), and closes the session the instance still holds, on a dedicated close lease,
+as a pause's hand-back does: the one step of a change that reaches a device, after every other
+refusal and before any record. A lease refused, and a close that leaves its resources unconfirmed
+(recorded, the instance fenced), refuse the change `instance_not_quiet` with that failure as its
+cause. The next session, a person's resume's reconnect first, opens with the new application; the
+application itself is neither stopped nor started. Then the records a start of the file writes: the
+instance's `runtime.instance_bound` for a changed application, then the configuration facts of the
+file that changed; then memory, the file in use, and `command.validated`. From the first record on a
+failure is the Runtime's own and stops it, and its next start of the file reaches the state the apply
+would have left.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,
