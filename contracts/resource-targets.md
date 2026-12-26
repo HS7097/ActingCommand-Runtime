@@ -1148,11 +1148,18 @@ list only when the list's own rule came round.
 Workflow #522 BOOK-B4a-2: in an evaluation given the instance's resource book
 ([scheduling/README.md](scheduling/README.md), "Fact Refresh") a target's inventory and a need's
 holding on a key whose row is in force are its booked value (`goal_records_need` then ends with
-`held_source=book`), and on a key whose row stopped they are pending as a pool so left unread is,
+`held_source=book`; since BOOK-B5-2 the target's own text does too: its item of
+`resource_targets`, a v1 target's `resource_target_applied` or `resource_target_satisfied`),
+and on a key whose row stopped they are pending as a pool so left unread is,
 asked for the same way; a producer whose turns the goal would bound waits for that reading too
 ([scheduling/README.md](scheduling/README.md), "Task Reserves", *Turns a goal bounds, its pool's row
 stopped*). A target on a `static_snapshot` pool, the target view and the targetable lists read a
-stopped key's record as before.
+stopped key's record as before. BOOK-B5-2 (the coordinator's rulings of 12-26 on B5): the Lab's
+`targets`, `goals` and `goals get` therefore read the pool view after their own read and put
+beside the answer, as `pool_books`, what the book makes the scheduler read of each pool the
+answer names ([runtime-interface.md](runtime-interface.md), "The pools of an application", *The
+resource book*); without a book of any the answer is as before, and when that read fails the
+answer stays and its warning says why.
 
 ## Needs computed from the records
 
