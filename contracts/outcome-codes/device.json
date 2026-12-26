@@ -739,12 +739,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "#398 R1 RD-3i: a stream capture backend received no frame encoded after the capture floor (the completion of the last input, or the frame delivered last) within its fresh wait; the step makes no input. Workflow #515 ACIPB-WIRE: also an input of a handset whose touch is ACIPB whose bound screen's width, height or rotation is not the frame's the input rests on, or whose binding no longer held at the press (its layout, its touch device or its generation changed; acipb_problem frame_stale, layout_changed): the frame is no longer the screen, nothing was pressed, and the run ends there (a scheduled rerun starts over on a new frame). Workflow #515 FREE-TOUCH (0.12.175): the screen is the one its session's capabilities answer, and layout_changed a layout or touch device changed at the press; nothing is bound.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An input met a screen that is no longer the frame it was decided on, so the input fails and a run ends there. With acipb_problem frame_stale nothing was pressed; with layout_changed the phone refused a touch, and the gesture may already have pressed. In an outcome only the ACIPB touch of an Android handset gives this code. A scrcpy capture that gets no new enough frame uses the same name inside the device layer, but its failure is reported as capture_backend_operation_failed.",
+      "common_causes": "The width, height or rotation the phone's touch module reports is not the frame's (frame_stale), or the module answered that the screen layout or touch device changed, at the press or during the moves and the lift after it (layout_changed).",
+      "handling": "Do not send the gesture again. Read acipb_problem, take a new frame and decide from what it shows. After layout_changed see first whether the gesture already took effect: neither the value nor the input.failed record, whose effect is indeterminate for both causes, tells a refused press from one refused after it. The Runtime closes the touch session after the failure, so that the phone lets go of a contact still down. If it comes back, find what turns or resizes the screen during the run."
     },
     "device_state_unreadable": {
       "category": "error",

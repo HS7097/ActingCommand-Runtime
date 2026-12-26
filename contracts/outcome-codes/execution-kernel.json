@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution kernel's session registry lock was poisoned by a panic.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not read its session registry because a thread had panicked while holding its lock. Every instance shares that registry, and it stays unusable until the Runtime process restarts. Work that needs a session is not started; a session close can meet it after the close itself ran, and its result is then not kept.",
+      "common_causes": "A panic in Runtime code that held the registry lock, which is an internal defect. A lock that is merely busy never gives this code.",
+      "handling": "Check host_halted. If it is true the whole Runtime has stopped: restart it, then verify that the previous process has exited, that each instance passes its self-check, and what became of any input in flight before repeating it. A read-only observation whose capture meets it fails alone, and so does a monitor probe of an instance that is alone on its device. The probe of an instance that shares its device with others stops the Runtime at once, when its session is closed after the probe, unless a lease of its own holds the device. Where the Runtime still runs, the next application command, run capture or lease end stops it, so give it no more work and restart it. Keep the record of the panic and report it as a Runtime defect."
     },
     "execution_session_spawn_failed": {
       "category": "error",
@@ -94,12 +94,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's worker thread could not be spawned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The operating system refused the worker thread of a new execution session, so no session was opened for the instance. No backend was opened and nothing was sent to the device. Sessions already open are not touched by the refusal itself.",
+      "common_causes": "The host had no memory or no thread left for the Runtime process when an instance's first capture, input, application command or connection preparation opened its session.",
+      "handling": "First find out whether the Runtime stopped: a run's capture, a scheduled run, or work the Runtime started itself (a startup package's run, the application stop of a recovery ladder or of an idle action) that meets it stops the whole Runtime, and every later request then answers runtime_halted. In that case free memory or threads, restart, and verify ownership and the instances' self-checks before new work. Otherwise only this one input or application command, sent by a client or by its direct run, or this observation or monitor probe failed, or this instance's self-check did and the instance stays unavailable until one passes: free memory or threads, then repeat that one step. host_halted tells the two apart, except on the receipt of a direct contained run, where it can only mark how severe the failure was for that run."
     },
     "execution_session_panicked": {
       "category": "error",
@@ -274,12 +274,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An execution session was retained at kernel close because resource-close authority or completion was not established.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not confirm that something it had opened was closed: an instance's session at the Runtime's shutdown, or an application's last live-view stream. At the shutdown the session is left unclosed, the shutdown ends with a failure and the owner record says unconfirmed. For a stream, no new one is opened; the application's own session and work are not touched.",
+      "common_causes": "At the shutdown: the host's close of that session was refused or failed before it began. For a stream: adb did not answer, or the process that runs the stream's server was not seen to end.",
+      "handling": "At the shutdown (operation close_execution_kernel): read the failure recorded before it for why the close did not begin, and make sure the old Runtime process has exited before the next start, which is refused with owner_conflict while that process still holds the owner file. After the start, verify that instance's self-check. In a live_view_stream_failed line: nothing for a single line, since the Runtime tries the rest again before it opens the next stream; if it repeats, check that adb on this host answers."
     },
     "execution_endpoint_rebind_session_open": {
       "category": "error",
@@ -494,12 +494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The execution session's capture backend failed to close.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A session's separate capture backend returned an error or panicked while it was being closed. Its helper process, worker or connection may still be running. The input backend's close is tried on its own, and a paired Nemu session has a code of its own.",
+      "common_causes": "A helper process or worker of the capture did not stop within its bound, a socket or an adb port forward could not be released, or the close panicked.",
+      "handling": "Read the device cause and whether resources were left unconfirmed. If they were, the host fences the instance (instance_resources_fenced), and only a passing self-check lifts that: the recovery ladder's, a recheck's, or a person's resume, emulator start or restart, or self-check. Do not use the device another way before it. If they were confirmed released, only the work that met the failure is affected, with two exceptions: an application command closes this backend before it is sent, and a failure there fences the instance in the same way; and a connection preparation that meets it fails its self-check, so the instance stays unavailable until one passes. When removing the instance while the Runtime runs left them unconfirmed, host_halted is true and the whole Runtime has stopped: restart it, then verify that the instance is gone and nothing of the old process holds its device. At a shutdown, verify that the old process has exited before the next start."
     },
     "nemu_input_frame_source_missing": {
       "category": "error",
@@ -854,12 +854,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package was not admitted for a containment reason without a specific code.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The kernel could not load the task package, for a reason that has no code of its own. No task was prepared from it, and this load sent nothing to the device.",
+      "common_causes": "In a source package (a directory, or a .json or .zip file that holds the same content), a task file breaks a rule the compiler checks, for example a page with neither an anchor nor a page rule, a game or server_scope that does not match control.json, a timeout_ms or max_steps out of range, an unknown resource id, or a missing template file. In any package, a file is missing, does not parse or conflicts with another (for example, manifest and control name different entry tasks), or the recognition pack, the page set or the task's error_pages break their rules. The package may also hold an executable or script file; a ZIP may be damaged, over its size or entry limits, or hold a duplicate or escaping entry.",
+      "handling": "The Runtime's refusal names no file. Run package check on the same package path: its message carries the loader's own text, which says what was refused and, where one file is at fault, which file. Correct the package and check it again before using it; an unchanged package is refused every time."
     },
     "contained_task_vision_provider_missing": {
       "category": "error",
@@ -974,12 +974,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's control document breaks a rule.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The package's control.json or an operation's expect_after timing breaks a kernel rule, or a declared capture interval is above the configured ceiling. The package was not admitted, or the run or entry check stopped before its first capture.",
+      "common_causes": "In control.json: a missing schema_version, package_id, execution_mode or resolution, an unknown schema_version or execution_mode, a blank identity member, a timeout, capture interval or max_steps of zero or over its limit, a stability_termination that does not fit the mode, the step limit or the resolution, a prerequisite_package_id that is invalid, or that member or store_update in a mode that takes none. In the task file: no single named entry_page (any does not count) although control.json of a navigable_route package names a prerequisite_package_id, or expect_after.timeout_ms or interval_ms of zero or over 1800000. At a run: an interval above execution.capture.max_interval_ms.",
+      "handling": "The refusal often names no member. If package check refuses the package too, correct control.json, and if that is sound, entry_page and each operation's expect_after.timeout_ms and interval_ms in the task file. If package check admits it, compare capture_interval_ms and every expect_after.interval_ms with execution.capture.max_interval_ms, which package check does not read; lower the interval or raise that setting. Do not run the same package again unchanged. An input sent earlier by a prerequisite package of the same run stands."
     },
     "contained_task_resolution_invalid": {
       "category": "error",
@@ -1442,12 +1442,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #390 OUT-2: a member of a task's designated effect set (pack_operation_id) takes its repeat cap from the instance fact fact_key, and before the run's first step the fact gave no cap: the runtime had no fact snapshot for the run or one of another game or server (no further value), the fact was unreadable (unknown_reason: missing, expired, not a scalar, not an integer), or its integer was outside 0 to limit_count (count). No input was made. Workflow #477 LR-1: so does a linear press step whose count reads fact_key. Workflow #506 S1 (since 0.12.106, contracts/linear-steps.md \"A bounded loop\"): so does a policy dispatch's run of a linear_steps package with a loop, whose rounds in effect it reads before the run's first capture (pack_operation_id the loop's first): session.dispatch.schedule.run_cap held in the snapshot and unreadable as above, or session.dispatch.schedule.spend_bounded held and not a usable Boolean (unknown_reason as for a cap, fact_expired or fact_not_scalar among them, and type_mismatch for a value that is not a Boolean), or a policy dispatch whose runtime gave no snapshot (no further value). A key the snapshot does not hold is not this code: it leaves the rounds to the next row of the loop's table.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A run could not read a usable value for a repeat cap, a press step's count, or the spending bound of a loop or a maximum press. It ended before the package's own first step; layers run before the package may already have sent input.",
+      "common_causes": "The fact named by fact_key is missing, expired, not a scalar, of the wrong type, or outside 0 to limit_count. Without unknown_reason or count, the run had no fact snapshot, or one of another game or server. For a loop or a maximum press only a policy dispatch reads its keys, and a key it does not carry is not this failure.",
+      "handling": "Check pack_operation_id and fact_key. With unknown_reason, refresh or correct that value; with count, compare it with limit_count and correct its source; with neither, compare the instance's configured game and server with the package's, or, for a replay with --facts, those of the instance the facts file was read from. A session.dispatch key comes from the run's own dispatch, given values or defaults, not from stored facts, so correct the rule or start the run by policy. Never take an unread limit as zero or unlimited."
     },
     "contained_task_variable_value_missing": {
       "category": "error",
@@ -1484,12 +1484,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task package's resource reading declaration or value is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A package's declared readings, adjustments, field lists or read_list steps do not fit its recognition targets, pages, layouts or scan rules. Admission refuses the package before any run, so no fact is written.",
+      "common_causes": "A reading or amount target locates text or is marked personal; a when_seen check is repeated, is not named by the mark's page or cannot change the reading; a read_list step's scan does not decode, for example an unknown or mistyped member inside its end; that scan breaks a limit or seeks a page; or the step declares others: pass_over over a picture pool that has no entry marked other. An undeclared page or target reaches this code only in an assembled package; most other malformed declarations are refused earlier as resource_declaration_invalid.",
+      "handling": "Read the refusal's detail, <id>:<reason>, which the Runtime receipt and actinglab package check both give. It names the reading, adjustment, list or operation and the rule; read_list/scan reasons are about the scan's steps, bounds, settle, track or checks; a reason of read_list alone means that the step's read_list object did not decode, so look inside its scan for an unknown or mistyped member. Correct that entry, its target or its layout and check the package again. Resending the unchanged package gives the same refusal."
     },
     "contained_task_linear_invalid": {
       "category": "error",
@@ -1504,12 +1504,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A linear-steps task program breaks a rule.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A linear_steps package breaks a rule of its step plan, or declares a transition.interval_ms above the ceiling of the Runtime, or of the offline replay or dry run, that runs it. Admission refuses the first before any run; the second fails a run before that package's first capture.",
+      "common_causes": "The steps do not lead from entry to target one after another, max_steps differs from the number of operations, the task uses a member a step plan does not take, such as recovery, when or max_runs, or a loop, again, external, select or optional step breaks its own rule. A scheduling_outcome mapping may also name a page on the path or the wrong key for an on_empty page.",
+      "handling": "If runtime_code is package_invalid, run actinglab package check on the package: its message gives reason= and, where one is at fault, operation=, which the receipt does not carry. Correct the member that reason names; for terminal_page, ending_page and select_on_empty_terminal that is the scheduling_outcome mapping, while select_on_empty_target says that the on_empty step's page is the task's target page, which no mapping cures: drop that on_empty or let the steps end on another page. If a started run failed with backend_operation_failed, the package check passes: compare each transition.interval_ms with execution.capture.max_interval_ms, then lower the interval or raise that setting. An offline replay or package dry-run holds every interval to a fixed 60000 ms, so there only a lower interval helps."
     },
     "contained_task_select_invalid": {
       "category": "error",
@@ -1524,12 +1524,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's declaration or candidate layout is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A select step, or an expect_identity that reads its choice back, breaks a rule about its layout, scan, confirmation or empty end. Admission refuses the package before any run. An offline scan replay also reports it when the named operation is no select step or the given scan does not fit, and a recording's self-test when the policy the Lab wrote for it breaks a rule.",
+      "common_causes": "A scan's geometry, bounds, settle time or tie-break order breaks a limit; on_empty or a loop's first select has a policy whose mode is not none_allowed, or on_empty has no scheduling_outcome; or confirm, track_px, seek, others or expect_identity does not suit the layout. In an assembled package the recognition pack may lack the layout, or lack a click's guard target while it declares target_consensus.",
+      "handling": "For a refused package, run actinglab package check on it: its message names the operation and the rule, which the Runtime receipt does not carry. For mode, tie_break and upper_bound rules correct the policy document; for on_empty also the scheduling_outcome; otherwise the step, its scan or its layout. If the message names only a target, restore that target in the recognition pack. Then check the package again. For a refused scan replay the package itself was admitted and its check passes: name a select step with --select, or correct the scan in the --scan file against that step's layout and policy. In a recording's self-test the policy tried is the Lab's own: report a Lab defect. If a started run reports this code, treat it as a kernel defect: keep the evidence and check earlier effects before anything else."
     },
     "contained_task_select_policy_missing": {
       "category": "error",
@@ -1606,12 +1606,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task reached a step that only a scheduler-backed runtime can run. Workflow #469 V0 (since 0.12.62): failure_code, when present, is the code of the failure whose decision asked for the recovery, and confirmation_problem, when that failure was a confirmation failure, what the program saw there.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A retryable operation that declares on_error: return_home failed, and the run ended because it cannot carry out that return home itself. No return home ran for it and no successor run was started.",
+      "common_causes": "The operation used up its attempts without reaching its destination page, reached a declared error page after an input, or was stopped before the input of a later attempt because a check refused it or itself failed, as when the vision provider fails or a select step has too little time left to sample. The code would also cover a pause for a person once the run's recovery is used up, but no run of this build reaches that: each starts with its one recovery unused, and a spent step budget has its own code.",
+      "handling": "Read failure_code, when present, for the failure that asked for the return home, and follow that code; confirmation_problem, when present, says what the screen showed. After an unconfirmed page, a declared error page or a refused guard, correct that operation, its guard or its pages; a failed vision provider or too little time to sample is not cured there. Assume the operation sent its input at least once and check the current screen before another run. Nothing in the Runtime picks up the suggested return home, and the default recovery ladder does not start for this code; a scheduled task runs again only as its rule's failure handling allows."
     },
     "contained_task_step_budget_exhausted": {
       "category": "error",
@@ -1770,12 +1770,12 @@
         "request_id": "optional",
         "layer_outcome_key": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A package's entry (a linear_steps package's first page, a navigable_route package's entry page or entry page set) was not seen within its step timeout after its prerequisite package ran. Workflow #411 B39 (A part): layer_outcome_key is the outcome key of the scheduling outcome mapping the prerequisite layer's run ended on, when its final page is a terminal page of one of its package's mappings.",
-      "common_causes": "The prerequisite package a package declares (prerequisite_package_id) ran and ended, and the package's own entry page then did not pass within its step timeout: the prerequisite ended on another page than the one the package starts from (layer_outcome_key names the mapping key it ended on, when it ended on a mapped page), or that page's targets did not match.",
-      "handling": "Compare the prerequisite's final page (the run's task.entry_preflight records: actinglab events --run <run_id> --event-type task.entry_preflight --detail payload) with the page the package starts from: the two packages must meet on that page, and whichever does not is its author's to fix. The default recovery ladder does not start for it (exclude_codes contained_task_prerequisite_*)."
+      "description": "After a package's declared prerequisite package ran to its end, the package's own entry page was not recognized before its step timeout ran out. The package itself did not start. layer_outcome_key, when present, names the outcome key the prerequisite ended on.",
+      "common_causes": "The prerequisite ended on a different page than the one the waiting package starts from, the screen was still changing when the wait ended, or the entry page's recognition targets did not match the screen.",
+      "handling": "In the run's task.entry_preflight records compare the prerequisite's final page with the entry pages the waiting package requires, together with layer_outcome_key when present; the two packages must meet on one page, and the one that does not is to be corrected. The prerequisite has already run and may have sent input, so check the current screen before another run. By itself this code starts no recovery ladder. But a scheduled run that ends with it failed at its entry: when the instance is already blocked, or another of its tasks failed at its entry not long before and no run got in since, the instance is blocked and that block's recovery ladder may then act on the device and name this code as its trigger. A direct run starts none. It does not come from navigation: a run that navigates and still misses its entry ends with contained_task_navigation_entry_unconfirmed."
     },
     "contained_task_return_home_entry_unmatched": {
       "category": "error",
@@ -1915,12 +1915,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained task input lies outside the frame. Workflow #392 DA-3 (model 392 v1.2 §6.2, §9.3): also an input point that, mapped to the device frame, lies outside the device frame or outside the device box its input box maps to; the point is never clamped and no input is sent.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A point or box a package declares, or a point about to be sent, lies outside the coordinates allowed for it, and it was refused instead of being moved inside. At package admission nothing has run yet; in a run, a Lab operation or a recorded press that input is not sent.",
+      "common_causes": "At admission: an operation's click point, click box or drag boxes, or its guard's expected_rect, reach past the task resolution. In a run: a drag or page-flip box that the scan of a select step or of a list reading declares (advance, reposition), or the end of such a drag's brake, lies past that resolution, which admission does not check; or a tap box taken from a found target with its offset, or from a chosen candidate, reaches past it. When an input or a recorded press leaves for the device: the display mapping puts the point outside the device frame or outside the box it belongs to.",
+      "handling": "If a package check or a denied run gave it, there is no frame or mapping to look at: compare every operation's points and boxes, and every guard's expected_rect, with the resolution the package declares, correct the package and check it again. An operation with no click of its own can be refused for its guard's expected_rect. If a run, a Lab operation, a recorded press or an offline replay or list check gave it and the step scans a list, first compare the boxes of its scan's advance and reposition, and the cross_px of a drag's brake, with the resolution the package declares, and correct the scan; a package check does not find these. Otherwise compare the point, the found target and its offset with the size and mapping of the frame it was decided on. Earlier inputs of the run may have been sent, so check the screen before running again."
     },
     "contained_task_recognition_conflict": {
       "category": "error",
@@ -2354,12 +2354,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S3 (contracts/linear-steps.md, \"External steps\"): the result: the process of a linear_steps external step did not exit by itself within the step's max_ms (timeout_ms); the runtime ended it and every process it started, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner. The operation: the run ends there; its class is environment_fault, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again.",
-      "common_causes": "The program waited for something that did not come (a screen it did not know, an answer from elsewhere), or the step's max_ms is shorter than the work takes.",
-      "handling": "Look at what the program did in the run; raise the step's max_ms, below the task timeout, when the work takes longer."
+      "description": "An external step's program had not exited when the step's time limit came, so the Runtime ended it and every process it started. What the program did to the device before that is not known. The process tree was confirmed ended, no task.effect_completed was written and the run fails at this step. A run with no time left for the program ends this way too, without starting it.",
+      "common_causes": "The program waited for a screen or an answer that did not come, or its work takes longer than the limit. The limit is the least of the step's max_ms, the runner's max_ms in the external_runners configuration and the run's time left less 5 seconds.",
+      "handling": "Do not start the step again before you know what the program did. A scheduled task is rerun by itself and starts the program again, so pause the instance first when a second pass could do harm. Read external_result on the run's task.failed record: without a handshake the program was never given the device; a proxy program's inputs are the run's own input records; a lent program acted by itself, so look at its error output and a new frame. Then raise the limit that was too short. timeout_ms is the step's max_ms, which is not always the limit that applied; the step's max_ms must stay below the task timeout."
     },
     "external_run_exit_nonzero": {
       "category": "error",
@@ -2425,12 +2425,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "Workflow #501 S4 (contracts/linear-steps.md, \"External steps\"): the result: while the process of a linear_steps external step ran, the system's wait for its exit, or the read of what it wrote to its standard output, failed; the runtime ended it and every process it started and confirmed none left, and no effect completion is written; detail operation=<id> runner=<id>, pack_operation_id the step, external_runner the runner; Workflow #501 S4 fix round 1: external_run_stage which of the two (wait, read; Workflow #501 P2: write, the write of an answer to a proxy program's request on its standard input, the program still running 2 s after it failed, since 0.12.169: one that exits within them ends the step with its exit, its code kept, and a refused answer it does not take leaves the step's own end), os_error the system's error number when it gave one, else io_kind the kind of the pipe's failure when it gave one. The operation: the run ends there; its class is environment_fault, which no task-stage trigger of the shipped recovery ladder names; the failure does not accumulate toward a pause, and a later run starts the step again. A tree that could not be confirmed empty is external_run_tree_unconfirmed instead.",
-      "common_causes": "The system refused a wait on the process or a read of its pipe (resources exhausted, the process's handle invalidated).",
-      "handling": "Look at the daemon's log and the host's resources at the time; the next run starts the step again."
+      "description": "The Runtime could no longer wait for an external step's program, read its output or write it an answer, so it ended the program and all it started. What the program did to the device before that is not known. external_run_stage says which of the three failed. The process tree was confirmed ended, no task.effect_completed was written and the run fails at this step.",
+      "common_causes": "wait or read: the system failed the call on the process or its output pipe, for example with its resources exhausted. write: a proxy program stopped taking answers on its standard input and was still running 2 seconds later.",
+      "handling": "Do not start the step again before you know what the program did. A scheduled task is rerun by itself and starts the program again, so pause the instance first when a second pass could do harm. Read external_result on the run's task.failed record: without a handshake the program was never given the device; a proxy program's inputs are the run's own input records; a lent program acted by itself, so look at its error output and a new frame. Then use external_run_stage with os_error or io_kind: for write find out why the runner stopped reading its input, for wait or read check the daemon log and the host's memory at that time."
     },
     "contained_task_input_stability_unconfirmed": {
       "category": "error",
@@ -2571,12 +2571,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.90",
-      "description": "Workflow #503 LIST-A: a read_list step that declares others pass_over read its list, whole or not, and passed over count positions (0 included): each a card whose name the identity mapping read, with at least its confidence floor, further than max_distance plus minimum_margin from every alias of every wanted key, on every viewport that read it. reading_id is the operation's id and fact_key the list's key; no card's text is written. Written as a recognition error row of the task diagnostic, without a target, on the frame the list was observed on (the frame its end check passed on for a whole list, the step's last viewport for a miss, whose warning row follows it); nothing else of the run changes. Workflow #482 K1-L (since 0.12.112): when count is above 0, passed_over_positions names each position passed over, in first-seen order, by numbers only: the coverage viewport that first read it (viewport_index) and its index in first-seen order (position_index), as the Lab's offline check of the list names a position; a reading that declares passed_over_fact_key also writes count beside its list read whole, as an instance fact of that key (contracts/resource-readings.md, \"How many were passed over\").",
-      "common_causes": "The list screen shows cards of items the reading does not want, which is what the member is for.",
-      "handling": "Nothing is needed. A count larger than the cards the screen shows of unwanted items may mean a wanted name is read wrong, far from every alias, every time, which reads its item as 0 at every run. The count is the sign to look; the Lab's offline check (actinglab package list-check, since 0.12.91) then shows, over saved frames of the step, each passed-over position with the text it was read as and its distance to the nearest wanted name: add an alias for the misreading."
+      "description": "A read_list step that declares others: pass_over finished its scan and notes in count how many list positions it passed over, 0 included. It is a note, not a failure, and is written whether or not the list was read whole. reading_id names the operation and fact_key the list's key; when count is above 0, passed_over_positions gives the first 64 positions by number.",
+      "common_causes": "The list screen shows cards the reading does not want: each read of such a position, on every viewport that read it, was a confident reading far from every wanted name or, in a list that knows its cards by picture, matched a picture its layout marks other clearly better than every wanted one. A position that could not be read is not counted here; it makes the list a miss. A wanted item that is misread the same way every time, as something far from its names or as such an other picture, is counted too.",
+      "handling": "Normally nothing. This note does not say that the list was published: a list that gave no reading has its own contained_task_resource_reading_unresolved row after it. If count is larger than the number of unwanted cards on the screen, or a wanted item unexpectedly reads 0, first check that the screen showed the right tab and filter; then run actinglab package list-check over saved frames of the step, which shows what each passed-over position was read as, and add the missing alias to the package or, for a list read by pictures, correct the entry of its picture pool or that entry's color check."
     },
     "contained_task_list_reading_unresolved": {
       "category": "error",
@@ -2929,12 +2929,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A select step's selection policy evaluation failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A select step's policy could not be evaluated, or its decision could not be put into a record. The attempt tapped no candidate; a select over a scan may already have moved the list. If it arises on the frame that confirms a chosen candidate, the first decision stays recorded and its confirmation carries this code.",
+      "common_causes": "The policy's weights and values may overflow a 64-bit score (arithmetic_overflow), or any integer in the instance's facts, read by the policy or not, may lie beyond 9007199254740991 in size (integer_out_of_range). A missing shared table is not a cause: a run's preparation, replay and package dry-run refuse it earlier as standard_pack_table_missing.",
+      "handling": "Read the failure detail; a refusal of the evaluator that inputs can cause starts with one of those two names. For an overflow correct the policy's numbers in the package, for an integer out of range correct the source of that fact. The same inputs fail again. Any other detail, such as a chosen candidate without a score or position, or dangling_reference for a table, means an internal invariant broke: keep the evidence and report a defect. After a scan, check the list's position before another run."
     },
     "selection_not_selected": {
       "category": "error",
@@ -3308,12 +3308,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scan dry run over a saved frame sequence needed a frame the sequence does not hold: a corrective or rewind move (stage), or a capture after its last frame. The dry run fails; it never passes without the frames.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline replay of a scan needed a frame its saved sequence does not hold, so the check failed without a decision or list. Either the scan wanted another capture after the last frame, or it needed a rewind to the list's start or a correcting drag back, for which a forward sequence has no frames. stage is there only when a move was refused: select_scan_start or select_scan_align in a select's scan, read_list in a list reading. When the frames ran out there is none. Nothing was sent to a device, and a running task does not report this code.",
+      "common_causes": "Captures were left out of the sequence, for example the repeated captures by which a viewport settles or those at the end of the list. Or the first frame does not show the start of the list, or two viewports leave a gap between them.",
+      "handling": "Check stage. Without one, compare the sequence with the captures one forward run of the scan takes and supply all of them in order, from the step's first frame until the scan ends, with the repeated captures of each viewport. With one, the scan needed a rewind or a correcting drag, so this sequence cannot be replayed; record one that begins at the start of the list and leaves no gap between two viewports. Do not read the failure as a verdict on the package."
     },
     "selection_result_blocked": {
       "category": "error",
@@ -3405,12 +3405,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.111",
-      "description": "Workflow #482 K1-S1: the result: a select step that declares others pass_over (pack_operation_id) recorded its decision; the operation: judging which of its unknown instances were names out of its dictionary. count is how many cells it passed over (0 included): each an actionable cell whose name the identity mapping read, at or above its confidence floor, further than max_distance plus minimum_margin from every alias of every key, on every viewport that read it. Each is named in passed_over_slots (a single-frame select's slot, slot_index) or passed_over_positions (a scan's position, position_index, and the coverage viewport that first read it, viewport_index), with selection_blocking where the decision did not stand by it: unknown_instances for an empty or insufficient decision (a passed-over cell stays an unknown instance), outranked_possible for a selected decision it might outrank, its upper bound taken over every key but the chosen one. No text read. Written as a recognition error row of the task diagnostic, phase select, without a target, after the step's task.selection_evaluated record, on the frame the run captured last; not written for a run-ending record. No ledger record.",
-      "common_causes": "The step's page showed a card whose name the package's dictionary does not hold, a new name for example, or a name read so wrongly that it lies far from every alias.",
-      "handling": "Nothing is needed when the step selected. When selection_result_blocked followed, the cells marked selection_blocking are the ones that kept the decision from standing: read their name in the step's frames and add it to the layout's identity entries (or as another entry) in the package."
+      "description": "A select step that declares others pass_over (pack_operation_id) recorded a decision, and count says how many cells it passed over, 0 included. A passed-over cell is an actionable one whose name was read clearly and is far from every name in the step's dictionary; over a scan, on every viewport that read it. A cell whose name was unread, uncertain or close to a known name is not counted and can still block the decision. passed_over_slots or passed_over_positions lists the cells, each with selection_blocking if the decision did not stand because of it. This is a row of the run's task diagnostic, not a failure, a tap or a ledger record; it holds no text read.",
+      "common_causes": "The step's page showed a name the package's dictionary does not hold, a new one for example, or a known name was read so wrongly that it lies far from every alias. A count of 0 means only that no cell was passed over, not that every name was read.",
+      "handling": "Nothing is needed when the step selected, or when it ended normally on its passed_over_key, whose cells carry selection_blocking too. When selection_result_blocked followed, the cells with selection_blocking kept the decision from standing: read their names in the step's frames, and add a name the step should know to the layout's identity entries in the package. If no cell is marked, or that failure counts more unknown instances than this row marks, other unknown candidates may have blocked it: the step's task.selection_evaluated record shows whether their name, another reading or a fact the policy reads is what is missing. The step's own result is in that record, not in this row."
     },
     "ocr_fields_missing": {
       "category": "error",
@@ -3866,12 +3866,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An offline select step's confirmation frame is missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline simulation was due to repeat its previous image but had kept none, so it stopped without a decision. No device was involved.",
+      "common_causes": "A press count or a designated effect cap of the package reads an integer package variable, by a fact_key of the form session.dispatch.parameter.<name>. One that reads an instance fact or run_cap has no value in the simulation and is refused earlier as contained_task_designated_effect_cap_unresolved. Reading it makes the simulation repeat the previous image at the next capture, but it keeps an image only for a package with a select step, and only after a first capture. The confirmation of a select step itself always has one.",
+      "handling": "Adding images does not help: the same package stops at the same place. Use actinglab replay with the saved frames, and the same --variable values, to see the run. Report it as a defect of the offline simulation, not of the package."
     },
     "offline_simulation_frame_copy_failed": {
       "category": "error",
@@ -3966,12 +3966,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained page observation package's resources are invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A Lab observation or operation was refused because its package loaded but its targets or clicks cannot be used to read a page. The request captured nothing and sent no input.",
+      "common_causes": "The request names a target that the recognition pack lacks or that is click-only. Or a page operation has no click; or the click of a navigation edge, page operation or control point cannot be read, for example because it has no kind or its box no size, reaches past the coordinate space, is a drag or long press of 0 or more than 600000 ms, or follows an undeclared target; or a candidate layout names a page the page set lacks. Missing resource files and out-of-range sample counts are refused earlier.",
+      "handling": "Read the failure detail, which says which check failed; declared action geometry invalid stands for a box outside the space and for such a duration alike. A realtime declaration's detail gives only this code: observe the same package with the declaration's click targets as --targets to see the check. Correct the requested target, or correct the click, target or layout in the package source and rebuild it. The same request with the same package is refused every time. The Lab command line may show this code inside a package_invalid message, and a realtime declaration inside realtime_declaration_invalid."
     },
     "observation_frame_invalid": {
       "category": "error",
@@ -4006,12 +4006,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained page observation fact could not be encoded within its budget.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An observation was refused because its required evidence exceeded a size limit or a click box has no valid coordinates. No page projection was returned; this does not say that the page did not match.",
+      "common_causes": "The matched page's candidate sets, or the samples that a package with target consensus takes over all its pages, are too many or too large for one observation. Otherwise a click box has a negative coordinate: declared so in the package, on any page or control point (all are checked when the package is loaded, before any capture), or an offset that reaches left of or above the frame from where its template matched.",
+      "handling": "Read the cause text in the ledger's failure record for this request_id. In the package, reduce the matched page's candidate features, or the consensus samples that targets on any of its pages take, or correct the click or offset. Only this request fails. With receipt_state denied nothing was captured or pressed. observe never sends input, so it can be repeated once the package is corrected. A Lab do can fail here after its press: read its recorded input result and the current screen, and do not repeat the do to get a reading. A realtime control that had already pressed ends realtime_unconfirmed with this code as its cause."
     },
     "observation_projection_failed": {
       "category": "error",
@@ -4026,12 +4026,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A contained page observation could not be projected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The page was evaluated, but the projection of its elements, targets and values was refused. No page projection was returned.",
+      "common_causes": "In this build only size limits reach it: more than 4096 entries together (the matched page's actions and targets, all control points, and one value entry for each target evaluated on the frame, on any page, plus one for each of its declared fields), or a page id and window declaration that alone exceed 32 KiB. A projection that is merely long is shortened and marked truncated instead.",
+      "handling": "Read the cause text in the ledger's failure record for this request_id. For the entry limit, reduce the targets that all the package's pages evaluate and their declared fields, or the control points and the matched page's actions; for the byte limit, shorten the page id or its window's scope and source text. Any other text means a check that package admission or page detection makes first did not hold: keep the evidence and report a defect. Only this request fails. observe sends no input. A Lab do can fail here after its press: read its recorded input result and the current screen, and do not repeat the do to get a reading. A realtime control that had already pressed ends realtime_unconfirmed with this code as its cause."
     },
     "earlier_target_failed": {
       "category": "info",
@@ -4406,12 +4406,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An environment detection result carries an undeclared key.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "env resolve was asked for an environment key that the detector named by --task does not declare; a blank key counts as one. No resolved output is returned and the stored detection result is unchanged. No answer or record of this build carries this code itself: env resolve answers validation_failed with a message that names the key and the detector.",
+      "common_causes": "The key given by --key or in a {env:<key>} marker is misspelled, empty or padded with spaces (the match is exact), or another detector declares it. session recover does not reach this check: it first selects a detector that declares every key of the pack and answers validation_failed when that selection fails.",
+      "handling": "Compare the key in the message with the keys the named detector declares in the env detection catalog of the resource root, then correct the key and run the command again. If another detector declares the key, first run detect with that --task and a current frame as --scene, then run env resolve with the same --task: each instance keeps one stored result, so the new one replaces the present detector's. A key added to the catalog needs a new detect first, because the stored result no longer matches the detector. If this code itself appears in an answer or a record, an internal mapping is broken: keep the evidence and report a defect, do not retry, and infer nothing else from it."
     },
     "recognition_sample_budget_invalid": {
       "category": "error",
@@ -4429,12 +4429,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Admission refused a task package whose declared sampling needs more time (required_ms) than the smaller of its step and task timeouts (limit_ms); pack_operation_id names the operation when one operation exceeds it. It is a suspend code by default: the Runtime suspends the task package until its content or the Runtime build changes (contracts/policy-suspension.md). Not a recovery ladder trigger. Workflow #469 V0 (since 0.12.62): its class is declaration_error, decided from the declarations without looking at the screen.",
-      "common_causes": "A package written for an older kernel whose budget rule was looser; a package whose consensus or candidate sampling declarations outgrew its timeouts.",
-      "handling": "Raise the package's step or task timeout, or reduce its declared sampling, and replace the package; the suspension lifts when its content hash changes."
+      "description": "Admission refused a task package: its declared recognition work needs required_ms, more than limit_ms, the time limit it has to fit in. The check reads only the package's declarations, so no step of the refused package ran. pack_operation_id names the operation that does not fit; it is absent when the entry wait, or the recognition of a page graph's whole page set, does not fit. By default this is a suspend code (scheduling.pack_admission.suspend_codes): when it refuses a scheduled run's own package in its preparation, or a bound package in the check after start (also made for a new game an added instance brings), the Runtime suspends that package, and every task bound to it is deferred on every instance until the package's content hash or the Runtime build changes. A prerequisite or return-home package refused in that preparation refuses the run and is not suspended by it.",
+      "common_causes": "The declared timeout_ms of the recognition targets, times their samples and, for a select step or a list reading, times the slots or instances its candidate layout reads (counted even without declared samples when the layout reads an identity or a number), plus the waits between sampled frames, add up to more than the step or task timeout, the operation's own wait timeout, or a scan's max_ms. A package that an older kernel admitted can also fail a check a later kernel added.",
+      "handling": "Do not retry the same content: it is refused again. Compare required_ms with limit_ms and find the operation by pack_operation_id when present. In the package, reduce the targets' timeout_ms, the samples, the sample interval, or the candidate layout's slots or max_instances (which counts only up to what its provider_evaluations allow), or raise the timeout or max_ms they have to fit in, and replace the package. A changed content hash lifts the suspension when a task of the package is next due, without a restart; confirm with actingd suspended. When the code is the cause of resource_package_invalid, actingd does not start until that instance's resource_package is fixed."
     },
     "contained_task_feature_locked": {
       "category": "warning",

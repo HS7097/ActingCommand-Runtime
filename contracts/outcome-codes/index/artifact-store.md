@@ -7,9 +7,9 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
 | `artifact_cleanup_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact cleanup failed. |
-| `artifact_collision` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact collision. |
+| `artifact_collision` | error | none | 0.12.0 | active | settled | written | A file already stood where the store was about to write or rename an artifact, so the store left that file alone. |
 | `artifact_directory_failed` | error | none | 0.12.0 | active | settled | written | The store could not create the folder an artifact's object goes into, so that object was not published. |
-| `artifact_hash_mismatch` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact hash mismatch. |
+| `artifact_hash_mismatch` | error | none | 0.12.0 | active | settled | written | Artifact bytes did not match the length or SHA-256 recorded for them, so the store did not accept them. |
 | `artifact_issue_failed` | error | none | 0.12.0 | active | settled | written | The store could not issue the identity of a new artifact, or refused to open a stream without a positive creation time, so it published nothing and the ledger… |
 | `artifact_issuer_failed` | error | none | 0.12.0 | active | settled | written | The store could not set up its identifier issuer, either while opening or at the end of a verified read, after the bytes had already matched their reference;… |
 | `artifact_kept_walk_failed` | error | none | 0.11.5 | active | settled | written | The store could not scan the kept frame folders for a lookup or listing. |
@@ -20,11 +20,11 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `artifact_read_budget_exceeded` | error | none | 0.12.0 | active | settled | written | A read of stored material did not finish checking the object within its fixed four-second budget, so the reader returned no bytes. |
 | `artifact_read_material_limit` | error | none | 0.12.0 | active | settled | written | The complete-buffer reader would reject a size or capacity beyond its allowed bound. |
 | `artifact_restore_budget_exceeded` | error | none | 0.12.0 | active | settled | written | Offline restore reached its shared deadline while checking or copying an artifact. |
-| `artifact_root_failed` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact root failed. |
+| `artifact_root_failed` | error | none | 0.12.0 | active | settled | written | The store could not create its root folder or resolve the root's real path, so it opened or read nothing there. |
 | `artifact_sync_failed` | error | none | 0.12.0 | active | settled | written | The store failed to sync a staging file before publication. |
 | `artifact_use_lock_failed` | error | none | 0.12.0 | active | settled | written | The store could not open or take the use lock that protects an artifact's file, so it did not write, read or delete that artifact. |
 | `artifact_use_lock_missing` | error | none | 0.12.0 | active | settled | written | A check after opening an artifact's use lock found no lock file handle, so the write or deletion it guards would not have happened. |
-| `artifact_writer_poisoned` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports artifact writer poisoned. |
+| `artifact_writer_poisoned` | error | none | 0.12.0 | active | settled | written | The store's writer lock was poisoned by an earlier panic, so the store published nothing for this write. |
 | `capacity_admission_already_installed` | error | none | 0.12.0 | active | settled | written | A second capacity owner would be refused. |
 | `capture_pipeline_not_paused` | error | none | 0.12.0 | active | settled | written | The skip counter would reject an update while capture is not paused. |
 | `capture_pipeline_paused` | error | none | 0.12.0 | active | settled | written | The pipeline would reject an ordinary frame while paused. |
@@ -71,7 +71,7 @@ by hand. The [summary](README.md) says what each column means. 78 codes.
 | `frame_material_unavailable` | error | none | 0.12.0 | active | settled | written | A frame operation would reject missing original material, a thumbnail or a backing reference. |
 | `frame_spill_material_pending` | error | none | 0.12.0 | active | settled | written | Spill cleanup would stop if retained frames still needed publication. |
 | `frame_store_budget_floor_applied` | warning | none | 0.12.12 | active | settled | written | The frame store used its effective memory floor because the sampled budget after the OS reserve was below that floor. |
-| `frame_store_device` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame store device. |
+| `frame_store_device` | error | none | 0.12.0 | active | settled | written | The store for captured frames failed in its own work: computing its memory budget, taking a frame in or encoding it as PNG. |
 | `frame_store_flush_reserve_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's settings check refuses a flush workspace reserve of zero bytes. |
 | `frame_store_invalid` | error | none | 0.12.0 | active | pending | TBD | The artifact store reports frame store invalid. |
 | `frame_store_memory_limit_invalid` | error | none | 0.12.0 | active | settled | written | The frame store's settings check refuses a memory cap or a memory floor of zero bytes. |

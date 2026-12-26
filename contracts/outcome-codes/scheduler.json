@@ -293,12 +293,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduler refused a lease or queue operation: the lease's destructive step state does not match the request.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A lease already had a protected step in flight when another device write or a close asked to begin, or a finishing step did not match the one the lease records. A write refused at its beginning fails alone and sends nothing. A refused close or lease end halts the whole Runtime, and so does an input, application or close step that cannot be finished.",
+      "common_causes": "An earlier input, application action, screen check step or close under the same lease had not finished; requests of one connection run one at a time and an expiry waits for a step in flight, so ordinary work should not meet this. A finishing step can differ only through an internal defect; a replaced lease or another connection is reported as connection_mismatch instead.",
+      "handling": "Read operation and host_halted. For begin_destructive_input or begin_destructive_application, this action sent nothing. This outcome does not name the lease: take it from the request or from the links of the action's ledger record, and find the earlier step under that lease and its recorded result before acting again. For begin_destructive_resource_close, end_lease_device_use or finish_destructive_input the Runtime halted, and the earlier action may already have reached the device: keep the first failure, and after the restart check the lease, the device and that action's recorded outcome before any new input or cleanup. For device_state_step only that run failed. Never repeat an unconfirmed action."
     },
     "resource_close_only": {
       "category": "error",

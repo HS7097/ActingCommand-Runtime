@@ -9,4 +9,4 @@ by hand. The [summary](README.md) says what each column means. 4 codes.
 | `display_calibration_key_reserved` | error | none | 0.12.184 | active | settled | written | The host rejected a fact publication containing the reserved display calibration key before writing any of its records. |
 | `display_calibration_record_unreadable` | warning | none | 0.12.184 | active | settled | written | The host rejected the entire stored display calibration for this instance. |
 | `display_map_stale` | warning | stability_warning | 0.12.15 | active | settled | written | The decision frame and the current display map have different dimensions. |
-| `display_map_unresolved` | error | declaration_error | 0.12.15 | active | pending | written | The display adapter cannot map a frame, a region or an input box of a task package onto the delivered frame (Workflow #392, model 392 v1.2 §9.1);… |
+| `display_map_unresolved` | error | declaration_error | 0.12.15 | active | settled | written | A frame, region or input could not be mapped between the package's base size and the delivered frame, or the display's calibration could not be used;… |

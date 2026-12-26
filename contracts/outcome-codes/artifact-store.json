@@ -57,12 +57,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact collision.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A file already stood where the store was about to write or rename an artifact, so the store left that file alone. The target is a newly issued object key, the staging name to which a rollback moves a rejected object, or, in an offline restore, the object's recorded key when a file appears there while the restore runs. In a running Runtime any artifact write that meets it halts the whole Runtime.",
+      "common_causes": "Another program may have put a file under the artifacts folder at that name. A new object's key and its staging name both carry the identifier issued for it, so files the store itself left behind, in an earlier process too, are not expected to meet it.",
+      "handling": "The ledger's artifact failure record gives the artifact id that is part of the file name: find the file in the way and check whether another artifact record names it. Never overwrite or delete a referenced file. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. After the restart a new write takes a new key; check what the interrupted run or request had already done before repeating it. As a secondary cause beside a failed verification it means the rejected object still stands at its key: treat that artifact as unverified. In an offline restore only that restore fails; use a new target."
     },
     "artifact_directory_failed": {
       "category": "error",
@@ -100,12 +100,12 @@
         "actual_bytes": "optional",
         "actual_sha256": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact hash mismatch. #503 SEAL-KEEP (since 0.12.123): at seal_artifact_stream, where expected_bytes are the bytes the stream wrote and actual_bytes the bytes its staging file holds, actual_sha256 is that file's SHA-256, and the store keeps the file in its seal-quarantine folder (at most 8, the oldest removed first) instead of removing it; the record never holds its bytes.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Artifact bytes did not match the length or SHA-256 recorded for them, so the store did not accept them. At seal_artifact_stream the staging file differs from what the stream wrote: expected_bytes is what was written, actual_bytes and actual_sha256 describe the file, nothing is published, and the file is kept in the store's seal-quarantine folder (at most 8, the oldest removed first) unless artifact_quarantine_failed is joined at seal_artifact_quarantine; joined at cleanup_artifact_quarantine, that code only says that an older kept file could not be removed. Elsewhere a written, stored or restored object differs from its reference.",
+      "common_causes": "Another program or a storage fault may have changed or cut the file after the store wrote it, or while the store read it back.",
+      "handling": "Do not use the bytes. At seal_artifact_stream only the work that owns the stream fails and the Runtime keeps running, unless a joined artifact_cleanup_failed makes host_halted true; compare the quarantined file with the three values. When a write's own check or the read-back of a captured frame (page observation, Lab operation, recovery-ladder check, end of a run) fails, the whole Runtime halts: check the disk, and after the restart check whether the ledger holds a verified record of the artifact and what the interrupted run or request had already done before repeating it. At a start (operation artifact_material_use) an eviction left unfinished by an older Runtime names a changed file and every start fails on it: move that file out of the artifacts folder and keep it, and the next start records the object as absent. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone; an offline restore needs another copy of the source file and a new target."
     },
     "artifact_issue_failed": {
       "category": "error",
@@ -300,12 +300,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact root failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store could not create its root folder or resolve the root's real path, so it opened or read nothing there. A start creates and resolves the state root earlier and refuses it there with another code (state_root_create_failed or state_root_inspect_failed), so a start meets this one, and fails, only if the root goes away in between. While the Runtime runs, reading back a captured frame for a page observation, a Lab operation, a recovery-ladder check or the end of a run halts the whole Runtime.",
+      "common_causes": "While the Runtime runs, the state root may have become unreachable or closed to access, for example because its volume went away. In an offline restore the artifact source may be missing, unreachable or closed to access.",
+      "handling": "Check that the root exists, that its volume is present and that the account running the program may open it. Restarting does not help while it is unreachable. Never put an empty folder in its place. When host_halted is true, actingd stops; a scheduled run has no receipt, so read actingd's final line. Once the root is back and the Runtime runs again, check what the interrupted run or Lab operation had already done before repeating it. Reading stored material (ReadMaterial, the source of RecognizeArtifact, an offline tool) fails alone; a failed offline restore needs a new target."
     },
     "artifact_sync_failed": {
       "category": "error",
@@ -380,12 +380,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports artifact writer poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store's writer lock was poisoned by an earlier panic, so the store published nothing for this write. In a running Runtime the next artifact write of any instance meets it and halts the whole Runtime.",
+      "common_causes": "A thread panicked while it was publishing an artifact. The Runtime catches an instance worker's panic, records panic_caught and goes on; it fences that instance only when the panic poisoned one of the instance's own locks or was its worker's second in a row. So the write that reports this code is a later one, of the same or of another instance. An offline restore works on a fresh store in one thread and cannot meet it in this build.",
+      "handling": "Look for the earlier panic, a panic_caught record or actingd's log, and report it as a defect with the build; this code is only its consequence. When host_halted is true, actingd stops; a scheduled run or monitor probe has no receipt, so read actingd's final line. The restart gives the store a new lock. After it, check the artifact the panicked thread was publishing, which may have a created record and no verified one, and what both the panicked and the refused work had already done before repeating either."
     },
     "capacity_admission_already_installed": {
       "category": "error",
@@ -1320,12 +1320,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The artifact store reports frame store device.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The store for captured frames failed in its own work: computing its memory budget, taking a frame in or encoding it as PNG. It is not a device fault. In a running Runtime it halts the whole Runtime wherever it is met: in a task run, an observation, a monitor probe, a connection preparation or the periodic sweep. A start that meets it fails.",
+      "common_causes": "The host's physical memory could not be sampled again, or the budget not recomputed, while memory for a frame was being reserved; the PNG could not be encoded, for example because its buffer could not be allocated; a frame was charged to another store or its memory accounting did not add up; or an earlier panic poisoned a lock of the budget. A full frame budget is frame_workspace_unavailable. A bad pixel layout is no cause in this build: the capture refuses such a frame before the store sees it, normally as capture_frame_invalid, which by itself does not halt the Runtime, in a task run, an observation and a monitor probe alike. A detail text of this code that names a layout mismatch means that this check was bypassed, which is a defect.",
+      "handling": "Read the failure's detail text: the operation is frame_store for every cause and only the text tells them apart. For a failed memory sample or allocation, relieve the host's memory pressure. For the others, keep the daemon's output, the capture backend and the frame size, and report a defect. If host_halted is true, the Runtime serves nothing until it is restarted; after the restart check in the ledger which frames and inputs the interrupted run had recorded before you repeat any of it. Do not treat it as a lost device."
     },
     "frame_store_flush_reserve_invalid": {
       "category": "error",

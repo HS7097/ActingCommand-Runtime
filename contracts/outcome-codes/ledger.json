@@ -1275,12 +1275,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports deferred append unconfirmed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger was closing and a deferred record it had accepted still had no reply from the writer. Whether that record was committed is not known. The writer is still asked to write out its queue and close after this, so the record may be in the ledger all the same. In this build the only deferred record is the device diagnostic summary, which a stop or an aborted start writes last.",
+      "common_causes": "The writer thread was busy for longer than ledger_observer.writer_reply_timeout_ms, for example with a slow disk, a write it was trying again or a long read ahead of the record.",
+      "handling": "Do not write the record again. After the next start look in the ledger for the stopped owner's last runtime.lifecycle_observed with phase device_diagnostic_summary: when it is there nothing was lost, when it is not only that summary is missing. actingd reports such a stop as ledger_failure with operation close_global_ledger; this code itself shows only in the panic text of an aborted start. If it comes back, check the state root's disk and what kept the ledger writer busy."
     },
     "deferred_replies_poisoned": {
       "category": "error",
@@ -4210,12 +4210,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release baseline source conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger holds two state.migrated records that both name the release baseline, so no single record fixes where the release history starts. No path in this build reports this code: a start meets the two records first in its own ledger scan and refuses with release_fact_identity_conflict.",
+      "common_causes": "This build writes the baseline record once, at the first start that finds none. A second one could only come from ledger rows taken from another copy of the state root or from a defect.",
+      "handling": "Seeing this code means an internal invariant broke. Keep the start's log and the whole state root as they are and report a Runtime defect; do not retry, do not choose one of the two records and conclude nothing else from it. A ledger that really holds two baselines shows as release_fact_identity_conflict at every start, and a restart does not clear it."
     },
     "release_ledger_source_reference_invalid": {
       "category": "fatal",
@@ -4270,12 +4270,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger reports release ledger source storage missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored release source reference needs the ledger, but the runtime database holds no ledger tables. No path in this build reports this code: a start whose database has no ledger stops earlier, with ledger_migration_required, or with ledger_schema_incomplete when only part of the ledger is there.",
+      "common_causes": "None in this build. It would mean that the ledger tables disappeared from the open database after the start had checked them.",
+      "handling": "Seeing this code means an internal invariant broke. Keep the log and the whole state root as they are and report a Runtime defect; do not retry and conclude nothing else from it. Never let a new, empty ledger stand in for the missing one: it cannot prove the stored releases."
     },
     "release_ledger_source_type_unsupported": {
       "category": "fatal",

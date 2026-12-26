@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A validated approval decision could not be encoded as JSON for its stored approval row, so nothing was written for it. A decision holds only text, numbers and fixed words, which always encode, so this build is not expected to emit this.",
+      "common_causes": "An internal defect in the decision record or its encoder. No configured or recorded decision value is known to cause it.",
+      "handling": "Report a defect with the build version and the daemon log. Do not edit or repeat the approval, and infer nothing about the decision from it. If it ends a start, the Runtime does not come up and the same build would fail again on the same recorded history or configured approval. If host_halted=true is reported, the Runtime halted while admitting a dispatch, promoting a proposal or, as actingd started, planning the configured catalog or recording one of its approvals: after recovery check the ledger for the result of that operation before relying on it; the planning itself records nothing there."
     },
     "approval_projection_fact_mismatch": {
       "category": "error",
@@ -74,12 +74,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Approval recovery listed a stored approval row and then could not find that same row. Both reads share one immediate transaction that no other writer can enter, so this build is not expected to emit this. Recovery was rolled back and wrote nothing.",
+      "common_causes": "An internal defect or an inconsistent database file would have to make the list and the lookup disagree. A concurrent write cannot do it, and an approval without any row is not this: recovery writes that row again.",
+      "handling": "Keep the state database and the daemon log and report a defect. Do not retry, do not add or delete approval rows, and do not read it as a lost decision: the decisions are the ledger's. If it ends a start, the Runtime does not come up; run the offline ledger-maintenance verify --full on the stopped state root before another start. If host_halted=true is reported, the Runtime halted while admitting a dispatch, promoting a proposal or, as actingd started, planning the configured catalog or recording one of its approvals: after recovery check the ledger for the result of that operation before relying on it; the planning itself records nothing there."
     },
     "approval_projection_owner_required": {
       "category": "error",
@@ -114,12 +114,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection position mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "After an approval row was written, the row handed back did not carry the decision and ledger position just written. The checks made before the write already exclude this, so this build is not expected to emit it. The write was not committed.",
+      "common_causes": "An internal defect. A newer stored row is not the cause: recovery first matches every stored row to a recorded decision and writes the latest one, and a new decision must follow the previous one in the ledger.",
+      "handling": "Treat it as a broken invariant: keep the state database and the daemon log and report a defect. Do not retry, do not edit approval rows, and infer nothing else about the decision. If it ends a start, the Runtime does not come up. If host_halted=true is reported, the Runtime halted while admitting a dispatch, promoting a proposal or, as actingd started, planning the configured catalog or recording one of its approvals: after recovery check the ledger for the result of that operation before relying on it; the planning itself records nothing there."
     },
     "approval_projection_rollback_failed": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection rollback failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Rebuilding the stored approval rows failed, and SQLite then refused the rollback as well. The rebuild never reached its commit; that its rows were removed is not confirmed. It ends a start, or halts a running Runtime.",
+      "common_causes": "The first failure may be a disk or SQLite fault after which SQLite had already ended the transaction by itself, so that the explicit rollback found none; or the same fault also stopped the rollback.",
+      "handling": "Read both failures in the error detail, first primary, then rollback, and act on the primary one: repair the disk or the database it points to before anything else. If it ended a start, the Runtime did not come up; start it again after the repair, and the rows are rebuilt from the recorded decisions. If host_halted=true is reported, the Runtime halted while admitting a dispatch, promoting a proposal or, as actingd started, planning the configured catalog or recording one of its approvals: after the restart check the ledger for the result of that operation before repeating it; the planning itself records nothing there."
     },
     "approval_projection_source_unproven": {
       "category": "error",
@@ -174,12 +174,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports approval projection transaction failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite failed while the Runtime was rebuilding its stored approval rows from the approval decisions in the ledger. operation says how far it got: at begin_approval_recovery or read_approval_projection_keys nothing was stored; at commit_approval_recovery it is not known whether the rebuilt rows were stored. The decisions themselves are in the ledger and are unchanged. A start is refused; a running Runtime halts.",
+      "common_causes": "The state database may have been locked by another program, out of disk space, or failing to read or write. SQLite's own error text is in the linked detail.",
+      "handling": "Fix the disk or close the program that holds runtime-state.sqlite, then start the Runtime again. Each start checks the stored rows against the ledger and rewrites them, which settles an unknown commit. While the Runtime runs, the rebuild comes before a dispatch that needs an approval and before actingd plans or records its configured approvals; a failure there halts the Runtime (host_halted true on a receipt), and that dispatch or approval was not recorded. Read the latest approval.decision event in the ledger before recording any approval again. If every start fails here, keep the state root and report the SQLite error."
     },
     "catalog_migration_identity_invalid": {
       "category": "error",
@@ -634,12 +634,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning projection changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The stored planning rows were not the ones the state store had read before its write, or a replay page did not begin at the stored checkpoint. The write was not kept. A running Runtime halts; at start the Runtime does not start.",
+      "common_causes": "Normal operation does not reach it: the policy lock covers a signal from read to append, and the start replay runs on one thread. The one known way is an earlier planning append that ran past ledger_observer.writer_reply_timeout_ms, which halts the Runtime, and committed only after this signal had read the rows.",
+      "handling": "If host_halted is true, check whether writer_response_timeout halted the Runtime first. If it did, this signal and its rows were rolled back together while the earlier signal is in the ledger: treat the timeout as the cause. After the restart look for this signal's event in the ledger: if it is not there, a request that only records a signal, such as lifting a task pause, can be sent again; do not run a task again to raise its signal. Otherwise, and at start, an internal rule broke or the state database was changed from outside: keep the evidence and report a defect."
     },
     "policy_planning_projection_fact_mismatch": {
       "category": "error",
@@ -734,12 +734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports policy planning projection transaction failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite failed while a starting Runtime was storing planning signals it had read from the ledger, so the start was refused. At operation begin_planning_recovery nothing of that page was stored; at commit_planning_recovery it is not known whether the page's signals, detection usage and checkpoint were stored. Pages stored earlier in the same start remain. A running Runtime does not take this path.",
+      "common_causes": "The state database may have been locked by another program, out of disk space, or failing to read or write. SQLite's own error text is in the linked detail.",
+      "handling": "Fix the disk or close the program that holds runtime-state.sqlite, then start the Runtime again. The start reads the stored checkpoint first and goes on after it: a page that was stored is not counted twice, and one that was not is read again from the ledger. Do not edit the planning rows or add detection usage by hand. If every start fails here, keep the state root and report the SQLite error."
     },
     "policy_planning_projection_unprepared": {
       "category": "error",
@@ -974,12 +974,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports projection sequence overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger position was above the signed 64-bit limit of the projection table, so the row was refused. Normal operation cannot get here: events are numbered one by one from 1 and the limit is 2^63 - 1.",
+      "common_causes": "An internal invariant is broken: the projection of an approval decision, a planning signal or another event was handed a position that no normal ledger reaches. A damaged position in the ledger does not get this far, because the ledger checks the position and the integrity tag of every row it reads and refuses that row first, for example with ledger_record_mismatch. No earlier check compares positions with this limit, because the ledger itself stores the full unsigned range.",
+      "handling": "Keep the ledger and runtime-state.sqlite, check the ledger offline with ledger-maintenance verify --full, and report a defect. Do not clamp or renumber positions and do not retry the write. If a receipt shows host_halted=true, an online projection write or an online approval rebuild halted the Runtime; the event of a write that failed on it was not committed. If the start failed, the approval rebuild or the planning replay met the position, and starting again gives the same result while that position is stored."
     },
     "release_active_history_mismatch": {
       "category": "fatal",
@@ -994,12 +994,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release active history mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup found that the stored pointer to the active release does not match the newest entry of the release history, so the Runtime refused to start. The pointer is missing, names an older revision, or differs in its release or predecessor. The check reads only stored rows, so every later start is refused the same way; no instance was prepared.",
+      "common_causes": "A row of release_pointer or release_pointer_history may have been removed or replaced outside the Runtime, or the database put together from different copies. The Runtime writes both rows in one transaction, and no request of this build switches releases.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). In runtime-state.sqlite compare the row of release_pointer with the highest revision in release_pointer_history, and both with the ledger's release.activated and release.rolled_back events. No command of this build repairs these rows, and each carries an integrity tag, so do not edit them. Keep the whole state root, put back an earlier complete copy of it if there is one, knowing that later records are lost, and report a defect."
     },
     "release_active_missing": {
       "category": "error",
@@ -1254,12 +1254,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline active mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup found that the frozen release baseline names another active release than the newest pointer among its own records, so the Runtime refused to start, as every later start will. No path of this build leads here: the baseline is frozen with its newest pointer as the active release, and a later change to it is refused by an earlier check.",
+      "common_causes": "None known in this build. Changed baseline data is refused first, by the integrity tag of its row, by its ledger event, or as release_baseline_digest_mismatch. What remains is a baseline that was already written with this contradiction.",
+      "handling": "Treat it as a broken internal rule. Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Keep the whole state root and report a defect with the state document release.legacy.baseline and the rows of namespace release.legacy.members.v1 in projection_entries. Do not edit them, and do not conclude from this code which release is in use."
     },
     "release_baseline_changed": {
       "category": "error",
@@ -1294,12 +1294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline digest mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Startup recomputed the digest over the frozen release baseline's records and got another value than the one stored when the baseline was made, so the Runtime refused to start. The number of records and each single record had already passed their checks. The data is stored, so every later start is refused the same way; no instance was prepared.",
+      "common_causes": "Baseline records may have been exchanged for others that are valid one by one, or this build may encode such a record differently from the build that froze the baseline. Damage to a single record is normally refused earlier, by its integrity tag, the record count or release_baseline_member_conflict.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). In runtime-state.sqlite compare the rows of namespace release.legacy.members.v1 in projection_entries with the state document release.legacy.baseline, which holds their number and digest. If this began with a change of build, the previous build may still start; report the difference. No command of this build repairs the baseline, and its rows carry integrity tags, so do not edit them: keep the whole state root, put back an earlier complete copy of it if there is one, knowing that later records are lost, and report a defect."
     },
     "release_baseline_member_conflict": {
       "category": "fatal",
@@ -1334,12 +1334,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline member limit.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start refused a state database with more than 16384 release records, counted live or declared by the frozen release baseline. The live count adds the rows of release_generations, release_transitions and release_pointer_history. No production path in this build can bring either count past the bound. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "None in this build. Only tests call the release staging and switching methods of the store and the host, and the host's recount in the same transaction and roll back; the baseline was frozen from a count that had passed. Rows added outside the Runtime without a valid integrity tag are refused earlier, when the state database opens.",
+      "handling": "Treat it as a broken internal invariant and conclude nothing else from it. Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold). Keep a copy of the whole state root with the row counts of the three tables and report the defect. The bound is fixed in the build and no command removes release records; do not delete rows by hand."
     },
     "release_baseline_member_size_invalid": {
       "category": "fatal",
@@ -1354,12 +1354,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline member size invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start refused a release manifest over 1 MiB or a release transition over 64 KiB stored in the state database. No path in this build emits it: opening the state database validates every such row before this size check runs. The refusal is fatal, and a restart would meet the same row.",
+      "common_causes": "None in this build. A valid manifest has at most 64 resources, each with an identifier and a version of at most 128 bytes, so it stays far below the bound, and so does a transition. A row changed outside the Runtime is refused earlier as release_manifest_invalid, release_generation_integrity_mismatch, release_transition_invalid or release_transition_integrity_mismatch.",
+      "handling": "Treat it as a broken internal invariant and conclude nothing else from it. Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold). Keep a copy of the whole state root and report the defect. Do not shorten or delete the row by hand."
     },
     "release_baseline_members_missing": {
       "category": "fatal",
@@ -1394,12 +1394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release baseline query failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite could not answer the row-count or row-size check made before the stored release rows are read together. The limit whose query failed was not judged, so this does not say that a limit was exceeded. Every Runtime start makes these checks while it reconciles the release baseline, after the state store passed validation, and does not start on this failure. ledger-maintenance and check-config do not make them. The staging, switching and active-release calls that would halt a running Runtime on it have no production caller in this build.",
+      "common_causes": "SQLite may have reported a disk read failure, a damaged page or a database that another program kept locked. The same start has already read every row of the three release tables, so a missing table is reported earlier as release_history_query_failed, release_generation_query_failed or release_transition_query_failed.",
+      "handling": "Keep the state root as it is and check the disk and the state database file. With the Runtime stopped, ledger-maintenance verify --full checks the whole file and reads the same tables, but does not run this query; only the next start does. Start again once the file checks. If the file is damaged, restarting repeats the failure and no command of this build repairs it. Do not take the failure for an empty release history, and do not delete rows to get past it."
     },
     "release_boundary_already_present": {
       "category": "fatal",
@@ -1414,12 +1414,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary already present.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start found records of the release baseline but not the baseline document itself, and refused. Without release.legacy.baseline in state_documents, any history or migration row of that key, or any projection_entries row of release.legacy.members.v1 or release.sources.v1, is refused. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "The document row was deleted outside the Runtime, or the state tables were put together from different copies. An interrupted first start does not leave this: the document and its other records are written in one transaction.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then compare state_documents with state_document_history for that key: history revision 1 is the document as it was written. Do not clear the remaining rows to get a new baseline; the ledger still records the first one, so the start would refuse with release_boundary_state_missing. This build has no command that puts the document back, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_boundary_fact_mismatch": {
       "category": "fatal",
@@ -1434,12 +1434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary fact mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger event offered for the release baseline did not carry the migration derived from that baseline. No path in this build emits it: for a stored baseline the bound event was already compared with the same migration, and for a new one the start builds the event from that migration. It is fatal and refuses the start.",
+      "common_causes": "None in this build. A stored baseline bound to an event with another migration would be refused earlier as release_boundary_source_mismatch, and two baseline events in the ledger as release_fact_identity_conflict.",
+      "handling": "Treat it as a broken internal invariant and conclude nothing else from it. Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold). Keep a copy of the whole state root and the start's log, and report the defect. Do not add or change baseline or migration records by hand."
     },
     "release_boundary_history_conflict": {
       "category": "fatal",
@@ -1474,12 +1474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary migration conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start found that the migration records of the release baseline do not agree with the baseline document, and refused. The table state_migrations must hold exactly one row for release.legacy.baseline, equal to the migration derived from the document; here there is another row as well, or the row differs. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "A second migration row for that key, with a valid integrity tag, was added outside the Runtime, for example from another copy of the state tables. The Runtime writes one such row, in the transaction that writes the baseline. When the expected row is absent the code is release_boundary_migration_missing.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then compare the state_migrations rows of that key with the ledger's state.migrated event for it, which carries the migration the Runtime recorded. This build has no command that corrects them, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_boundary_migration_invalid": {
       "category": "error",
@@ -1574,12 +1574,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary source mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger event bound to the release baseline is not the one the baseline calls for, by event, sequence or migration. No path in this build emits it: the start that freezes the baseline checks the event's migration before it writes the binding, and a later start refuses a changed document, binding or ledger row in an earlier check. It is fatal and refuses the start.",
+      "common_causes": "None in this build. A binding whose document digest, sequence or origin does not match is refused first as release_source_fact_mismatch, a ledger row other than the bound one as release_ledger_source_reference_mismatch or a ledger integrity code, and two baseline events as release_fact_identity_conflict.",
+      "handling": "Treat it as a broken internal invariant and conclude nothing else from it. Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold). Keep a copy of the whole state root and the start's log, and report the defect. Do not rewrite the binding or append another baseline event."
     },
     "release_boundary_source_missing": {
       "category": "fatal",
@@ -1594,12 +1594,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary source missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start found the release baseline without its ledger source binding, and refused. The binding is the entry named boundary in projection_entries, namespace release.sources.v1; it names the state.migrated event that recorded the baseline. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "The binding row was deleted outside the Runtime, or the state tables were put together from different copies. The start that freezes the baseline writes the event, the baseline and the binding in one transaction, and no later start writes the binding again.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then check the rows left in that namespace and the ledger's state.migrated event for release.legacy.baseline, the event the binding named. Do not remove the baseline to have it frozen again; the ledger already records it. This build has no command that writes the binding, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_boundary_state_missing": {
       "category": "fatal",
@@ -1614,12 +1614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release boundary state missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger records the release baseline but the state database holds none of its records, so the start refused. The ledger has the state.migrated event for release.legacy.baseline, while the document, its history and migration rows and both release projection namespaces are empty. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "The state tables were emptied, rebuilt or replaced outside the Runtime while the ledger rows stayed. An interrupted first start does not leave this: the event and the baseline are committed in one transaction.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. Copy the whole state root, then check whether the other state tables in runtime-state.sqlite are empty or older than its ledger too, which tells replaced state from a lost baseline. The start never freezes a second baseline over a recorded one. This build has no command that rebuilds the baseline from the ledger, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_critical_outcome_mismatch": {
       "category": "error",
@@ -1674,12 +1674,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release generation integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored release generation failed its integrity check while the state database was being opened. The release_generations row holds a valid manifest, but its release_id or manifest_sha256 does not match that manifest, or its integrity tag is wrong. At a start this is fatal and the same row refuses every later start; from check-config or ledger-maintenance only that command fails.",
+      "common_causes": "The row was edited, damaged or copied in from another state root outside the Runtime. A replaced runtime-state.key normally shows earlier, on the state documents. A manifest that cannot be decoded or breaks its contract is release_manifest_invalid instead.",
+      "handling": "At a start, do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. The outcome names no release: copy the whole state root and compare each release_generations row with the manifest in the ledger's release.staged event for that release. From ledger-maintenance the row may be in the backup it read; ledger-maintenance verify --full repeats the check on the state root alone, with the Runtime stopped. This build has no command that corrects the row, and ledger-maintenance restore checks the current root first and stops at the same row. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_generation_missing": {
       "category": "fatal",
@@ -1694,12 +1694,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release generation missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The ledger records a staged release that the state database does not hold, so the start refused. After the release records in the state database agreed with each other, the start looked up the release_generations row of every release.staged event and found none for one of them. The refusal is fatal: the same records refuse every later start.",
+      "common_causes": "The generation's row and its entry in release.sources.v1 were both removed outside the Runtime, or the state tables are older than the ledger. With only the row gone the start stops earlier, for example as release_source_set_mismatch. Staging writes the event, the row and the entry in one transaction.",
+      "handling": "Do not restart to clear it; the watchdog holds the Runtime down (watchdog_fatal_hold) until a formal start. The outcome names no release: copy the whole state root, compare the release_id of every release.staged event with release_generations, and check whether other state tables are older than the ledger too. This build has no command that stages the release again or rebuilds the row from its event, and ledger-maintenance restore refuses a root whose state differs from the backup. Report the defect with the copy, or go back to a complete earlier copy of the state root if losing everything recorded since is acceptable."
     },
     "release_generation_query_failed": {
       "category": "error",
@@ -1834,12 +1834,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release history transition missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because a stored revision of the release pointer history has no release transition recorded for it. A restart reads the same rows and is refused again.",
+      "common_causes": "The release_transitions row of that revision may have been removed, or the release tables may come from copies of different dates. The Runtime writes a pointer revision and its transition in one transaction, so an interrupted write does not leave one alone; no command of this build writes these rows.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. On a copy of runtime-state.sqlite, compare the revisions in release_pointer_history with the pointer_revision in each release_transitions row and with the release.activated and release.rolled_back events in the ledger; the outcome does not name the revision. No command of this build repairs these records, ledger-maintenance restore included, and check-config and ledger-maintenance verify do not make this comparison. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; never write or delete single rows."
     },
     "release_intent_identity_mismatch": {
       "category": "error",
@@ -1974,12 +1974,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer history conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because the stored release pointer history is not one unbroken chain, or one of its revisions disagrees with the release transition recorded for it. A restart reads the same rows and is refused again.",
+      "common_causes": "The revisions may not run from 1 without a gap, a row's previous release may not be the release of the row before it, a row and its transition may name different releases or previous releases, or a rollback may name a release that no earlier row made active. Rows removed from the middle of the history or taken from copies of different dates can do this; no command of this build writes these rows.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. On a copy of runtime-state.sqlite, read release_pointer_history in revision order next to the release_transitions row of each revision and the release.activated and release.rolled_back events in the ledger, and find the first revision that does not follow; the outcome does not name it. No command of this build repairs these records, ledger-maintenance restore included, and check-config and ledger-maintenance verify do not make this comparison. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; never write or delete single rows."
     },
     "release_pointer_history_missing": {
       "category": "fatal",
@@ -1994,12 +1994,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer history missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state store cannot be opened because the current release pointer names a revision that the release pointer history does not hold. The Runtime refuses to start, and so does every later start of the same state root.",
+      "common_causes": "The release_pointer_history row may have been deleted outside the Runtime, or the release_pointer row may come from another copy of the database. The Runtime writes both rows in one transaction and its connections enforce the reference between them; no command of this build writes either.",
+      "handling": "Do not restart to clear it: every start is refused the same way and the watchdog holds it down (watchdog_fatal_hold). When check-config reports it while a Runtime runs, that Runtime goes on, but its next start would be refused. Keep the state root unchanged as evidence. On a copy of runtime-state.sqlite, compare the release_pointer row with release_pointer_history and with the release.activated and release.rolled_back events in the ledger. No command of this build repairs these records; ledger-maintenance backup and restore open the same store first and fail the same way. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; never write or delete single rows."
     },
     "release_pointer_history_write_failed": {
       "category": "error",
@@ -2014,12 +2014,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer history write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite refused the insert of a release switch's new pointer revision into release_pointer_history. The current pointer had not been touched and no release row of the switch was committed; a switch by the host has already recorded its intent in the ledger. Nothing in this build emits it: no program activates or rolls back a release set. A host switch that met it would halt the Runtime.",
+      "common_causes": "None in this build, because only a release switch reaches this insert and only tests call one. The checks before the insert leave a storage failure, for example a full disk or an I/O error, as the likely reason; a revision already in the table would fail it too.",
+      "handling": "Nothing in this build should produce it, so report it as a defect with the outcome, the daemon log and a copy of the state database. Do not send the switch again or edit the release tables. If a receipt carries it with host_halted true, the Runtime is halted: check the disk before restarting, and let the start's own check of the releases, the pointer history and the switch's intent decide what holds."
     },
     "release_pointer_integrity_mismatch": {
       "category": "fatal",
@@ -2034,12 +2034,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state store cannot be opened because a row of the release pointer or of its history fails its keyed integrity tag, or names an impossible revision or release. The Runtime refuses to start, and so does every later start of the same state root.",
+      "common_causes": "The row's revision, release or previous release may have been changed outside the Runtime, or the row may come from a state root with another key. A revision of 0 or a previous release equal to the release is refused too. A replaced runtime-state.key normally shows first as state_document_integrity_mismatch, because state documents are checked before the pointer.",
+      "handling": "Do not restart to clear it: every start is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Check operation: validate_runtime_state is the opening of the store by a start, check-config or ledger-maintenance; release_baseline is a later step of the same start and means the row changed after the store was opened. Keep the state root unchanged as evidence. On a copy of runtime-state.sqlite, compare release_pointer and release_pointer_history with the release_transitions rows and the release.activated and release.rolled_back events in the ledger to find the changed row. No command of this build repairs these records; ledger-maintenance backup and restore open the same store first and fail the same way. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; do not edit a row or its tag by hand."
     },
     "release_pointer_missing_after_transition": {
       "category": "error",
@@ -2134,12 +2134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release pointer write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite refused the update of the current release pointer, after the switch's history row was inserted in the same transaction. No release row of the switch was committed, the history row included; a switch by the host has already recorded its intent in the ledger. Nothing in this build emits it: no program activates or rolls back a release set. A host switch that met it would halt the Runtime.",
+      "common_causes": "None in this build, because only a release switch reaches this update and only tests call one. The checks before it and the history insert just made leave a storage failure, for example a full disk or an I/O error, as the likely reason.",
+      "handling": "Nothing in this build should produce it, so report it as a defect with the outcome, the daemon log and a copy of the state database. Do not assume the new release is active, send the switch again or edit the release tables. If a receipt carries it with host_halted true, the Runtime is halted: check the disk before restarting, and let the start's own check of the releases, the pointer history and the switch's intent decide what holds."
     },
     "release_projection_query_failed": {
       "category": "error",
@@ -2194,12 +2194,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release projection size invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored release projection holds more than 16385 entries or an entry over 64 KiB, so the start would be refused before scanning it. No path of this build emits this: earlier checks keep such entries out.",
+      "common_causes": "An internal invariant would have to be broken. Opening the state store refuses an entry over 64 KiB first, as projection_entry_invalid. The release tables are held to 16384 rows (release_baseline_member_limit), and the Runtime writes at most one baseline entry and one ledger link per row, plus the link of the baseline itself.",
+      "handling": "Seeing it means an internal invariant broke. The start is refused and a restart counts the same entries, so do not restart to clear it. Keep the state root unchanged as evidence and report the defect with the operation and the Runtime version. Do not delete or shorten entries, and conclude nothing from it about any release or switch."
     },
     "release_resource_unknown": {
       "category": "error",
@@ -2294,12 +2294,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source effect mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A ledger event offered as the record of a stored release or switch does not say that its effect was performed, so the start would be refused. No path of this build emits this: such an event is refused earlier.",
+      "common_causes": "An internal invariant would have to be broken. A release.staged, release.activated or release.rolled_back event is valid only when its effect is performed. That is checked when the event is drafted and again when the ledger reads it back, where it fails as invalid_typed_payload.",
+      "handling": "Seeing it means an internal invariant broke. The start is refused and a restart reads the same event, so do not restart to clear it. Keep the state root unchanged as evidence and report the defect with the operation and the Runtime version. Do not take the event as proof that the release was staged or switched, and do not repeat the action or append another event for it."
     },
     "release_source_fact_mismatch": {
       "category": "fatal",
@@ -2334,12 +2334,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source fact missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "While linking the baseline's releases to the ledger, the start holds a verified link for one of them but was given no ledger event for it, so it would be refused. No path of this build emits this.",
+      "common_causes": "An internal invariant would have to be broken. Verifying the link has just read that event from the ledger and matched its type and its release or transition ID, and the start searches the same ledger for the same type and ID, so it finds the event.",
+      "handling": "Seeing it means an internal invariant broke. The start is refused and a restart repeats the same search, so do not restart to clear it. Keep the state root unchanged as evidence and report the defect with the operation and the Runtime version. Do not append a substitute event, do not remove the link, and do not conclude that the event is gone from the ledger."
     },
     "release_source_identity_conflict": {
       "category": "fatal",
@@ -2354,12 +2354,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source identity conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because the ledger holds a release event for a stored release or switch whose link names a different event. A restart reads the same events and is refused again.",
+      "common_causes": "Two events in the ledger may carry the same release ID or the same transition ID. The Runtime records each release and each switch once, so a second event points to a defect or to a ledger written by something else. For a release or switch frozen in the release baseline, release_fact_identity_conflict is reported instead. The guards against writing a second link and against a link under another record's key are not reached in this build, since earlier checks rule both out.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. Among the release.staged, release.activated and release.rolled_back events in the ledger, find the ID that appears twice; the outcome does not name it. On a copy of runtime-state.sqlite, the release.sources.v1 entry for that ID in projection_entries names the event that was linked. The ledger is append-only and no command of this build repairs the conflict, ledger-maintenance restore included. Put back a whole copy of the state root from before the second event (later records are lost) or report the defect with both event IDs; never write or delete single rows."
     },
     "release_source_origin_invalid": {
       "category": "fatal",
@@ -2374,12 +2374,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source origin invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because a release event in the ledger does not name the Runtime as its source, module and actor, so it cannot stand as the record of a stored release or switch. A restart reads the same event and is refused again.",
+      "common_causes": "A release.staged, release.activated or release.rolled_back event may have been recorded by something other than the Runtime's own release code, which always names the Runtime as the origin. The event is one that no stored link names; a linked event with another origin is release_source_fact_mismatch.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. In the ledger, read the origin of every release.staged, release.activated and release.rolled_back event and find out which program and build wrote the wrong one; the outcome does not name it. Do not append a corrected event: the ledger keeps the old one, and a second event for the same release or switch is refused as well. No command of this build repairs it, ledger-maintenance restore included. Put back a whole copy of the state root from before that event (later records are lost) or report the defect with its event ID."
     },
     "release_source_payload_mismatch": {
       "category": "fatal",
@@ -2394,12 +2394,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source payload mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because the ledger event found for a stored release switch carries other transition data than the stored row, so it cannot stand as the record of that switch. A restart reads the same records and is refused again.",
+      "common_causes": "The event's kind, previous release, release, pointer revision, manifest hash, validation result or recovery action may differ from the release_transitions row. The form the Runtime writes when it replays an older switch (recovered, replayed_committed) is accepted only for a switch frozen in the release baseline. A staged release cannot differ here, since its ID is the hash of its manifest, and no start passes this check an event of another type.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. On a copy of runtime-state.sqlite, compare each release_transitions row with the release.activated or release.rolled_back event of the same transition ID in the ledger, member by member; the outcome does not name the switch. Do not take either side as proof of which release was active. No command of this build repairs these records, ledger-maintenance restore included, and check-config and ledger-maintenance verify do not make this comparison. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect; never write or delete single rows."
     },
     "release_source_query_failed": {
       "category": "error",
@@ -2434,12 +2434,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source set mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The start is refused because the stored links from release records to ledger events outnumber the releases, switches and baseline they belong to. A restart counts the same links and is refused again.",
+      "common_causes": "A release or switch recorded after the release baseline may have lost its row while its link and its ledger event stayed, for example after release_generations was replaced by an older copy. A lost baseline row is reported earlier, for example as release_baseline_member_conflict, and a missing link as release_source_unclosed. No command of this build stages or switches a release set.",
+      "handling": "Do not restart to clear it: every start of this state root is refused the same way and the watchdog holds it down (watchdog_fatal_hold). Keep the root unchanged as evidence. On a copy of runtime-state.sqlite, compare the keys of the release.sources.v1 entries in projection_entries (boundary, generation.<release id>, transition.<transition id>) with release_generations and release_transitions; pointer revisions have no link. The key without a row names the lost record, and the ledger still holds its event. Do not delete the extra link to make the count fit. No command of this build repairs these records, ledger-maintenance restore included, and check-config and ledger-maintenance verify do not make this comparison. Put back a whole copy of the state root from before the damage (later records are lost) or report the defect."
     },
     "release_source_unclosed": {
       "category": "fatal",
@@ -2454,12 +2454,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release source unclosed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a staged release or release switch in the state database with no entry binding it to its ledger record, so the Runtime refused to start. The record is outside the frozen release baseline: a baseline member's missing entry is written again earlier in the same start. The same records refuse every later start.",
+      "common_causes": "The entry in projection_entries (namespace release.sources.v1) was removed, or a row was added to release_generations or release_transitions, outside the Runtime. The store writes such a row and its entry in one transaction, and no program of this build stages or switches a release set.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Keep the state root unchanged and compare release_generations and release_transitions with the release.sources.v1 entries and with the ledger's release.staged, release.activated and release.rolled_back records. No command of this build writes the missing entry, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Restore the state root as a whole from an earlier backup or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_stage_fact_mismatch": {
       "category": "error",
@@ -2494,12 +2494,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release state changed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A prepared release change was refused in its ledger transaction because the stored release state no longer matched the fingerprint taken at preparation. Nothing from that transaction was committed, its ledger event included. In this build only the start's release reconciliation applies such changes, and nothing else of the Runtime writes release state between the two steps, so this is a defensive check.",
+      "common_causes": "The fingerprint covers the release tables, the release baseline document and its member and source records. A difference may mean that another program changed the database file during the start, or that the Runtime wrote release state out of order.",
+      "handling": "The start fails even though the refusal itself is not marked fatal. Treat it as a broken internal invariant: keep the start log with the failed start's outcome and a copy of the state root, check that no other program opens the database, and report the defect. Do not restart repeatedly to get past it, do not edit release rows, and do not infer from it that a release was changed."
     },
     "release_state_decode_failed": {
       "category": "fatal",
@@ -2514,12 +2514,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release state decode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start could not read a stored release record as the shape this build expects, so the Runtime refused to start. The record is the baseline document, a frozen baseline member or an entry binding a release record to the ledger. It had already passed the open's size, JSON, digest and integrity-tag checks. The same record refuses every later start.",
+      "common_causes": "Another build may have written the record with a member this build does not know, or without one it needs. Bytes changed outside the Runtime fail earlier, for example as state_document_integrity_mismatch or projection_entry_integrity_mismatch.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). The outcome does not name the record: keep the state root unchanged and look at the state_documents row release.legacy.baseline and the projection_entries of release.legacy.members.v1 and release.sources.v1, and find out which build last ran on this state root. No command of this build rewrites these records, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Restore the state root as a whole from an earlier backup or report it as a Runtime bug with both build versions; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_state_encode_failed": {
       "category": "error",
@@ -2534,12 +2534,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release state encode failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The state store could not encode a release record, a source binding or the baseline summary as JSON while checking or recording release state. In this build only the start's release reconciliation runs this code, so the Runtime does not start. The step that failed committed nothing.",
+      "common_causes": "The encoded values are strings, numbers and digests that the store built itself or had already validated, so a failure is not expected; it may point to a defect in a record type of this build.",
+      "handling": "Keep the start log with the failed start's outcome and a copy of the state root, and report a defect in this build. Restarting the same build on the same data is likely to stop at the same step. Do not edit release rows by hand. Earlier steps of that start may already be committed; the next start checks them itself."
     },
     "release_state_owner_required": {
       "category": "error",
@@ -2574,12 +2574,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transaction owner required.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An older release function that works without a release baseline found that the ledger already records one, and refused. No program of this build calls these functions, and a start that finds the recorded baseline missing from the state tables stops earlier with release_boundary_state_missing.",
+      "common_causes": "The ledger holds the baseline's migration event while the state tables hold no baseline document, history or migration and no baseline member or source entry; the release tables themselves are not part of this check and may still hold releases. This may follow a change to the state tables made outside the Runtime.",
+      "handling": "Seeing it means an internal invariant broke: keep the outcome and a copy of the state root and report the defect. Do not retry the call and do not recreate the baseline by hand; no operation of this build does that. If the next start refuses with release_boundary_state_missing, follow that code."
     },
     "release_transition_encode_failed": {
       "category": "error",
@@ -2614,12 +2614,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition history conflict.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a stored release transition that contradicts the other release records, so the Runtime refused to start. Its release or manifest digest is not the one in release_generations, its ID does not follow from its content, its validation result is not passed or it carries a recovery action, or another transition claims the same pointer revision. The same rows refuse every later start.",
+      "common_causes": "The release_generations row the transition names was removed, or transitions of another history were added, outside the Runtime. A row whose bytes were only edited fails earlier as release_transition_integrity_mismatch. No program of this build switches a release set.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Keep the state root unchanged and compare each release_transitions row (release, manifest digest, pointer revision, status) with release_generations and with the ledger's release.activated and release.rolled_back records. No command of this build repairs these rows, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Restore the state root as a whole from an earlier backup or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_transition_identity_conflict": {
       "category": "error",
@@ -2654,12 +2654,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition integrity mismatch.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stored release transition does not fit its row: its ID differs from the row's key, or the row's keyed integrity tag does not match its bytes. A start checks every row while it opens the state database, so the Runtime refused to start, and the same row refuses every later start. actingd check-config and every ledger-maintenance pass but the default verify of a formal root open the same tables and fail with this code too.",
+      "common_causes": "The row in release_transitions was changed, or copied from another state root, outside the Runtime. No program of this build switches a release set, so none of them writes this table.",
+      "handling": "Restarting does not help, and the watchdog holds a refused start down (watchdog_fatal_hold). From check-config beside a running Runtime, that Runtime goes on, but its next start will be refused. Keep the state root unchanged and compare the release_transitions rows with the transitions in the ledger's release.activated and release.rolled_back records. No command of this build repairs the row, and ledger-maintenance backup and restore stop at the same check. Restore the state root as a whole from an earlier backup or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_transition_invalid": {
       "category": "error",
@@ -2734,12 +2734,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports release transition pointer missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A start found a stored release transition whose pointer revision has no row in release_pointer_history, so the Runtime refused to start. Every row of that history had matched its own transition; the one left over is newer than all of them. The same rows refuse every later start.",
+      "common_causes": "The newest rows of release_pointer_history were removed, or a transition was added, outside the Runtime. When release_pointer still names the removed revision, the start is refused earlier as release_pointer_history_missing. No program of this build switches a release set.",
+      "handling": "Restarting does not help, and the watchdog holds the Runtime down (watchdog_fatal_hold). Keep the state root unchanged and compare the newest release_transitions rows by pointer revision with release_pointer_history and release_pointer, and with the ledger's release.activated and release.rolled_back records, which show whether that switch was recorded. No command of this build repairs these rows, and ledger-maintenance restore refuses a backup whose State rows differ from the current ones. Restore the state root as a whole from an earlier backup or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself."
     },
     "release_transition_query_failed": {
       "category": "error",
@@ -2814,12 +2814,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document history missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A current state document has no history row with the same key, revision and payload digest. A start checks this while it opens the state database, so the Runtime refused to start, and the same rows refuse every later start. actingd check-config and every ledger-maintenance pass but the default verify of a formal root open the same tables and fail with this code too.",
+      "common_causes": "The matching row of state_document_history was removed, or the revision or digest of the current row in state_documents was changed, outside the Runtime. The store writes both rows in one transaction.",
+      "handling": "Restarting does not help, and the watchdog holds a refused start down (watchdog_fatal_hold). From check-config beside a running Runtime, that Runtime goes on, but its next start will be refused. The outcome does not name the document: keep the state root unchanged and compare state_documents with state_document_history by state_key, revision and payload_sha256. No command of this build repairs the rows, and ledger-maintenance backup and restore stop at the same check. Restore the state root as a whole from an earlier backup or report it as a Runtime bug; do not edit the database by hand. Then start the Runtime yourself. With operation observe_catalog_state it would mean a broken internal invariant, because that read has just found the revision in the same snapshot: keep the evidence and report it."
     },
     "state_document_integrity_mismatch": {
       "category": "error",
@@ -2974,12 +2974,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state document write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite refused the update of the current state document after the new revision had entered history in the same transaction. The transaction was not committed, so the document, its history row and the ledger record joined to it were not stored.",
+      "common_causes": "The disk may be full, the database file may no longer accept writes, or an I/O error may have occurred. The write belongs to a catalog switch, to the start's import of an old catalog pointer file, or to the release baseline a start records once.",
+      "handling": "Restore free space or write access to the state database first. If host_halted is true, a catalog switch halted the whole Runtime and the earlier catalog stays active; when the rollback succeeded, the ledger holds catalog.transition_failed after the last catalog.transition_intent. If actingd ended by itself and its log names this code as the cause of ledger_write_failed, the rollback failed too: nothing was committed and that event is missing. Follow ledger_write_failed first then, and keep any dump file it wrote, because the next start imports it. After the restart compare the active catalog with the last catalog.activated or catalog.rolled_back record before switching again. If actingd did not start, nothing of that step was kept; start again once the database can be written, and the start makes it again."
     },
     "state_history_query_failed": {
       "category": "error",
@@ -3034,12 +3034,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state history write failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite refused the history row of a new state document revision, the first of the two writes that store it, so the current document was not touched. The transaction was not committed, and the ledger record joined to it was not stored either.",
+      "common_causes": "The disk may be full, the database file may no longer accept writes, or an I/O error may have occurred. A history row that already holds the same key and revision would also refuse it. The write belongs to a catalog switch, to the start's import of an old catalog pointer file, or to the release baseline a start records once.",
+      "handling": "Restore free space or write access to the state database first. If host_halted is true, a catalog switch halted the whole Runtime and the earlier catalog stays active; when the rollback succeeded, the ledger holds catalog.transition_failed after the last catalog.transition_intent. If actingd ended by itself and its log names this code as the cause of ledger_write_failed, the rollback failed too: nothing was committed and that event is missing. Follow ledger_write_failed first then, and keep any dump file it wrote, because the next start imports it. After the restart compare the active catalog with the last catalog.activated or catalog.rolled_back record before switching again. If actingd did not start, nothing of that step was kept; start again once the database can be written. If the code returns with storage healthy, keep the state database and report it instead of editing history."
     },
     "state_key_invalid": {
       "category": "error",
@@ -3214,12 +3214,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state migration record missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The active catalog's migration from the old pointer file has no record in the state store, though the ledger holds its event or the store already holds the migrated catalog. A start that meets the gap fails. A live project interface read that meets it halts the whole Runtime.",
+      "common_causes": "With operation read_catalog_migration, the ledger holds the migration event but the store's record is gone. Both are tables of the one database file, and this build writes them in one transaction, so the record was most likely removed or lost there afterwards. With operation migrate_state_document, only at a start, the old pointer file active.json lies in the state root's catalog store although the database already holds the same catalog without such a migration; it may have been put back by hand. The installer's own install active.json is another file.",
+      "handling": "Nothing writes the missing record back, so a restart fails the same way, also after a live read halted the Runtime (host_halted true on its receipt; the read itself changed nothing). Keep the database, which also holds the ledger, and its key. For read_catalog_migration, go back to a verified backup of the whole state root; check-config makes the same lookup and shows whether the record is there. For migrate_state_document, the attempted migration was rolled back, and the stored catalog is the one the file names: find out where the catalog store's active.json came from, move it aside without deleting it, and run check-config. If that answers catalog_active_source_mismatch, the ledger does not hold this catalog as active, and a verified backup of the whole state root is needed. Do not insert a record by hand."
     },
     "state_migration_schema_conflict": {
       "category": "error",
@@ -3334,12 +3334,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state revision overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The next revision number of a stored document is above SQLite's signed 64-bit maximum, so the revision was not inserted. No practical path in this build reaches this.",
+      "common_causes": "The active catalog's document would have to be at revision 9223372036854775807 already. Each catalog switch adds one revision, and a revision number edited into the database is refused first: a start answers state_document_history_missing when only the current row was changed and state_document_integrity_mismatch otherwise, and in a running Runtime the next catalog switch answers state_document_integrity_mismatch.",
+      "handling": "Treat it as a broken internal invariant: keep the state root and the log, report a defect, and do not retry. A catalog switch that met it would halt the whole Runtime (host_halted is true on a request's receipt) and leave the previous catalog active. A restart does not change the stored revision. Do not renumber or delete document history."
     },
     "state_rollback_revision_invalid": {
       "category": "error",
@@ -3474,12 +3474,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime state store reports state transaction commit failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "SQLite reported an error on the commit of a state transaction, so whether its writes took effect is unknown. In this build only a start reaches it (operation release_state), while it checks or writes the entry that binds a frozen release baseline member to its ledger record; the start then fails. The ledger record itself was committed earlier and is not in doubt.",
+      "common_causes": "The disk may be full or failing, or another program may be holding runtime-state.sqlite. The raw_text of the caused_by link carries SQLite's own text.",
+      "handling": "Do not write the entry by hand or assume it was rolled back. Read SQLite's text in the caused_by link and clear its cause: disk space, disk health or another program on runtime-state.sqlite. Then a new start, which the watchdog may also make, is safe: it first reads the member's entry in projection_entries (namespace release.sources.v1), keeps one that names the same ledger record and writes only an absent one. If starts keep failing this way, keep the state root and report it with the start log. Any other operation names a store write that no program of this build calls: treat it as an internal defect, read back the rows it names and report it."
     },
     "state_transaction_owner_mismatch": {
       "category": "error",

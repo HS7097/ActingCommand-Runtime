@@ -794,12 +794,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The runtime database reports state database sync relaxed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The shared database connection was refused: an earlier ledger batch had lowered its commit synchronization and the return to FULL was never confirmed. The ledger writer stops as well, so a running Runtime halts or exits, and a start ends.",
+      "common_causes": "The statement that restores FULL after a batch of observational records failed, often after a disk or SQLite failure had already hit the batch itself. The ledger writer meets this refusal when it reads the failed batch back before a retry; a state read or write that waited for the same connection can meet it too.",
+      "handling": "Look at ledger_write_failed in the daemon log, which names the dump file. If its cause is this code, the failure that came first was not logged: check the disk that holds the state root (free space, health, another program holding the database file). If its cause is another code, such as ledger_sqlite_failed or state_database_sync_config_failed, act on that failure and repair the disk or file behind it. This code does not say whether the failed batch was committed: leave the dump file in place, let the next start import it (records already in the ledger are skipped), and check the last ledger records before repeating any change. A new start opens the database at FULL again. If host_halted=true is reported, the running Runtime serves nothing more until that start."
     },
     "state_database_unsafe": {
       "category": "error",

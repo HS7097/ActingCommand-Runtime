@@ -45,7 +45,7 @@ it by hand. The [summary](README.md) says what each column means. 51 codes.
 | `state_database_journal_invalid` | error | none | 0.12.0 | active | settled | written | SQLite reported a journal mode other than WAL for a writable existing database or a separate read snapshot. |
 | `state_database_open_failed` | error | none | 0.12.0 | active | settled | written | SQLite could not open the database during fresh initialization after the integrity key was obtained. |
 | `state_database_sync_config_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not set or verify SQLite synchronization around an observational batch. |
-| `state_database_sync_relaxed` | error | none | 0.12.0 | active | pending | TBD | The runtime database reports state database sync relaxed. |
+| `state_database_sync_relaxed` | error | none | 0.12.0 | active | settled | written | The shared database connection was refused: an earlier ledger batch had lowered its commit synchronization and the return to FULL was never confirmed. |
 | `state_database_unsafe` | error | none | 0.12.0 | active | settled | written | A required database, key, manifest or material path failed the regular-file safety check. |
 | `state_integrity_check_failed` | error | none | 0.12.0 | active | settled | written | The fresh database initializer could not obtain SQLite's integrity check result after creating the state schema. |
 | `state_integrity_key_clock_failed` | error | none | 0.12.0 | active | settled | written | The clock was before the Unix epoch when a fresh state root needed its integrity key. |
