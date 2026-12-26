@@ -27,6 +27,7 @@ fn page_graph(package_id: &str, prerequisite: Option<&str>, steps: u32) -> TaskP
         startup_incompatibility: None,
         prerequisite_incompatibility: None,
         recognition_incompatibility: None,
+        standby_incompatibility: None,
         reading_keys: Vec::new(),
     }
 }

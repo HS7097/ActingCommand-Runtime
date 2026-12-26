@@ -41,11 +41,17 @@
 //! only (`auto`'s order of the three gaps is not asked), and it needs no `start_emulator`.
 //! Workflow #526 A3a (`actingd-config` revision 58): a member of a device group of several may
 //! name it as it names `none`; the idle check rests the device by its member in front.
+//!
+//! Workflow #526 standby (`actingd-config` revision 68; `contracts/runtime-config.md`, "The standby
+//! package"): `idle.standby_package`, per instance only (the instance entry's `idle` member; the
+//! section refuses it), no default: the package an instance rests by in place of its game's
+//! return-home package, by its `package_id`. It is no member of [`IdleConfig`]
+//! ([`instance_standby_package`] reads it), and no value of `idle.action` changes with it.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
 use crate::table::{DefaultSource, FilePath, KeyName, KeyRange, KeyRow, Settable, ValueType};
-use actingcommand_contract::FactScalar;
+use actingcommand_contract::{FactScalar, package_id_names_one_path_segment};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -65,6 +71,12 @@ pub const RETURN_HOME_MIN_GAP_MS: &str = "idle.return_home_min_gap_ms";
 /// IDLE-2: under `auto`, the least gap to the next task, in milliseconds, at which the instance's
 /// emulator is stopped.
 pub const STOP_EMULATOR_MIN_GAP_MS: &str = "idle.stop_emulator_min_gap_ms";
+
+/// Workflow #526 standby: the package an idle instance runs and is left on the last screen of
+/// whenever it would rest at home, by its `package_id`; per instance only, none by default.
+pub const STANDBY_PACKAGE: &str = "idle.standby_package";
+/// The longest `package_id` [`STANDBY_PACKAGE`] takes, in bytes (a bundle's own bound).
+pub const MAX_STANDBY_PACKAGE_BYTES: usize = 128;
 
 /// The values of [`ACTION`]. IDLE-2 adds `auto`; Workflow #526 A1 (`actingd-config` revision 57)
 /// adds `return_home`.
@@ -89,8 +101,9 @@ const WAKE_LEAD_RANGE: KeyRange = KeyRange::Integer {
     max: 3_600_000,
 };
 
-/// The section as the configuration file and the defaults file write it, and the `idle` member of
-/// an `instances[]` entry: every member may be left out and none is unknown (M387 §5.3).
+/// The section as the configuration file and the defaults file write it: every member may be left
+/// out and none is unknown (M387 §5.3). An `instances[]` entry's `idle` member is
+/// [`InstanceIdleFile`].
 // Interface anchor `actingd-config` revision 12 (contracts/component-interfaces.md): a Runtime
 // before IDLE-1 refuses a file that names the section or an entry's `idle` member, because the
 // file and its entries deny unknown members; a file that names neither keeps its revision.
@@ -117,6 +130,31 @@ pub struct IdleFile {
     return_home_min_gap_ms: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stop_emulator_min_gap_ms: Option<Value>,
+}
+
+/// Workflow #526 standby: the `idle` member of an `instances[]` entry: the section's members and the
+/// entry's own `standby_package`; every member may be left out and none is unknown.
+// Interface anchor `actingd-config` revision 68 (contracts/component-interfaces.md): `standby_package`,
+// which a Runtime of revision 67 or lower refuses (the member denies unknown members); an entry that
+// does not name it keeps its revision. The section's own type ([`IdleFile`]) refuses it at every
+// revision.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceIdleFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_gap_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    close_app_wake_lead_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stop_emulator_wake_lead_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    return_home_min_gap_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stop_emulator_min_gap_ms: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standby_package: Option<Value>,
 }
 
 /// One section-level key of the section: its default is the defaults file's.
@@ -236,6 +274,20 @@ pub(crate) const INSTANCE_ROWS: [KeyRow; 6] = [
         "0.12.54",
     ),
 ];
+
+/// Workflow #526 standby: the instance's own standby package; reported only for an entry that names
+/// it or an instruction that sets it (no default row: absent is the return-home package), so a
+/// configuration without it renders the rows it rendered before; settable, read at every idle check.
+pub(crate) const INSTANCE_STANDBY_ROW: KeyRow = KeyRow {
+    name: KeyName::PerInstance(STANDBY_PACKAGE),
+    file_path: FilePath::InstanceMember,
+    value_type: ValueType::String,
+    range: KeyRange::Any,
+    default: DefaultSource::None,
+    settable: Settable::Yes,
+    reader: "#526 standby",
+    since: "0.12.192",
+};
 
 /// IDLE-2: the two thresholds of `auto`'s tiers in effect, in milliseconds; `min_gap_ms` is the
 /// third (the `close_app` tier's).
@@ -429,6 +481,37 @@ pub(crate) fn instance_idle(
         }
     });
     parse_keys(value, keys.each_ref().map(String::as_str))
+}
+
+/// Workflow #526 standby: the standby package the configuration names for the instance whose registry
+/// id is `instance_id`, none when it names none. A `package_id` of 1 to
+/// [`MAX_STANDBY_PACKAGE_BYTES`] bytes that names one path segment, as a bundle's packages are named
+/// ([`package_id_names_one_path_segment`]): never a path; `config_value_invalid` (`out_of_range`)
+/// for the key otherwise. Whether the package may be a standby package is not asked here: the host
+/// judges it when an instruction names it ([`crate::CheckContext::with_standby_refused`]) and before
+/// each run of it.
+pub(crate) fn instance_standby_package(
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+    instance_id: &str,
+) -> Result<Option<String>, ConfigFailure> {
+    let key = crate::table::instance_key(instance_id, STANDBY_PACKAGE);
+    match value(&key) {
+        None => Ok(None),
+        Some(FactScalar::String(package_id))
+            if package_id.len() <= MAX_STANDBY_PACKAGE_BYTES
+                && package_id_names_one_path_segment(&package_id) =>
+        {
+            Ok(Some(package_id))
+        }
+        Some(FactScalar::String(_)) => Err(ConfigFailure::invalid_value(
+            key,
+            ConfigValueProblem::OutOfRange,
+        )),
+        Some(_) => Err(ConfigFailure::invalid_value(
+            key,
+            ConfigValueProblem::WrongType,
+        )),
+    }
 }
 
 /// The number of milliseconds `key` holds, within `range`; `config_value_invalid` for `key`

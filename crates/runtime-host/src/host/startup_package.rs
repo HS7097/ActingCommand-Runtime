@@ -83,13 +83,22 @@ pub(super) enum HostPackageRun {
     /// IDLE-2: the game's declared return-home package, run by the idle action's rest on its
     /// claim's key (no ladder: its failure is recorded and climbs nothing).
     IdleReturnHome,
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): the instance's
+    /// standby package, run by the idle action's rest in the return-home package's place, by the
+    /// same rules but two: it is no way home, so a screen no page is recognised on gets no press
+    /// of the Runtime's own ([`super::contained_task::RuntimeContainedTask::on_the_way_home`]), and
+    /// its preparation first judges whether it may be a standby package
+    /// (`HostShared::judge_standby_run`).
+    IdleStandby,
 }
 
 impl HostPackageRun {
     pub(super) const fn adb_not_ready_code(self) -> HostCode {
         match self {
             // IDLE-2: a rest is a host package run outside the ladder, as a startup package is.
-            Self::StartupPackage | Self::IdleReturnHome => HostCode::StartupPackageAdbNotReady,
+            Self::StartupPackage | Self::IdleReturnHome | Self::IdleStandby => {
+                HostCode::StartupPackageAdbNotReady
+            }
             Self::ReturnHome => HostCode::RecoveryLadderAdbNotReady,
         }
     }
@@ -99,7 +108,7 @@ impl HostPackageRun {
             Self::StartupPackage => "startup_package",
             Self::ReturnHome => "recovery_ladder",
             // The registered host operation of the idle action, which runs the rest.
-            Self::IdleReturnHome => crate::codes::IdleLocation::Action.as_str(),
+            Self::IdleReturnHome | Self::IdleStandby => crate::codes::IdleLocation::Action.as_str(),
         }
     }
 }
@@ -121,6 +130,19 @@ pub(super) struct PendingStartupPackage {
     /// Workflow #336 L2d: on a ladder rung run of the registry's return-home package (Workflow
     /// #373 NAV-3a), the failed package it must match and the package id the registry named.
     pub(super) configured_return_home: Option<Box<super::contained_task::ConfiguredReturnHome>>,
+    /// Workflow #526 standby: of an [`HostPackageRun::IdleStandby`] run, where its preparation notes
+    /// why the package may not be run; none for every other run.
+    pub(super) standby: Option<Arc<super::standby::StandbyJudgement>>,
+}
+
+impl PendingStartupPackage {
+    /// Workflow #526 standby: whether the run's preparation judged that its package may not be a
+    /// standby package, which the idle action tells itself, once, in its own record.
+    fn unfit_for_standby(&self) -> bool {
+        self.standby
+            .as_ref()
+            .is_some_and(|judgement| judgement.refusal().is_some())
+    }
 }
 
 /// Binds the configured startup packages to registered physical instances at startup. An
@@ -444,6 +466,14 @@ impl HostShared {
     ) -> RuntimeHostResult<Result<(OperationSuccess, Option<BusyEnd>), &'static str>> {
         let run = match self.prepare_package_run(pending, key.token.holder_id()) {
             Ok(run) => run,
+            // Workflow #526 standby: nothing ran and nothing failed; `carry_out_standby` tells why.
+            Err(failure)
+                if pending.unfit_for_standby()
+                    && !failure.poison_runtime
+                    && !failure.error.is_fatal() =>
+            {
+                return Ok(Err(failure.error.code()));
+            }
             Err(failure) => return self.host_package_failure(pending, failure).map(Err),
         };
         let renewed = self
@@ -728,6 +758,7 @@ impl HostShared {
             run: HostPackageRun::StartupPackage,
             recovery_rung: false,
             configured_return_home: None,
+            standby: None,
         }))
     }
 

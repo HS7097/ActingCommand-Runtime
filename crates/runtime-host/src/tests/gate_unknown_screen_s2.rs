@@ -39,6 +39,9 @@ use serde_json::{Value, json};
 mod gate_unknown_screen_s3a;
 #[path = "gate_unknown_screen_s3b.rs"]
 mod gate_unknown_screen_s3b;
+// Workflow #526 standby: a run of the standby package presses nothing on such a screen.
+#[path = "gate_526_standby_screen.rs"]
+mod gate_526_standby_screen;
 
 const ALIAS: &str = "neutral.instance";
 const GAME: &str = "neutral";

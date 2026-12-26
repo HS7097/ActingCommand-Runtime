@@ -3063,7 +3063,7 @@
     },
     "blocking_package_id": {
       "type": "name",
-      "description": "The package whose problem keeps another pack waiting: the pack of a follower's head (head_waiting), the layer a prerequisite chain was refused at (prerequisite_unregistered, prerequisite_refused), the return-home package the Runtime's entry would refuse for a page-graph pack's home entry (return_home_refused, fix round 2), the pack standard-pack check refused the root at (root_refused) (Workflow #464 P3 fix round 1, since 0.12.61)."
+      "description": "The package whose problem keeps another pack waiting: the pack of a follower's head (head_waiting), the layer a prerequisite chain was refused at (prerequisite_unregistered, prerequisite_refused), the return-home package the Runtime's entry would refuse for a page-graph pack's home entry (return_home_refused, fix round 2), the pack standard-pack check refused the root at (root_refused) (Workflow #464 P3 fix round 1, since 0.12.61). Since 0.12.192, beside standby_problem: the package that runs before a standby package and that the problem was found on, or the return-home package that could not be read (Workflow #526 standby)."
     },
     "report_part": {
       "type": "vocab:report_part",
@@ -3176,6 +3176,10 @@
     "idle_hold_alias": {
       "type": "name",
       "description": "The member of a device group of several that the idle_hold of instance_idle_rest_withheld names: the member in front, a member held by a player or fenced, or the member whose plan holds the device's rest (Workflow #526 rest withheld, since 0.12.181)."
+    },
+    "standby_problem": {
+      "type": "vocab:standby_problem",
+      "description": "Why a package may not be an instance's standby package, on config_value_invalid for idle.standby_package (config_value_problem standby_package_unfit), or was set aside as one, on instance_idle_standby_set_aside: the first rule it breaks (Workflow #526 standby, contracts/runtime-config.md \"The standby package\", since 0.12.192)."
     },
     "entry_recovery_end": {
       "type": "vocab:entry_recovery_end",
@@ -9604,6 +9608,9 @@
         "describe_file_unregistered": {
           "description": "An external runner's describe.file that is neither its program nor one of its files, so that nothing checks it (External runners E3, since 0.12.191)."
         },
+        "standby_package_unfit": {
+          "description": "The package an instruction names in idle.standby_package may not be that instance's standby package; standby_problem says which rule it breaks (Workflow #526 standby, since 0.12.192)."
+        },
         "emulator_required": {
           "description": "A note, never a refusal: an entry of live_view.display_stream.instances whose application is on a handset or is a simulation, which has no emulator."
         }
@@ -11868,6 +11875,9 @@
         "recognition": {
           "description": "Maintenance metadata assigns this package to recognition."
         },
+        "standby": {
+          "description": "Maintenance metadata registers this package as a standby package, one an instance may name in idle.standby_package."
+        },
         "features": {
           "description": "The page catalog lists this package as a source of features."
         },
@@ -12811,6 +12821,100 @@
         },
         "idle": {
           "description": "The instance ran nothing between its tasks: no run, no dispatch, no lease, no hold, its next wake too close for its idle action to have stopped the emulator by itself."
+        }
+      }
+    },
+    "standby_problem": {
+      "description": "Why a package may not be an instance's standby package, or was set aside as one, the value standby_problem of config_value_invalid (config_value_problem standby_package_unfit) and of instance_idle_standby_set_aside: the first rule it breaks, in the order the one judgement asks them, which the host makes as an instruction names the package and before each run of it (Workflow #526 standby, contracts/runtime-config.md \"The standby package\", since 0.12.192).",
+      "review": "pending",
+      "source": {
+        "file": "crates/execution-kernel/src/codes.rs",
+        "enum": "StandbyProblem"
+      },
+      "tokens": {
+        "game_unknown": {
+          "description": "The policy names no game and server for the instance, so no game root is its."
+        },
+        "root_unreadable": {
+          "description": "The instance's game has no root below standard_packs.root, or a file of it does not read (the cause beneath an instruction's refusal, or the standard_pack_read record beside a run's, says which)."
+        },
+        "not_installed": {
+          "description": "The game root's bundle.json lists no such package."
+        },
+        "other_server": {
+          "description": "The package is another server's than the instance's."
+        },
+        "not_registered": {
+          "description": "The game root does not register the package as a standby package: its bundle.json maintenance names it for the server without the use standby, or not at all."
+        },
+        "package_unreadable": {
+          "description": "The package, a package its prerequisite chain runs before it, or the game's return-home package does not read or is not admitted; the cause beneath an instruction's refusal says why."
+        },
+        "store_update": {
+          "description": "It is a store update package (store_update)."
+        },
+        "resource_readings": {
+          "description": "It writes readings as instance facts (resource_readings)."
+        },
+        "resource_adjustments": {
+          "description": "It adjusts instance facts by what it did (resource_adjustments)."
+        },
+        "resource_bookings": {
+          "description": "It books what it spends or gains (resource_bookings)."
+        },
+        "read_list": {
+          "description": "It reads a list as an instance fact (read_list)."
+        },
+        "linear_loop": {
+          "description": "Its step plan holds a bounded loop, which buys round after round."
+        },
+        "linear_again": {
+          "description": "Its step plan goes through a block of its steps again."
+        },
+        "presses_maximum": {
+          "description": "A step of it presses a dialog's maximum."
+        },
+        "external_step": {
+          "description": "A step of it lends the instance to an external runner."
+        },
+        "field_lists": {
+          "description": "It groups fields into a list fact (field_lists)."
+        },
+        "host_run_refused": {
+          "description": "It declares something else that no run the Runtime starts itself may do."
+        },
+        "post_admission_ocr": {
+          "description": "It reads fields after its admission (post_admission_ocr)."
+        },
+        "designated_operation": {
+          "description": "Its scheduling_outcome names a designated operation or effect set: it does something, it does not only walk."
+        },
+        "application_effect": {
+          "description": "A step of it starts, restarts or stops the application."
+        },
+        "irreversible": {
+          "description": "It marks a capability it provides irreversible."
+        },
+        "consumes_pool": {
+          "description": "The game root registers that a run of it consumes a pool (pool_id): a rule of schedule.json that runs it, or its entry of pack-catalog.json."
+        },
+        "return_home_undeclared": {
+          "description": "The game root registers no return-home package for the server, so no page is known to lead home."
+        },
+        "end_page_unknown": {
+          "description": "The pages its run may end on cannot be told: it declares none, or it ends wherever its screen stays the same."
+        },
+        "end_page_unlisted": {
+          "description": "A page it may end on (page_id) is no page the return-home package knows, and pages.json does not list it either."
+        },
+        "navigation_missing": {
+          "description": "The return-home package does not know a page it may end on (page_id), and the game root has no navigation.json to lead home from it."
+        },
+        "route_missing": {
+          "description": "The return-home package does not know a page it may end on (page_id), and no route of navigation.json over the server's packages leads from it to the home page."
+        },
+        "run_failed": {
+          "description": "It qualified, and its run did not complete; the run's own records say why."
         }
       }
     },

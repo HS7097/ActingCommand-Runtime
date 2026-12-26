@@ -1540,6 +1540,27 @@ fn schedule_union(
         .collect()
 }
 
+/// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): a pool a game root
+/// registers that a run of `package_id` consumes: the first its rules in `schedule.json` name, else
+/// the first its entry of `pack-catalog.json` names (of either version); none when neither names
+/// one. A chain's consumption stands at its head alone, so none says nothing of a later step.
+pub fn standard_pack_consumed_pool(
+    schedule: Option<&StandardPackSchedule>,
+    catalog: Option<&StandardPackCatalog>,
+    package_id: &str,
+) -> Option<String> {
+    schedule_union(schedule, package_id, CatalogSide::Consumes)
+        .into_iter()
+        .chain(
+            catalog
+                .and_then(|catalog| catalog.entry(package_id))
+                .into_iter()
+                .flat_map(|entry| entry.business.consumes.iter().cloned()),
+        )
+        .map(|pool| pool.pool_id)
+        .next()
+}
+
 /// Fix round 1 (the independent review): each pool a rule of `schedule` names on a side
 /// ([`rule_pools`] reads the same items) that `declared` does not hold, the rule's package one of
 /// `fresh` (the packages the writer gives a new entry, whose pools are their rules'), as

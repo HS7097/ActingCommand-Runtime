@@ -405,9 +405,13 @@ mod gate_522_c2a;
 #[path = "gate_unknown_screen_s1.rs"]
 mod gate_unknown_screen_s1;
 // The share of an area's pixels near a few colors: the revision table counts `share` of a task file's
-// color probe as `package` 58, and this build declares [3, 58].
+// color probe as `package` 58, and this build declares [3, 59].
 #[path = "gate_color_share.rs"]
 mod gate_color_share;
+// Workflow #526 standby: the revision table counts a `bundle.json` that registers a standby package as
+// `package` 59, and this build declares [3, 59].
+#[path = "gate_526_standby.rs"]
+mod gate_526_standby;
 // Workflow #503 FACT-P: the Lab's `facts` of an instance reads every page of a view larger than
 // one frame, and `remedy get` and `lift` ask the remedy key's records alone; fix round 1: a view
 // that changed between its pages is answered with its warning.

@@ -112,7 +112,7 @@ fn v1_the_build_declares_package_through_revision_14() {
     // Workflow #522 BOOK-B2 to 54, Workflow #522 C2a (0.12.183) to 56, `unknown_screen` of
     // `interrupts.json` (0.12.185) to 57 and a color probe's `share` to 58; the revision this test is
     // about, 14, stays read.
-    assert_eq!(speaks.get("package"), Some(&[3, 58]));
+    assert_eq!(speaks.get("package"), Some(&[3, 59]));
     assert!(
         speaks
             .get("package")

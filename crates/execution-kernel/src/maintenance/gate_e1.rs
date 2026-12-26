@@ -42,6 +42,7 @@ fn package(package_id: &str) -> TaskPackageDescriptor {
         startup_incompatibility: None,
         prerequisite_incompatibility: None,
         recognition_incompatibility: None,
+        standby_incompatibility: None,
         reading_keys: Vec::new(),
     }
 }

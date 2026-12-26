@@ -259,6 +259,17 @@
 //!   `task_due` or `reading_due`; and (fix round 2) once it has, the `run_uncounted` and
 //!   `plan_outdated` read between two such evaluations say nothing. One due with nothing of the
 //!   device selected is recorded as before.
+//! - **The standby package** (Workflow #526 standby, `actingd-config` revision 68;
+//!   `contracts/runtime-config.md`, "The standby package"). An instance whose configuration names
+//!   `idle.standby_package` rests by that package wherever it would rest at home: the check tells
+//!   the planner which it is and how often the device was acted on (`IdlePlanner::designate`), and
+//!   the rest's claim runs it (`carry_out_standby`) as a host run of its own kind
+//!   (`HostPackageRun::IdleStandby`), recorded `instance_idle_action` with `idle_action` `standby`
+//!   and the `package_id`. The conditions, the key's second look, the deadline and the one rest per
+//!   stretch are the rest's own. One that may not be a standby package any more sends nothing; it,
+//!   and one whose run did not complete, is set aside: one `instance_idle_standby_set_aside`, and
+//!   the next check rests the instance at home. Without the key nothing here reads or records
+//!   anything else than before.
 
 use super::contained_task::StartAnchors;
 use super::emulator_watch::{SkippedStart, WatchSkipReason, start_skip_outcome};
@@ -276,13 +287,14 @@ use crate::codes::{
 use crate::idle_action::{
     FailedStopHold, HandsetRest, IdleEnd, IdlePlan, IdlePlanner, IdleRequirement, IdleStep,
     IdleView, KeptIdle, KeptState, MemberRest, REST_DECLARATION_MEMBER, REST_IDLE_ACTION,
-    RestWithheld, WakeWork, WithheldStop,
+    RestWithheld, StandbySetAside, WakeWork, WithheldStop,
 };
 use crate::schedule_explanation::IdleNotRun;
 use actingcommand_contract::codes::SanitizationCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{EmulatorRunningState, OwnerEpoch};
 use actingcommand_device::DeviceResourceQuiescence;
+use actingcommand_execution_kernel::{StandbyProblem, StandbyRefusal};
 use actingcommand_runtime_config::IdleAction;
 
 /// The root file of a game's standard pack that declares its application per server.
@@ -290,6 +302,8 @@ const APPLICATIONS_FILE: &str = "applications.json";
 /// How often the lease sweep runs the idle check between policy cycles (a wake's timer). Every
 /// policy cycle runs it too.
 const IDLE_SWEEP_INTERVAL_MS: u64 = 1_000;
+/// Workflow #526 standby: the `idle_action` of a rest on the standby package.
+const STANDBY_IDLE_ACTION: &str = "standby";
 /// IDLE-1P (#405): the runtime fact (scope Runtime, a record list, tagged so a start loads it)
 /// that keeps the instances the idle action closed or is closing. Its first row names the writer,
 /// `start_anchor` alone (#405 N-2: the start event sequence of the start that wrote it, as
@@ -337,6 +351,9 @@ pub(super) struct PendingIdleAction {
     /// instance the start restored closed, which the latest plan is held to on the key with its
     /// reading left out, as it was decided (`IdlePlanner::readings_apart`).
     readings_apart: bool,
+    /// Workflow #526 standby: the standby package the rest runs, as the check decided it; none for
+    /// a rest at home and for every action.
+    standby: Option<String>,
     /// The game and the server the instance's policy identity names, when one does.
     identity: Option<(String, String)>,
     /// Shared by the claim's request and the action's own requests.
@@ -356,7 +373,9 @@ impl PendingIdleAction {
     /// planner its end is told for it (`HostShared::end_untold_idle_action`).
     pub(super) fn end_watch(&self) -> IdleEndWatch {
         IdleEndWatch {
+            instance_id: self.instance_id,
             alias: self.instance_alias.clone(),
+            standby: self.standby.is_some(),
             told: std::sync::Arc::clone(&self.end_told),
         }
     }
@@ -366,7 +385,10 @@ impl PendingIdleAction {
 /// the instance, and whether the payload told the idle planner its end.
 #[derive(Debug, Clone)]
 pub(super) struct IdleEndWatch {
+    instance_id: InstanceId,
     alias: String,
+    /// Workflow #526 standby: the payload is a rest on the instance's standby package.
+    standby: bool,
     told: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -610,6 +632,29 @@ struct MemberCheck {
     told_by_other: bool,
 }
 
+/// Workflow #526 standby: `instance_idle_standby_set_aside` for `alias`, told at `operation`: the
+/// standby package a rest did not complete on (`set_aside`: `package_id`, the failures in a row
+/// `attempts`, and when it is tried again `next_eligible_unix_ms`) and why, `standby_problem`: the
+/// rule `refusal` it breaks, with that rule's page or pool, or `run_failed`, whose run's own records
+/// say the rest.
+fn standby_set_aside_outcome(
+    alias: &str,
+    operation: IdleLocation,
+    set_aside: &StandbySetAside,
+    refusal: Option<&StandbyRefusal>,
+) -> Outcome {
+    let outcome = Outcome::new(IdleCode::StandbySetAside)
+        .operation(operation)
+        .alias(alias)
+        .package_id(set_aside.package_id.clone())
+        .attempts(set_aside.failures)
+        .next_eligible_unix_ms(set_aside.next_eligible_unix_ms);
+    match refusal {
+        Some(refusal) => refusal.with_values(outcome, &set_aside.package_id),
+        None => outcome.standby_problem(StandbyProblem::RunFailed),
+    }
+}
+
 /// EMU-HANG H2 (the coordinator's rulings of 12-06): `instance_idle_held_after_failed_stop` for
 /// `alias`, the record of the hold of a failed idle stop (`held`): the action the check held back
 /// (`idle_action`), the instance's idle stops that failed in a row (`attempts`) and when the hold
@@ -785,6 +830,14 @@ impl HostShared {
         }
         if configured.is_empty() {
             return Ok(());
+        }
+        // Workflow #526 standby: the standby package each of them names, read before the planner's
+        // lock as its other keys are.
+        let mut standbys = BTreeMap::new();
+        for (instance_id, alias, _, _) in &configured {
+            if let Some(package_id) = self.standby_package_in_effect(*instance_id)? {
+                standbys.insert(alias.clone(), package_id);
+            }
         }
         // Workflow #526 A3a: each member of a device group of several among them, with the aliases
         // of its device's members whose plans its rest reads together (fix round 1: itself and
@@ -988,6 +1041,14 @@ impl HostShared {
             } else {
                 latest_due_task
             };
+            // Workflow #526 standby: what a rest runs now, and how often the device was acted on,
+            // read under the planner's lock: a rest whose end the planner knows is counted.
+            planner.designate(
+                &alias,
+                standbys.get(&alias).map(String::as_str),
+                self.device_acts(instance_id)?,
+                now_unix_ms,
+            );
             let step = planner.check_with_due_task(
                 &alias,
                 &config,
@@ -1068,6 +1129,12 @@ impl HostShared {
             };
             // #486 ASLEEP-3 fix round 2 (ruling 4): an action decided with the readings left out.
             let readings_apart = planner.readings_apart(&alias);
+            // Workflow #526 standby: the package a rest decided now runs, none at home.
+            let standby = if matches!(step, IdleStep::Rest { .. }) {
+                planner.resting_on(&alias)
+            } else {
+                None
+            };
             let pending = |work: IdleWork,
                            next_due_unix_ms: Option<u64>,
                            wake_at_unix_ms: Option<u64>,
@@ -1081,6 +1148,7 @@ impl HostShared {
                     wake_at_unix_ms,
                     min_gap_ms,
                     readings_apart,
+                    standby: standby.clone(),
                     identity: identities.get(&alias).cloned(),
                     causation_id: self
                         .events
@@ -1139,6 +1207,16 @@ impl HostShared {
             };
             if let Err(error) = taken {
                 if matches!(step, IdleStep::Act { .. } | IdleStep::Rest { .. }) {
+                    // Workflow #526 standby: a rest on the standby package sets it aside instead.
+                    if let Some(set_aside) = planner.standby_failed(&alias, now_unix_ms) {
+                        self.record_standby_set_aside(
+                            instance_id,
+                            &alias,
+                            IdleLocation::Check,
+                            &set_aside,
+                            None,
+                        )?;
+                    }
                     // The action's claim was not queued: nothing was sent (IDLE-2: a rest so
                     // failed is the stretch's rest, not tried again before work).
                     planner.finished(&alias, IdleEnd::NotPerformed);
@@ -2412,6 +2490,10 @@ impl HostShared {
         let links = self
             .events
             .request_links(&validated, Some(pending.instance_id), None, None);
+        // Workflow #526 standby: the package the check decided, in the return-home package's place.
+        if let Some(package_id) = &pending.standby {
+            return self.carry_out_standby(pending, package_id, within_ms, key, links);
+        }
         // The registry is read now; a broken game root is recorded with its own outcome and no
         // rest runs.
         let found = match &pending.identity {
@@ -2455,6 +2537,7 @@ impl HostShared {
             run: HostPackageRun::IdleReturnHome,
             recovery_rung: false,
             configured_return_home: None,
+            standby: None,
         };
         // The run records its own failure (`runtime.failed`) and releases the key once.
         let ran = self.run_package_on_key(&package, &mut key, None);
@@ -2476,6 +2559,122 @@ impl HostShared {
                     ),
                 ),
             },
+        }
+    }
+
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): a granted rest
+    /// whose instance names the standby package `package_id`, on `key`, every condition of the rest
+    /// read again there: the package runs once as the return-home package would, its response
+    /// deadline `within_ms`, and the instance is left on its last screen: only the key is given
+    /// back. The planner learns how it ended after the key's release. Completed, the instance is
+    /// rested until its device is acted on more often than its own run did
+    /// (`IdlePlanner::standby_left`; the count is read on the key before the run, whose begin is the
+    /// one more), and one `instance_idle_action` names the package. A run that did not complete is
+    /// recorded as every host run's failure; a package that may not be a standby package now is not
+    /// run and nothing is sent (`standby_request`, then the run's own preparation,
+    /// `judge_standby_run`). Either sets it aside (`IdlePlanner::standby_failed`): one
+    /// `instance_idle_standby_set_aside`, and the next check rests the instance at home.
+    fn carry_out_standby(
+        &self,
+        pending: &PendingIdleAction,
+        package_id: &str,
+        within_ms: u64,
+        mut key: HostKey,
+        links: EventLinksDraft,
+    ) -> RuntimeHostResult<()> {
+        let alias = pending.instance_alias.as_str();
+        let acts = self.device_acts(pending.instance_id)?;
+        let judgement = std::sync::Arc::new(super::standby::StandbyJudgement::default());
+        let request = self.standby_request(
+            pending.identity.as_ref(),
+            package_id,
+            within_ms.min(ContainedTaskRequest::MAX_RESPONSE_DEADLINE_MS),
+        );
+        let ran = match request {
+            Ok(Ok(request)) => {
+                let package = PendingStartupPackage {
+                    instance_id: pending.instance_id,
+                    instance_alias: pending.instance_alias.clone(),
+                    request,
+                    causation_id: pending.causation_id,
+                    control_request_id: *self
+                        .events
+                        .issuer()
+                        .mint_request_id()
+                        .map_err(|_| runtime_identifier_error())?
+                        .transport(),
+                    run: HostPackageRun::IdleStandby,
+                    recovery_rung: false,
+                    configured_return_home: None,
+                    standby: Some(std::sync::Arc::clone(&judgement)),
+                };
+                self.run_package_on_key(&package, &mut key, None)
+                    .map(|ran| ran.is_ok())
+            }
+            Ok(Err(refusal)) => {
+                judgement.refuse(refusal);
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        };
+        let left = matches!(ran, Ok(true));
+        let released = self.release_host_key(&key);
+        let now = self.runtime_clock_sample();
+        let mut set_aside = None;
+        let kept = self.end_idle_action(pending, |planner| match &now {
+            _ if left => planner.standby_left(alias, acts.saturating_add(1)),
+            Ok(now) => set_aside = planner.standby_failed(alias, now.unix_ms),
+            Err(_) => planner.finished(alias, IdleEnd::NotPerformed),
+        });
+        let kept = match now {
+            Err(error) if !left => kept.and(Err(error)),
+            _ => kept,
+        };
+        let ended = self.contain_idle_ends(pending.instance_id, released, kept, Some(&links));
+        if let Some(set_aside) = set_aside {
+            self.record_standby_set_aside(
+                pending.instance_id,
+                alias,
+                IdleLocation::Action,
+                &set_aside,
+                judgement.refusal(),
+            )?;
+        }
+        ran?;
+        match ended {
+            Some(ended) => ended,
+            None if left => self.record_idle(
+                links,
+                idle_outcome(
+                    alias,
+                    STANDBY_IDLE_ACTION,
+                    IdleLocation::Action,
+                    pending.next_due_unix_ms,
+                    None,
+                )
+                .package_id(package_id),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// Workflow #526 standby: the one `instance_idle_standby_set_aside` (warning) of a standby
+    /// package the planner set aside, told at `operation` (`standby_set_aside_outcome`). A record
+    /// that fails is this instance's failure (#419).
+    fn record_standby_set_aside(
+        &self,
+        instance_id: InstanceId,
+        alias: &str,
+        operation: IdleLocation,
+        set_aside: &StandbySetAside,
+        refusal: Option<&StandbyRefusal>,
+    ) -> RuntimeHostResult<()> {
+        let outcome = standby_set_aside_outcome(alias, operation, set_aside, refusal);
+        match self.record_idle(self.idle_links(instance_id)?, outcome) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.contain_idle_failure(instance_id, error, self.idle_links(instance_id)?)
+            }
         }
     }
 
@@ -2594,6 +2793,22 @@ impl HostShared {
     pub(super) fn end_untold_idle_action(&self, watch: &IdleEndWatch) -> RuntimeHostResult<()> {
         if watch.told.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
+        }
+        // Workflow #526 standby: a rest on the standby package so ended sets it aside, as one whose
+        // run failed.
+        if watch.standby {
+            let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+            let set_aside =
+                lock(&self.idle, IdleLocation::Action)?.standby_failed(&watch.alias, now_unix_ms);
+            if let Some(set_aside) = set_aside {
+                self.record_standby_set_aside(
+                    watch.instance_id,
+                    &watch.alias,
+                    IdleLocation::Action,
+                    &set_aside,
+                    None,
+                )?;
+            }
         }
         let mut planner = lock(&self.idle, IdleLocation::Action)?;
         planner.finished(&watch.alias, IdleEnd::NotPerformed);
@@ -2831,6 +3046,7 @@ impl HostShared {
             wake_at_unix_ms,
             min_gap_ms: crate::idle_action::action_min_gap_ms(&config, IdleAction::StopEmulator),
             readings_apart: false,
+            standby: None,
             identity: None,
             causation_id: self
                 .events

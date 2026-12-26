@@ -4055,6 +4055,17 @@ actingcommand_contract::outcome_codes! {
         /// due waits with, with `task_due` and `reading_due`). A `device_state_observed` record under
         /// the instance and the same report line.
         RestWithheld => "instance_idle_rest_withheld": warning / none,
+        /// Warning (Workflow #526 standby, since 0.12.192). The instance's standby package
+        /// (`package_id`) did not leave it on its screen: its run did not complete, or it was not
+        /// run because it may not be a standby package any more (`standby_problem`, with `page_id`,
+        /// `pool_id` and `blocking_package_id` where the rule has them). It is set aside until the
+        /// hold's end (`next_eligible_unix_ms`: 10 minutes from this failure, doubled for each
+        /// failure in a row before it, at most two hours; `attempts`, the failures in a row), and
+        /// the instance rests at home meanwhile. Once per failure (`operation` `run_idle_action`,
+        /// or `check_idle_instances` for a rest whose claim could not be queued). Keys `alias`,
+        /// `package_id`, `standby_problem`, `attempts`, `next_eligible_unix_ms`. A
+        /// `device_state_observed` record under the instance and the same report line.
+        StandbySetAside => "instance_idle_standby_set_aside": warning / none,
     }
 }
 

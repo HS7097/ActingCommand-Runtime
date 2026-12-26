@@ -244,6 +244,22 @@
 //! round 2: while that time runs and once the due word was said, `run_uncounted` and `plan_outdated`
 //! are not said (`RestWatch::due_said`): such a selection would otherwise add two records at every
 //! evaluation, the two words in turn. The steps are those of before.
+//!
+//! Workflow #526 standby (`actingd-config` revision 68; `contracts/runtime-config.md`, "The standby
+//! package"): an instance may name a package its rests run in place of the return-home package, and
+//! is then left on that package's last screen ([`IdlePlanner::designate`], told at each check with
+//! how often the device was acted on since the start). A rest names what it runs
+//! ([`IdlePlanner::resting_on`]); the conditions, the threshold and the one rest per stretch are the
+//! rest's own. Four things differ, all only while a standby package is named. **Nothing runs again
+//! for a look**: an observation, a monitor's probe or the emulator watch's read ends a stretch, as
+//! any work does, but does not count as an act on the device, and an instance whose device was not
+//! acted on since its standby package left it there counts as rested ([`rests_already`]). **An act
+//! the check missed ends the stretch**: a count that moved while the instance was rested is work
+//! between two checks. **Another package, or none, named is rested on at the next check**, within
+//! the stretch too. **A standby package that did not complete, or that may not be one, is set
+//! aside** ([`IdlePlanner::standby_failed`]): the stretch goes on and its next rest is at home, and
+//! so are all until the hold has passed ([`doubling_hold_ms`], from 10 minutes), when it is tried
+//! again; its completion, another designation or a start ends the row of failures.
 
 use crate::codes::{IdleHold, IdleWakeCause};
 use actingcommand_runtime_config::{AutoGaps, IdleAction, IdleConfig};
@@ -850,6 +866,8 @@ struct InstanceIdle {
     /// Workflow #526 rest withheld: the watch of the present idle stretch, under an idle action
     /// that rests the instance.
     rest_watch: RestWatch,
+    /// Workflow #526 standby: the instance's standby package, and where its last rest left it.
+    standby: StandbyWatch,
 }
 
 impl InstanceIdle {
@@ -865,6 +883,7 @@ impl InstanceIdle {
             stopped_seen: false,
             failed_stops: None,
             rest_watch: RestWatch::new(),
+            standby: StandbyWatch::new(),
         }
     }
 
@@ -873,6 +892,84 @@ impl InstanceIdle {
     fn stop_failure_holds(&self, config: &IdleConfig, now_unix_ms: u64) -> bool {
         self.failed_stops
             .is_some_and(|failed| now_unix_ms <= failed.hold_end(config))
+    }
+}
+
+/// Workflow #526 standby: what an instance rests on, as its last check was told
+/// ([`IdlePlanner::designate`]), and what became of its rests. In memory only: a start knows none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StandbyWatch {
+    /// The standby package in effect; none: the instance rests at home.
+    designated: Option<String>,
+    /// How often the instance's device was acted on since the start.
+    acts: u64,
+    /// The standby package the rest under way runs; none: the return-home package, or no rest.
+    resting_on: Option<String>,
+    /// Where the instance's last rest left it, while that still stands; none before one, after one
+    /// that was given up, and once the device was acted on.
+    left_on: Option<LeftOn>,
+    /// The hold of a standby package that did not complete or may not be one.
+    set_aside: Option<SetAside>,
+}
+
+/// Workflow #526 standby: where a rest left an instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LeftOn {
+    /// The return-home package ran, whatever its end, or could not.
+    Home,
+    /// The standby package `package_id` ran to its end, `acts` counting its own run.
+    Standby { package_id: String, acts: u64 },
+}
+
+/// Workflow #526 standby: a standby package set aside after `failures` rests in a row that did not
+/// complete: no rest runs it up to `until_unix_ms`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SetAside {
+    failures: u32,
+    until_unix_ms: u64,
+}
+
+/// Workflow #526 standby: what the one record of a standby package set aside says
+/// ([`IdlePlanner::standby_failed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StandbySetAside {
+    pub(crate) package_id: String,
+    /// The rests of it in a row that did not complete, this one among them.
+    pub(crate) failures: u32,
+    /// When it is tried again: a check strictly after it rests on it again.
+    pub(crate) next_eligible_unix_ms: u64,
+}
+
+impl StandbyWatch {
+    /// No standby package named and nothing rested.
+    const fn new() -> Self {
+        Self {
+            designated: None,
+            acts: 0,
+            resting_on: None,
+            left_on: None,
+            set_aside: None,
+        }
+    }
+
+    /// The standby package a rest at `now_unix_ms` runs; none: the return-home package.
+    fn wanted(&self, now_unix_ms: u64) -> Option<&str> {
+        self.designated.as_deref().filter(|_| {
+            self.set_aside
+                .as_ref()
+                .is_none_or(|aside| now_unix_ms > aside.until_unix_ms)
+        })
+    }
+
+    /// Whether the instance is still where the standby package it rests on now left it: that
+    /// package ran to its end and the device was not acted on since.
+    fn stands(&self, now_unix_ms: u64) -> bool {
+        match &self.left_on {
+            Some(LeftOn::Standby { package_id, acts }) => {
+                *acts == self.acts && self.wanted(now_unix_ms) == Some(package_id.as_str())
+            }
+            Some(LeftOn::Home) | None => false,
+        }
     }
 }
 
@@ -1111,9 +1208,18 @@ const HOLD_CAP_MS: u64 = 7_200_000;
 /// leads of `action` in effect and [`HOLD_FLOOR_MS`], doubled for each of them, at most
 /// [`HOLD_CAP_MS`] (with a lead of 5 minutes or less: 10, 20, 40, 80, then 120 minutes). No key.
 fn unanswered_hold_ms(config: &IdleConfig, action: IdleAction, streak: u32) -> u64 {
-    config
-        .wake_lead_ms(action)
-        .saturating_mul(HOLD_FIRST_LEADS)
+    doubling_hold_ms(
+        config.wake_lead_ms(action).saturating_mul(HOLD_FIRST_LEADS),
+        streak,
+    )
+}
+
+/// The hold every idle back-off counts by: the larger of `first_ms` and [`HOLD_FLOOR_MS`], doubled
+/// for each of the `streak` failures in a row before it, at most [`HOLD_CAP_MS`]. Workflow #526
+/// standby: a standby package set aside has no first hold of its own (10, 20, 40, 80, then 120
+/// minutes).
+fn doubling_hold_ms(first_ms: u64, streak: u32) -> u64 {
+    first_ms
         .max(HOLD_FLOOR_MS)
         .saturating_mul(2_u64.saturating_pow(streak))
         .min(HOLD_CAP_MS)
@@ -1423,6 +1529,126 @@ impl IdlePlanner {
         self.instances.get_mut(alias)?.rest_watch.due.take()
     }
 
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): what the check
+    /// of `alias` at `now_unix_ms` that follows rests it on: the standby package in effect
+    /// `package_id` (none: the return-home package), with `acts`, how often its device was acted on
+    /// since the start. Another package than before ends the hold of the one before. A rested
+    /// instance is active again when its device was acted on since its standby package left it there
+    /// (work no check saw held it: a rest waits for a plan made after this check, as after any
+    /// work), and, its stretch going on, when it was left by another package than the one it rests
+    /// on now (another one named, none any more, or one set aside whose hold has passed). With no
+    /// standby package named, now or at its last rest, nothing changes.
+    pub(crate) fn designate(
+        &mut self,
+        alias: &str,
+        package_id: Option<&str>,
+        acts: u64,
+        now_unix_ms: u64,
+    ) {
+        let entry = self
+            .instances
+            .entry(alias.to_owned())
+            .or_insert_with(|| InstanceIdle::new(Phase::Active, false));
+        let standby = &mut entry.standby;
+        standby.acts = acts;
+        if standby.designated.as_deref() != package_id {
+            standby.designated = package_id.map(str::to_owned);
+            standby.set_aside = None;
+        }
+        let acted_since = matches!(
+            &standby.left_on,
+            Some(LeftOn::Standby { acts: left, .. }) if *left != acts
+        );
+        if acted_since {
+            standby.left_on = None;
+        }
+        if entry.phase != Phase::Rested {
+            return;
+        }
+        if acted_since {
+            entry.phase = Phase::Active;
+            entry.in_use_at_unix_ms = Some(now_unix_ms);
+            entry.rest_watch = RestWatch::new();
+            return;
+        }
+        let elsewhere = match &standby.left_on {
+            None => false,
+            Some(LeftOn::Home) => standby.wanted(now_unix_ms).is_some(),
+            Some(LeftOn::Standby { package_id, .. }) => {
+                standby.wanted(now_unix_ms) != Some(package_id.as_str())
+            }
+        };
+        if elsewhere {
+            entry.phase = Phase::Active;
+            entry.rest_watch.decided = false;
+        }
+    }
+
+    /// Workflow #526 standby: the standby package the rest under way of `alias` runs, which the host
+    /// reads as it takes the rest; none: its game's return-home package.
+    pub(crate) fn resting_on(&self, alias: &str) -> Option<String> {
+        self.instances.get(alias)?.standby.resting_on.clone()
+    }
+
+    /// Workflow #526 standby: the standby package the rest of `alias` ran completed: the instance is
+    /// rested, left on its last screen for as long as its device is acted on no more often than
+    /// `acts`, which counts the run itself; the package's failures in a row are over.
+    pub(crate) fn standby_left(&mut self, alias: &str, acts: u64) {
+        let Some(entry) = self.instances.get_mut(alias) else {
+            return;
+        };
+        if entry.phase != Phase::Resting {
+            return;
+        }
+        let Some(package_id) = entry.standby.resting_on.take() else {
+            return;
+        };
+        entry.phase = Phase::Rested;
+        entry.standby.left_on = Some(LeftOn::Standby { package_id, acts });
+        entry.standby.set_aside = None;
+    }
+
+    /// Workflow #526 standby: the rest of `alias` on its standby package did not complete, or the
+    /// package may not be one, as the host reports at `now_unix_ms`: the package is set aside for
+    /// the hold ([`doubling_hold_ms`], its streak the failures in a row before this one) and the
+    /// stretch goes on, so that the next check rests the instance at home. What the one record says;
+    /// none, and nothing changed, for a rest at home or no rest under way.
+    pub(crate) fn standby_failed(
+        &mut self,
+        alias: &str,
+        now_unix_ms: u64,
+    ) -> Option<StandbySetAside> {
+        let entry = self.instances.get_mut(alias)?;
+        if entry.phase != Phase::Resting {
+            return None;
+        }
+        let standby = &mut entry.standby;
+        let package_id = standby.resting_on.take()?;
+        entry.phase = Phase::Active;
+        entry.rest_watch.decided = false;
+        standby.left_on = None;
+        // The package named by now may be another, which has failed nothing.
+        let named = standby.designated.as_deref() == Some(package_id.as_str());
+        let before = standby
+            .set_aside
+            .as_ref()
+            .filter(|_| named)
+            .map_or(0, |aside| aside.failures);
+        let failures = before.saturating_add(1);
+        let next_eligible_unix_ms = now_unix_ms.saturating_add(doubling_hold_ms(0, before));
+        if named {
+            standby.set_aside = Some(SetAside {
+                failures,
+                until_unix_ms: next_eligible_unix_ms,
+            });
+        }
+        Some(StandbySetAside {
+            package_id,
+            failures,
+            next_eligible_unix_ms,
+        })
+    }
+
     /// Whether the lease sweep's idle check is due at `now_ms` (monotonic): at most once per
     /// `interval_ms`. A due check is counted.
     pub(crate) fn sweep_due(&mut self, now_ms: u64, interval_ms: u64) -> bool {
@@ -1491,8 +1717,16 @@ impl IdlePlanner {
                 }
             }
             // IDLE-2: a rest, whatever its end, is the stretch's one rest; it owes no wake and is
-            // not tried again before work holds the instance.
-            Phase::Resting => entry.phase = Phase::Rested,
+            // not tried again before work holds the instance. Workflow #526 standby: at home; one on
+            // a standby package is told with `standby_left` or `standby_failed`, and one the host
+            // could tell neither way left it nowhere known.
+            Phase::Resting => {
+                entry.phase = Phase::Rested;
+                entry.standby.left_on = match entry.standby.resting_on.take() {
+                    None => Some(LeftOn::Home),
+                    Some(_) => None,
+                };
+            }
             _ => {}
         }
         // #486 ASLEEP-3 fix round 2 (ruling 4): the action's end is reported.
@@ -1560,6 +1794,7 @@ impl IdlePlanner {
             }
             Phase::Acting { .. } | Phase::Resting => {
                 entry.phase = Phase::Active;
+                entry.standby.resting_on = None;
                 // Workflow #526 rest withheld: nothing was decided in the stretch after all, and
                 // the next rest decided in it says so.
                 entry.rest_watch.decided = false;
@@ -1579,6 +1814,8 @@ impl IdlePlanner {
             && entry.phase == Phase::Resting
         {
             entry.phase = Phase::Rested;
+            entry.standby.resting_on = None;
+            entry.standby.left_on = None;
             // Workflow #526 rest withheld: no rest was taken; the stretch is given up, which holds
             // every rest of it.
             entry.rest_watch.decided = false;
@@ -2124,11 +2361,17 @@ fn decide(
             if gap_ms.is_some_and(|gap| gap < return_home_min_gap_ms) {
                 return Err(Some(IdleHold::NextWorkClose));
             }
+            // Workflow #526 standby: still on the screen its standby package left it on, it has
+            // nothing to do, whatever a handset's screen reads now.
+            if !rested && rests_already(entry, now_unix_ms) {
+                return Err(None);
+            }
             // Workflow #526 A2: a handset that may not rest as its rest is decided gives this idle
             // stretch up: no rest, nothing recorded, none later in the stretch. Workflow #526 rest
             // withheld: the stretch's watch keeps why.
             if view.handset == Some(HandsetRest::Unready) {
                 entry.phase = Phase::Rested;
+                entry.standby.left_on = None;
                 entry.rest_watch.forgone = true;
                 return Err(Some(IdleHold::HandsetUnready));
             }
@@ -2197,15 +2440,34 @@ fn take_rest(
     if rested {
         return Err(entry.rest_watch.forgone.then_some(IdleHold::HandsetUnready));
     }
+    // Workflow #526 standby: under `auto` too.
+    if rests_already(entry, now_unix_ms) {
+        return Err(None);
+    }
     // EMU-HANG H2: no rest either while a failed idle stop's hold lasts.
     if failed_stop_withholds(entry, config, now_unix_ms, REST_IDLE_ACTION) {
         return Err(Some(IdleHold::FailedStopHold));
     }
     entry.phase = Phase::Resting;
+    // Workflow #526 standby: what the rest runs, which the host reads ([`IdlePlanner::resting_on`]).
+    entry.standby.resting_on = entry.standby.wanted(now_unix_ms).map(str::to_owned);
     Ok(IdleStep::Rest {
         next_due_unix_ms: plan.next_wake_unix_ms,
         within_ms,
     })
+}
+
+/// Workflow #526 standby: whether the instance `entry`, about to rest at `now_unix_ms`, is still
+/// where its standby package left it (`StandbyWatch::stands`): it is then rested as it is, with no
+/// step and nothing to say. Never for an instance that rests at home, whose game has its own
+/// screens to move away from.
+fn rests_already(entry: &mut InstanceIdle, now_unix_ms: u64) -> bool {
+    if !entry.standby.stands(now_unix_ms) {
+        return false;
+    }
+    entry.phase = Phase::Rested;
+    entry.rest_watch.decided = true;
+    true
 }
 
 /// #503 MEM-R fix round 1 (register §1.561, ruling 3): what the idle check's action ([`decide`])

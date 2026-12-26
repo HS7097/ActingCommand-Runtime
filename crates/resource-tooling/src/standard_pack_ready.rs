@@ -1284,6 +1284,7 @@ impl Context<'_> {
                     MaintenanceUse::Startup => ReadinessRole::Startup,
                     MaintenanceUse::ReturnHome => ReadinessRole::ReturnHome,
                     MaintenanceUse::Recognition => ReadinessRole::Recognition,
+                    MaintenanceUse::Standby => ReadinessRole::Standby,
                 });
             }
         }

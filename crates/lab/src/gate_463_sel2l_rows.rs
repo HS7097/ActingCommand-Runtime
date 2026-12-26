@@ -1135,8 +1135,9 @@ fn sel2l_rows_the_generated_package_is_admitted_at_package_20_and_refused_below(
     // anchor, [3, 52], a scan's drag whose pause is written as a range, Realtime S1 to [3, 53], a
     // game root's `realtime.json`, Workflow #522 BOOK-B2 to [3, 54], a task's bookings, Workflow
     // #522 C2a to [3, 56], a game root's `display-calibration.json`, [3, 57], `unknown_screen` of
-    // `interrupts.json`, and [3, 58], a color probe's `share`; [20, 20] stays within it.
-    assert_eq!(own, [3, 58]);
+    // `interrupts.json`, and [3, 58], a color probe's `share`, and [3, 59], the maintenance use
+    // `standby`; [20, 20] stays within it.
+    assert_eq!(own, [3, 59]);
     assert!(package_edge_holds(own, [20, 20]));
     assert!(!package_edge_holds([3, 19], [20, 20]));
 }

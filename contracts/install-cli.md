@@ -2254,7 +2254,7 @@ The rescue face:
     found by calling `standard_pack_maintenance_packages` on the entries of one use, or on one
     list, alone, and (since fix round 3) the plan's own word `prerequisite`, which is not one of
     readiness's words: a layer of a prerequisite chain (below). The plan lists them in this
-    order: `startup`, `return_home`, `recognition` (the uses of its `bundle.json` `maintenance`
+    order: `startup`, `return_home`, `recognition`, `standby` (the uses of its `bundle.json` `maintenance`
     entry), `features` (`pages.json`), `edge`, `chain` (the edges and the recovery chain of
     `navigation.json`), `handler`, `then_run` (the handlers and the `then.run` packages of
     `interrupts.json`), `prerequisite`. A package held or scheduled that has a role is `held` or

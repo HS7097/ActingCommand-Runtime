@@ -82,6 +82,8 @@ pub static UI_TIERS: &[(KeyName, UiTier)] = &[
         KeyName::PerInstance(idle::RETURN_HOME_MIN_GAP_MS),
         UiTier::Daily,
     ),
+    // Workflow #526 standby: the package an idle instance rests by, each instance's own.
+    (KeyName::PerInstance(idle::STANDBY_PACKAGE), UiTier::Daily),
     // FGBG-1: the desktop the emulator host program's next start belongs on, which the console
     // shows beside the status's `emulator_host`.
     (KeyName::Exact(emulator_host::NEXT_START), UiTier::Daily),

@@ -118,6 +118,14 @@ pub struct CheckContext {
     /// until the caller fills them in: a context that does not know the generation (a start's
     /// restore, actingd's check of the file) does not ask the rule, so a start keeps such a value.
     pub valued_pools: Option<BTreeMap<String, BTreeSet<String>>>,
+    /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): the
+    /// `instance.<instance id>.idle.standby_package` keys whose package, as the instruction names
+    /// it, the host judged unfit to be a standby package ([`Self::with_standby_refused`]); an
+    /// instruction that sets one of them is `config_value_invalid` (`standby_package_unfit`). Empty
+    /// until the caller fills them in: a context that judged no package (a start's restore,
+    /// actingd's check of the file) does not ask the rule, so a start keeps such a value, and each
+    /// run of the package asks it again.
+    pub standby_refused: BTreeSet<String>,
 }
 
 impl CheckContext {
@@ -128,6 +136,16 @@ impl CheckContext {
             backends: BackendKindRules::NONE,
             discovery_bound: None,
             valued_pools: None,
+            standby_refused: BTreeSet::new(),
+        }
+    }
+
+    /// Workflow #526 standby: the context with the `idle.standby_package` keys of an instruction
+    /// whose package the host judged unfit.
+    pub fn with_standby_refused(self, keys: BTreeSet<String>) -> Self {
+        Self {
+            standby_refused: keys,
+            ..self
         }
     }
 
@@ -991,6 +1009,14 @@ impl EffectiveConfig {
         idle::instance_idle(&|key: &str| self.value_or_shipped(key), instance_id)
     }
 
+    /// Workflow #526 standby: the standby package in effect for the instance whose registry id is
+    /// `instance_id`: its own `instance.<instance_id>.idle.standby_package` when the configuration
+    /// carries it, otherwise none (there is no section key and no shipped default): the instance
+    /// then rests by its game's return-home package. The host reads it at every idle check.
+    pub fn standby_package(&self, instance_id: &str) -> Result<Option<String>, ConfigFailure> {
+        idle::instance_standby_package(&|key: &str| self.value(key).cloned(), instance_id)
+    }
+
     /// Workflow #392 DA-4b-D: the `display_safe_area` section in effect, checked whole.
     pub fn display_safe_area_section(&self) -> Result<DisplaySafeAreaConfig, ConfigFailure> {
         display_safe_area::section(&|key: &str| self.value_or_shipped(key))
@@ -1227,6 +1253,17 @@ impl EffectiveConfig {
             for change in changes.iter().filter(|change| change.value.is_some()) {
                 check_valued_pools(&next, &change.key, valued)?;
             }
+        }
+        // Workflow #526 standby: a standby package this request names is one the host judged fit.
+        // A value set before, and a start's restore, are not asked again.
+        if let Some(refused) = changes
+            .iter()
+            .find(|change| change.value.is_some() && context.standby_refused.contains(&change.key))
+        {
+            return Err(ConfigFailure::invalid_value(
+                refused.key.clone(),
+                ConfigValueProblem::StandbyPackageUnfit,
+            ));
         }
         let settings = changes
             .iter()

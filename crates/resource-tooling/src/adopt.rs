@@ -3808,7 +3808,7 @@ fn decided_effects(
     Ok(decided)
 }
 
-/// `uses`: one of `startup`, `return_home`, `recognition`, or a list of them.
+/// `uses`: one of `startup`, `return_home`, `recognition`, `standby`, or a list of them.
 fn decided_uses(
     uses: &Value,
     invalid: &dyn Fn(&str, &str) -> LabError,
@@ -3823,7 +3823,7 @@ fn decided_uses(
         let used = serde_json::from_value::<MaintenanceUse>(word).map_err(|_| {
             invalid(
                 &format!("/uses/{index}"),
-                "a use is startup, return_home or recognition",
+                "a use is startup, return_home, recognition or standby",
             )
         })?;
         if !decided.contains(&used) {

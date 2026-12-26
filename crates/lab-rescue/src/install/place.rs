@@ -411,10 +411,10 @@ enum Standing {
 /// Workflow #463 S3-1 fix round 2: a supporting part a root file gives a package, named by
 /// readiness's words (the vocabulary `readiness_role`, `contracts/standard-pack-schedule.md`,
 /// "Readiness"), which are the contract crate's own: a `bundle.json` `maintenance[]` entry's use
-/// ([`MaintenanceUse`]: `startup`, `return_home`, `recognition`) or the part one list of the root
+/// ([`MaintenanceUse`]: `startup`, `return_home`, `recognition`, `standby`) or the part one list of the root
 /// files gives it in a run ([`NavigationRole`]: `features`, `edge`, `chain`, `handler`,
-/// `then_run`). Fix round 3: and, apart from those eight, the plan's own `prerequisite`. Ordered
-/// in this order: `startup`, `return_home`, `recognition`, `features`, `edge`, `chain`,
+/// `then_run`). Fix round 3: and, apart from those nine, the plan's own `prerequisite`. Ordered
+/// in this order: `startup`, `return_home`, `recognition`, `standby`, `features`, `edge`, `chain`,
 /// `handler`, `then_run`, `prerequisite`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {

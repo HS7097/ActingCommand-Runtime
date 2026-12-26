@@ -681,6 +681,8 @@ actingcommand_contract::outcome_vocabulary! {
         ReturnHome => "return_home",
         /// A `bundle.json` `maintenance[]` entry's use `recognition`.
         Recognition => "recognition",
+        /// Workflow #526 standby: a `bundle.json` `maintenance[]` entry's use `standby`.
+        Standby => "standby",
         /// A `pages.json` feature package.
         Features => "features",
         /// A `navigation.json` edge's package.

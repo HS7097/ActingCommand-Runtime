@@ -224,6 +224,7 @@ pub(super) struct StandardRoot {
     game: PathBuf,
     listed: Vec<String>,
     return_home: Option<String>,
+    standby: Vec<String>,
 }
 
 impl StandardRoot {
@@ -236,6 +237,7 @@ impl StandardRoot {
             game,
             listed: Vec::new(),
             return_home: None,
+            standby: Vec::new(),
         }
     }
 
@@ -258,6 +260,12 @@ impl StandardRoot {
         self.return_home = Some(package_id.to_owned());
     }
 
+    // Registers `package_id` (listed) as a standby package of the server `test` (Workflow #526
+    // standby).
+    pub(super) fn standby(&mut self, package_id: &str) {
+        self.standby.push(package_id.to_owned());
+    }
+
     // Writes `bundle.json` (v4) with the packages listed now.
     pub(super) fn write_bundle(&self) {
         let maintenance = self
@@ -266,6 +274,9 @@ impl StandardRoot {
             .map(|package_id| {
                 json!({"package_id": package_id, "server": "test", "uses": ["return_home"]})
             })
+            .chain(self.standby.iter().map(|package_id| {
+                json!({"package_id": package_id, "server": "test", "uses": ["standby"]})
+            }))
             .collect::<Vec<_>>();
         let bundle = json!({
             "schema_version": "actingcommand.bundle.v4",

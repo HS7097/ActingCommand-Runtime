@@ -202,9 +202,9 @@ pub(crate) fn read_registries(root: Option<&Path>) -> Vec<(String, PathBuf, Stan
 pub(super) struct GameRoot {
     pub(super) directory: PathBuf,
     pub(super) registry: StandardPackRegistry,
-    pages: Option<StandardPackPages>,
+    pub(super) pages: Option<StandardPackPages>,
     interrupts: Option<StandardPackInterrupts>,
-    navigation: Option<StandardPackNavigation>,
+    pub(super) navigation: Option<StandardPackNavigation>,
     display_layout: Option<StandardPackDisplayLayout>,
 }
 
@@ -441,7 +441,10 @@ pub(super) enum GameRealtime {
 /// #373 NAV-T (§3.9): the check is the contract crate's [`read_standard_pack_root`], which the
 /// resource tools run too; the refused file is the issue's own. Workflow #392 DA-4: it checks
 /// `display-layout.json` too.
-fn read_game_root(directory: &Path, game: &str) -> Result<Option<GameRoot>, RootFailure> {
+pub(super) fn read_game_root(
+    directory: &Path,
+    game: &str,
+) -> Result<Option<GameRoot>, RootFailure> {
     let path_of = |file: &str| directory.join(file);
     let bundle = read_root_file(&path_of(STANDARD_PACK_BUNDLE_FILE))?;
     let pages = read_root_file(&path_of(STANDARD_PACK_PAGES_FILE))?;

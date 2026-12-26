@@ -1893,7 +1893,7 @@ pack answers one of four words:
   information), which is answered only when the caller handed the function an installation's
   readings; an installation item that was not judged never counts as holding;
 - `not_scheduled`: the pack plays a supporting part a root file gives it (its `roles`, vocabulary
-  `readiness_role`: `startup`, `return_home`, `recognition` of a `bundle.json` `maintenance[]`
+  `readiness_role`: `startup`, `return_home`, `recognition`, `standby` of a `bundle.json` `maintenance[]`
   entry, `features` of `pages.json`, `edge` and `chain` of `navigation.json`, `handler` and
   `then_run` of `interrupts.json`; Workflow #482 P: `prerequisite`, another pack's `control.json`)
   and no rule dispatches it (maintenance-role and not scheduled, or classified `prerequisite`,

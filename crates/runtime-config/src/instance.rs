@@ -68,7 +68,11 @@
 //! #522 C2b adds `display_layout.calibration.generation` and the word `calibrated`: a rule whose
 //! factor the Runtime finds on the display, checked with the instance. Workflow #522 BOOK-B4a-3
 //! adds `scheduling.resource_book.enabled`, in the entry's `scheduling` member, default the
-//! `scheduling` section's key of the same name, settable.
+//! `scheduling` section's key of the same name, settable. Workflow #526 standby adds
+//! `idle.standby_package`, in the entry's `idle` member: the instance's standby package, no default
+//! (absent is the game's return-home package), settable, its form checked with the instance; an
+//! instruction names only a package the host judged fit (`EffectiveConfig::apply`, the check
+//! context's refused keys).
 
 use crate::codes::ConfigValueProblem;
 use crate::display_layout;
@@ -397,6 +401,8 @@ pub(crate) static ROWS: &[KeyRow] = &[
     // default row: absent is none), settable, so a configuration without them renders the rows it
     // rendered before.
     execution::INSTANCE_TEMPLATE_VARIANTS_ROW,
+    // Workflow #526 standby (`actingd-config` revision 68): the instance's standby package.
+    idle::INSTANCE_STANDBY_ROW,
 ];
 
 /// Workflow #438 HELD-1: one instance's held-record member, named as the section-level key whose
@@ -718,6 +724,8 @@ pub(crate) fn check_instance(
             ));
         }
     }
+    // Workflow #526 standby: the instance's standby package, when it names one, is one package id.
+    idle::instance_standby_package(&read, instance)?;
     let reader = scheduling::Reader { value: &read };
     let delay_keys = [
         RANDOM_DELAY_ENABLED,

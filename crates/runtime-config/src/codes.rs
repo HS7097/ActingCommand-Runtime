@@ -161,6 +161,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// External runners E3: an external runner's `describe.file` that is neither its `program`
         /// nor one of its `files`.
         DescribeFileUnregistered => "describe_file_unregistered",
+        /// Workflow #526 standby (since 0.12.192): the package an instruction names in
+        /// `idle.standby_package` may not be that instance's standby package; the host's refusal
+        /// names the rule (`standby_problem`).
+        StandbyPackageUnfit => "standby_package_unfit",
         /// A note, never a refusal: an entry of `live_view.display_stream.instances` whose
         /// application is on a handset or is a simulation, which has no emulator.
         EmulatorRequired => "emulator_required",

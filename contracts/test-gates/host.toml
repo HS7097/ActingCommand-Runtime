@@ -7994,3 +7994,25 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::e1_7_a_run_the_policy_dispatched_uses_its_runner",
 ]
 incident = ["#501 E1"]
+
+# gate_526_standby (Workflow #526 standby, since 0.12.192; actingd-config 68; contracts/runtime-config.md, "The standby package"). Configuration: the entry takes idle.standby_package, the section's type refuses it, no section key is in the key table, nothing is rendered without it, no other idle key moves with it, a value that is empty, too long, a path or no text is refused in the file and through an instruction, and the key is daily and per instance (c1); an instruction whose package the caller judged unfit is standby_package_unfit on its key, clearing asks nothing, a restore keeps the value (c2). The planner: looks end the stretch and run nothing again, an act seen or missed by a check runs the package once more (p1); a failure rests at home at the next check and holds the package back 10, 20, 40, 80, 120 minutes, its completion ends the row (p2); another package named is rested on in the same stretch, none goes home, naming another ends a hold, and without one an act changes nothing (p3). Through the host: one run on one claim in the return-home package's place, one record naming the package, nothing stopped, kept or failed, once (h1); without the key the rest and its record are as before (h2); an observation and a held guard run nothing again, a tap, an application restart and a client's run each run it once more, a takeover counts, and the three readers note no act (h3); another package named is run at the next check and with the key cleared the return-home package (h4); a run that fails is recorded once, set aside, rested at home, not tried up to the hold's end and tried after it (h5); a package that does something by now, or that the root registers no longer, sends nothing, records no run's failure, one record says why, and X goes home (h6); a handset gone dark under screen_asleep wake gets no wake key, no unlock, no hold and no press (h7); a group rests on the front member's package, never the other's, the other's work waits for the run's end and then for nothing (h9, h10); an instruction names no absent, unregistered or spending package and a restart keeps the value (c2). On a screen no page is recognised on, in a game that declares unknown_screen, a run on its way home presses the close word and a standby package's reads and presses nothing (h8)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_526_standby::sb_c1_an_instance_names_its_standby_package_and_the_section_none",
+    "actingcommand-runtime-config::lib::gate_526_standby::sb_c2_an_unfit_package_is_refused_as_it_is_named_and_a_start_keeps_it",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_p1_a_look_never_runs_it_again_and_an_act_does_once",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_p2_a_failure_rests_at_home_and_holds_it_back_by_doubling",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_p3_another_package_named_is_rested_on_at_the_next_check",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h1_an_idle_instance_runs_its_standby_package_once_and_stays_there",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h2_without_the_key_a_rest_is_what_it_was",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h3_a_look_runs_nothing_again_and_what_acts_runs_it_once_more",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h4_another_package_named_is_run_at_the_next_check_and_none_goes_home",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h5_a_failed_standby_package_rests_at_home_until_it_is_tried_again",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h6_a_package_that_may_not_be_one_any_more_sends_nothing_and_x_goes_home",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_c2_an_instruction_names_only_a_package_that_may_be_one_and_a_restart_keeps_it",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h7_a_standby_package_wakes_unlocks_and_holds_no_handset",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_h9_h10_a_group_rests_on_the_front_members_package_and_other_work_waits_for_it",
+    "actingcommand-runtime-host::lib::tests::gate_unknown_screen_s2::gate_526_standby_screen::sb_h8_a_standby_package_presses_nothing_on_a_screen_it_does_not_know",
+]
+incident = ["#526 standby"]

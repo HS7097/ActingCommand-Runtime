@@ -1045,6 +1045,10 @@ outcome_keys! {
     // (`instance_idle_rest_withheld`); the word kept in codes mode. ----
     idle_hold: vocab(idle_hold),
     idle_hold_alias: name,
+    // ---- Workflow #526 standby (0.12.192): why a package may not be an instance's standby package,
+    // or was set aside as one (`config_value_invalid`, `instance_idle_standby_set_aside`); kept in
+    // codes mode. ----
+    standby_problem: vocab(standby_problem),
     // ---- Workflow #490 ENTRY-A fix round 1 (register §1.494): how an entry-blocked instance's own
     // recovery ended without recovering, and the trigger item it was admitted under
     // (`instance_entry_blocked_recovery_failed`); kept in codes mode. ----

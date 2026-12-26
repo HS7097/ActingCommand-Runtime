@@ -3,7 +3,7 @@
 //! Read-only package qualifications and the shared prerequisite-chain predicate. All facts
 //! originate from PreparedContainedTask; callers retain material loading and execution.
 
-use crate::codes::ExecutionKernelCode;
+use crate::codes::{ExecutionKernelCode, StandbyProblem};
 use crate::{ContainedTaskError, PreparedContainedTask};
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{BundleIndex, MaintenanceUse, ReaderProblem};
@@ -31,6 +31,10 @@ pub struct TaskPackageDescriptor {
     /// token is [`TaskPackageDescriptor::use_incompatibility`]'s answer).
     #[serde(skip)]
     recognition_incompatibility: Option<ReaderProblem>,
+    /// Workflow #526 standby: the first rule its own declarations break as a standby package
+    /// ([`PreparedContainedTask::standby_incompatibility`]).
+    #[serde(skip)]
+    standby_incompatibility: Option<StandbyProblem>,
     /// Workflow #384 D2-S2: the instance fact keys its reading marks write, in declaration
     /// order.
     reading_keys: Vec<String>,
@@ -63,6 +67,7 @@ impl PreparedContainedTask {
             startup_incompatibility: self.startup_incompatibility(),
             prerequisite_incompatibility: self.prerequisite_incompatibility(),
             recognition_incompatibility: self.recognition_incompatibility(),
+            standby_incompatibility: self.standby_incompatibility(),
             reading_keys: self.reading_keys(),
         }
     }
@@ -256,6 +261,7 @@ impl TaskPackageDescriptor {
             MaintenanceUse::Recognition => {
                 self.recognition_incompatibility.map(ReaderProblem::as_str)
             }
+            MaintenanceUse::Standby => self.standby_incompatibility.map(StandbyProblem::as_str),
         }
     }
 
@@ -544,6 +550,7 @@ mod tests {
             startup_incompatibility: None,
             prerequisite_incompatibility: None,
             recognition_incompatibility: None,
+            standby_incompatibility: None,
             reading_keys: Vec::new(),
         }
     }
