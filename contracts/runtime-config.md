@@ -3138,7 +3138,8 @@ hand all the same.
   and version are read: `file`, the absolute path of the runner's program or of one of its `files`,
   and `name` and `version`, JSON pointers into it, all three required in it. Both are optional. The
   Runtime checks their shape, records them with the section and reads neither for a run; it never
-  opens `describe.file` for them. The Lab reads the file when it answers.
+  opens `describe.file` for them. The Lab reads the file when it answers. A file that changes these
+  two alone in a runner replaces no runner, so its apply is not refused while a run uses it.
 - **Refusals**, at a start and in check-config, each `config_value_invalid` naming
   `external_runners` (`config_key`) with one `config_value_problem`: another JSON type
   `wrong_type`; an identifier outside its form `runner_id_invalid`; a required member left out
@@ -3197,7 +3198,10 @@ hand all the same.
   it before going back below 0.12.165. A Runtime before 0.12.169 (Workflow #501 P2,
   `actingd-config` 51) refuses a runner whose `device_access` is `proxy` or that names
   `capture_interval_ms`: take both out before going back below it. A Runtime before 0.12.191
-  (External runners E3, `actingd-config` 67) refuses a runner that names `label` or `describe`.
+  (External runners E3, `actingd-config` 67) refuses a runner that names `label` or `describe`, and
+  with it, as with each of these, the whole file: it does not start (`config_value_invalid`,
+  `member_unknown`), where a runner whose files do not pass is only set aside. Take both members out
+  of every runner before going back below it (an update from a declaration without them does).
 
 ## Facts
 

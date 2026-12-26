@@ -1378,6 +1378,9 @@ pub(super) struct FakeRuntime {
     /// (none by default), while there are any no runner is removed or replaced.
     pub(super) in_use: RefCell<Option<Value>>,
     pub(super) runner_users: RefCell<Vec<String>>,
+    /// External runners E3: the change a [`FakeChange::Late`] is still making: the file as the
+    /// Runtime read it, and its hash.
+    late: RefCell<Option<(Value, String)>>,
 }
 
 /// FACT-PREFIX: the Runtime's refusal of a whole fact read past one frame, as the module's client
@@ -1424,6 +1427,10 @@ pub(super) enum FakeChange {
     /// No answer settles the request (the connection fails after it was sent); with `applied` the
     /// apply took effect first.
     Lost { applied: bool },
+    /// External runners E3: no answer settles the request, and the Runtime, which read the file, is
+    /// still making the change: it shows the configuration from before, and the change takes effect
+    /// before it judges the next request, or when the test says so ([`FakeRuntime::settle`]).
+    Late,
     /// Fix round 1: a Runtime that does not know the request (the client's
     /// `runtime_operation_unsupported`: the connection dropped before the receipt, the same owner
     /// answering again).
@@ -1531,6 +1538,17 @@ impl FakeRuntime {
             external_runs_asked: RefCell::new(Vec::new()),
             in_use: RefCell::new(None),
             runner_users: RefCell::new(Vec::new()),
+            late: RefCell::new(None),
+        }
+    }
+
+    /// External runners E3: the change a [`FakeChange::Late`] was making takes effect, if there is
+    /// one: the file it read is the configuration in use.
+    pub(super) fn settle(&self) {
+        let late = self.late.borrow_mut().take();
+        if let Some((file, config_sha256)) = late {
+            *self.in_use.borrow_mut() = Some(file);
+            *self.selection.borrow_mut() = Some(config_sha256);
         }
     }
 
@@ -1675,9 +1693,10 @@ impl FakeRuntime {
     /// External runners E3: the change `file` (its hash `config_sha256`) makes of the configuration
     /// in use, `in_use`, as the Runtime judges it: only the section `external_runners` may differ
     /// (`not_single_instance` otherwise). An apply of no change is `unsupported_change`, and one that
-    /// removes or replaces a runner while a run uses one `external_runner_in_use` with those runs'
-    /// instances; any other takes the file in use and records it as `config.selection`, but for what
-    /// `skip` names ([`Skip::Registration`]: the file's section).
+    /// removes or replaces a runner (its `label` and `describe` no part of what is replaced) while a
+    /// run uses one `external_runner_in_use` with those runs' instances; any other takes the file in
+    /// use and records it as `config.selection`, but for what `skip` names ([`Skip::Registration`]:
+    /// the file's section).
     fn runners_changed(
         &self,
         in_use: &Value,
@@ -1722,7 +1741,17 @@ impl FakeRuntime {
                 return Err(ChangeFailed::Refused(change_refused("unsupported_change")));
             }
             let users = self.runner_users.borrow().clone();
-            let gone = was.iter().any(|(id, entry)| is.get(id) != Some(entry));
+            let as_run = |entry: &Value| {
+                let mut entry = entry.clone();
+                if let Some(members) = entry.as_object_mut() {
+                    members.shift_remove("label");
+                    members.shift_remove("describe");
+                }
+                entry
+            };
+            let gone = was
+                .iter()
+                .any(|(id, entry)| is.get(id).map(as_run) != Some(as_run(entry)));
             if gone && !users.is_empty() {
                 return Err(ChangeFailed::Refused(runner_in_use(&users)));
             }
@@ -2407,6 +2436,8 @@ impl RuntimeLink for FakeRuntime {
         self.calls
             .borrow_mut()
             .push(format!("{word} {config_sha256}"));
+        // One change at a time: the one still being made first.
+        self.settle();
         let root = self.change_root.borrow().clone();
         let next = self.changes.borrow_mut().pop_front();
         let answer = match (next, &root) {
@@ -2506,6 +2537,13 @@ impl RuntimeLink for FakeRuntime {
                 if applied {
                     judged(Skip::Nothing)?;
                 }
+                Err(ChangeFailed::of(false, refused(), dry_run))
+            }
+            FakeChange::Late => {
+                let root = root.as_ref().expect("a root whose file the Runtime reads");
+                let bytes = fs::read(root.join("actingd.config.json")).expect("the configuration");
+                let file = serde_json::from_slice(&bytes).expect("the configuration's JSON");
+                *self.late.borrow_mut() = Some((file, config_sha256.to_owned()));
                 Err(ChangeFailed::of(false, refused(), dry_run))
             }
             FakeChange::Unsupported => Err(ChangeFailed::of(

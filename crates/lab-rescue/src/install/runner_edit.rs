@@ -17,6 +17,9 @@
 //!   program, files, arguments, limits and device access all in it. `--plan` answers it and writes
 //!   nothing; an `add` and an `update` that changes the entry carry it back as `--expect`, so that
 //!   what is registered is what was looked at. `remove` takes none.
+//! - **What takes effect with it** ([`Composed::also_takes_effect`]). A file may hold another
+//!   runner's change that never took effect, made by hand. The Runtime takes the file whole, so
+//!   `--plan` names each such runner beforehand and the finished command's answer names it again.
 //! - **What a removal leaves.** Only the entry goes. The folder the Runtime keeps for the runner's
 //!   process stays and is named (`work_dir`), and so are the installed packages whose external
 //!   steps name the runner (`named_by`, for a person; it refuses nothing).
@@ -25,16 +28,22 @@ use super::external_runner;
 use super::files;
 use super::host::Host;
 use super::instance_add;
+use super::manifest::{Half, MANIFEST_FILE};
 use super::runner_declaration::{self, Folders};
 use crate::cli_line::{self, Exit};
 use crate::codes::{ArgumentProblem, ConfigInEffect, InstallLocation, InstallRefusal};
+use crate::watchdog::decide::OwnerLock;
+use crate::watchdog::observe;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Outcome, RawSource};
-use actingcommand_contract::{BundleIndex, STANDARD_PACK_BUNDLE_FILE, canonical};
+use actingcommand_contract::{
+    BundleIndex, INSTALL_SELECTION_PATH, STANDARD_PACK_BUNDLE_FILE, canonical,
+};
 use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices;
 use actingcommand_runtime_config::{EXTERNAL_RUNNERS, ExternalRunner};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The three rows.
@@ -166,16 +175,15 @@ impl Asked {
 
     /// Whether `composed` is what the caller looked at: a change of the entry needs `--expect`
     /// (`actingctl_usage_invalid`, `required`), the digest of the entry as it was composed now, else
-    /// `runner_entry_changed` with both. A removal, and an update that changes nothing, need none.
+    /// `runner_entry_changed` with both. A removal takes none, and an update that changes nothing
+    /// needs none; one that is given is compared all the same, since what was looked at is then not
+    /// what is registered.
     pub(crate) fn expects(&self, composed: &Composed) -> Result<(), Outcome> {
-        let Some(actual) = composed
-            .entry_sha256
-            .as_ref()
-            .filter(|_| composed.bytes.is_some())
-        else {
+        let Some(actual) = composed.entry_sha256.as_ref() else {
             return Ok(());
         };
         match &self.expect {
+            None if composed.bytes.is_none() => Ok(()),
             None => Err(cli_line::usage_invalid(
                 Some(EXPECT_FLAG),
                 ArgumentProblem::Required,
@@ -204,9 +212,47 @@ pub(crate) struct Composed {
     /// What an answer says of the change (`--plan`'s answer and the finished command's).
     pub(crate) members: Map<String, Value>,
     action: Action,
+    /// The entries of the new document's section, by runner.
+    entries: Map<String, Value>,
 }
 
 impl Composed {
+    /// The other runners that take effect with the change in a Runtime whose section in effect is
+    /// `in_effect`: those the file has otherwise than the Runtime, since the apply takes the whole
+    /// file. A row `{runner, change, undo_takes_back}` for each, in identifier order: `change` `add`,
+    /// `remove` or `update` as the Runtime sees it, `undo_takes_back` always `false` (an undo applies
+    /// the file from before the change, which has them too). None for a change that leaves the entry
+    /// as it is, which applies nothing; `null` when no Runtime's configuration was read.
+    pub(crate) fn also_takes_effect(&self, in_effect: Option<&Value>) -> Value {
+        let Some(in_effect) = in_effect else {
+            return Value::Null;
+        };
+        if self.bytes.is_none() {
+            return json!([]);
+        }
+        let used = in_effect.as_object().into_iter().flat_map(Map::keys);
+        self.entries
+            .keys()
+            .chain(used)
+            .filter(|runner| **runner != self.runner)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|runner| {
+                let change = match (in_effect.get(runner), self.entries.get(runner)) {
+                    (None, Some(_)) => Action::Add,
+                    (Some(_), None) => Action::Remove,
+                    (Some(was), Some(is)) if was != is => Action::Update,
+                    _ => return None,
+                };
+                Some(json!({
+                    "runner": runner,
+                    "change": change.as_str(),
+                    "undo_takes_back": false,
+                }))
+            })
+            .collect()
+    }
+
     /// What `--plan`'s answer adds: that it is one, and whether the change would leave the entry as
     /// it is.
     pub(crate) fn planned(&self) -> Map<String, Value> {
@@ -329,6 +375,11 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
     } else {
         None
     };
+    let entries = document
+        .get(EXTERNAL_RUNNERS)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
     Ok(Composed {
         runner,
         entry_sha256,
@@ -336,6 +387,7 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         bytes,
         members,
         action: asked.action,
+        entries,
     })
 }
 
@@ -348,6 +400,7 @@ fn declared(
     let expanded = runner_declaration::expand(command, path, folders)?;
     let mut told = Map::new();
     told.insert("declared_id".to_owned(), json!(expanded.declared_id));
+    told.insert("matched".to_owned(), expanded.matched);
     if !expanded.exclude_unmatched.is_empty() {
         told.insert(
             "exclude_unmatched".to_owned(),
@@ -356,6 +409,9 @@ fn declared(
     }
     if !expanded.passed_over.is_empty() {
         told.insert("passed_over".to_owned(), Value::Array(expanded.passed_over));
+    }
+    if !expanded.outside.is_empty() {
+        told.insert("outside".to_owned(), Value::Array(expanded.outside));
     }
     Ok((
         expanded.declared_id,
@@ -527,7 +583,8 @@ fn named_by(document: &Value, path: &Path, runner: &str) -> Value {
         .filter(|root| !root.is_empty())
         .map(|root| path.parent().unwrap_or(Path::new("")).join(root));
     let mut games = Vec::new();
-    if let Some(root) = root.filter(|root| root.exists()) {
+    // A root that is not there says nothing of the packages: it is unread too.
+    if let Some(root) = root {
         match std::fs::read_dir(&root) {
             Ok(entries) => {
                 for entry in entries {
@@ -589,14 +646,20 @@ fn names_runner(document: &Value, runner: &str) -> bool {
     }
 }
 
+/// The configuration of the root the program runs in, none outside any root; the failure when there is
+/// a root and which file that is cannot be told.
+pub(crate) type OwnConfig<'a> = &'a dyn Fn() -> Result<Option<PathBuf>, Outcome>;
+
 /// The row of `action` against the candidate configuration `file`, which no Runtime reads and no
 /// operation journals: with `--plan` only what the change would be; else the file replaced whole,
 /// the one before kept beside it (`backup`). `own`, the located root's own configuration, is no
 /// candidate: `--config` naming it is refused `unusable`, since that file is changed under the
-/// writer lock and with its Runtime, by the row without the option.
+/// writer lock and with its Runtime, by the row without the option. So is any file while `own`
+/// cannot be told, its failure the cause, and so is a file beside a Runtime that runs
+/// ([`refuse_beside_runtime`]).
 pub(crate) fn against_candidate(
     host: &dyn Host,
-    own: Option<&Path>,
+    own: OwnConfig<'_>,
     action: Action,
     params: Params<'_>,
     file: &Path,
@@ -604,7 +667,8 @@ pub(crate) fn against_candidate(
     let command = action.location();
     let run = || -> Result<Exit, Outcome> {
         let asked = Asked::of(action, params)?;
-        if own.is_some_and(|own| same_file(own, file)) {
+        let own = own().map_err(|unlocated| super::unusable("--config").caused_by(unlocated))?;
+        if own.is_some_and(|own| same_file(&own, file)) {
             return Err(super::unusable("--config"));
         }
         let live = files::read_all(file).map_err(|cause| {
@@ -612,14 +676,17 @@ pub(crate) fn against_candidate(
                 .path(file)
                 .caused_by(cause)
         })?;
+        refuse_beside_runtime(command, file, &live)?;
         let mut composed = compose(&asked, file, &live)?;
+        if !asked.plan {
+            asked.expects(&composed)?;
+        }
         let mut members = std::mem::take(&mut composed.members);
         let mut in_place = files::sha256_bytes(&live);
         let mut written = false;
         if asked.plan {
             members.extend(composed.planned());
         } else if let Some(bytes) = &composed.bytes {
-            asked.expects(&composed)?;
             let backup = write_candidate(host, command, file, &live, bytes)?;
             members.insert("backup".to_owned(), json!(backup));
             in_place = files::sha256_bytes(bytes);
@@ -642,6 +709,48 @@ pub(crate) fn against_candidate(
         Ok(cli_line::success(members, &done))
     };
     run().unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
+}
+
+/// Refuses the candidate `file`, whose bytes are `live`, beside a Runtime that runs: the file is in the
+/// folder of an install root, the program's own or another ([`in_a_root`]), and the owner lock of the
+/// state root it names is held (`owner_lock_held` with that state root). It may be the configuration
+/// that Runtime uses, and a change here takes no writer lock, journals nothing and tells the Runtime
+/// nothing. An owner journal that cannot be read is `processes_unreadable`. A file that does not read,
+/// or names no state root, is left to [`compose`].
+fn refuse_beside_runtime(
+    command: InstallLocation,
+    file: &Path,
+    live: &[u8],
+) -> Result<(), Outcome> {
+    let document = serde_json::from_slice::<Value>(files::without_bom(live)).unwrap_or(Value::Null);
+    let Some(state_root) = document
+        .get(super::plan::STATE_ROOT_MEMBER)
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .filter(|_| in_a_root(file))
+    else {
+        return Ok(());
+    };
+    let (lock, _) = observe::owner_journal(state_root).map_err(|cause| {
+        super::refusal(command, InstallRefusal::ProcessesUnreadable).caused_by(cause)
+    })?;
+    if lock == OwnerLock::Locked {
+        return Err(super::refusal(command, InstallRefusal::OwnerLockHeld).path(state_root));
+    }
+    Ok(())
+}
+
+/// Whether `file` is below the folder of an install root: one that holds the Runtime member's manifest
+/// or an install selection.
+fn in_a_root(file: &Path) -> bool {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    file.ancestors().skip(1).any(|folder| {
+        folder
+            .join(Half::Runtime.dir())
+            .join(MANIFEST_FILE)
+            .is_file()
+            || folder.join(INSTALL_SELECTION_PATH).is_file()
+    })
 }
 
 /// Whether the two paths lead to one file.

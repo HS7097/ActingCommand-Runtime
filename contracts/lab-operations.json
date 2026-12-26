@@ -4417,10 +4417,10 @@
         {"name": "id", "form": "option", "type": "string", "required": false, "note": "the identifier to register it by; absent: the declaration's own"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
         {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (every add), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
       ],
       "help": "Registers an external runner from its declaration and the folders it is in, without a restart; --plan answers the digest --expect takes.",
-      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, declared_id, exclude_unmatched and passed_over when there are any; with plan: plan, unchanged and config {path, sha256, in_effect}; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
+      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, declared_id, matched {files, exclude}, exclude_unmatched, passed_over and outside when there are any, also_takes_effect; with plan: plan, unchanged and config {path, sha256, in_effect}; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
       "writes": true,
       "irreversible": true,
       "runtime": "optional",
@@ -4437,10 +4437,10 @@
       "params": [
         {"name": "runner", "form": "positional", "type": "string", "required": true, "note": "the runner's identifier"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
       ],
       "help": "Takes an external runner out of this root's configuration without a restart; its working folder stays and is named.",
-      "output": "action, runner, entry_sha256 null, replaced_entry_sha256, work_dir {path, exists}, named_by {packages, unread}; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
+      "output": "action, runner, entry_sha256 null, replaced_entry_sha256, work_dir {path, exists}, named_by {packages, unread}, also_takes_effect; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap)",
       "writes": true,
       "irreversible": true,
       "runtime": "optional",
@@ -4460,10 +4460,10 @@
         {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>, once for each folder the declaration names; only with declaration, which it is required beside"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
         {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (an update that changes nothing needs none), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); the root's own configuration is no candidate (unusable)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
       ],
       "help": "Replaces an external runner's entry without a restart: from its declaration again, or with the digests of its registered files as they are now.",
-      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, replaced_entry_sha256, changes {changed, added, removed}, declared_id, exclude_unmatched and passed_over when there are any; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap); unchanged true and config when the entry stays as it is",
+      "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, label and describe when written, replaced_entry_sha256, changes {changed, added, removed}, with a declaration declared_id, matched {files, exclude}, exclude_unmatched, passed_over and outside when there are any, also_takes_effect; with plan: plan, unchanged and config; else backup, runtime_running, applied and the steps check_config, dry_run, apply (or swap); unchanged true and config when the entry stays as it is",
       "writes": true,
       "irreversible": true,
       "runtime": "optional",

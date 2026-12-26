@@ -487,8 +487,10 @@ fn e1_1_runners_change_while_an_instance_runs_and_nothing_is_paused() {
 // the summary, the Runtime's facts and the runners in effect as they were and nothing adopted; a dry
 // run of either is answered as a change (only an apply judges a use). TWO replaced and THREE added,
 // ONE left as it is, is made meanwhile, and so is ONE with a member written out at its default (the
-// file differs in ONE, the entry a run reads does not: nothing is replaced). Once B's run ended (at
-// its first step: nothing was started), ONE is removed.
+// file differs in ONE, the entry a run reads does not: nothing is replaced). External runners E3: and
+// so is ONE with a label and a description, which no run reads, while its program replaced under the
+// same label is refused as before. Once B's run ended (at its first step: nothing was started), ONE is
+// removed.
 #[test]
 fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
     let root = TempDir::new().expect("tempdir");
@@ -555,6 +557,29 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
             runners,
             "a default written out is the same runner"
         );
+
+        // What a person is shown alone: no run reads it, so B's run keeps nobody from changing it.
+        let mut shown = one.clone();
+        shown["label"] = json!("Neutral one");
+        shown["describe"] = json!({"file": one["program"], "name": "/name", "version": "/version"});
+        let labelled = json!({ONE: shown, THREE: three, TWO: two_again});
+        bench
+            .reader
+            .answer(manifest_of(ids, Some(&labelled)), &[ONE]);
+        let (applied, _, _) = apply(host, CHANGED, None);
+        assert_changed(&applied, &[ONE], false);
+        let in_effect = host.external_runners_for_test().expect("the runners");
+        let one_now = in_effect.get(ONE).expect("ONE stays registered");
+        assert_eq!(one_now.label.as_deref(), Some("Neutral one"));
+        assert!(one_now.describe.is_some(), "{one_now:?}");
+        // The program replaced beside it is a replacement still.
+        let mut replaced = one_again.clone();
+        replaced["label"] = json!("Neutral one");
+        let section = json!({ONE: replaced, THREE: three, TWO: two_again});
+        bench
+            .reader
+            .answer(manifest_of(ids, Some(&section)), &[ONE]);
+        assert_refused_in_use(&bench, B, "ONE replaced, its label kept");
         let_go.send(()).expect("let B's open go on");
         running.join().expect("B's run thread")
     });

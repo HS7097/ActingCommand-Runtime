@@ -985,6 +985,22 @@ pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
         .collect()
 }
 
+/// External runners E3: whether another hand put the file from before the configuration's swap step
+/// `n` of `operation` back already, as a person who copies the kept copy over the live file does: the
+/// file is that version, and the operation's own is nowhere (its part went in with the swap).
+/// [`put_back`] keeps the operation's version in its part and fails without one, whatever is run
+/// after it, so its callers ask this first; there is then nothing to put back, and nothing for
+/// [`swap_again`] to swap in.
+pub(crate) fn back_already(operation: &Operation<'_>, n: usize) -> Result<bool, Outcome> {
+    let paths = operation.paths();
+    let intent = operation.intent::<SwapIntent>(n)?;
+    Ok(!paths.step(&intent.part).exists()
+        && intent
+            .old_sha256
+            .as_deref()
+            .is_some_and(|old| file_is(&paths.step(&intent.dst), Some(old))))
+}
+
 /// External runners E3: the configuration's swap step `n` of the `config_replace` `operation` done
 /// again after [`put_back`] put it back, for an undo the running Runtime refused: the file from
 /// before the operation kept aside again, the operation's own renamed in from its part. Each half is

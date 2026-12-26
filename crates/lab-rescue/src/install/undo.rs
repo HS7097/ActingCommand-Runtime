@@ -198,8 +198,8 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     // set on its target is handed back once the file is (`removal`: its Runtime's state root).
     // External runners E3: a change of an external runner is undone under the same lock, whether a
     // Runtime applied it or it was made while none ran: the file put back and, when the answering
-    // Runtime uses the change, applied again (`runner_change::undo_applies`, `reapply` its Runtime's
-    // state root); a file another hand put there, and a Runtime that takes no such change, refuse it.
+    // Runtime uses the change or was sent it, applied (`runner_change::undo_applies`, `reapply` its
+    // Runtime's state root); a file another hand put there, and a Runtime that takes no such change, refuse it.
     let mut removal = None;
     let mut reapply = None;
     let runner = kind == OperationKind::ConfigReplace
@@ -344,13 +344,9 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
     )?;
     // External runners E3: the file from before the change put back and applied, before any step is
     // recorded undone: a runner in use refuses the undo, the change standing as it did.
-    let applied_back = match &reapply {
-        Some(state_root) => {
-            super::runner_change::undo_applied(&mut operation, state_root)?;
-            true
-        }
-        None => false,
-    };
+    if let Some(state_root) = &reapply {
+        super::runner_change::undo_applied(&mut operation, state_root)?;
+    }
     let mut kept = Vec::new();
     let steps = operation.journal().steps.clone();
     let previous = operation.journal().previous.clone();
@@ -409,8 +405,7 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
         None => Map::new(),
     };
     let operation_id = operation.id().to_owned();
-    let runner_record =
-        runner.then(|| super::runner_change::undone(operation.journal(), applied_back));
+    let runner_record = runner.then(|| super::runner_change::undone(operation.journal()));
     // Workflow #463 S3-18: and the warnings of what the undo of a placement changes of scheduling.
     if let Some(undone) = &scheduling {
         notes.extend(undone.notes());

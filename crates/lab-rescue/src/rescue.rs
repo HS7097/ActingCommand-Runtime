@@ -129,14 +129,15 @@ use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{
     Category, CauseRelation, IoOp, Outcome, OutcomeEnvelope, RawSource,
 };
-use actingcommand_contract::{InstanceChangeKind, SchedulingPauseReason};
+use actingcommand_contract::{INSTALL_SELECTION_PATH, InstanceChangeKind, SchedulingPauseReason};
 use actingcommand_lab_ops::core_reads::{
     Handed, Params, Part, ROOT_FLAG, STATE_ROOT_FLAG, Written,
 };
 use actingcommand_lab_ops::devices;
 use actingcommand_lab_ops::diagnose::same_directory;
 use actingcommand_lab_ops::initiator::{self, Initiator};
-use actingcommand_lab_ops::locate::Location;
+use actingcommand_lab_ops::locate::{self, Location};
+use actingcommand_lab_ops::packs::ROOT_CONFIG_FILE;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -289,8 +290,8 @@ pub(crate) fn answer_with(
     if let Some(refused) = refused_parameter(params) {
         return Answered::Line(cli_line::failure(&refused, Some(USAGE)));
     }
-    let own = Some(context.location.config.as_path());
-    if let Some(answered) = against_candidate(context.host, own, name, params) {
+    let own = || -> Result<Option<PathBuf>, Outcome> { Ok(Some(context.location.config.clone())) };
+    if let Some(answered) = against_candidate(context.host, &own, name, params) {
         return answered;
     }
     // Workflow #434 LAB-5B1b: each row through its constant (`crate::rescue_reads`), which its code
@@ -350,10 +351,10 @@ pub(crate) fn answer_with(
 /// configuration `--config` names, as `devices bind --config` reads one: neither the root's
 /// configuration nor its Runtime is read. `None` for every other row, and without the option.
 /// External runners E3: the rows that change an entry change it in that candidate, which is never
-/// `own`, the located root's own configuration.
+/// `own`, the located root's own configuration; only they ask which that is.
 fn against_candidate(
     host: &dyn Host,
-    own: Option<&Path>,
+    own: runner_edit::OwnConfig<'_>,
     name: &str,
     params: &Map<String, Value>,
 ) -> Option<Answered> {
@@ -2661,16 +2662,21 @@ fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>)
         // The plan, or a change that leaves the entry as it is.
         let mut warnings = Vec::new();
         let sha256 = format!("sha256:{}", files::sha256_bytes(&live));
-        let (in_effect, _) = external_runner::read_in_effect(Some(context), &sha256, &mut warnings);
+        let seen = external_runner::read_in_effect(Some(context), &sha256, &mut warnings);
         let mut members = std::mem::take(&mut composed.members);
         if asked.plan {
             members.extend(composed.planned());
+            // What a running Runtime would take besides, said before anyone agrees to the change.
+            members.insert(
+                runner_change::ALSO.to_owned(),
+                composed.also_takes_effect(seen.section.as_ref()),
+            );
         } else {
             members.insert("unchanged".to_owned(), Value::Bool(true));
         }
         members.insert(
             external_runner::CONFIG.to_owned(),
-            external_runner::file_member(&config, &sha256, in_effect),
+            external_runner::file_member(&config, &sha256, seen.file),
         );
         external_runner::with_warnings(&mut members, &warnings);
         let done = install::done(command)
@@ -2691,7 +2697,8 @@ fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>)
 /// Runtime. Then one `config_replace` operation under the writer lock, only onto the live file the
 /// change was composed from: the swap and the step `apply_change`, with no hold and no pause; with no
 /// Runtime running, after the stopped rule, the swap alone, which the next start reads. Its answer
-/// has the change's members, `backup`, `runtime_running`, `applied` and the steps `check_config`,
+/// has the change's members, `backup`, `runtime_running`, `applied`, the other runners that took
+/// effect with it (`also_takes_effect`, journalled with the change) and the steps `check_config`,
 /// `dry_run`, `apply` (or `swap`); an apply with no answer leaves the file, `next` naming `op
 /// resume` and `undo`.
 fn runner_commit(
@@ -2719,6 +2726,18 @@ fn runner_commit(
     let live = running(context, loaded, command)?;
     let mut record = composed.record();
     let mut already = false;
+    let mut warnings = Vec::new();
+    // The other runners that take effect with this one, read while the Runtime uses its own file.
+    let also = if live {
+        let base = format!("sha256:{}", candidate.live_sha256);
+        let seen = external_runner::read_in_effect(Some(context), &base, &mut warnings);
+        composed.also_takes_effect(seen.section.as_ref())
+    } else {
+        Value::Null
+    };
+    if also.as_array().is_some_and(|rows| !rows.is_empty()) {
+        record[runner_change::ALSO] = also.clone();
+    }
     if live {
         if !runner_change::applies(paths) {
             let mut members = Map::new();
@@ -2811,6 +2830,8 @@ fn runner_commit(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(live));
     members.insert("applied".to_owned(), Value::Bool(live && !already));
+    members.insert(runner_change::ALSO.to_owned(), also);
+    external_runner::with_warnings(&mut members, &warnings);
     let done = install::done(command)
         .install_operation_id(operation_id)
         .installation_changed(true)
@@ -4199,11 +4220,8 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
     // refused below. External runners E3: the root's own configuration, where the program is in
     // one, is no candidate of the rows that change an entry.
     if refused_parameter(params).is_none() {
-        let own = runner_edit::Action::of(name)
-            .and_then(|_| actingcommand_lab_ops::locate::locate().ok())
-            .map(|location| location.config);
         let host = SystemHost::of(Some(initiator));
-        if let Some(answered) = against_candidate(&host, own.as_deref(), name, params) {
+        if let Some(answered) = against_candidate(&host, &own_configuration, name, params) {
             return answered;
         }
     }
@@ -4211,6 +4229,30 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
         Ok(location) => answer(name, params, &location, initiator),
         Err(outcome) => Answered::Line(cli_line::failure(&outcome, None)),
     }
+}
+
+/// External runners E3 (`contracts/install-cli.md`, "Changing one external runner"): the
+/// configuration of the root this program runs in, which `--config` may not name; none outside any
+/// root. A root whose selection or configuration cannot be read does not say which file that is: the
+/// failure, which refuses the row, so that a file that may be the root's own is never taken for a
+/// candidate. The one root without a configuration of its own is one that has none yet (neither an
+/// install selection nor the root's file, by the program's place alone): an installer runs its
+/// program there before the first start.
+fn own_configuration() -> Result<Option<PathBuf>, Outcome> {
+    let unlocated = match locate::installed_location() {
+        Ok(location) => return Ok(location.map(|location| location.config)),
+        Err(unlocated) => unlocated,
+    };
+    let root = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .ok()
+        .and_then(|program| locate::root_of_place(&program));
+    let none_yet = root.is_some_and(|root| {
+        [ROOT_CONFIG_FILE, INSTALL_SELECTION_PATH]
+            .iter()
+            .all(|file| matches!(root.join(file).try_exists(), Ok(false)))
+    });
+    if none_yet { Ok(None) } else { Err(unlocated) }
 }
 
 /// Workflow #463 S3-15a (register §1.451; `contracts/install-cli.md`, "What the placements

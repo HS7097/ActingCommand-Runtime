@@ -58,6 +58,11 @@ Any other member is refused, and so are a member given twice and a number that i
   it never uses too (`unusable`). A folder only an argument uses is used.
 - **Canonical paths.** Every folder and every file is resolved, so the entry holds its canonical
   absolute path: a link to a folder is registered as the folder it leads to now.
+- **What a link leads out of its folder** is taken, since an installation may be made with links, and
+  is named: `outside` in the answer of `--plan` and of the finished change, a row `{item, place,
+  path}` for each program, file or folder that is not below the folder its place names, `item` the
+  JSON pointer of the declaration's item (`/program`, `/files/2`, `/args/0`, `/describe/file`) and
+  `path` where it is. No such member when there is none.
 
 ## Files
 
@@ -69,15 +74,20 @@ Any other member is refused, and so are a member given twice and a number that i
   matches, less the program, each once. An item of `files` that matches nothing, what is excluded
   counted, is refused; an item of `exclude` that takes nothing out is named in the answer
   (`exclude_unmatched`).
+- **How many each item matches** is in the answer: `matched` `{files, exclude}`, each a row `{item,
+  count}` for each item in the declaration's order, `count` the files the item of `files` matches
+  (before `exclude`, and before a file two items match is listed once) or the item of `exclude` takes
+  out.
 - **Their order** is that of their relative path in lowercase with `/`, then of their folder's name.
   A refusal and a check that name a file by its place (`external_runner_file`: 0 the program, n the
   n-th entry of `files`) count in it.
 - **At most 512** (the program not counted). A declaration lists code and configuration, never the
   images, models or data the program works on: those are updated freely, and a registered file that
   is updated keeps the program from running until its entry is updated too.
-- **Links.** Below `**` a link to a folder is not entered; it, a link that leads nowhere and a name
-  that is not UTF-8 are named in the answer (`passed_over`, each `{place, why}`, `why` `link` or
-  `name_not_utf8`). A link to a file is that file.
+- **Links.** `**` enters no link to a folder; it, a link that leads nowhere and a name that is not
+  UTF-8 are named in the answer (`passed_over`, each `{place, why}`, `why` `link` or
+  `name_not_utf8`). A component written out that is a link to a folder is entered, after `**` too, and
+  a link to a file is that file.
 
 ## Digests
 
@@ -116,3 +126,6 @@ Each before anything is written, `install_command_refused` with its `install_ref
 | `runner_declaration_invalid` | the file does not read or is not of this format: `path`, `json_pointer` the member at fault. The entry's own shape is judged by the reader a start uses: then the pointer is empty and the cause is its `config_value_invalid` |
 | `runner_file_unmatched` | nothing is where an item names a file or a folder: `path` the place looked at, `json_pointer` the item |
 | `runner_files_too_many` | more than 512 files: `count`, `limit_count` |
+
+A folder that cannot be listed or a file that cannot be read is the operating system's failure, with
+its `path`.

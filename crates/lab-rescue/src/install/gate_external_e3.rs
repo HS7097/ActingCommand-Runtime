@@ -7,8 +7,8 @@
 // Nothing is started, fetched or waited for.
 // The declaration (`runner_declaration::expand`):
 // - d1: names match whatever their case, `exclude` takes files out, and what is left is in the order
-//   of its relative path in lowercase, each file once, the program not among them; an `exclude` that
-//   takes nothing out is named.
+//   of its relative path in lowercase, each file once, the program not among them; how many files each
+//   item matched or took out is counted, and an `exclude` that takes nothing out named.
 // - d2: with `digests` `files` (and without the member) the program and every file have their
 //   digest, with `none` neither.
 // - d3: the three placeholders become canonical absolute paths; any other brace, and `{file:...}` of
@@ -20,9 +20,17 @@
 // - d6: 512 files are taken, 513 refused with both numbers.
 // - d7: every other mistake is refused with its place, a list or a program that matches nothing by
 //   its own word.
+// - d8: a junction that leads out of a named folder refuses nothing: the plan and the finished `add`
+//   name the program, the file and the folder it led out, each with its item and where it is; `**`
+//   does not enter it, and says so.
 // The rows:
 // - p1: `--plan` writes nothing and asks the Runtime for nothing; its digest is what `--expect`
 //   takes: none, another one, and the same once a file changed are each refused, nothing written.
+// - p2: a digest that is not the entry's is refused by an update that would change nothing too, of
+//   the root's configuration and of a candidate; without one, or with the entry's own, it is
+//   `unchanged`.
+// - o1: other runners the file has otherwise than the Runtime are named by `--plan`, by the finished
+//   `add` and by its undo, each added, removed or updated, and the undo leaves them in effect.
 // - h1: add, update (the digests alone, then a new declaration) and remove, each with a dry run, the
 //   swap, the apply and the two checks, no pause, no close, no start; every other value of the file
 //   and the members' order as they were; a removal names the working folder and the package.
@@ -30,16 +38,25 @@
 // - h3: an apply with no answer: `op resume` checks a change that took effect, sends one that did
 //   not again, and with no Runtime ends unchecked naming the start and the undo.
 // - h4: each check after the apply fails alone.
-// - h5: a removal of a runner that is only in the file, never in effect: the file alone changes.
+// - h5: a removal of a runner that is only in the file, never in effect: the file alone changes, and
+//   its undo changes the file alone too, a Runtime on a file of the same bytes.
+// - r1: a refusal that was recorded, the operation stopped before or after the file was put back: `op
+//   resume` ends it refused, the file from before in place, nothing asked or swapped again.
 // - u1: `undo` of an applied change puts the file back and applies it; with the Runtime stopped the
 //   file alone; with the runner in use it is refused, the change standing as it did, and passes once
 //   the run ended.
 // - u2: `undo` of a change made while none ran, once a Runtime started on it, applies too; a file
 //   another hand changed refuses it.
+// - u3: `undo` of an apply that got no answer applies the file from before whatever the Runtime shows:
+//   one still making the change, one that made it and one that did not all end on that file.
+// - u4: the kept copy copied back by hand keeps nothing from ending: `undo` is refused while the runner
+//   is in use, the operation as it was, and passes once the run ended; `op resume` of an apply with no
+//   answer ends too.
 // - s1: a Runtime that declares 37, and one whose configuration differs elsewhere too, stop the
 //   command: nothing swapped, nothing restarted, `next` naming `config replace` of the candidate.
 // - c1: with no Runtime running the file alone is swapped, under the stopped rule.
-// - k1: `--config` changes a candidate without a root, the version before kept; never the root's own.
+// - k1: `--config` changes a candidate without a root, the version before kept; never the root's own
+//   (which file that is, as the programs find it: `apps/actinglab/tests/external_runner_candidate.rs`).
 // - v1: the section in effect is read from its row of the Runtime's configuration facts.
 
 use super::files;
@@ -47,6 +64,7 @@ use super::fixture::{
     BuildSpec, C1, FakeChange, FakeHost, Skip, code, live_root, run, sha256_hex, tree, word,
     write_json,
 };
+use super::gate_503_inst_keep::junction;
 use super::host::RunningImage;
 use super::runner_declaration::{self, Expanded, Folders, MAX_FILES};
 use super::runner_edit;
@@ -243,8 +261,24 @@ fn external_e3_d1_names_match_in_any_case_and_the_files_are_sorted_and_listed_on
             json!(at(&base, "adapter/start.txt")),
         ]
     );
+    assert_eq!(
+        expanded.matched,
+        json!({
+            "files": [
+                {"item": "adapter:start.txt", "count": 1},
+                {"item": "engine:LIB/**/*.bin", "count": 3},
+                {"item": "engine:lib/one.*", "count": 1},
+                {"item": "engine:about.json", "count": 1},
+            ],
+            "exclude": [
+                {"item": "engine:lib/Skip.*", "count": 1},
+                {"item": "engine:lib/none.bin", "count": 0},
+            ],
+        })
+    );
     assert_eq!(expanded.exclude_unmatched, ["engine:lib/none.bin"]);
     assert!(expanded.passed_over.is_empty(), "{expanded:?}");
+    assert!(expanded.outside.is_empty(), "{expanded:?}");
 
     // A list that matches the program too: it is the program alone.
     let mut document = declaration();
@@ -317,6 +351,7 @@ fn external_e3_d3_the_placeholders_become_canonical_paths_and_no_other_brace_pas
         "{work_dir}",
         "{dir:Engine}",
         "{dir:engine:lib/*}",
+        "{dir:engine:../host}",
         "{}",
         // There, but excluded: not registered.
         "{file:engine:lib/skip.bin}",
@@ -521,6 +556,55 @@ fn external_e3_d7_every_mistake_of_a_declaration_is_refused_with_its_place() {
         .expect_err("a member twice");
     assert_eq!(value_of(&refused, "install_refusal"), invalid, "{refused}");
     assert!(refused.value("json_pointer").is_none(), "{refused}");
+}
+
+#[test]
+fn external_e3_d8_what_a_link_leads_out_of_its_folder_is_named_with_where_it_is() {
+    let bench = Bench::running(APPLIES, None);
+    let elsewhere = bench.temp.path().join("elsewhere");
+    for name in ["runner.exe", "extra.bin", "sub/inner.bin"] {
+        written(&files::join_relative(&elsewhere, name), name);
+    }
+    for folder in ["host", "engine"] {
+        junction(&bench.programs.join(folder).join("linked"), &elsewhere);
+    }
+    let mut document = declaration();
+    document["program"] = json!("host:linked/runner.exe");
+    document["files"] = json!([
+        "adapter:start.txt",
+        "engine:**/*.bin",
+        "engine:linked/extra.bin",
+        "engine:about.json",
+    ]);
+    document["args"] = json!([
+        "{dir:engine:linked/sub}",
+        "{file:engine:linked/extra.bin}",
+        "{dir:data}",
+    ]);
+    write_json(&bench.programs.join("declaration.json"), &document);
+    let named = |item: &str, place: &str, below: &str| json!({"item": item, "place": place, "path": at(&elsewhere, below)});
+    let outside = json!([
+        named("/args/0", "engine:linked/sub", "sub"),
+        named("/args/1", "engine:linked/extra.bin", "extra.bin"),
+        named("/files/2", "engine:linked/extra.bin", "extra.bin"),
+        named("/program", "host:linked/runner.exe", "runner.exe"),
+    ]);
+    let (plan, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(exit, 0, "a link is no mistake: {plan}");
+    assert_eq!(plan["outside"], outside, "{plan}");
+    // What `**` passed over is no file of the entry; the one the declaration names itself is.
+    assert_eq!(
+        plan["passed_over"],
+        json!([{"place": "engine:linked", "why": "link"}]),
+        "{plan}"
+    );
+    assert_eq!(plan["files"], 5, "{plan}");
+    let done = bench.added();
+    assert_eq!(done["outside"], outside, "{done}");
+    assert_eq!(
+        bench.section()[ENGINE]["program"],
+        json!(at(&elsewhere, "runner.exe"))
+    );
 }
 
 /// A root whose configuration registers `section`, its live build declaring `runtime-client`
@@ -836,6 +920,13 @@ fn external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes() {
     assert_eq!(line["unchanged"], false, "{line}");
     assert_eq!(line["config"]["in_effect"], "yes", "{line}");
     assert_eq!(line["exclude_unmatched"], json!(["engine:lib/none.bin"]));
+    assert_eq!(
+        line["matched"]["files"][1],
+        json!({"item": "engine:LIB/**/*.bin", "count": 3}),
+        "{line}"
+    );
+    assert!(line.get("outside").is_none(), "{line}");
+    assert_eq!(line["also_takes_effect"], json!([]), "{line}");
 
     // No digest, another one, and both words at once.
     for (more, code, key, value) in [
@@ -886,6 +977,87 @@ fn external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes() {
     let now = runner_edit::entry_sha256(&entry(&bench.programs, true)).expect("a digest");
     assert_eq!(top(&line, "actual_sha256"), &json!(now), "{line}");
     assert_eq!(tree(bench.temp.path()), before, "nothing is written");
+}
+
+#[test]
+fn external_e3_p2_a_digest_that_is_not_the_entrys_is_refused_when_nothing_changes_too() {
+    let bench = Bench::stopped(APPLIES, None);
+    bench.added();
+    let candidate = bench.temp.path().join("candidate.json");
+    fs::copy(bench.config(), &candidate).expect("the candidate");
+    let before = tree(bench.temp.path());
+    let digest = runner_edit::entry_sha256(&entry(&bench.programs, true)).expect("a digest");
+    let another = "0".repeat(64);
+    let of_the_entry = json!({"runner": ENGINE});
+    let of_the_declaration = bench.declared(json!({"runner": ENGINE}));
+    let of_a_candidate = json!({"runner": ENGINE, "config": candidate});
+    for mut params in [of_the_entry, of_the_declaration, of_a_candidate] {
+        params["expect"] = json!(another);
+        let (line, exit) = bench.row(UPDATE, params.clone());
+        assert_eq!(exit, 1, "{params}: {line}");
+        assert_eq!(top(&line, "install_refusal"), "runner_entry_changed");
+        assert_eq!(
+            top(&line, "expected_sha256"),
+            &json!(format!("sha256:{another}")),
+            "{params}: {line}"
+        );
+        assert_eq!(top(&line, "actual_sha256"), &json!(digest), "{line}");
+        for expect in [Some(&digest), None] {
+            match expect {
+                Some(digest) => params["expect"] = json!(digest),
+                None => {
+                    let members = params.as_object_mut().expect("an object");
+                    members.shift_remove("expect");
+                }
+            }
+            let (line, exit) = bench.row(UPDATE, params.clone());
+            assert_eq!(exit, 0, "{params}: {line}");
+            assert_eq!(line["unchanged"], true, "{params}: {line}");
+        }
+    }
+    assert_eq!(tree(bench.temp.path()), before, "nothing is written");
+}
+
+#[test]
+fn external_e3_o1_other_runners_that_take_effect_with_the_change_are_named_beforehand() {
+    let bench = Bench::running(APPLIES, None);
+    let same = other(&bench.programs);
+    let mut newer = same.clone();
+    newer["max_ms"] = json!(2_000);
+    // By another hand, never in effect: one runner more, one less and one changed; one is the same.
+    let mut used = bench.document();
+    used["external_runners"] = json!({"gone": same, "newer": same, "same": same});
+    let mut file = bench.document();
+    file["external_runners"] = json!({OTHER: same, "newer": newer, "same": same});
+    write_json(&bench.config(), &file);
+    *bench.host.runtime.in_use.borrow_mut() = Some(used);
+    let before = bench.bytes();
+    let also = json!([
+        {"runner": OTHER, "change": "add", "undo_takes_back": false},
+        {"runner": "gone", "change": "remove", "undo_takes_back": false},
+        {"runner": "newer", "change": "update", "undo_takes_back": false},
+    ]);
+
+    let (plan, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(exit, 0, "{plan}");
+    assert_eq!(plan["config"]["in_effect"], "no", "{plan}");
+    assert_eq!(plan["also_takes_effect"], also, "{plan}");
+    assert!(bench.asked().is_empty(), "no change is asked");
+
+    let done = bench.added();
+    assert_eq!(done["also_takes_effect"], also, "{done}");
+    let in_use = || bench.host.runtime.in_use.borrow().clone();
+    assert_eq!(in_use(), Some(bench.document()), "the whole file");
+
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(
+        line["external_runner"],
+        json!({"runner": ENGINE, "undone": "add", "applied": true, "also_takes_effect": also}),
+        "{line}"
+    );
+    assert_eq!(bench.bytes(), before);
+    assert_eq!(in_use(), Some(bench.document()), "they stay in effect");
 }
 
 #[test]
@@ -1152,6 +1324,81 @@ fn external_e3_h5_a_runner_that_was_never_in_effect_leaves_the_file_alone_change
         false,
         "{line}"
     );
+
+    // Its undo asks nothing either, though the file in use is now, byte for byte, the change's.
+    *bench.host.runtime.selection.borrow_mut() = Some(bench.config_hash());
+    let in_use = bench.host.runtime.in_use.borrow().clone();
+    let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["external_runner"]["applied"], false, "{line}");
+    assert_eq!(
+        bench.section(),
+        json!({OTHER: other(&bench.programs)}),
+        "{line}"
+    );
+    assert!(bench.asked().is_empty(), "what was not in effect stays so");
+    assert_eq!(*bench.host.runtime.in_use.borrow(), in_use);
+}
+
+#[test]
+fn external_e3_r1_a_refusal_that_was_recorded_is_ended_and_nothing_is_done_twice() {
+    for put_back in [false, true] {
+        let bench = Bench::running(APPLIES, None);
+        let before = bench.bytes();
+        let runtime = &bench.host.runtime;
+        if put_back {
+            // Stopped right after the file was put back (the swap is the second step). No runner is
+            // removed or replaced by an `add`: the refusal is the test's.
+            runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::Refused("external_runner_in_use"),
+            ]);
+            bench.host.crash_after_undone.set(Some(2));
+        } else {
+            // Stopped before it: the Runtime went away with its answer, and whether an actingd still
+            // runs cannot be read.
+            runtime.changes.borrow_mut().extend([
+                FakeChange::Judged(Skip::Nothing),
+                FakeChange::RefusedThenGone("external_runner_in_use"),
+            ]);
+            bench.host.probe_fails.set(true);
+        }
+        let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+        assert_ne!(exit, 0, "{line}");
+        assert_eq!(
+            line["outcome"]["code"], "install_operation_interrupted",
+            "{line}"
+        );
+        assert!(bench.unfinished(), "{line}");
+        assert_eq!(bench.bytes() == before, put_back, "{line}");
+        assert_eq!(bench.asked(), ["dry run", "apply"]);
+
+        // The Runtime answers again, and would take the change now.
+        bench.host.probe_fails.set(false);
+        runtime.running.set(true);
+        let (line, exit) = bench.row("op resume", json!({"op": bench.operation()}));
+        assert_eq!(exit, 1, "{line}");
+        assert_eq!(
+            top(&line, "install_refusal"),
+            "config_refused_by_target",
+            "{line}"
+        );
+        assert!(
+            bench.asked().is_empty(),
+            "a refused apply is not sent again"
+        );
+        assert_eq!(bench.bytes(), before, "the file from before, once");
+        assert_eq!(runtime.in_use.borrow().as_ref(), Some(&bench.document()));
+        assert_eq!(
+            journalled(&bench.journal()),
+            [
+                ("stage_file", "done"),
+                ("swap_file", "undone"),
+                ("apply_change", "done")
+            ]
+        );
+        assert!(!bench.unfinished());
+    }
 }
 
 #[test]
@@ -1248,6 +1495,114 @@ fn external_e3_u2_an_undo_judges_the_file_and_the_runtime_as_they_are_now() {
 }
 
 #[test]
+fn external_e3_u3_an_undo_of_an_apply_with_no_answer_applies_the_file_from_before() {
+    // What became of the apply, and whether the Runtime had a change to take back when the undo asked.
+    for (answer, took_back) in [
+        (FakeChange::Late, true),
+        (FakeChange::Lost { applied: true }, true),
+        (FakeChange::Lost { applied: false }, false),
+    ] {
+        let bench = Bench::running(APPLIES, None);
+        let before = bench.bytes();
+        bench
+            .host
+            .runtime
+            .changes
+            .borrow_mut()
+            .extend([FakeChange::Judged(Skip::Nothing), answer]);
+        let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
+        assert_ne!(exit, 0, "{answer:?}: {line}");
+        assert_eq!(
+            line["next"]["undo"],
+            json!(["undo", bench.operation()]),
+            "{answer:?}: {line}"
+        );
+        assert_eq!(bench.asked(), ["dry run", "apply"], "{answer:?}");
+
+        let (line, exit) = bench.row("undo", json!({"op": bench.operation()}));
+        assert_eq!(exit, 0, "{answer:?}: {line}");
+        assert_eq!(
+            bench.asked(),
+            ["apply"],
+            "{answer:?}: asked whatever it shows"
+        );
+        assert_eq!(
+            line["external_runner"]["applied"], took_back,
+            "{answer:?}: {line}"
+        );
+        // Nothing the Runtime was still at comes after the undo.
+        bench.host.runtime.settle();
+        assert_eq!(bench.bytes(), before, "{answer:?}");
+        assert_eq!(
+            bench.host.runtime.in_use.borrow().as_ref(),
+            Some(&bench.document()),
+            "{answer:?}: the file and the one in use are the same"
+        );
+        assert!(!bench.unfinished(), "{answer:?}");
+    }
+}
+
+#[test]
+fn external_e3_u4_the_kept_copy_copied_back_by_hand_keeps_nothing_from_ending() {
+    let bench = Bench::running(APPLIES, None);
+    let before = bench.bytes();
+    let line = bench.added();
+    bench.asked();
+    let with_the_runner = bench.host.runtime.in_use.borrow().clone();
+    let backup = line["backup"].as_str().expect("the kept file");
+    fs::copy(backup, bench.config()).expect("copied back by hand");
+    let operation = bench.operation();
+
+    // While a run uses the runner: refused, and nothing is left under way.
+    let users = &bench.host.runtime.runner_users;
+    users.borrow_mut().push("neutral.a".to_owned());
+    let (line, exit) = bench.row("undo", json!({"op": operation}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "config_refused_by_target");
+    assert_eq!(top(&line, "aliases"), &json!(["neutral.a"]), "{line}");
+    assert_eq!(bench.bytes(), before, "the file stays as the hand left it");
+    assert_eq!(*bench.host.runtime.in_use.borrow(), with_the_runner);
+    assert_eq!(bench.journal()["undo"], Value::Null);
+    assert!(!bench.unfinished(), "no other operation is kept waiting");
+    bench.asked();
+
+    // Once it ended: the Runtime takes the file from before.
+    users.borrow_mut().clear();
+    let (line, exit) = bench.row("undo", json!({"op": operation}));
+    assert_eq!(exit, 0, "{line}");
+    assert_eq!(line["external_runner"]["applied"], true, "{line}");
+    assert_eq!(bench.asked(), ["apply"]);
+    assert_eq!(bench.bytes(), before);
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+    assert!(!bench.unfinished());
+
+    // An apply with no answer and no effect, the copy back by hand, then `op resume`: the file is no
+    // longer the change's, so the change is refused and the operation ends.
+    let bench = Bench::running(APPLIES, None);
+    let before = bench.bytes();
+    bench.host.runtime.changes.borrow_mut().extend([
+        FakeChange::Judged(Skip::Nothing),
+        FakeChange::Lost { applied: false },
+    ]);
+    bench.confirmed(ADD, &bench.declared(json!({})));
+    let journal = bench.journal();
+    let backup = journal["inputs"]["backup"].as_str().expect("the kept file");
+    fs::copy(backup, bench.config()).expect("copied back by hand");
+    let (line, exit) = bench.row("op resume", json!({"op": bench.operation()}));
+    assert_eq!(exit, 1, "{line}");
+    assert_eq!(top(&line, "install_refusal"), "config_refused_by_target");
+    assert_eq!(bench.bytes(), before);
+    assert_eq!(
+        bench.host.runtime.in_use.borrow().as_ref(),
+        Some(&bench.document())
+    );
+    assert!(!bench.unfinished());
+}
+
+#[test]
 fn external_e3_s1_what_only_a_restart_takes_stops_and_names_config_replace() {
     // A Runtime of before the change is not asked.
     let bench = Bench::running(BEFORE, None);
@@ -1301,6 +1656,7 @@ fn external_e3_c1_with_no_runtime_the_file_alone_is_swapped() {
     assert_eq!(step_names(&line), ["check_config", "swap"], "{line}");
     assert_eq!(line["runtime_running"], false, "{line}");
     assert_eq!(line["applied"], false, "{line}");
+    assert_eq!(line["also_takes_effect"], Value::Null, "{line}");
     assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
     assert_eq!(
         journalled(&bench.journal()),

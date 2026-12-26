@@ -190,38 +190,57 @@ fn answered(answer: Result<Exit, Outcome>) -> Exit {
     answer.unwrap_or_else(|outcome| cli_line::failure(&outcome, None))
 }
 
-/// Whether the file whose hash is `sha256` is the one the Runtime of `context`'s root uses, and
-/// whether that Runtime answered; what could not be read goes to `warnings`. Without a context
-/// nothing is asked.
+/// What the Runtime of a root says of the configuration it uses, beside a file.
+pub(crate) struct InEffect {
+    /// Whether that file is the one it uses.
+    pub(crate) file: ConfigInEffect,
+    /// Whether a Runtime answered.
+    answers: bool,
+    /// External runners E3: the section `external_runners` it uses, an empty one when its
+    /// configuration has none; `None` when that configuration was not read.
+    pub(crate) section: Option<Value>,
+}
+
+/// Whether the file whose hash is `sha256` is the one the Runtime of `context`'s root uses, whether
+/// that Runtime answered, and the external runners it uses; what could not be read goes to
+/// `warnings`. Without a context nothing is asked.
 pub(crate) fn read_in_effect(
     context: Option<&Context<'_>>,
     sha256: &str,
     warnings: &mut Vec<Outcome>,
-) -> (ConfigInEffect, bool) {
+) -> InEffect {
+    let unread = |file: ConfigInEffect, answers: bool| InEffect {
+        file,
+        answers,
+        section: None,
+    };
     let Some(context) = context else {
-        return (ConfigInEffect::NotApplicable, false);
+        return unread(ConfigInEffect::NotApplicable, false);
     };
     let (runtime, location) = (context.host.runtime(), context.location);
     match runtime.status(&location.state_root) {
-        Ok(None) => return (ConfigInEffect::RuntimeStopped, false),
+        Ok(None) => return unread(ConfigInEffect::RuntimeStopped, false),
         Ok(Some(_)) => {}
-        Err(unread) => {
-            warnings.push(unread);
-            return (ConfigInEffect::Unknown, false);
+        Err(cause) => {
+            warnings.push(cause);
+            return unread(ConfigInEffect::Unknown, false);
         }
     }
-    let in_effect = match runtime.config(&location.state_root, &location.root) {
-        Ok(seen) => match seen.selection {
-            Some(selection) if selection == sha256 => ConfigInEffect::Yes,
-            Some(_) => ConfigInEffect::No,
-            None => ConfigInEffect::Unknown,
+    match runtime.config(&location.state_root, &location.root) {
+        Ok(seen) => InEffect {
+            file: match seen.selection {
+                Some(selection) if selection == sha256 => ConfigInEffect::Yes,
+                Some(_) => ConfigInEffect::No,
+                None => ConfigInEffect::Unknown,
+            },
+            answers: true,
+            section: Some(seen.external_runners.unwrap_or_else(|| json!({}))),
         },
-        Err(unread) => {
-            warnings.push(unread);
-            ConfigInEffect::Unknown
+        Err(cause) => {
+            warnings.push(cause);
+            unread(ConfigInEffect::Unknown, true)
         }
-    };
-    (in_effect, true)
+    }
 }
 
 /// `answer` with `warnings` as its member of that name, when there is one.
@@ -239,10 +258,11 @@ fn list(file: &Path, context: Option<&Context<'_>>) -> Result<Exit, Outcome> {
     const LIST: InstallLocation = InstallLocation::ExternalRunner;
     let registered = Registered::read(file, LIST)?;
     let mut warnings = Vec::new();
-    let (in_effect, answers) = read_in_effect(context, &registered.sha256, &mut warnings);
+    let seen = read_in_effect(context, &registered.sha256, &mut warnings);
+    let in_effect = seen.file;
     let runners = registered.runners.runners();
     // The newest runs are asked only of a Runtime that answered, and only for a registered runner.
-    let asked = context.filter(|_| answers && !runners.is_empty());
+    let asked = context.filter(|_| seen.answers && !runners.is_empty());
     let runs = asked.and_then(|context| {
         let ids = runners
             .iter()
@@ -322,7 +342,7 @@ fn check(file: &Path, context: Option<&Context<'_>>, params: Params<'_>) -> Resu
         ],
     };
     let mut warnings = Vec::new();
-    let (in_effect, _) = read_in_effect(context, &registered.sha256, &mut warnings);
+    let in_effect = read_in_effect(context, &registered.sha256, &mut warnings).file;
     let detail = cli_line::detail().unwrap_or(Detail::Full);
     let mut failed = Vec::new();
     let rows = runners

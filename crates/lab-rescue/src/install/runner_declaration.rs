@@ -13,8 +13,12 @@
 //!   for any number of folders; the last component is a file name in which `*` stands for any
 //!   characters. Names match whatever their case, as the file system finds them. What is found is
 //!   sorted by its relative path in lowercase with `/` (then by its folder's name), each file once,
-//!   the program not among them; at most [`MAX_FILES`]. A folder that is a link is not entered under
-//!   `**`, and what is passed over so is named.
+//!   the program not among them; at most [`MAX_FILES`]. `**` enters no folder that is a link, and what
+//!   it passes over so is named. How many files each item matches is counted
+//!   ([`Expanded::matched`]).
+//! - **What leads out.** A link on the way to a place may lead out of the folder its place names. An
+//!   installation may be made so, and it is no mistake; everything registered or filled in that is
+//!   somewhere else is named with the item and where it is ([`Expanded::outside`]).
 //! - **The digests** (`digests`, `files` by default): the SHA-256 of the program and of every file,
 //!   or none at all (`none`).
 //! - **The arguments.** `{dir:<name>}`, `{dir:<name>:<relative folder>}` and
@@ -145,10 +149,24 @@ pub(crate) struct Expanded {
     pub(crate) entry: Value,
     /// The bytes of the program and of every file.
     pub(crate) bytes: u64,
+    /// `{files, exclude}`, each a row `{item, count}` for each of its items in the declaration's
+    /// order: how many files the item matches (before `exclude`, and before a file two items match
+    /// is listed once), and how many the item takes out.
+    pub(crate) matched: Value,
     /// The items of `exclude` that took no file out, as the declaration writes them.
     pub(crate) exclude_unmatched: Vec<String>,
     /// What was passed over below the folders: its place and why.
     pub(crate) passed_over: Vec<Value>,
+    /// What a link led out of the folder its place names, each `{item, place, path}`: the JSON
+    /// pointer of the item of the declaration, the place, and where it is.
+    pub(crate) outside: Vec<Value>,
+}
+
+/// The files a declaration lists, and what is said of its items.
+struct Listed {
+    files: Vec<PathBuf>,
+    matched: Value,
+    exclude_unmatched: Vec<String>,
 }
 
 /// One place of the declaration: its folder's name, the folder, and its relative path's components.
@@ -172,6 +190,8 @@ struct Reading<'a> {
     folders: &'a Folders,
     used: RefCell<BTreeSet<String>>,
     passed_over: RefCell<BTreeSet<(String, &'static str)>>,
+    /// The item, the place and the path of what leads out of its folder.
+    outside: RefCell<BTreeSet<(String, String, String)>>,
 }
 
 /// Reads the declaration at `path` for the command `command` against `folders`. Refused
@@ -189,6 +209,7 @@ pub(crate) fn expand(
         folders,
         used: RefCell::new(BTreeSet::new()),
         passed_over: RefCell::new(BTreeSet::new()),
+        outside: RefCell::new(BTreeSet::new()),
     }
     .expand()
 }
@@ -208,6 +229,18 @@ impl<'a> Reading<'a> {
             .json_pointer(pointer.to_owned())
     }
 
+    /// Names `path`, the resolved file or folder at `relative` below the folder of `place`, which the
+    /// item at `item` names, when it is not below that folder (module documentation).
+    fn note_outside(&self, item: &str, place: &Place<'_>, relative: &str, path: &Path) {
+        if !Path::new(&identity(path)).starts_with(identity(place.base)) {
+            self.outside.borrow_mut().insert((
+                item.to_owned(),
+                format!("{}:{relative}", place.folder),
+                files::plain(path),
+            ));
+        }
+    }
+
     fn expand(self) -> Result<Expanded, Outcome> {
         let document = self.document()?;
         let declared_id = self.required_text(&document, ID).and_then(|id| {
@@ -222,9 +255,9 @@ impl<'a> Reading<'a> {
             Some(_) => return Err(self.invalid("/digests")),
         };
         let program = self.file(self.required_text(&document, PROGRAM)?, "/program")?;
-        let (listed, exclude_unmatched) = self.listed(&document, &program)?;
+        let listed = self.listed(&document, &program)?;
         let registered = std::iter::once(&program)
-            .chain(&listed)
+            .chain(&listed.files)
             .map(|path| identity(path))
             .collect::<BTreeSet<_>>();
 
@@ -239,8 +272,8 @@ impl<'a> Reading<'a> {
         if let Some(sha256) = measured(&program)? {
             entry.insert("sha256".to_owned(), Value::String(sha256));
         }
-        let mut rows = Vec::with_capacity(listed.len());
-        for path in &listed {
+        let mut rows = Vec::with_capacity(listed.files.len());
+        for path in &listed.files {
             let mut row = json!({"path": files::plain(path)});
             if let Some(sha256) = measured(path)? {
                 row["sha256"] = Value::String(sha256);
@@ -282,12 +315,19 @@ impl<'a> Reading<'a> {
             declared_id,
             entry,
             bytes,
-            exclude_unmatched,
+            matched: listed.matched,
+            exclude_unmatched: listed.exclude_unmatched,
             passed_over: self
                 .passed_over
                 .into_inner()
                 .into_iter()
                 .map(|(place, why)| json!({"place": place, "why": why}))
+                .collect(),
+            outside: self
+                .outside
+                .into_inner()
+                .into_iter()
+                .map(|(item, place, path)| json!({"item": item, "place": place, "path": path}))
                 .collect(),
         })
     }
@@ -427,19 +467,23 @@ impl<'a> Reading<'a> {
         let mut found = Vec::new();
         self.find(&place, place.base, String::new(), &place.parts, &mut found)?;
         match found.first() {
-            Some(found) => resolved(&found.path),
+            Some(found) => {
+                let path = resolved(&found.path)?;
+                self.note_outside(pointer, &place, &found.relative, &path);
+                Ok(path)
+            }
             None => Err(self.unmatched(pointer, &place)),
         }
     }
 
     /// The files `files` matches less those `exclude` does and `program`, resolved, in their order
-    /// (module documentation), each once; and the items of `exclude` that took none out.
-    fn listed(
-        &self,
-        document: &Map<String, Value>,
-        program: &Path,
-    ) -> Result<(Vec<PathBuf>, Vec<String>), Outcome> {
+    /// (module documentation), each once; how many each item matched or took out, and the items of
+    /// `exclude` that took none out.
+    fn listed(&self, document: &Map<String, Value>, program: &Path) -> Result<Listed, Outcome> {
+        // Each file with the place in `places` of the item that matched it.
+        let mut places = Vec::new();
         let mut matched = Vec::new();
+        let mut matches = Vec::new();
         for (at, item) in self.texts(document, FILES)?.into_iter().enumerate() {
             let pointer = format!("/{FILES}/{at}");
             let place = self.pattern(item, &pointer)?;
@@ -448,26 +492,35 @@ impl<'a> Reading<'a> {
             if found.is_empty() {
                 return Err(self.unmatched(&pointer, &place));
             }
-            matched.extend(found.into_iter().map(|file| (place.folder.clone(), file)));
+            matches.push(json!({"item": item, "count": found.len()}));
+            matched.extend(found.into_iter().map(|file| (at, file)));
+            places.push((pointer, place));
         }
+        let mut excludes = Vec::new();
         let mut unmatched = Vec::new();
         for (at, item) in self.texts(document, EXCLUDE)?.into_iter().enumerate() {
             let place = self.pattern(item, &format!("/{EXCLUDE}/{at}"))?;
             let before = matched.len();
-            matched.retain(|(folder, file)| {
+            matched.retain(|(at, file)| {
                 let parts = file.relative.split('/').collect::<Vec<_>>();
-                *folder != place.folder || !path_matches(&place.parts, &parts)
+                places[*at].1.folder != place.folder || !path_matches(&place.parts, &parts)
             });
-            if matched.len() == before {
+            let taken = before - matched.len();
+            if taken == 0 {
                 unmatched.push(item.to_owned());
             }
+            excludes.push(json!({"item": item, "count": taken}));
         }
-        matched.sort_by_cached_key(|(folder, file)| (file.relative.to_lowercase(), folder.clone()));
+        matched.sort_by_cached_key(|(at, file)| {
+            (file.relative.to_lowercase(), places[*at].1.folder.clone())
+        });
         let mut seen = BTreeSet::from([identity(program)]);
         let mut listed = Vec::new();
-        for (_, file) in matched {
+        for (at, file) in matched {
             let path = resolved(&file.path)?;
             if seen.insert(identity(&path)) {
+                let (pointer, place) = &places[at];
+                self.note_outside(pointer, place, &file.relative, &path);
                 listed.push(path);
             }
         }
@@ -479,7 +532,11 @@ impl<'a> Reading<'a> {
                     .limit_count(MAX_FILES),
             );
         }
-        Ok((listed, unmatched))
+        Ok(Listed {
+            files: listed,
+            matched: json!({"files": matches, "exclude": excludes}),
+            exclude_unmatched: unmatched,
+        })
     }
 
     /// The files below `at` (whose path relative to the place's folder is `relative`) that `parts`
@@ -621,9 +678,13 @@ impl<'a> Reading<'a> {
         if place.parts.iter().any(|part| part.contains('*')) {
             return Err(self.invalid(pointer));
         }
-        let path = files::join_relative(place.base, &place.parts.join("/"));
+        let relative = place.parts.join("/");
+        let path = files::join_relative(place.base, &relative);
         match std::fs::canonicalize(&path) {
-            Ok(folder) if folder.is_dir() => Ok(files::plain(&folder)),
+            Ok(folder) if folder.is_dir() => {
+                self.note_outside(pointer, &place, &relative, &folder);
+                Ok(files::plain(&folder))
+            }
             Ok(_) => Err(self.unmatched(pointer, &place)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Err(self.unmatched(pointer, &place))
