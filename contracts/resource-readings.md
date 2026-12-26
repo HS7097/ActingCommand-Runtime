@@ -792,6 +792,17 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   ([instance-fact-store.md](instance-fact-store.md), "What a row says to an evaluation";
   [scheduling/README.md](scheduling/README.md), "Fact Refresh" and "Pool lines"). Everything above and
   below is done the same whether it is on or off.
+
+  Shown (Workflow #522 BOOK-B5-1, since 0.12.191; `runtime-client` revision 39; the coordinator's
+  rulings of 12-26 on B5): a view of the application's pools that asks for it says beside each reading
+  what the scheduler reads of its key instead: the booked amount, whether a gain no page has shown is
+  in it, the reading it rests on, when it was last set and how many runs were booked, or that the key
+  waits for a reading and why ([runtime-interface.md](runtime-interface.md), "The pools of an
+  application"; the Lab's `pools`). `current` there stays the reading. The booked amount of a pool that
+  regenerates is an estimate on the low side: it regenerates from when the row was last set, so what
+  the pool gained between the reading and then is not in it, and the next reading may be above it
+  though every booking was right. The forward projection and the strategy report go on reading the
+  real readings alone, whatever the switch.
 - **Writes.** In the hold of the fact write gate the run's terminal is committed in, before it;
   the book holds only what was booked, never an amount or a bound the package declared. Nothing of
   the book's path changes a run's terminal, its records or its readings: a write it cannot make

@@ -7,6 +7,9 @@
 // 2. A Runtime that does not know the kind (revision 22 or lower) ends the connection after the
 //    request frame: once the same owner answers again, the call is `runtime_operation_unsupported`,
 //    settled; a view that names another instance is unexpected.
+// Workflow #522 BOOK-B5-1 (`runtime-client` 39; the coordinator's rulings of 12-26 on B5):
+// 3. `pool_view_with_book` asks for the resource book and answers what the Runtime says of it; an
+//    older Runtime is unsupported, and an answer that does not say what was asked unexpected.
 // The pools, keys and numbers are made up.
 
 use crate::test_support::{ScriptedAnswer, ScriptedConnection, ScriptedRuntime};
@@ -15,10 +18,10 @@ use crate::{
 };
 use actingcommand_contract::outcome::{Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
-    EventActor, EventSource, GoalPageText, PoolCapacitySource, PoolReadingPending,
-    PoolReadingSource, PoolView, PoolViewCapacity, PoolViewRegeneration, PoolViewRow,
-    RUNTIME_RECEIPT_SCHEMA_VERSION, RuntimeOperation, RuntimeOperationKind, RuntimeReceipt,
-    RuntimeRequest, RuntimeResult,
+    EventActor, EventSource, GoalPageText, PoolBookState, PoolBookStop, PoolCapacitySource,
+    PoolReadingPending, PoolReadingSource, PoolView, PoolViewBook, PoolViewCapacity,
+    PoolViewRegeneration, PoolViewRow, RUNTIME_RECEIPT_SCHEMA_VERSION, RuntimeOperation,
+    RuntimeOperationKind, RuntimeReceipt, RuntimeRequest, RuntimeResult,
 };
 use serde_json::json;
 use std::path::Path;
@@ -98,6 +101,7 @@ fn view(instance_alias: &str) -> PoolView {
                     ("en".to_owned(), "Energy".to_owned()),
                     ("fr".to_owned(), "Energie".to_owned()),
                 ])),
+                book: None,
             },
             PoolViewRow {
                 pool: "pool.outcome".to_owned(),
@@ -117,10 +121,42 @@ fn view(instance_alias: &str) -> PoolView {
                 valuation_name: None,
                 valuation_unit: None,
                 names: None,
+                book: None,
             },
         ],
         pools_total: 3,
+        book_in_use: None,
     }
+}
+
+/// [`view`] of the instance as a Runtime answers it to one that asked for the book: books in use, the
+/// first pool's key stopped by a start.
+fn view_with_book() -> PoolView {
+    let mut view = view(INSTANCE);
+    view.book_in_use = Some(true);
+    view.pools[0].book = Some(PoolViewBook {
+        state: PoolBookState::Stopped,
+        current: None,
+        unconfirmed_gain: false,
+        base_observed_at_unix_ms: Some(980_000),
+        as_of_unix_ms: 995_000,
+        runs: Some(2),
+        stopped_by: Some(PoolBookStop::Restart),
+    });
+    view
+}
+
+/// What the scripted Runtime's one connection was sent of `PoolView`, as JSON, and nothing beyond the
+/// script.
+fn sent(runtime: ScriptedRuntime) -> Vec<serde_json::Value> {
+    let record = runtime.finish();
+    assert!(record.unscripted.is_empty(), "{:?}", record.unscripted);
+    record.connections[0]
+        .requests
+        .iter()
+        .filter(|request| request.operation().kind() == RuntimeOperationKind::PoolView)
+        .map(|request| serde_json::to_value(request.operation()).expect("encode the operation"))
+        .collect()
 }
 
 // 1: the request as given and the view as answered. The call sends `PoolView` with its alias and
@@ -142,18 +178,79 @@ fn pool_view_t4_c1_pool_view_sends_its_member_as_given_and_answers_the_view() {
     let answered = client.pool_view(INSTANCE).expect("the view");
     assert_eq!(answered, view(INSTANCE));
     drop(client);
-    let record = runtime.finish();
-    assert!(record.unscripted.is_empty(), "{:?}", record.unscripted);
-    let sent = record.connections[0]
-        .requests
-        .iter()
-        .filter(|request| request.operation().kind() == RuntimeOperationKind::PoolView)
-        .map(|request| serde_json::to_value(request.operation()).expect("encode the operation"))
-        .collect::<Vec<_>>();
     assert_eq!(
-        sent,
+        sent(runtime),
         vec![json!({"operation": "pool_view", "instance_alias": INSTANCE})]
     );
+}
+
+// 3: the call sends `PoolView` with `with_book` and answers the scripted view whole, `book_in_use` and
+// the pool's book in it. A Runtime of revision 38 does not decode the member and ends the connection:
+// `runtime_operation_unsupported`, settled. An answer that says nothing of the book it was asked for is
+// unexpected, and so is one that says it to a call that did not ask.
+#[test]
+fn pool_view_b3_the_book_is_asked_for_and_an_older_runtime_is_unsupported() {
+    let answering = |root: &TempDir, view: PoolView| {
+        ScriptedRuntime::start(root.path(), move |_| {
+            vec![ScriptedConnection::new().request(move |request| {
+                completed(
+                    request,
+                    RuntimeResult::PoolViewed {
+                        view: Box::new(view),
+                    },
+                )
+            })]
+        })
+    };
+    let root = TempDir::new().expect("tempdir");
+    let runtime = answering(&root, view_with_book());
+    let client = connect(root.path());
+    let answered = client.pool_view_with_book(INSTANCE).expect("the view");
+    assert_eq!(answered, view_with_book());
+    drop(client);
+    assert_eq!(
+        sent(runtime),
+        vec![json!({"operation": "pool_view", "instance_alias": INSTANCE, "with_book": true})]
+    );
+
+    let root = TempDir::new().expect("tempdir");
+    let runtime = ScriptedRuntime::start(root.path(), |_| {
+        vec![
+            ScriptedConnection::new().request(|_| ScriptedAnswer::Close),
+            ScriptedConnection::new(),
+        ]
+    });
+    let client = connect(root.path());
+    let error = client
+        .pool_view_with_book(INSTANCE)
+        .expect_err("an older Runtime");
+    drop(client);
+    assert_eq!(
+        error.code().as_str(),
+        ClientCode::RuntimeOperationUnsupported.code().as_str(),
+        "{error:?}"
+    );
+    assert_ne!(error.disposition(), RuntimeClientErrorClass::Uncertain);
+    assert_eq!(sent(runtime).len(), 1);
+
+    for (asks, view) in [(true, view(INSTANCE)), (false, view_with_book())] {
+        let root = TempDir::new().expect("tempdir");
+        let runtime = answering(&root, view);
+        let client = connect(root.path());
+        let error = if asks {
+            client.pool_view_with_book(INSTANCE)
+        } else {
+            client.pool_view(INSTANCE)
+        }
+        .expect_err("an answer to another question");
+        drop(client);
+        assert_eq!(
+            error.code().as_str(),
+            ClientCode::RuntimeResultUnexpected.code().as_str(),
+            "asks: {asks}: {error:?}"
+        );
+        runtime.finish();
+    }
 }
 
 // 2: a Runtime that does not know the kind (revision 22 or lower) ends the connection after the

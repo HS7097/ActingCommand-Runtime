@@ -117,6 +117,9 @@ without increasing its amount or accumulating regeneration waste. Declared task
 effects still affect the simulation, including insufficient-resource rejection,
 production clipping and waste at capacity, overflow and insufficient-evidence
 handling. It does not update real inventory or renew the observation's TTL.
+It and the strategy report start from the real readings, whether the instance's
+resource book is in use or not (Workflow #522 BOOK-B5-1): what runs booked since a
+reading is not taken off.
 `consumes`, `produces`, valuation, eligibility and resource-target scoring keep
 their existing meanings; they do not reserve or settle real resource quantities.
 

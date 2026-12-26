@@ -38,7 +38,8 @@ use crate::{CompiledCatalog, FactValue, ObservationRef, ScopeSelector};
 /// What the host gives of its instances' resource books (`session.book`) for one evaluation: the
 /// instances whose books are in use, and per key what its row says, for the rows that change
 /// anything. Memory only: none of it enters a snapshot or decision identity here. The forward
-/// projection, the strategy report and the reading faces are given none.
+/// projection, the strategy report and the reading faces are given none, but for a view of the pools
+/// that asks what they say (Workflow #522 BOOK-B5-1, [`crate::pool_view_books`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GivenBooks {
     /// The instances whose books are in use, a row given or not: on these a candidate a spending
@@ -95,6 +96,18 @@ impl GivenBookState {
             value,
             spendable: record_value.max(base_value).saturating_sub(losses),
             as_of_unix_ms,
+        }
+    }
+
+    /// Workflow #522 BOOK-B5-1: whether the row's booked value holds a gain no reading showed yet,
+    /// which no spending gate counts on: the row is in force and its booked value is above its
+    /// spendable one ([`Self::in_force`]).
+    pub(crate) fn holds_unconfirmed_gain(self) -> bool {
+        match self {
+            Self::InForce {
+                value, spendable, ..
+            } => value > spendable,
+            Self::Stopped { .. } => false,
         }
     }
 

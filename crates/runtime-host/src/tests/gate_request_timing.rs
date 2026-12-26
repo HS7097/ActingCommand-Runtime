@@ -272,6 +272,7 @@ fn request_timing_h2_every_lock_a_read_waits_for_is_in_its_wait() {
         (
             RuntimeOperation::PoolView {
                 instance_alias: alias(),
+                with_book: false,
             },
             4,
         ),
@@ -323,6 +324,7 @@ fn request_timing_h3_a_connections_requests_are_counted_by_kind() {
     client.send(&client.request(schedule_explanation()));
     let refused = client.send(&client.request(RuntimeOperation::PoolView {
         instance_alias: "fixture-instance-unknown".to_owned(),
+        with_book: false,
     }));
     assert_eq!(refused.state(), RuntimeReceiptState::Denied, "{refused:?}");
 

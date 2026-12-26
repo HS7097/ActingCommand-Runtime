@@ -3182,6 +3182,38 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a-3"]
 
+# Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"): PoolView without with_book, ResourceTargetView and GoalView answer the same, member for member, with the switch on and a row in force as with it off, the pools' view with the members of before and the record's amount, and read no book; with with_book the same view is answered with book_in_use and the row's book beside
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b5::book_b5_e1_the_views_not_asked_for_a_book_answer_as_before",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1: with the switch off a view that asks answers book_in_use false and the rows of one that does not, and no book is read; turned on it reads the book once a view, no read counted as an evaluation's
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b5::book_b5_e2_switched_off_an_asked_view_says_so_and_reads_no_book",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1: the view that asks says a row in force with its amount and whether a gain no reading showed is in it, and each of the ten words of stopped_by once: the six ends of a row, past_capacity, book_unwritten (a stop the store refused), book_unreadable (no base, no runs) and switched_off (book_in_use false, until the key is read); a row that ended says its own end after an unreadable book too; a drifted row, a held one, one no run booked on, one on another record and a key read since stand beside nothing
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b5::book_b5_e3_each_stop_is_said_with_its_cause",
+]
+incident = ["#522 BOOK-B5"]
+
+# Workflow #522 BOOK-B5-1 (the coordinator's rulings of 12-26 on B5, A): a key left waiting by the switch turned off, by a book that cannot be read and by a stop that could not be written, each lived twice, once with views asked before and after every evaluation: the evaluations decide the same by inputs whose identity changes at the same ones, read the book as often and leave the same records; no view changes what is noted of the book, counts as an evaluation's read or records anything
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4a3::gate_522_book_b5::book_b5_e4_a_view_changes_nothing_an_evaluation_reads",
+]
+incident = ["#522 BOOK-B5"]
+
 # Workflow #522 BOOK-B4a-3 (contracts/scheduling/README.md, "Held records"): a pair the pools' lines hold past the threshold leaves its held record for each word that waits for something to come: the order's head, a fact that gives no value, and the reading of a goal's pool whose resource book row stopped
 [[gate]]
 coverage = "Y"

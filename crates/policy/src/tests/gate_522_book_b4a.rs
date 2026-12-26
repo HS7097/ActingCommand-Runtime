@@ -45,6 +45,10 @@ use crate::{
     project_fact_pools_with_readings,
 };
 
+// Workflow #522 BOOK-B5-1: what a view of the pools says of these books, over this module's world.
+#[path = "gate_522_book_b5.rs"]
+mod gate_522_book_b5;
+
 const A: &str = "instance-a";
 const B: &str = "instance-b";
 const GAME: &str = "game-a";
