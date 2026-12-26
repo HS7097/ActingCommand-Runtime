@@ -527,7 +527,9 @@ each package location, by path, length and modification time, listed before the 
 or a location's files cannot be listed, or the table holds a package it could not read; and,
 once Workflow #389 U-3 implements them, at `LoadPack` and `UnloadPack`. So a package fixed in place
 is seen without a restart, by the length or the modification time the fix changes: a change that
-keeps both is not seen until the table is rebuilt for another reason. #503 PLACE-R (since
+keeps both is not seen until the table is rebuilt for another reason, and while the program that
+wrote a file still holds it open its directory may give the length and time from before, so the fix
+is seen only once the file is closed. #503 PLACE-R (since
 0.12.107, [v012-register.md](v012-register.md) §1.569): in composer mode also at the first
 evaluation after a check of the scheduler workbench that found the files of a game in use's
 packages changed, the check that releases that game's entry pairs
@@ -550,7 +552,8 @@ decision says `policy_remedy_parameter_invalid` until the value resolves (sectio
 no run of it reads the package's default in place of the stored value. A package the new table
 cannot read contributes nothing and is named, as at any build
 (below); the workbench's read of the same root records it, `standard_pack_package_unreadable`. In
-configured mode (no workbench) nothing compares the files, as before. In composer mode the
+configured mode (no workbench) there is no such check, only the comparison at the interval above.
+In composer mode the
 procedure manifest is the active composed generation's: the start puts its bindings in place
 before it builds the table, as the scheduler workbench's first check would, and that check does
 not adopt the generation again; a start without a composed generation builds from a manifest
@@ -583,8 +586,11 @@ names the first ten in catalog order and counts the rest (`actingd remedy_table 
 tasks=<id>,<id> more=<n>`): such a task declares no remedy, so its blocked results open no round.
 A finding and an unreadable package the previous table did not have are each one more line
 (`actingd remedy_table finding …`, `actingd remedy_table unreadable …`). A package location whose
-files cannot be listed at the interval is one line each time (`actingd remedy_table unlisted
-error_kind=… os_error=… path=…`), and the table is built again. These lines are not
+files cannot be listed (an error, or the 60 seconds one pass over all the locations may take have
+passed) has the line `actingd remedy_table unlisted error_kind=… os_error=… path=…`. The comparison
+at the interval stops at the first location whose files differ or cannot be listed, so it writes
+this line at most once, for the location it stopped at, and the table is built again; every table
+taken into effect writes it once for each location its build could not list. These lines are not
 records: nothing in the ledger changes.
 
 ### 7.2 Inputs to the evaluator

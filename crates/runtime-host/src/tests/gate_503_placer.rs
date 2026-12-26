@@ -20,10 +20,11 @@
 // REMEDY-FILES (contracts/remedies.md section 7.1; the tests `placer_f*`): while a stop is
 // recorded, the interval `scheduling.suspension.lift_check_min_interval_ms` has the remedy table
 // built again only when a file of the packages it was built from differs from what the build found
-// (a file more or less, another length or modification time); the workbench's mark has it built at
-// once as before. The fixture is the round's, its remedy without a package default, so its blocked
-// result stops for a person; the workbench compares the packages' two declaration files, whose
-// bytes and times these tests leave as they are but where they say so.
+// (a file more or less, another length alone, another modification time alone) or the comparison
+// passes its limit; the workbench's mark has it built at once as before. The fixture is the
+// round's, its remedy without a package default, so its blocked result stops for a person; the
+// workbench compares the packages' two declaration files, whose bytes and times these tests leave
+// as they are but where they say so.
 //
 // A neutral fixture: one game root on disk in composer mode over a manual Runtime clock and one
 // fake instance, the packages `gate_442_rem1`'s writer's, the declaration files' modification
@@ -210,17 +211,30 @@ fn place_game_root(packs: &Path, rules: Rules) {
 }
 
 /// REMEDY-FILES: writes the blocked rule's package in its directory of the game root `game`, its
-/// remedy without a package default or with `cap_x` as one. The default stands in the package's
-/// task document alone, which it makes longer; the bytes and the times of the two declaration
-/// files the workbench compares are always the same.
-fn place_blocked(game: &Path, with_default: bool) {
-    let mut remedy = json!({"need": NEED, "capabilities": [CAPABILITY]});
-    if with_default {
-        remedy["default"] = json!([CAPABILITY]);
-    }
+/// remedy `remedy`, which stands in the package's task document alone; that document's
+/// modification time is `when`. The bytes and the times of the two declaration files the workbench
+/// compares are always the same.
+fn place_blocked(game: &Path, remedy: Value, when: SystemTime) {
     let directory = game.join(BLOCKED_TASK);
     write_package(&directory, BLOCKED_TASK, Some(remedy), None);
     set_declaration_times(&directory, at(0));
+    set_time(&task_document(game), when);
+}
+
+/// REMEDY-FILES: the task document of the blocked rule's package in the game root `game`.
+fn task_document(game: &Path) -> PathBuf {
+    game.join(BLOCKED_TASK)
+        .join("resources")
+        .join("operations")
+        .join("task")
+        .join("task.json")
+}
+
+/// REMEDY-FILES: the length and the modification time of the file at `path`.
+fn length_and_time(path: &Path) -> (u64, SystemTime) {
+    let metadata = fs::metadata(path).expect("the file's metadata");
+    let time = metadata.modified().expect("the file's modification time");
+    (metadata.len(), time)
 }
 
 /// The fixture's facts: the one instance bound to game A on server A, able to run the Runtime's
@@ -580,12 +594,16 @@ impl Scene {
 }
 
 /// REMEDY-FILES: a scene with a recorded stop: the blocked rule's package, its remedy without a
-/// default, ran at the fixture's time and ended blocked, and the evaluation two seconds later
-/// stopped its round for a person. The remedy table was built once, at the fixture's time. The
-/// blocked run is answered beside it.
+/// default and its task document's time `at(0)`, ran at the fixture's time and ended blocked, and
+/// the evaluation two seconds later stopped its round for a person. The remedy table was built
+/// once, at the fixture's time. The blocked run is answered beside it.
 fn stopped_scene(parameters: Vec<ConfigParameter>) -> (Scene, Box<PolicyRunContext>) {
     let scene = Scene::start_with(Rules::Round, false, parameters);
-    place_blocked(&scene.game(), false);
+    place_blocked(
+        &scene.game(),
+        json!({"need": NEED, "capabilities": [CAPABILITY]}),
+        at(0),
+    );
     let blocked = scene.evaluate_and_run(POLICY_NOW_UNIX_MS, 7, BLOCKED_TASK, PAGE_B);
     assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 2_000, 8));
     (scene, blocked)
@@ -1081,16 +1099,26 @@ fn placer_f1_at_the_interval_unchanged_files_are_compared_and_the_table_is_kept(
 }
 
 // REMEDY-FILES: a stop is recorded and the blocked package's task document alone is changed in
-// place: its remedy gains a default. The two files the workbench compares are as they were, so it
-// marks nothing. Before the interval the stop stands and nothing is read; the first evaluation
-// past it compares the files, builds the table again and lifts the stop (the remedy's inputs are
-// others), so the blocked task follows its own rule; blocked again, its round requests the
-// provider by the package's new default.
+// place: its remedy gains a default, which makes the document longer; its modification time is
+// set to the one it had, so the length alone tells the change. The two files the workbench
+// compares are as they were, so it marks nothing. Before the interval the stop stands and nothing
+// is read; the first evaluation past it compares the files, builds the table again and lifts the
+// stop (the remedy's inputs are others), so the blocked task follows its own rule; blocked again,
+// its round requests the provider by the package's new default.
 #[test]
 fn placer_f2_a_changed_task_document_is_read_at_the_interval_and_the_stop_follows_it() {
     let (scene, blocked) = stopped_scene(Vec::new());
     let start = scene.counts();
-    place_blocked(&scene.game(), true);
+    let document = task_document(&scene.game());
+    let (length, time) = length_and_time(&document);
+    place_blocked(
+        &scene.game(),
+        json!({"need": NEED, "capabilities": [CAPABILITY], "default": [CAPABILITY]}),
+        at(0),
+    );
+    let (longer, same_time) = length_and_time(&document);
+    assert!(longer > length, "another length: {longer}, {length}");
+    assert_eq!(same_time, time, "the same modification time");
     assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 30_000, 9));
     assert_eq!(scene.counts(), start, "before the interval");
 
@@ -1159,5 +1187,61 @@ fn placer_f4_the_workbenchs_mark_has_the_table_built_before_the_interval() {
     scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 10);
     assert_eq!(scene.counts(), more(start, 1, 0), "built by the mark alone");
     assert_eq!(sink_parameter(&scene.view()).options, strings(&options));
+    scene.close();
+}
+
+// REMEDY-FILES: a stop is recorded and the blocked package's task document alone is changed in
+// place, to one of the same length: its remedy names another need of as many letters. Its
+// modification time, set to another fixed one, alone tells the change: the interval compares the
+// files and builds the table again, which holds the new need.
+#[test]
+fn placer_f5_a_file_of_another_time_alone_has_the_table_built_at_the_interval() {
+    let (scene, _) = stopped_scene(Vec::new());
+    let start = scene.counts();
+    let document = task_document(&scene.game());
+    let (length, time) = length_and_time(&document);
+    let other = "need_b";
+    place_blocked(
+        &scene.game(),
+        json!({"need": other, "capabilities": [CAPABILITY]}),
+        at(10),
+    );
+    let (same_length, later) = length_and_time(&document);
+    assert_eq!(same_length, length, "the same length");
+    assert_ne!(later, time, "another modification time");
+    scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 9);
+    assert_eq!(scene.counts(), more(start, 1, 1), "compared, then built");
+    let needs = scene
+        .table()
+        .table
+        .remedies
+        .iter()
+        .map(|remedy| remedy.need.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(needs, strings(&[other]), "the document as it is now");
+    scene.close();
+}
+
+// REMEDY-FILES: a comparison that passes its limit counts as files that cannot be listed. A stop
+// is recorded and no file changes. With a limit of no time at all the interval's comparison lists
+// nothing and the table is built again, every package read; with the product's limit again, the
+// next interval's comparison finds nothing changed and keeps it.
+#[test]
+fn placer_f6_a_comparison_past_its_limit_has_the_table_built() {
+    let (scene, _) = stopped_scene(Vec::new());
+    let start = scene.counts();
+    scene
+        .host
+        .set_remedy_comparison_budget_for_test(Some(Duration::ZERO))
+        .expect("the policy host");
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + INTERVAL_MS, 9));
+    assert_eq!(scene.counts(), more(start, 1, 1), "past its limit: built");
+    assert!(scene.table().unreadable.is_empty(), "every package reads");
+    scene
+        .host
+        .set_remedy_comparison_budget_for_test(None)
+        .expect("the policy host");
+    assert_stopped(&scene.evaluate(POLICY_NOW_UNIX_MS + 2 * INTERVAL_MS, 10));
+    assert_eq!(scene.counts(), more(start, 1, 2), "within it: kept");
     scene.close();
 }

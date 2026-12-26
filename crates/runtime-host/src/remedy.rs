@@ -117,11 +117,42 @@ impl UnreadablePackage {
 /// location that is itself a file, a container), with its length and modification time.
 type FileListing = BTreeMap<PathBuf, (u64, SystemTime)>;
 
+/// REMEDY-FILES: why the files of a package location could not be listed: what the developer line
+/// says of the error. The listing's own limit is `TimedOut` without a system error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Unlisted {
+    error_kind: io::ErrorKind,
+    os_error: Option<i32>,
+}
+
+impl From<io::Error> for Unlisted {
+    fn from(error: io::Error) -> Self {
+        Self {
+            error_kind: error.kind(),
+            os_error: error.raw_os_error(),
+        }
+    }
+}
+
+impl Unlisted {
+    /// The developer line that names `location` (Fail Loud: a location whose files cannot be
+    /// listed is never silent), written at a comparison and for a table taken into effect.
+    fn developer_line(self, location: &str) -> String {
+        format!(
+            "actingd remedy_table unlisted error_kind={:?} os_error={} path={location}",
+            self.error_kind,
+            self.os_error
+                .map_or_else(|| "none".to_owned(), |code| code.to_string()),
+        )
+    }
+}
+
 /// REMEDY-FILES: the listing of `location`, unless `deadline` passes first. A directory is walked
 /// whole, as the package reader reads it; no file is opened: a directory's own listing gives each
-/// file's length and time. A link is listed as it is and never followed (the reader refuses a
-/// package that holds one).
-fn list_files(location: &Path, deadline: Instant) -> io::Result<FileListing> {
+/// file's length and time. While the program that wrote a file still holds it open, that listing
+/// may give its length and time from before, so the change is seen once the file is closed. A link
+/// is listed as it is and never followed (the reader refuses a package that holds one).
+fn list_files(location: &Path, deadline: Instant) -> Result<FileListing, Unlisted> {
     let in_time = || {
         if Instant::now() < deadline {
             Ok(())
@@ -155,10 +186,10 @@ fn list_files(location: &Path, deadline: Instant) -> io::Result<FileListing> {
 
 /// REMEDY-FILES (`contracts/remedies.md` section 7.1): the files of every package location a table
 /// was built from, by location, listed before the build read any of them, so a file that changes
-/// while they are read differs at the next comparison. `None` for a location that could not be
-/// listed: the next comparison lists it again, and says so when it still cannot. Memory only.
+/// while they are read differs at the next comparison. A location that could not be listed keeps
+/// why: the table taken into effect says so, and the next comparison lists it again. Memory only.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct PackageFiles(BTreeMap<String, Option<FileListing>>);
+struct PackageFiles(BTreeMap<String, Result<FileListing, Unlisted>>);
 
 impl PackageFiles {
     /// The files of `locations` as they are now, all of them listed by `deadline`.
@@ -166,7 +197,7 @@ impl PackageFiles {
         Self(
             locations
                 .map(|location| {
-                    let files = list_files(Path::new(location), deadline).ok();
+                    let files = list_files(Path::new(location), deadline);
                     (location.to_owned(), files)
                 })
                 .collect(),
@@ -175,19 +206,13 @@ impl PackageFiles {
 
     /// Whether a location's files are not the ones listed here (a file more or less, another
     /// length or modification time), or cannot be listed by `deadline`, which one developer line
-    /// says (Fail Loud): either has the table built again.
+    /// says (Fail Loud): either has the table built again. It stops at the first such location.
     fn changed(&self, deadline: Instant) -> bool {
         self.0.iter().any(
             |(location, listed)| match list_files(Path::new(location), deadline) {
-                Ok(files) => listed.as_ref() != Some(&files),
-                Err(error) => {
-                    println!(
-                        "actingd remedy_table unlisted error_kind={:?} os_error={} path={location}",
-                        error.kind(),
-                        error
-                            .raw_os_error()
-                            .map_or_else(|| "none".to_owned(), |code| code.to_string()),
-                    );
+                Ok(files) => listed.as_ref() != Ok(&files),
+                Err(unlisted) => {
+                    println!("{}", unlisted.developer_line(location));
                     true
                 }
             },
@@ -327,6 +352,19 @@ impl BuiltTable {
             named.join(","),
             self.unbound_tasks.len().saturating_sub(named.len()),
         ))
+    }
+
+    /// REMEDY-FILES: the developer lines of the package locations whose files this build could not
+    /// list, one each, the line a comparison writes ([`PackageFiles::changed`]).
+    pub(crate) fn unlisted_lines(&self) -> Vec<String> {
+        self.files
+            .0
+            .iter()
+            .filter_map(|(location, listed)| {
+                let unlisted = listed.as_ref().err()?;
+                Some(unlisted.developer_line(location))
+            })
+            .collect()
     }
 
     /// Workflow #429 R-8: the task package each catalog task runs (its bound package's
@@ -993,6 +1031,10 @@ pub(crate) struct RemedyState {
     /// REMEDY-FILES, tests only ([`TableCounts`]).
     #[cfg(test)]
     counts: TableCounts,
+    /// REMEDY-FILES, tests only: how long a comparison may take in place of
+    /// [`DECLARATIONS_BUDGET`].
+    #[cfg(test)]
+    comparison_budget: Option<Duration>,
 }
 
 impl RemedyState {
@@ -1002,6 +1044,13 @@ impl RemedyState {
         self.counts
     }
 
+    /// REMEDY-FILES, tests only: each later comparison may take `budget`, or with `None` what it
+    /// may in the product. A build's own listing is not changed.
+    #[cfg(test)]
+    pub(crate) fn set_comparison_budget(&mut self, budget: Option<Duration>) {
+        self.comparison_budget = budget;
+    }
+
     pub(crate) fn table(&self) -> Option<&BuiltTable> {
         self.table.as_ref()
     }
@@ -1009,9 +1058,10 @@ impl RemedyState {
     /// Takes `table` as the table in effect. Workflow #442 REM-1: every table taken writes its
     /// summary line and, when some catalog task has no package location, the line naming them
     /// (Fail Loud: a table built from no manifest, or one that binds none of the catalog's
-    /// packages, is never silent). Each finding and each unreadable package the table it replaces
-    /// did not have is written as a developer line (Fail Loud: a remedy nothing can serve, or a
-    /// package the table could not read, is never silent).
+    /// packages, is never silent). REMEDY-FILES: and a line for each package location whose files
+    /// its build could not list ([`BuiltTable::unlisted_lines`]). Each finding and each unreadable
+    /// package the table it replaces did not have is written as a developer line (Fail Loud: a
+    /// remedy nothing can serve, or a package the table could not read, is never silent).
     pub(crate) fn set_table(&mut self, table: BuiltTable) {
         #[cfg(test)]
         {
@@ -1019,6 +1069,9 @@ impl RemedyState {
         }
         println!("{}", table.summary_line());
         if let Some(line) = table.unbound_line() {
+            println!("{line}");
+        }
+        for line in table.unlisted_lines() {
             println!("{line}");
         }
         let previous = self.table.take();
@@ -1108,8 +1161,12 @@ impl RemedyState {
                 {
                     self.counts.compared += 1;
                 }
+                #[cfg(not(test))]
+                let budget = DECLARATIONS_BUDGET;
+                #[cfg(test)]
+                let budget = self.comparison_budget.unwrap_or(DECLARATIONS_BUDGET);
                 table.compared_at_unix_ms = now_unix_ms;
-                table.files.changed(Instant::now() + DECLARATIONS_BUDGET)
+                table.files.changed(Instant::now() + budget)
             }
         }
     }

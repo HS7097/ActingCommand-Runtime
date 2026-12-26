@@ -635,23 +635,26 @@ fn upd1_b7_while_an_instance_waits_the_table_is_rebuilt_only_for_a_changed_file(
 }
 
 /// B8: the package's location is gone at an interval, so its files cannot be listed: the table is
-/// rebuilt and lists the package unreadable. While it does, every interval rebuilds it, with no
-/// comparison, though nothing changes; a package placed there again is read at the next one.
+/// rebuilt, lists the package unreadable and has the line that says its files could not be listed.
+/// While it does, every interval rebuilds it, with no comparison, though nothing changes; a
+/// package placed there again is read at the next one, and there is no such line.
 #[test]
 fn upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until_it_reads() {
     let bench = Bench::new(&neutral_contained_task_package(true));
     bench.evaluate(POLICY_NOW_UNIX_MS, 1);
     bench.set(true);
     let start = bench.counts();
-    let unreadable = || {
+    let table = || {
         bench
             .host
             .remedy_table_for_test()
             .expect("the policy host")
             .expect("the remedy table")
-            .unreadable
-            .len()
     };
+    let unlisted = format!(
+        "actingd remedy_table unlisted error_kind=NotFound os_error=2 path={}",
+        bench.package.display()
+    );
     fs::rename(&bench.package, bench.package.with_extension("aside"))
         .expect("take the package away");
     for (minutes, seed) in [(1, 2), (2, 3)] {
@@ -667,7 +670,9 @@ fn upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until
             },
             "{minutes} min after the first build"
         );
-        assert_eq!(unreadable(), 1, "the table names the package");
+        let built = table();
+        assert_eq!(built.unreadable.len(), 1, "the table names the package");
+        assert_eq!(built.unlisted_lines(), [unlisted.as_str()]);
     }
 
     fs::write(&bench.package, super::gate_store_fg2::store_package())
@@ -677,7 +682,9 @@ fn upd1_b8_a_table_with_an_unreadable_package_is_rebuilt_at_every_interval_until
         dispatched(&read).is_some(),
         "read, a store update task: {read:#?}"
     );
-    assert_eq!(unreadable(), 0);
+    let built = table();
+    assert!(built.unreadable.is_empty(), "{:?}", built.unreadable);
+    assert!(built.unlisted_lines().is_empty(), "its files are listed");
     assert_eq!(
         bench.counts(),
         TableCounts {

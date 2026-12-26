@@ -6771,6 +6771,16 @@ impl PolicyHost {
         self.remedies.table_counts()
     }
 
+    /// REMEDY-FILES, test only: how long each later comparison of the remedy table's packages'
+    /// files may take; `None`: what it may in the product.
+    #[cfg(test)]
+    pub(crate) fn set_remedy_comparison_budget_for_test(
+        &mut self,
+        budget: Option<std::time::Duration>,
+    ) {
+        self.remedies.set_comparison_budget(budget);
+    }
+
     pub(crate) fn validate_dispatch(
         &self,
         intent: &DispatchIntent,
