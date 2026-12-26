@@ -14,12 +14,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection-policy evaluation is refused: a score, weight or transform computation leaves the integer range.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A weighted term or a candidate's total score did not fit in a signed 64-bit milli integer. The whole selection evaluation ended with this error: no candidate has a verdict or a rank, and nothing was selected.",
+      "common_causes": "A term's transformed value times its weight, divided by 1000, or the sum of one candidate's terms went out of range, for example through a very large weight, lookup value or substituted value.",
+      "handling": "The error text names the term or the candidate. Reduce that term's weight, lookup or substituted values, or the range of its input, in the selection policy and evaluate again; do not clip or wrap scores. Only the offline selection-eval tool answers this code itself. A select step reports selection_evaluation_failed before it taps a candidate, and scheduling reports selection_policy_invalid; both name arithmetic_overflow only in their error text."
     },
     "float_rejected": {
       "category": "error",
@@ -34,12 +34,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection-policy document or evaluation input is refused because it holds a floating-point number; scores and values are milli integers.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection policy, candidate set or fact snapshot was refused because one of its numbers was read as floating point, and these documents hold integers only. Nothing was evaluated.",
+      "common_causes": "A number is written with a decimal point or an exponent, even 1.0 or 1e3. A whole number too large for 64 bits, or -0, is also read as floating point and gets this code.",
+      "handling": "The error text gives the number with its line and column but not the file, so check each document given to the tool. Write the number as an integer in the unit the field declares, milli units where it says so, and keep its scale instead of rounding. Only the offline selection-eval tool answers this code itself; a package or catalog whose selection policy holds such a number is refused by that load under its own code."
     },
     "integer_out_of_range": {
       "category": "error",
@@ -134,12 +134,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A selection decision names the selection mode and count its document requires.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection decision notes that its policy declares a selection mode and a candidate count. The reason is added before any list is read or any candidate is judged, so it says nothing about the outcome.",
+      "common_causes": "The policy document and the candidate set passed validation. Every decision carries this reason, whatever its outcome.",
+      "handling": "No action is needed. A task's selection record keeps only this code: to see the mode and the count, open the policy document at the record's policy path in the package the run used. The recorded policy hash is of the document's canonical form, not of the file. The offline selection-eval tool prints both in the reason's text. In none_allowed mode the count is an upper limit."
     },
     "selection_unknown": {
       "category": "info",
@@ -535,12 +535,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.50",
-      "description": "A selection evaluation read one list maximum, once before any candidate: the largest integer of the standard-pack table table_id's column table_column over the union of the keys of the record lists fact_keys (count distinct keys), with the smallest key that holds it (maximum, maximum_identity), neither when no listed key is of the pinned class (the document's empty), or the reason the read is unknown (unknown_reason) (Workflow #428 S168-5a). Since 0.12.55 a known read of a list maximum that names a lower_bound_column also says whether it is exact (bound) and how many listed keys have no value (unknown_count); read as at least, it names the lower bound and the key that gives it (lower_bound, lower_bound_identity) in the place of maximum and maximum_identity (Workflow #428 S168-LB1b).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A selection evaluation read one table maximum: the largest value of table_column over the distinct keys of the lists in fact_keys. It reports a maximum, a lower bound, an empty class or why the value is unknown, before any candidate is judged.",
+      "common_causes": "The policy uses a table maximum and all its lists were readable; each distinct one is read once per evaluation. unknown_reason appears when a fact that picks the table's class is unavailable, or when a listed key has no row or no value in the table and no lower bound can stand in.",
+      "handling": "No action is needed for a known value. With unknown_reason, check the facts that pick the class and the table's rows for the listed keys; each gate or term that reads the value then follows its own on_unknown rule. With lower_bound in place of maximum, unknown_count keys have no value and only the bound is certain. With none of maximum, lower_bound and unknown_reason, no listed key was of the class and the policy's declared empty value was used. count is the number of distinct listed keys before the class is applied. An unreadable list never shows here: it ends the evaluation earlier with selection_unknown."
     },
     "selection_decided_on_lower_bound": {
       "category": "info",

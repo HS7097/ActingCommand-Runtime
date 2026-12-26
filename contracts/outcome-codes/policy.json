@@ -42,12 +42,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The instance's recognition maintenance package is requested to read a realistic instance fact key (fact_key) that a candidate on the instance read as unknown (unknown_reason; rule_id, the selection document rule that read it, when one did). One entry per key, on the package's own scheduling decision and on its dispatch's reason chain; the package competes with the instance's other candidates under the highest rank of the candidates it unlocks.",
-      "common_causes": "The key was never read on the instance, or its record expired, went stale, lost confidence or has another type, and the instance's bound recognition maintenance package marks it.",
-      "handling": "None: the package runs as an ordinary scheduled dispatch and its readings are published as instance facts; the candidates that read the key are scored in the round after the reading lands."
+      "description": "The scheduler asked an instance's recognition maintenance package to read one fact, because a task there needed it and it was unknown. It is listed once per fact on that package's own decision and, if the package is dispatched, on the dispatch. It confirms neither a dispatch nor a reading.",
+      "common_causes": "A trigger, a feedback stop, a selection document or a check on a resource pool (net benefit, spending lines, a reserve or a goal) needed a fact that was missing, expired, stale or unusable. The package bound to the instance reads that fact, and no wait after earlier unsuccessful readings holds it back.",
+      "handling": "The request itself needs no action. For instance_id, see whether the package was dispatched or which other reason on its decision held it back. Rely on the fact only after a usable observation of fact_key made since that dispatch; the waiting tasks are judged again in a later round. rule_id names the selection rule that read the fact; without it, look at triggers, feedback stops and pool amounts. Only the first task that needed the fact is reflected in unknown_reason and rule_id."
     },
     "fact_refresh_pending": {
       "category": "info",
@@ -208,12 +208,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling evaluation refused its input: the catalog, facts or instance snapshot break a rule the evaluator checks. ISO-PE (#419, 0.12.28): an input check that names what it refused carries policy_input and policy_input_problem, and the fact_key, instance_id, task_id or pool_id it names; a time check (observed_after_evaluation) also carries observed_at_unix_ms and evaluated_at_unix_ms. The Runtime keeps the check's developer text as the native detail of policy_evaluation_rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduling evaluator refused its whole input because a fact, outcome, task state, pool, priority offset, instance, host or event broke a rule it checks. A scheduling cycle is then skipped for every instance and dispatches nothing; a forward projection, an offline timeline inspection or a request about targets or pools fails alone.",
+      "common_causes": "An input was observed after the evaluation's time, because the wall clock was set back or a projection asks about an earlier time. Other examples are an instance that prefers a task the active catalog lacks, a maintenance event of a V1 catalog, which has no validity, an unknown event id in an inspection, or a duplicate, unknown or out-of-range entry in a projection's own documents.",
+      "handling": "Read policy_input, policy_input_problem and the ids given with them; for a time check compare observed_at_unix_ms with evaluated_at_unix_ms. Without them, read the developer text kept with policy_evaluation_rejected, or for a projection check the facts, resources and time that were sent. Correct that input; the next cycle evaluates again by itself, and a clock set back clears once it passes the observed time. Under a halted Runtime this code means an internal invariant broke, since the blackout sweep leaves out events without validity: keep the evidence and report it."
     },
     "policy_evaluation_fact_type_mismatch": {
       "category": "error",
@@ -228,12 +228,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling evaluation found a fact whose value has another type than the catalog declares.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduling evaluator reached a comparison whose value types or operator do not fit together. No path of this version reports it: the catalog compiler refuses an operator that cannot compare the declared value, and an observed value of another type makes the predicate unknown before anything is compared.",
+      "common_causes": "None in this version. It would take a catalog or a value that passed both checks and still did not fit the comparison.",
+      "handling": "Treat it as a broken internal invariant: keep the evaluation record, the catalog hash and the build, and report the defect. Do not retry it or conclude from it that a fact is wrong; a fact of the wrong type shows as an undecided trigger or feedback stop with the reason type_mismatch."
     },
     "policy_evaluation_numeric_overflow": {
       "category": "error",
@@ -248,12 +248,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling evaluation overflowed an integer while it computed a rank, a budget or a time.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduling calculation left the range of its integer type, so the evaluation gave no result. A scheduling cycle is then skipped for every instance and a single request fails alone, but in the Runtime's blackout check the same overflow halts the whole Runtime.",
+      "common_causes": "The sum of a candidate's effective score did not fit: selection score, utility, manual offset, target score or resource term. Or a time, duration, pool amount, consumption or net benefit did not fit. In the blackout check, a once blackout entry that ends near the 64-bit limit beside a weekly entry or a maintenance event can cause it.",
+      "handling": "Read the developer text kept with policy_evaluation_rejected; it usually names the task, pool, fact or event. For a score check the selection document's weights, the manual offset and the targets; otherwise check the declared amounts, times and durations. If the Runtime halted (host_halted true on a receipt), correct the end of that once blackout entry in the configuration before starting it again, because the same entry halts it after every restart, and then verify the blackout coverage before dispatching."
     },
     "score_overflow": {
       "category": "error",
@@ -268,12 +268,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The scheduling evaluation overflowed an integer while it computed a priority score.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluator could not fit a candidate's utility, its declared value times its urgency over its expected duration, into a signed 64-bit integer. In this version only a forward projection can report it; that request is refused and no schedule changes.",
+      "common_causes": "A task state in the projection's own facts gave expected_runtime_ms beyond the signed 64-bit range for a task with a declared value. In the Runtime's own cycles the catalog compiler's cap on declared values, the caps on urgency and aging, and measured durations keep the calculation in range.",
+      "handling": "For a projection, correct expected_runtime_ms in the facts that were sent and ask again. Seen in a skipped evaluation it means an internal invariant broke: keep the record and the catalog hash and report the defect, without changing values or weights to get past it. A total score that does not fit is policy_evaluation_numeric_overflow."
     },
     "selection_policy_invalid": {
       "category": "error",
@@ -288,12 +288,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The catalog's scheduling selection document could not be evaluated.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The catalog's selection document could not score an instance's candidates, so the whole evaluation failed. A scheduling cycle is then skipped for every instance and dispatches nothing; a forward projection is refused.",
+      "common_causes": "One term's transformed value times its weight, or a candidate's sum of terms, did not fit a signed 64-bit score. The other refusals cannot happen in this version: the catalog compiler already rejects an invalid document or one with lists or tables, and the candidates of an instance stay within the limit, have distinct names and each get a verdict.",
+      "handling": "The developer text kept with policy_evaluation_rejected names the instance and the term or candidate. Reduce that term's weight_milli or the values of its transform, or correct the oversized fact it reads, and activate the corrected catalog; until then each cycle fails the same way. If the text names another refusal or a missing verdict, an internal invariant broke: keep the evidence and report it."
     },
     "scope_without_instance": {
       "category": "info",
@@ -390,12 +390,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task's feedback stop predicate evaluated to true for the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's trigger passed but its feedback stop is true on this instance, so the scheduler blocked the task there for this round. The stop is judged only when the current activity window already holds a result of the task. fact_keys, when present, names the fact keys, also those behind a resource pool, that the trigger or the stop read at their booked value in the instance's resource book instead of the last reading.",
+      "common_causes": "A run of the task ended in this activity window or, where the catalog refers to outcomes of the task, reported one of them, and the condition of the stop holds, for example because the wanted result was reported or a pool amount passed the declared limit.",
+      "handling": "Nothing to repair when the task is done for this window; do not run it again by hand because of this reason. The stop no longer applies once the window ends, the result expires or its condition turns false. If the task should still run, check that result and each condition of the feedback stop. For a key in fact_keys compare the instance's resource book (the fact session.book): the fact itself and the pool view show only the last reading, which can differ."
     },
     "feedback_stop_unknown": {
       "category": "info",
@@ -410,12 +410,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the task's feedback stop predicate needs observations that are not available.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task was triggered and already has a result in the current activity window, but its feedback stop condition could not be decided. The task stays deferred and is not dispatched from this evaluation.",
+      "common_causes": "The condition reads a fact, outcome, pool or task state that is missing, expired, too uncertain or of another type. Or it reads a timeline event with no interval for this instance, because the event's scope leaves the instance out or its duration is 0; timeline_unavailable then stands beside this reason.",
+      "handling": "Find the undecided input: the decision's detection suggestions name a missing reading, and a fact_refresh reason beside this one says whether it is being read. With timeline_unavailable there is nothing to read; correct the event's scope or duration, or the condition. Do not run the task on the assumption that the stop is false. It is judged again when an input changes and at the latest when the activity window ends."
     },
     "task_cooldown_active": {
       "category": "info",
@@ -631,12 +631,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.101",
-      "description": "Scheduling decision reason (#503 WAKE, register 1.549; contracts/scheduling/README.md \"An asleep instance\", \"Below a pool's trigger line\"): the instance (instance_id, its alias) is asleep, and a regenerating pool this task consumes (pool_id, the one whose trigger line comes first) reads below its trigger line (pool_reading, trigger_line as read now; lines_source where the lines come from), with no capped episode under way. The task would pass every gate judged so far, but it is not selected, has no dispatch and is not the task the instance is woken for: it is deferred until next_eligible_unix_ms, the earlier of the time the pool's projection reaches the trigger line and the end of the task's chance (the earliest end its trigger and feedback stop name: a timeline interval's end, a clock's next occurrence or grace end, a fact's freshness end; never a regenerating pool's projection step; or the end of the activity window open now) less its run (the longer of the expected duration it is judged with and the one its dispatch would carry). The round goes on to the instance's next candidate, which may wake the instance as before.",
-      "common_causes": "The idle action stopped the instance's emulator or closed its application, and the pool has regenerated enough for one run above its hard line but not up to the line at which its capped episode begins.",
-      "handling": "Nothing for a person to do. The task is no reason to wake the instance before next_eligible_unix_ms; it is judged again then (the idle plan wakes the instance at that time less the wake lead, no earlier than a blackout covering the instance or its closed activity window lets it through), or as soon as the instance is awake for anything else, when it is judged as on an awake instance."
+      "description": "The instance (instance_id) is asleep, and the scheduler held back a task worth running there because a regenerating pool it spends (pool_id) is still below its trigger line. The task is no reason to wake the instance before next_eligible_unix_ms, the time the pool is expected to reach the line, or an earlier one when the task's chance to run would end first. pool_reading and trigger_line are the two amounts compared, and lines_source says where the line comes from. pool_amount_source, when present, is book: pool_reading was then taken from the instance's resource book, because that amount was lower than the last reading gives.",
+      "common_causes": "The idle action stopped the instance's emulator or closed its application, and the pool has regenerated enough for one run but not up to the line at which it is meant to be spent. When no trigger line is written, the line is the pool's capacity.",
+      "handling": "Nothing to repair, and nobody has to wake the instance for it. The task is judged again at next_eligible_unix_ms, or as soon as the instance is awake for another reason; a blackout or a closed activity window can make that later, and later checks can still hold the task. If the wait looks wrong, compare pool_reading with trigger_line for pool_id and change the line where lines_source points: instance is the instance's own scheduling.pool_lines, catalog is the pool's lines in the catalog, default means that neither writes any. With pool_amount_source book, compare the resource book (the fact session.book): the pool view shows only the last reading, which can be higher."
     },
     "list_reading_owed": {
       "category": "info",
@@ -757,12 +757,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the host cannot satisfy the task's load profile.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host's configured CPU, GPU or I/O capacity is smaller than the load the task declares, so the task is blocked and not dispatched. The capacities are fixed numbers from the configuration, not the machine's current use.",
+      "common_causes": "At least one of the host's cpu_available_milli, gpu_available_milli and io_available_milli is below the same part of the task's load profile. A recognition maintenance run meets the same check with a fixed light load and is deferred instead.",
+      "handling": "Do not wait for the machine to become idle; the result stays the same until one of the numbers changes. Compare the task's load profile, or its instance override, with the host's three values and correct whichever is wrong, in the catalog or in the configuration. For a recognition maintenance run only the host's values can be changed."
     },
     "score_deferred": {
       "category": "info",
@@ -919,12 +919,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Scheduling decision reason: the resource weights and term of the candidate: the pools' base valuation on every instance (policy=none without an active v2 policy, since 0.12.30) plus an active v2 policy's shortfall weights.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The scheduler noted the resource part of a candidate's score: the weights of the pools its task produces and the term they add. It is an explanation only; the term can be 0, and the note does not say that the task was selected or produced anything.",
+      "common_causes": "The task produces a pool that covers the instance and has a step to weigh by: the scale of the pool's valuation or, without a valuation, the scale of a target that covers the task, its own or the pool's default. A pool's base weight counts with or without a target policy, except for a task with a fixed value; a target adds weight only while it has a shortfall.",
+      "handling": "No action is needed. To explain a ranking, read the pools' valuations in the active catalog and the instance's targets with their shortfalls, and use the decision's other reasons and its state to see whether the task was selected. The numbers of the term are developer text and are not in the ledger record."
     },
     "resource_target_policy_ignored": {
       "category": "warning",
@@ -1019,12 +1019,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The resource target document parser returned a diagnostic it never produces for that document.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "While resource targets were being applied, the document parser or the helper that builds a rejection returned something it cannot return for any document. No document reaches this in this version, because every diagnostic the parser can give is answered as a rejection of the document. If it occurs, the apply stores nothing and halts the whole Runtime.",
+      "common_causes": "None in this version. It would take a build whose parser returns a diagnostic that the target entry does not map to a rejection.",
+      "handling": "Treat it as a broken internal invariant: keep the submitted document, the receipt's code and operation and the build, and report the defect; the parser's own diagnostic is not passed on. The receipt has host_halted true. After the restart read the instance's active targets and their version before any further update, and do not submit the same document again blindly."
     },
     "resource_targets_canonical_encode_failed": {
       "category": "error",
@@ -1039,12 +1039,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A checked resource target document could not be encoded canonically.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "While resource targets were being applied, the checked document, or the record composed from it and the stored entries, could not be written in canonical form. The apply stores nothing and halts the whole Runtime.",
+      "common_causes": "None is known in this version: the document checks that run first already refuse fractions and integers beyond 2^53-1, the values the canonical encoder cannot write, and stored entries are read back under the same rule.",
+      "handling": "Treat it as a broken internal invariant: keep the submitted document, the version of the instance's stored targets, the receipt's code and operation and the build, and report the defect; the encoder's own message is not passed on. The receipt has host_halted true. After the restart read the instance's active targets and their version before any further update, and do not submit the same document again blindly."
     },
     "resource_targets_view_encode_failed": {
       "category": "error",
@@ -1179,12 +1179,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A strategic report is invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The strategic projection found a well-formed report inconsistent with the pinned facts or the catalog. The request was denied; no report, proposal or planning signal was stored.",
+      "common_causes": "An assessment names an instance that is absent or in another game, pins another fact snapshot, or states a current value or production rate that differs from the computed one. A fact metric may also match facts in several scopes, or the generated declarations may exceed 4096 tasks or 1024 activity profiles.",
+      "handling": "The answer does not name the failed check. Compare each assessment's fact snapshot id with the policy input identity at the report's ledger position, check that its instance is registered and in the report's game, and correct or leave out the reported current value and rate. Submit a new report, since the unchanged one will normally be refused again. A malformed report is refused earlier as strategic_report_invalid, so do not start with its identity or limits."
     },
     "strategy_catalog_mismatch": {
       "category": "error",
@@ -1219,12 +1219,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A strategic report's assessment matches more than one conditional template.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The strategic projection could not settle one plan for an instance: several templates of a goal matched, or its goals' templates use conflicting activity profiles. The request was denied and nothing was stored.",
+      "common_causes": "Templates of one goal share a band and their inclusive urgency ranges overlap. Or the templates matched for one instance's different goals name catalog activity profiles whose windows, budgets, intervals, seed source or resample policy differ.",
+      "handling": "Within each goal, make the urgency ranges of templates that share a band disjoint, end points included. For goals assessed on the same instance, point activity_profile_template_id at catalog profiles that agree in those settings. Then submit a new report. If neither applies, keep the report and report a defect: the one other case, the same goal twice on one instance, is refused earlier by report validation."
     },
     "strategy_numeric_overflow": {
       "category": "error",
@@ -1239,12 +1239,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The strategic projection overflowed an integer.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The strategic projection computed a quantity too large for its integer type. The request was denied; no projection was returned and no report was stored.",
+      "common_causes": "An hourly production rate, from declared amounts times run counts summed over tasks, exceeds an unsigned 64-bit integer, as may the capacity before the deadline or a cohort's total shortfall. A pool reading may also exceed a signed 64-bit integer.",
+      "handling": "The answer does not name the goal, so review each one: the amounts and cycle times the catalog declares for its pool, the assessment deadline and the current readings. Correct the value with the wrong unit or size in the catalog, the report or the reading, then project again. Do not truncate a value to make it fit."
     },
     "execution_continues": {
       "category": "info",
@@ -1299,12 +1299,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Strategic planning-lane reason: a pinned observation is missing, so the instance needs detection.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The strategic projection marked a goal on an instance as needing detection because the pinned facts could not assess it. This is a planning lane entry; no detection was started.",
+      "common_causes": "The goal's current value is missing, expired or not an integer. Or there is a shortfall but no production rate: a fact or outcome metric never has one, and a pool metric has none while a task producing the pool declares an expected or pending amount.",
+      "handling": "If the current value is missing, obtain a fresh reading and submit a new report pinned at a later ledger position. If a fact or outcome metric has a shortfall, more readings cannot help; express the goal through a pool metric. For a pool metric with a reading, check that its producing tasks declare exact amounts. Never count the unknown as zero."
     },
     "catalog_too_large": {
       "category": "error",
@@ -1401,12 +1401,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a task predicate asks for something the evaluator cannot compute for its input: a comparison its value does not take, a clock outside its bounds, or a predicate where its truth cannot make the task due (a clock's missed rule, a self-read probe or, since 0.12.181, a once_per_window under a not; a probe or, since 0.12.181, a once_per_window in a feedback_stop).",
-      "common_causes": "A comparison written for another value kind (contains on integers, an order on a boolean); a clock's day, weekday or minute outside its range, or a local source for a calendar clock; a missed rule, a probe or a once_per_window placed under a not; a probe or a once_per_window placed in a feedback_stop; a probe on a key no reading writes.",
-      "handling": "Correct the predicate at the diagnostic's pointer: compare with a value of the kind the fact holds, keep the clock within its bounds, and keep a missed rule, a probe or a once_per_window in the trigger outside every not (to keep a rule from running twice in its window, write once_per_window in its trigger, not in its feedback_stop)."
+      "description": "Catalog compilation rejected a predicate or clock schedule that the evaluator cannot compute as written. It applies to task triggers, feedback stops and timeline event schedules.",
+      "common_causes": "A comparison does not suit its value, a terminal state list is empty or repeats, or a clock has an invalid interval, minute, weekday or month day, or uses the local source for an at, daily, weekly or monthly schedule. Or a missed rule, probe or once_per_window stands under a not, a probe or once_per_window stands in a feedback_stop, or a probe reads outside the instance scope or a key no reading writes.",
+      "handling": "Go to the diagnostic's JSON path; a path under /events is a timeline event's schedule, not a task predicate. Use an operator the value kind supports, keep clock fields in range and give calendar clocks a server or reveal source. Keep missed rules out of every not, and put probes and once_per_window only in the trigger, outside every not. Compile the whole catalog again."
     },
     "loop_budget_missing": {
       "category": "error",
@@ -1441,12 +1441,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Catalog compile diagnostic: a task effect's direction or kind does not fit the pool it names.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Catalog compilation rejected a resource effect that does not fit its list, its pool's constant capacity or the way that pool is observed. No effect was applied.",
+      "common_causes": "The direction does not match the consumes or produces list, or an amount or fallback exceeds the pool's constant capacity. An amount read from a fact stands in produces, or a second consumes entry of the task reads one for the same pool. Or a task with benefit_realization consumes a pool that is not observed by a fact.",
+      "handling": "Follow the diagnostic's JSON path to the entry and correct its direction, its amount or fallback, or the list it stands in. If the task sets benefit_realization, also check the consumed pool in the pools document: its observation must be of kind fact. The effect's own observation_source is not checked here, so changing it does not help. Compile the whole catalog again."
     },
     "approval_missing": {
       "category": "error",
@@ -1545,12 +1545,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A decision that is not selected ended without a reason, which is a programming error in the evaluator. The candidate is still deferred and the evaluation round goes on, so the gap is visible rather than reported as none.",
-      "common_causes": "An evaluator path that defers or blocks a candidate without pushing its reason.",
-      "handling": "Report it with the evaluation's inputs; the evaluator path needs its reason."
+      "description": "An evaluator defect marker: a decision that was not selected carried no reason. No path in this build leaves one out. An eligible candidate is deferred and the round goes on.",
+      "common_causes": "None in this build: every trigger and feedback stop result, and every fact refresh entry, adds a reason before the round closes. Seeing it means an evaluator path left a candidate unselected without writing why.",
+      "handling": "Treat it as a program defect: keep the evaluation's inputs and the decision for task_id and instance_id, and report it. Do not infer why the candidate was held, and do not start or retry the task on this basis. The scheduler has not stopped; the round's other decisions stand."
     },
     "pack_schedule_closed": {
       "category": "info",
@@ -1588,12 +1588,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A session.pack.schedule row names a package that no task of the active catalog uses. Reported once per evaluation cycle; the row is kept and has no effect until a catalog uses the package. Not an error.",
-      "common_causes": "A row written for a package of another standard package or catalog generation.",
-      "handling": "Nothing to repair; remove the row if it is no longer wanted."
+      "description": "A session.pack.schedule row names a package (package_id) that this evaluation found no active catalog task running. The row governed nothing in this cycle and stays stored; this is not an error.",
+      "common_causes": "No task of the active catalog runs the package, for example because it is held, belongs to another catalog or its id is mistyped. Or a task does run it, but that task has no package location bound or its package could not be read when the task packages were scanned.",
+      "handling": "First check whether an active catalog task runs package_id. If one does, leave the row as it is and repair that task's package binding or files; the Runtime log's remedy_table lines name unbound and unreadable packages. Until then a closing row does not hold that task back. If none does, correct the id or remove the row when it is no longer wanted; otherwise nothing needs repair."
     },
     "task_eligible": {
       "category": "info",
@@ -1609,12 +1609,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A scheduling candidate's trigger passed and its feedback stop did not fire: the task is eligible on the instance.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The task's trigger passed and its feedback stop did not hold on this instance, so the scheduler counted the task as eligible there. This is an intermediate step and not a dispatch: cooldown, placement and ranking are judged after it. fact_keys, when present, names the fact keys, also those behind a resource pool, that the trigger or the feedback stop read at their booked value in the instance's resource book instead of the last reading.",
+      "common_causes": "The condition of the trigger holds, or the Runtime treats it as met, for example for an immediate retry, a remedy request, an owed rerun or an owed list reading. The feedback stop is false, or the current activity window holds no result of the task yet, in which case the stop is not judged.",
+      "handling": "Nothing to do for this reason. To see why the task did or did not run, read the reasons that follow it in the same decision. If the task should not have been eligible, compare the conditions of its trigger and feedback stop with the current facts. For a key in fact_keys compare the instance's resource book (the fact session.book): the fact itself and the pool view show only the last reading, which can differ."
     },
     "rank_assigned": {
       "category": "info",
@@ -1777,12 +1777,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A resource target (resource_target_id) is configured but waits for a valid observation of its resource.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A version 1 resource target (resource_target_id) names this task, but its pool's inventory is not known, so the target did not change the candidate's score. The task keeps its ordinary score.",
+      "common_causes": "The inventory reading is missing, expired, below the pool's minimum confidence or not a nonnegative integer. Or the pool reads its capacity from a fact and that fact is missing, expired or unusable. Or the reading predates production already dispatched toward the goal, or its resource book row stopped.",
+      "handling": "Find the target's pool and check both its inventory reading and, when its capacity is read from a fact, that capacity fact. Obtain a new valid reading of the one that is unusable; rereading the inventory cannot supply a missing capacity. If both look current, a newer inventory reading is needed. Until then treat the goal as neither met nor short. Version 2 and 3 policies show a pending target under resource_targets instead."
     },
     "resource_target_satisfied": {
       "category": "info",
@@ -1902,12 +1902,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a task is treated as triggered and past its cooldown and is promoted because its package provides a capability (capability) that a blocked task on the same instance needs; task_id names the blocked task, decision_id its round and outcome_key and need its blocked result. capabilities_allowed is the set the deciding source (remedy_source: the target record, the configuration or the package default) allows, capabilities_declared the remedy's declared set; remedy_depth is the chain layer (1 to 3); count is this request's number in the layer and limit_count scheduling.remedy.max_per_round; irreversible is true when a provider of the capability on the instance declares it so. One reason per blocked pair the dispatch serves, at most 16, in the provider's decision and dispatch chain.",
-      "common_causes": "Another task's run ended on an outcome that declares this need, and the target record, the configuration or the package default allows this capability.",
-      "handling": "None."
+      "description": "The scheduler treated a provider task as due, past its cooldown and promoted, because its package provides a capability that a blocked task on this instance needs. The provider may not have been admitted or run.",
+      "common_causes": "A task's run ended on an outcome that declares this need, and the target record, the configuration or the package default (remedy_source) allows the capability. A provider with usable parameters was available, and this layer had requests left within limit_count.",
+      "handling": "No repair is needed. Read task_id as the task blocked at this layer and decision_id as the round, named by the run that first blocked its root task; when remedy_depth is above 1 that run belongs to another task. Follow the provider's own admission and result, and do not also start it by hand. If irreversible is true, some provider of the capability on the instance declares it so, not necessarily this one."
     },
     "policy_remedy_retry": {
       "category": "info",
@@ -1988,12 +1988,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md): a blocked task stopped and waits for a person: a remedy is allowed, but no task can serve it on this instance (remedy_problem capability_unbound: no catalog task on the instance is bound to a package that provides the capability; cycle: every provider lies on a refused cycle or is already in the chain; parameters_mismatch: the providers of the capability declare different parameters; provider_unavailable: every provider pair is paused, its package suspended, or it is disabled for the instance by an override or a placement refusal). Written once per round as a goal_missed planning signal (signal:remedy:stopped:) and, since 0.12.145, told where that record is new: the daemon's log and one runtime.failed record of the same outcome under the instance's links; the task stays deferred at position 8a until remedy_inputs_digest changes or a person lifts it. Never the recovery ladder.",
-      "common_causes": "The catalog has no task bound to a package that provides the capability; a provider package was unloaded or paused after repeated failures.",
-      "handling": "Add or fix the provider task or package (the stop lifts when the declarations or the catalog change), or allow another capability."
+      "description": "A remedy is allowed for a blocked task, but no provider on the instance can serve it. The remedy round stopped, and the task named by task_id stays held with no timed wake.",
+      "common_causes": "remedy_problem says which: no task provides an allowed capability (capability_unbound); every provider is refused as a cycle or is already blocked in the chain (cycle); providers of one capability declare different parameters (parameters_mismatch); or every requested provider is paused, suspended, disabled or cannot be placed on the instance (provider_unavailable).",
+      "handling": "Correct what remedy_problem names for the reported need. A new stored choice, remedy configuration or catalog lifts the stop at a later evaluation, as does a changed declaration of the task's own remedy or its providers. Releasing a pause or suspension does not. If the task is still held after the fix, run actinglab remedy lift for the instance. It then follows its own trigger, and a new round starts only if it is blocked again."
     },
     "policy_remedy_exhausted": {
       "category": "warning",
@@ -2102,12 +2102,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.3",
-      "description": "Workflow #411 B15 (contracts/remedies.md, section 4): the read-only parameters this policy dispatch hands to its run: run_parameters holds one record per parameter the task's package declares, with the value resolved from the target record, the configuration or the package default and the source that gave it. The run reads each as the instance fact session.dispatch.parameter.<parameter_name> in its snapshots, an overlay that is never stored. Workflow #411 B8: a dispatch of a task that opts in to dispatch_parameters also carries its schedule values, each when known: next_occurrence_unix_ms (the next occurrence of its trigger's clocks), window_end_unix_ms (the end of its activity window), last_in_window (no clock occurs again before that end), daily_remaining (the runs its daily budgets still allow today after this one) and last_daily_slot (none remains); the run reads each as session.dispatch.schedule.<key>, typed, in the same overlay. #506 S3 (since 0.12.106): such a dispatch also carries, always, spend_bounded (whether anything of the evaluation bounds what it may spend: true when it carries the spend values below, when a pool it consumes on net has a spend line in effect, and in doubt; false only when none holds), which the run reads as the boolean session.dispatch.schedule.spend_bounded in the same overlay. run_parameters is absent from a reason that carries only these values. SS-6 (since 0.12.31): a dispatch of a task that reserves a pool it consumes, or that produces a pool an active resource goal covers, also carries, without any opt-in: spend_allowances (per such consumes entry, by its position effect_index, the reserve gate's available amount, the pool's projected amount less the other tasks' consumption its reading does not show yet, less the task's reserve, at least 0), gaps_remaining (per such produces entry, the goal's gap, 0 when met) and run_cap (the runs the allowances pay for at the task's declared consumption per run; when no produced pool carries a base weight, at most the runs the largest open goal gap still needs; at most 1000); the run reads them as session.dispatch.schedule.spend_allowance.<i>, session.dispatch.schedule.gap_remaining.<j> and session.dispatch.schedule.run_cap, integers, in the same overlay. Workflow #463 V2 (since 0.12.61): a dispatch of a task whose package declares variables also carries variable_values, one record per variable in declaration order: the value set on the application (its entry row of the variable's name in session.resource_targets, variable_source set, with set_unix_ms and set_channel) when it fits the declaration and the variable applies in the game root, else the package default (variable_source default, with variable_problem when a set value was not applied); an ordered value applied in part stays set, with variable_problem keys_left_out; the run reads each as session.dispatch.parameter.<variable_name> with its kind's type (a string, a boolean, an integer, or a record list of rows {key, rank}) in the same overlay, whether remedies are on or off. A package without variables carries no such record. Fix round 2: in the ledger record of the dispatch, a reason that would pass an outcome record's bound carries, for a value whose text does not fit (the longest first), value_sha256, value_bytes and value_json_left_out in place of value_json; the run reads every value whole from the reason chain it was admitted with.",
-      "common_causes": "The task's package declares parameters or variables (or a catalog opts in to Workflow #411 B8's values, or a task reserves a pool it consumes or produces toward an active goal).",
-      "handling": "None."
+      "description": "A selected dispatch carries read-only values for its run: package parameters, package variables, schedule values or spend limits. They are not stored as facts and do not show that the run finished.",
+      "common_causes": "The task's package declares variables, or declares parameters while remedies are enabled; the task opts in to schedule values with dispatch_parameters; or its reserves, pool lines or resource goals give spend values, which need no opt-in.",
+      "handling": "No action is needed. To explain what a run chose, read the values present here, such as run_parameters, variable_values, spend_allowances, gaps_remaining or run_cap; an absent value was not known or not applicable. In the ledger record a long variable value can be replaced by its digest, but the run read it whole. Confirm admission and the run separately."
     },
     "fact_time_pending": {
       "category": "info",
@@ -2196,12 +2196,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.10",
-      "description": "Scheduling decision reason (Workflow #411 B16 part 2, contracts/scheduling/README.md \"Task Reserves\"): the candidate is not admitted this round because running it would leave a pool below the reserve its catalog task declares (pool_id, reserve_at_least). amount_after is what the pool would hold after the run: the pool's projected amount less the task's declared consumption, and less the consumption that goes first when task_id names a task: a candidate of the same instance with a higher effective score this round, or a task dispatched on the instance since the pool's latest reading, which the reading does not show yet. Without amount_after the pool's amount is unknown, so the reserve cannot be shown to hold. The candidate is scored again at the next evaluation; a pool that regenerates wakes the evaluation at its next step. When the candidate's consumption of the pool is read from a fact (#428 SCHED-C1f1, contracts/scheduling/README.md \"A run's consumption read from a fact\"), consumption is that consumption in whole units at the evaluation and consumption_source says whether it is the fact's usable value (fact) or the entry's fallback (fallback); every consumption the reason counts is the one in effect on the instance.",
-      "common_causes": "The pool holds too little for the task's declared consumption and its reserve; or two tasks that each fit alone do not fit together, and the one with the higher score runs first; or the pool has not been read since a task that consumes it was dispatched.",
-      "handling": "None. The task runs when the pool holds enough, or after a reading taken since the other task ran shows enough; lower the reserve in the catalog if it is too high."
+      "description": "The scheduler held a task back this round because running it would leave the pool pool_id below the reserve the task declares (reserve_at_least), or because the amount in the pool is not known. amount_after is what the pool would hold after the run; it is absent when the amount is not known. task_id, when present, names another task whose consumption was counted first. consumption and consumption_source are present when the task's own consumption is read from a fact. pool_amount_source, when present, is book: the amount was then taken from the instance's resource book, because that was lower than the last reading gives.",
+      "common_causes": "The pool holds too little for the run and the reserve together. Or another task of the instance goes first: a candidate ranked higher this round, or one dispatched since the amount was last set. Without amount_after the pool has no usable reading: it is missing or expired, its capacity is not known, a run may have changed the pool since, or the pool's row in the resource book stopped.",
+      "handling": "The task was not dispatched and spent nothing. One hold needs no repair: the task is judged again after a new reading, or at the next step of a pool that regenerates. Without amount_after, check why pool_id has no usable reading; do not read it as an empty pool. With task_id, follow that task first. With consumption_source fallback, the fact that should give the consumption was not usable. With pool_amount_source book, compare the resource book (the fact session.book): the pool view shows only the last reading, which can be higher. Lower the reserve in the catalog only if reserve_at_least is higher than intended."
     },
     "dependency_already_served": {
       "category": "info",
@@ -2453,12 +2453,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.46",
-      "description": "Scheduling decision reason (SS-2h, Alice's ruling 138 and her answers of 11-09 17:37, 17:42 and 17:48; contracts/scheduling/README.md \"Capped spending order\"): the dispatch is the head of a capped pool's spending order on its instance. The pool's reading (pool_reading, its projected amount less the consumption its reading does not show yet) reached its capacity (pool_capacity), or its trigger line (trigger_line, #428 SCHED-C1c, when the pool writes one), so the pool is in a capped episode (capped_episode, counted since the Runtime started) and its consumers that could be dispatched were frozen in a round's order (capped_round; the first takes limited tasks too) by the value of a run without the pool's cost per unit of the pool consumed; capped_rank is the dispatch's place in it. The round spends the pool down to its stop line (stop_line); no run leaves it below its hard line (hard_line). The head competes with the instance's other candidates by its tier and B ÷ E, its B charging only the part of its consumption that takes the reading below the stop line. lines_source (#428 SCHED-C1e) says where the lines come from: the instance's own scheduling.pool_lines (instance), the catalog (catalog) or the defaults (default). When the head's consumption of the pool is read from a fact (#428 SCHED-C1f1), consumption is that consumption in whole units at the evaluation and consumption_source whether it is the fact's usable value (fact) or the entry's fallback (fallback).",
-      "common_causes": "A pool reached its cap (a regenerating pool filled, or an expired item was converted into it) and its consumers have a positive value without its cost.",
-      "handling": "None. Lower or raise the pool's stop_line and hard_line in schedule.json (the model's thresholds, or a person's or an agent's per instance) to spend more or less of it."
+      "description": "The scheduler selected this task from the spending order of a pool (pool_id) that had filled up to its line on the instance. It is a choice, not proof that the run happened or spent anything. Reaching trigger_line, or pool_capacity when trigger_line is absent, opened episode capped_episode of the pool; its consumers are taken in an order fixed for round capped_round, and capped_rank is this task's place in it. The pool is spent down to stop_line and no run may leave it below hard_line. pool_reading is the amount at this evaluation, which may already be below the trigger line. lines_source says where the lines come from. consumption and consumption_source are present when the run's consumption is read from a fact. pool_amount_source, when present, is book: pool_reading was then taken from the instance's resource book, because that was lower than the last reading gives.",
+      "common_causes": "The pool reached its trigger line or its capacity, for example by regenerating, and this task is the first in the order of the round that every later check admits now.",
+      "handling": "Nothing to repair. Follow the result of the dispatch and the next reading of pool_id before counting anything as spent. To spend more or less of the pool, change its lines where lines_source points: instance is the instance's own scheduling.pool_lines, catalog is the pool's lines in the catalog, default means that neither writes any. With consumption_source fallback, the fact that should give the consumption was not usable. With pool_amount_source book, compare the resource book (the fact session.book): the pool view shows only the last reading, which can be higher."
     },
     "pool_line_held": {
       "category": "info",
@@ -2739,12 +2739,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): a record stored in the instance's session.goal_records that the game root in force does not declare adds nothing, and goal_problem is the word a goal edit of it would be refused with now: name_unknown (its entry applies no table of the root's accepted goal-tables.json: no such records entry, no accepted tables file, or its table is not there), not_an_option (its key is no key of the table), out_of_range or wrong_type (its target names a column or a position the key's ladder does not hold), record_unreadable (the stored record is one its reader does not read, which only a fault of the Runtime writes; then no record applies). Fix round 1, one word that no edit refuses: key_repeated, a record whose table and key an earlier stored record names already under another records entry of the root (two entries may name one table); the key is walked once, for the first of them in the stored order, and the later one adds nothing. Its text lists the records (entry/key). On every candidate of the instance; the record stays stored.",
-      "common_causes": "A placement changed the root's goals.json or goal-tables.json after the records were set; for key_repeated, one character is recorded under two entries that name the same table.",
-      "handling": "Set the entry's records again (goals set), or clear them; for record_unreadable, clear the entry; for key_repeated, keep the character under one of the two entries."
+      "description": "A stored goal record could not be applied and adds nothing to the instance's computed needs. The record stays stored; with goal_problem record_unreadable, none of the instance's records applies.",
+      "common_causes": "The game root's goals.json or goal-tables.json changed after the record was set, or is not accepted, so the entry, key or target is no longer known. key_repeated means an earlier record names the same key of the same table under another entry. record_unreadable comes only from a fault in what the Runtime wrote.",
+      "handling": "Act on goal_problem. name_unknown: check that both root files are accepted and still hold the entry and its table; clear the entry if it was removed. not_an_option, out_of_range or wrong_type: set the entry again with keys and targets the current table holds. key_repeated: keep the key under one entry only. record_unreadable: report the fault, then clear a declared records entry, which empties the whole stored record, and set the goals again; a set alone is refused."
     },
     "goal_records_not_held": {
       "category": "info",
@@ -2781,12 +2781,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): a progress list fact_key that a record's column reads gives no reading, unknown_reason why (fact_missing: the instance holds no such list, or a timeline reset invalidated it; fact_expired: it is past its expiry; fact_low_confidence: its confidence is 0; type_mismatch: it is no record list, or a row of it holds no text under its key column). Pending: that column adds nothing; for the table's held_by list the whole record adds nothing, since whether the key is held is not known. Its text lists the records and columns (entry/key/column, or entry/key for the whole record). One for each list and reason, on every candidate of the instance.",
-      "common_causes": "The package that reads the list has not run yet, or its reading expired.",
-      "handling": "None: the list's next reading wakes an evaluation, which computes the column."
+      "description": "The progress list fact_key gives no usable reading, so what a goal table key has reached or whether it is held is not known. The part of a stored goal that needs it adds nothing.",
+      "common_causes": "unknown_reason says why: the list was never read or a timeline reset invalidated it (fact_missing), it is past its expiry (fact_expired), its confidence is zero (fact_low_confidence), or it is no record list or has a row without text in the key column the goal tables name (type_mismatch). The goal page's options can report it for a key that has no stored goal.",
+      "handling": "For a missing, expired or low-confidence list, let its reading package run; the next evaluation after a usable reading computes the need again. For type_mismatch, compare the list's key column in goal-tables.json with what the package writes and correct the one that is wrong. Do not take the key as absent or its progress as zero."
     },
     "goal_records_row_missing": {
       "category": "info",
@@ -2802,12 +2802,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3 fix round 1, register section 1.538): the progress list fact_key, a list of the table other than its held_by list, is known and holds no row of a record's key, so the columns it gives are not read for that key. Pending: those columns add nothing until a reading of the list holds the row. Its text lists them (entry/key/column). One for each list, on every candidate of the instance. Apart from goal_records_reading_missing (the row is there and the reading column is not) and from goal_records_not_held (the held_by list, read whole, holds no row of the key).",
-      "common_causes": "The list's last reading did not reach the character's row: it stopped before it, or the character was not on the pages it walked.",
-      "handling": "None: the list's next reading that holds the row wakes an evaluation, which computes the column. One that stays is the reading package's to look at (which rows its reading covers)."
+      "description": "The progress list fact_key is usable but holds no row for a goal table key, so the column read from it has no known position. For a stored goal that column adds nothing to the computed need.",
+      "common_causes": "The list's last reading did not cover the key, or the reading package may write the key differently from the goal tables. The goal page's options can report it for a key that has no stored goal.",
+      "handling": "Look for the key in the list named by fact_key. A later reading that holds the row lets the next evaluation compute the column. If the row stays absent after complete readings, correct which rows the package covers or the key it writes. Do not take the position as zero."
     },
     "goal_records_reading_missing": {
       "category": "info",
@@ -2823,12 +2823,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538; fix round 1: one cause): the progress list fact_key is known and holds the row of a record's key without a reading column the record's column reads. Pending: that column adds nothing. Its text lists them (entry/key/column:reading column). One for each list, on every candidate of the instance. A list without the key's row is goal_records_row_missing.",
-      "common_causes": "The package that reads the list does not write the reading column the tables file names: the two do not agree.",
-      "handling": "The resource side makes the list's reading package write the column, or the tables file name the column it writes; no later reading of the same package mends it."
+      "description": "The progress list fact_key holds a goal table key's row without a reading column that the goal tables name, so that column's position is not known. For a stored goal it adds nothing to the computed need.",
+      "common_causes": "The package that reads the list does not write the column goal-tables.json names, or the stored list was read before a package change that added the column. The goal page's options can report it for a key that has no stored goal.",
+      "handling": "Compare the reading columns goal-tables.json names for this list with the columns its package writes; the reason's text or the goal page row names the missing one. Correct the side that is wrong, then take a new reading. Reading again with an unchanged package does not add the column."
     },
     "goal_records_position_unknown": {
       "category": "info",
@@ -2843,12 +2843,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.95",
-      "description": "Scheduling decision reason (Workflow #455 RR3, register section 1.538): a record's column reads a position its ladder does not hold: a reading that is neither a whole number nor a truth value (since 0.12.96, Workflow #455 RR3a, a truth value reads as 0 or 1), or a tuple of readings equal member for member to no position of the ladder (or a reading column no list of the table gives). Pending: that column adds nothing. Its text lists them (entry/key/column, a sub as column/sub). On every candidate of the instance.",
-      "common_causes": "The table's ladder does not list a grade the account's character stands at, or the list's reading is wrong.",
-      "handling": "The resource side adds the position to the ladder, or the reading package is corrected."
+      "description": "A goal table key's progress readings match no position on the column's ladder, so its current position is not known. For a stored goal that column adds nothing to the computed need.",
+      "common_causes": "The ladder in goal-tables.json does not list the combination of values the list holds, the list was misread, or a reading is text instead of a whole number or a truth value. A column whose reading no list gives would also end here, but in this build the check of goal-tables.json refuses that file first (table_column_unknown).",
+      "handling": "Take the key and column from the reason's text or the goal page row, and compare the list's values, in order, with the ladder's positions; a truth value counts as 0 or 1. Add a real position the ladder lacks, or correct the package that misreads the values and take a new reading. Do not assume the first position."
     },
     "goal_records_holding_unknown": {
       "category": "info",
@@ -2952,12 +2952,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.104",
-      "description": "Scheduling decision reason (#455 SL3, register section 1.559; contracts/scheduling/README.md \"A pool whose spending a line governs\"): a judged candidate consumes a pool whose spending a line governs (the pool writes spend_line), a line is in effect on its instance (line_at_least, the stored goal's at_least on the pool), and its run would leave the pool below it: the pool's reading pool_reading less the run's net consumption in whole units consumption (its consumption less its production of the pool, a run's) leaves line_shortfall below the line. Its net benefit was charged pressing_milli for the units it takes from below the line, min(consumption, line_shortfall), each at the pool's spend_line price of scale units times min(1, line_shortfall / scale): the farther below, the dearer each unit. It runs if what is left is positive: the codes that decide are the ones of before (policy_benefit_nonpositive, benefit_within_tolerance, pool_line_held, capped_spend, or a dispatch). One reason for each such pool, in the order its consumption is declared, after benefit_fixed_value and before the decision's other reasons. A dispatch told turns by another term (a reserve, a valued pool's lines) is told at most the turns that keep the pool at or above the line, or the one turn judged (run_cap on policy_dispatch_parameters; the line adds no spend allowance of its own, and a consumption of the pool declared by expectation takes run_cap away); one told none runs once, and the pool's reading counts its consumption.",
-      "common_causes": "The pool is below, or near, the line a person set on it, and the task spends it.",
-      "handling": "None. To stop the pressing, raise the pool's amount, lower the line or clear it on the goal page; the price and its slope are the pool's spend_line in the resource root's schedule.json (price_milli, scale)."
+      "description": "A judged task's run would leave a pool below the spending line set on it, so its net benefit was charged for the units it would take from below that line. pool_reading less consumption (the run's consumption less its own production of the pool, rounded up to whole units) ends line_shortfall below line_at_least, and pressing_milli is the charge. The reason holds nothing and spends nothing: the task can still run when enough net benefit is left.",
+      "common_causes": "A line is in effect on the instance, a stored goal's at_least on a pool that writes spend_line, and the pool is already below it or holds less above it than the run takes. pool_reading is the pool's projected amount less the consumption the last reading does not show yet. Where the instance's resource book gives a lower amount than that, the book's amount is used and pool_amount_source is book.",
+      "handling": "Nothing needs doing. The later reasons of the same decision say what became of the task, for example policy_benefit_nonpositive or a dispatch. To check the charge, compare pool_reading less consumption with line_at_least. With pool_amount_source book, compare with the pool's row in the instance's resource book (the instance fact session.book), not with the recorded reading; without it the amount comes from the recorded reading. pressing_milli is rounded down, so 0 can still be a small charge. To press less, let the pool fill, or lower or clear the stored goal that is the line; price and scale are the pool's spend_line in the resource root's schedule.json."
     },
     "policy_remedy_parameter_invalid": {
       "category": "warning",

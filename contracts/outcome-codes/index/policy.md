@@ -12,24 +12,24 @@ means. 135 codes.
 | `benefit_unknown` | info | none | 0.12.32 | active | pending | written | Scheduling decision reason (SS-2b, Alice's rulings 104 point 3 and 116; contracts/scheduling/README.md "Net benefit within a tier"): a judged candidate's net… |
 | `benefit_within_tolerance` | info | none | 0.12.35 | active | settled | written | The exact net benefit used by the admission gate fell within a nonzero tolerance. |
 | `capability_missing` | info | none | 0.12.0 | active | settled | written | The instance did not advertise the task's entry operation, so the scheduler blocked this pairing. |
-| `capped_spend` | info | none | 0.12.46 | active | pending | written | Scheduling decision reason (SS-2h, Alice's ruling 138 and her answers of 11-09 17:37, 17:42 and 17:48; contracts/scheduling/README.md "Capped spending order"):… |
+| `capped_spend` | info | none | 0.12.46 | active | settled | written | The scheduler selected this task from the spending order of a pool (pool_id) that had filled up to its line on the instance. |
 | `catalog_too_large` | error | none | 0.12.0 | active | settled | written | The combined scheduling documents exceeded the catalog's 16777216-byte limit. |
 | `clock_occurrence_expired` | info | none | 0.12.0 | active | settled | written | The latest unserved clock occurrence reached the end of its grace period. |
 | `consumption_fact_unusable` | warning | none | 0.12.54 | active | settled | written | A current consumption fact was unusable. |
 | `decision_candidate_not_selected` | info | none | 0.12.0 | active | settled | written | The selected task's decision record includes another task on the same instance that was not chosen. |
-| `decision_reason_missing` | error | none | 0.12.0 | active | pending | written | A decision that is not selected ended without a reason, which is a programming error in the evaluator. |
+| `decision_reason_missing` | error | none | 0.12.0 | active | settled | written | An evaluator defect marker: a decision that was not selected carried no reason. |
 | `decision_record` | info | none | 0.12.0 | active | settled | written | The scheduler summarized the policy context and other tasks considered on the selected instance. |
 | `dependency_already_served` | info | none | 0.12.12 | active | settled | written | The scheduler treated an accepted predecessor outcome as already served by this task's successful run. |
 | `descriptor_mismatch` | error | none | 0.12.0 | active | settled | written | The four scheduling documents did not form a catalog with one supported schema and identical catalog descriptors. |
 | `device_group_waiting` | info | none | 0.12.56 | active | settled | written | Another member's selection, occupancy or hold prevented this candidate from using the shared device. |
 | `effect_evidence_insufficient` | warning | none | 0.12.0 | active | settled | written | A simulated dispatch had insufficient evidence for an exact resource effect. |
-| `effect_incompatible` | error | none | 0.12.0 | active | pending | TBD | Catalog compile diagnostic: a task effect's direction or kind does not fit the pool it names. |
+| `effect_incompatible` | error | none | 0.12.0 | active | settled | written | Catalog compilation rejected a resource effect that does not fit its list, its pool's constant capacity or the way that pool is observed. |
 | `execution_continues` | info | none | 0.12.0 | active | settled | written | This reason describes a strategic assessment that can continue without planning. |
 | `fact_probe` | info | none | 0.12.32 | active | settled | written | The scheduler evaluated an unknown fact under the task's self-read rule. |
 | `fact_reference_unavailable` | info | none | 0.12.14 | active | settled | written | The fact or pool comparison lacked a usable integer on its reference side. |
 | `fact_refresh_exhausted` | warning | none | 0.12.0 | active | settled | written | A limit prevented the recognition maintenance package from refreshing an instance fact in this round. |
 | `fact_refresh_pending` | info | none | 0.12.0 | active | settled | written | A candidate is waiting for a planned fact refresh. |
-| `fact_refresh_requested` | info | none | 0.12.0 | active | pending | written | The instance's recognition maintenance package is requested to read a realistic instance fact key (fact_key) that a candidate on the instance read as unknown… |
+| `fact_refresh_requested` | info | none | 0.12.0 | active | settled | written | The scheduler asked an instance's recognition maintenance package to read one fact, because a task there needed it and it was unknown. |
 | `fact_refresh_resolved` | info | none | 0.12.0 | active | settled | written | An instance and fact key previously awaiting refresh no longer appeared in the current wait set. |
 | `fact_refresh_unbound` | warning | none | 0.12.0 | active | settled | written | The scheduler deferred a candidate needing an unknown instance fact because it had no usable reader for that key. |
 | `fact_refresh_unresolved` | warning | none | 0.12.0 | active | pending | written | The instance's recognition maintenance package (package_id) ran successfully since the Runtime loaded the instance facts, and the key a candidate reads is still… |
@@ -38,8 +38,8 @@ means. 135 codes.
 | `fact_time_unavailable` | info | none | 0.12.5 | active | settled | written | The time predicate returned false because the referenced fact supplied no usable timestamp. |
 | `failure_retry_immediate` | info | none | 0.12.0 | active | settled | written | The scheduler treated the task as triggered for an immediate failure retry and skipped its normal cooldown. |
 | `feature_locked` | info | none | 0.12.0 | active | pending | written | A candidate is deferred because the active, unexpired session.feature. |
-| `feedback_stop_true` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the task's feedback stop predicate evaluated to true for the instance. |
-| `feedback_stop_unknown` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the task's feedback stop predicate needs observations that are not available. |
+| `feedback_stop_true` | info | none | 0.12.0 | active | settled | written | The task's trigger passed but its feedback stop is true on this instance, so the scheduler blocked the task there for this round. |
+| `feedback_stop_unknown` | info | none | 0.12.0 | active | settled | written | The task was triggered and already has a result in the current activity window, but its feedback stop condition could not be decided. |
 | `fixed_value_conflict` | error | none | 0.12.52 | active | settled | written | A task declared both a fixed benefit value and benefit realization. |
 | `forward_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The forward projection or the predictive maintenance assessment refused its input. |
 | `forward_projection_overflow` | error | none | 0.12.0 | active | settled | written | A time, quantity or statistic exceeded the numeric range of the projection or maintenance calculation. |
@@ -47,19 +47,19 @@ means. 135 codes.
 | `goal_records_holding_unknown` | info | none | 0.12.95 | active | settled | written | The evaluator could not determine how much of a recipe item's need was already held. |
 | `goal_records_item_unweighed` | info | none | 0.12.95 | active | settled | written | The goal calculation found a positive item need with no resource pool to carry its weight. |
 | `goal_records_need` | info | none | 0.12.95 | active | settled | written | The scheduler included a need derived from stored goal records in the resource explanation for a candidate covered by that target. |
-| `goal_records_not_applied` | warning | none | 0.12.95 | active | pending | written | Scheduling decision reason (Workflow #455 RR3, register section 1.538): a record stored in the instance's session.goal_records that the game root in force does… |
+| `goal_records_not_applied` | warning | none | 0.12.95 | active | settled | written | A stored goal record could not be applied and adds nothing to the instance's computed needs. |
 | `goal_records_not_held` | info | none | 0.12.95 | active | settled | written | The known ownership list contained no row for the stored goal key. |
 | `goal_records_not_stacked` | warning | none | 0.12.95 | active | settled | written | The scheduler did not combine computed goal needs with an instance's version 1 resource target policy. |
-| `goal_records_position_unknown` | info | none | 0.12.95 | active | pending | written | Scheduling decision reason (Workflow #455 RR3, register section 1.538): a record's column reads a position its ladder does not hold: a reading that is neither a… |
-| `goal_records_progress_unknown` | info | none | 0.12.95 | active | pending | written | Scheduling decision reason (Workflow #455 RR3, register section 1.538): a progress list fact_key that a record's column reads gives no reading, unknown_reason… |
-| `goal_records_reading_missing` | info | none | 0.12.95 | active | pending | written | Scheduling decision reason (Workflow #455 RR3, register section 1.538; fix round 1: one cause): the progress list fact_key is known and holds the row of a… |
-| `goal_records_row_missing` | info | none | 0.12.95 | active | pending | written | Scheduling decision reason (Workflow #455 RR3 fix round 1, register section 1.538): the progress list fact_key, a list of the table other than its held_by list,… |
+| `goal_records_position_unknown` | info | none | 0.12.95 | active | settled | written | A goal table key's progress readings match no position on the column's ladder, so its current position is not known. |
+| `goal_records_progress_unknown` | info | none | 0.12.95 | active | settled | written | The progress list fact_key gives no usable reading, so what a goal table key has reached or whether it is held is not known. |
+| `goal_records_reading_missing` | info | none | 0.12.95 | active | settled | written | The progress list fact_key holds a goal table key's row without a reading column that the goal tables name, so that column's position is not known. |
+| `goal_records_row_missing` | info | none | 0.12.95 | active | settled | written | The progress list fact_key is usable but holds no row for a goal table key, so the column read from it has no known position. |
 | `heavy_scene_budget_deferred` | info | none | 0.12.0 | active | settled | written | A heavy candidate could not take another host slot after accounting for admitted work and this round's earlier choices. |
 | `heavy_scene_budget_exhausted` | info | none | 0.12.0 | active | settled | written | Admitted heavy dispatches already occupied the host's heavy-scene allowance before this candidate could enter ranking. |
 | `host_budget_deferred` | info | none | 0.12.0 | retired | settled | written | The scheduler used to defer a candidate when earlier choices in the round consumed the host's remaining virtual CPU, GPU or I/O budget. |
-| `host_capacity_insufficient` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the host cannot satisfy the task's load profile. |
+| `host_capacity_insufficient` | info | none | 0.12.0 | active | settled | written | The host's configured CPU, GPU or I/O capacity is smaller than the load the task declares, so the task is blocked and not dispatched. |
 | `instance_already_selected` | info | none | 0.12.0 | active | settled | written | Another task already holds this instance's place for the round. |
-| `instance_asleep_below_trigger_line` | info | none | 0.12.101 | active | pending | written | Scheduling decision reason (#503 WAKE, register 1.549; contracts/scheduling/README.md "An asleep instance", "Below a pool's trigger line"): the instance… |
+| `instance_asleep_below_trigger_line` | info | none | 0.12.101 | active | settled | written | The instance (instance_id) is asleep, and the scheduler held back a task worth running there because a regenerating pool it spends (pool_id) is still below its… |
 | `instance_asleep_wake_due` | info | none | 0.12.77 | active | settled | written | A task reached the selection point on a sleeping instance. |
 | `instance_override_disabled` | info | none | 0.12.0 | active | settled | written | The task's override for this instance explicitly disabled the task. |
 | `instance_unavailable` | info | none | 0.12.0 | active | settled | written | The instance was marked unavailable for placement or strategic planning. |
@@ -68,42 +68,42 @@ means. 135 codes.
 | `malformed_rows` | error | none | 0.12.0 | active | settled | written | Stored resource target data failed the row or lifetime checks. |
 | `no_conditional_template_matched` | info | none | 0.12.0 | active | settled | written | An actionable or best-effort assessment matched no conditional template. |
 | `pack_schedule_closed` | info | none | 0.12.0 | active | settled | written | The effective package schedule marked this candidate's package unschedulable at evaluation time. |
-| `pack_schedule_unknown_package` | info | none | 0.12.0 | active | pending | written | A session.pack.schedule row names a package that no task of the active catalog uses. |
-| `pinned_observation_missing` | info | none | 0.12.0 | active | pending | TBD | Strategic planning-lane reason: a pinned observation is missing, so the instance needs detection. |
+| `pack_schedule_unknown_package` | info | none | 0.12.0 | active | settled | written | A session.pack.schedule row names a package (package_id) that this evaluation found no active catalog task running. |
+| `pinned_observation_missing` | info | none | 0.12.0 | active | settled | written | The strategic projection marked a goal on an instance as needing detection because the pinned facts could not assess it. |
 | `placement_selected` | info | none | 0.12.0 | active | settled | written | The scheduler chose this instance for the task and included a dispatch intent in the round. |
 | `policy_benefit_nonpositive` | info | none | 0.12.32 | active | settled | written | The net benefit used for admission was known but its floored milli value was not positive outside the rounding-tolerance branch. |
 | `policy_chain_handover_waiting` | info | none | 0.12.9 | active | settled | written | This candidate yielded to a chain successor that could start from the instance's resting page. |
 | `policy_concurrent_runs_deferred` | info | none | 0.12.22 | active | settled | written | The round could not allocate another policy run because admitted work and earlier choices filled the concurrent-run limit. |
-| `policy_dispatch_parameters` | info | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/remedies.md, section 4): the read-only parameters this policy dispatch hands to its run: run_parameters holds one record per… |
-| `policy_evaluation_fact_type_mismatch` | error | none | 0.12.0 | active | pending | TBD | The scheduling evaluation found a fact whose value has another type than the catalog declares. |
-| `policy_evaluation_input_invalid` | error | none | 0.12.0 | active | pending | TBD | The scheduling evaluation refused its input: the catalog, facts or instance snapshot break a rule the evaluator checks. |
-| `policy_evaluation_numeric_overflow` | error | none | 0.12.0 | active | pending | TBD | The scheduling evaluation overflowed an integer while it computed a rank, a budget or a time. |
+| `policy_dispatch_parameters` | info | none | 0.12.3 | active | settled | written | A selected dispatch carries read-only values for its run: package parameters, package variables, schedule values or spend limits. |
+| `policy_evaluation_fact_type_mismatch` | error | none | 0.12.0 | active | settled | written | The scheduling evaluator reached a comparison whose value types or operator do not fit together. |
+| `policy_evaluation_input_invalid` | error | none | 0.12.0 | active | settled | written | The scheduling evaluator refused its whole input because a fact, outcome, task state, pool, priority offset, instance, host or event broke a rule it checks. |
+| `policy_evaluation_numeric_overflow` | error | none | 0.12.0 | active | settled | written | A scheduling calculation left the range of its integer type, so the evaluation gave no result. |
 | `policy_no_progress` | info | none | 0.12.34 | active | settled | written | The scheduler held a repeat run because it had observed no changed value among the readings behind the last successful admission. |
 | `policy_remedy_exhausted` | warning | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/remedies.md): a blocked task stopped and waits for a person: its remedies ran as often as the round allows (remedy_problem… |
 | `policy_remedy_expired` | warning | none | 0.12.3 | active | settled | written | An outstanding remedy round reached the end of its activity window and was no longer planned in that round. |
 | `policy_remedy_lifted` | info | none | 0.12.3 | active | settled | written | The planner proposed lifting a recorded remedy stop because it no longer matched the current inputs or blocked round. |
 | `policy_remedy_parameter_invalid` | warning | none | 0.12.107 | active | settled | written | A stored capability parameter failed validation and the planner withheld the provider task from ordinary dispatch. |
-| `policy_remedy_requested` | info | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/remedies.md): a task is treated as triggered and past its cooldown and is promoted because its package provides a capability… |
+| `policy_remedy_requested` | info | none | 0.12.3 | active | settled | written | The scheduler treated a provider task as due, past its cooldown and promoted, because its package provides a capability that a blocked task on this instance… |
 | `policy_remedy_retry` | info | none | 0.12.3 | active | settled | written | The remedy planner proposed retrying the blocked task after a qualifying provider served its need. |
-| `policy_remedy_unavailable` | error | none | 0.12.3 | active | pending | written | Workflow #411 B15 (contracts/remedies.md): a blocked task stopped and waits for a person: a remedy is allowed, but no task can serve it on this instance… |
+| `policy_remedy_unavailable` | error | none | 0.12.3 | active | settled | written | A remedy is allowed for a blocked task, but no provider on the instance can serve it. |
 | `policy_remedy_unchosen` | warning | none | 0.12.3 | active | settled | written | The planner stopped the remedy round because no usable choice or parameter set was available. |
 | `policy_remedy_waiting` | info | none | 0.12.3 | active | settled | written | The scheduler held a blocked task while its remedy round was still open. |
 | `pool_line_held` | info | none | 0.12.46 | active | pending | written | Scheduling decision reason (SS-2h, Alice's ruling 138 and her answers of 11-09 17:37, 17:42 and 17:48; contracts/scheduling/README.md "Pool lines", "Capped… |
 | `pool_lines_invalid` | error | none | 0.12.46 | active | settled | written | The catalog's pool lines are incomplete or have an invalid relationship to each other or to capacity. |
 | `pool_lines_unspendable` | warning | none | 0.12.53 | active | settled | written | Even the smallest considered one-run consumption exceeds the space between pool capacity and the hard line. |
 | `pool_lines_unvalued` | warning | none | 0.12.46 | active | settled | written | A pool declares spending lines but has no usable valuation. |
-| `predicate_uncomputable` | error | none | 0.12.0 | active | pending | written | Catalog compile diagnostic: a task predicate asks for something the evaluator cannot compute for its input: a comparison its value does not take, a clock… |
+| `predicate_uncomputable` | error | none | 0.12.0 | active | settled | written | Catalog compilation rejected a predicate or clock schedule that the evaluator cannot compute as written. |
 | `predicate_unreachable` | error | none | 0.12.0 | active | settled | written | Catalog validation rejected a boolean predicate group or timeline interval that cannot be used as declared. |
 | `priority_selection_percentile_invalid` | error | none | 0.12.0 | active | settled | written | The priority selection percentile pair was incomplete or violated the allowed order or range. |
 | `priority_selection_without_document` | error | none | 0.12.0 | active | settled | written | The catalog enabled priority selection without supplying its selection document. |
 | `rank_assigned` | info | none | 0.12.0 | active | settled | written | The scheduler recorded the deterministic total rank score for a candidate selected for dispatch. |
 | `rank_breakdown` | info | none | 0.12.0 | active | settled | written | The scheduler included the winning task's ranking terms in its decision record. |
 | `realization_cycle` | error | none | 0.12.35 | active | settled | written | Marked benefit-realization tasks formed a cycle through the pools they consume and produce. |
-| `resource_reserve_insufficient` | info | none | 0.12.10 | active | pending | written | Scheduling decision reason (Workflow #411 B16 part 2, contracts/scheduling/README.md "Task Reserves"): the candidate is not admitted this round because running… |
+| `resource_reserve_insufficient` | info | none | 0.12.10 | active | settled | written | The scheduler held a task back this round because running it would leave the pool pool_id below the reserve the task declares (reserve_at_least), or because the… |
 | `resource_target_applied` | info | none | 0.12.0 | active | settled | written | The scheduler included a resource target with an open shortfall in this task's effective score. |
 | `resource_target_override` | info | none | 0.12.0 | active | pending | TBD | An override resource target (resource_target_id) supersedes the candidate's selection score and, unless it keeps it, its manual offset. |
 | `resource_target_package_irreversible` | info | none | 0.12.60 | retired | settled | written | The scheduler used to leave stored resource targets out of a candidate's score when its task was marked as reaching an irreversible action. |
-| `resource_target_pending` | info | none | 0.12.0 | active | pending | TBD | A resource target (resource_target_id) is configured but waits for a valid observation of its resource. |
+| `resource_target_pending` | info | none | 0.12.0 | active | settled | written | A version 1 resource target (resource_target_id) names this task, but its pool's inventory is not known, so the target did not change the candidate's score. |
 | `resource_target_policy_expired` | info | none | 0.12.0 | active | settled | written | The scheduler left expired resource targets out of this candidate's adjustments. |
 | `resource_target_policy_ignored` | warning | none | 0.12.0 | active | settled | written | The scheduler ignored a resource target record from a broader scope than the instance. |
 | `resource_target_policy_unreadable` | warning | none | 0.12.0 | active | settled | written | The scheduler could not read the stored resource target policy for this instance and left its target adjustments out. |
@@ -112,30 +112,30 @@ means. 135 codes.
 | `resource_target_tasks_unevaluable` | warning | none | 0.12.0 | active | pending | written | Scheduling decision reason: some tasks the resource target policy names cannot be evaluated. |
 | `resource_target_unmapped` | info | none | 0.12.0 | active | settled | written | The scheduler could not connect a resource target to this task's production under the current catalog. |
 | `resource_targets` | info | none | 0.12.0 | active | settled | written | The scheduler listed resource targets covering this candidate in its resource scoring explanation. |
-| `resource_targets_canonical_encode_failed` | error | none | 0.12.0 | active | pending | TBD | A checked resource target document could not be encoded canonically. |
-| `resource_targets_parser_code_unexpected` | error | none | 0.12.0 | active | pending | TBD | The resource target document parser returned a diagnostic it never produces for that document. |
+| `resource_targets_canonical_encode_failed` | error | none | 0.12.0 | active | settled | written | While resource targets were being applied, the checked document, or the record composed from it and the stored entries, could not be written in canonical form. |
+| `resource_targets_parser_code_unexpected` | error | none | 0.12.0 | active | settled | written | While resource targets were being applied, the document parser or the helper that builds a rejection returned something it cannot return for any document. |
 | `resource_targets_view_encode_failed` | error | none | 0.12.0 | active | settled | written | The resource target view could not encode a stored target as JSON. |
-| `resource_weights` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the resource weights and term of the candidate: the pools' base valuation on every instance (policy=none without an active v2… |
+| `resource_weights` | info | none | 0.12.0 | active | settled | written | The scheduler noted the resource part of a candidate's score: the weights of the pools its task produces and the term they add. |
 | `scope_without_instance` | info | none | 0.12.0 | active | settled | written | No instance in the evaluation snapshot matched the task's scope. |
 | `score_aging_cap` | info | none | 0.12.0 | active | settled | written | The candidate reached its aging cap and was promoted instead of taking another score deferral. |
 | `score_computed` | info | none | 0.12.0 | active | settled | written | The scheduler computed the candidate's effective score from the applicable terms. |
 | `score_cost_unknown` | info | none | 0.12.0 | active | settled | written | The scheduler used no utility contribution for a valued candidate because its resolved time cost was zero. |
 | `score_deferred` | info | none | 0.12.0 | active | settled | written | Priority scoring deferred this candidate for later evaluation because its effective score met the deferral condition. |
-| `score_overflow` | error | none | 0.12.0 | active | pending | TBD | The scheduling evaluation overflowed an integer while it computed a priority score. |
+| `score_overflow` | error | none | 0.12.0 | active | settled | written | The evaluator could not fit a candidate's utility, its declared value times its urgency over its expected duration, into a signed 64-bit integer. |
 | `score_promoted` | info | none | 0.12.0 | active | settled | written | The candidate's effective score exceeded the promotion threshold, so it entered ranking with priority promotion. |
 | `score_unknown` | info | none | 0.12.0 | active | settled | written | A selection gate rejected this candidate, so the scheduler calculated its priority without a selection-document score. |
 | `selection_evaluation_aborted` | error | none | 0.9.0 | retired | settled | written | An unknown selection outcome used to abort the entire scheduling evaluation, including candidates on other instances. |
 | `selection_input_unknown` | warning | none | 0.12.0 | active | settled | written | An unknown selection input could not be resolved by refreshing instance facts. |
-| `selection_policy_invalid` | error | none | 0.12.0 | active | pending | TBD | The catalog's scheduling selection document could not be evaluated. |
+| `selection_policy_invalid` | error | none | 0.12.0 | active | settled | written | The catalog's selection document could not score an instance's candidates, so the whole evaluation failed. |
 | `selection_unknown_clause_ignored` | warning | declaration_error | 0.12.0 | active | pending | written | A gate or term (rule_id) of a scheduling-layer selection document declares a drop_candidate or substitute clause (unknown_clause) that the scheduling layer does… |
-| `spend_line_pressed` | info | none | 0.12.104 | active | pending | written | Scheduling decision reason (#455 SL3, register section 1.559; contracts/scheduling/README.md "A pool whose spending a line governs"): a judged candidate… |
+| `spend_line_pressed` | info | none | 0.12.104 | active | settled | written | A judged task's run would leave a pool below the spending line set on it, so its net benefit was charged for the units it would take from below that line. |
 | `step_budget_exhausted` | warning | none | 0.12.0 | active | settled | written | The forward projection used all evaluation steps before reaching the horizon. |
 | `strategy_catalog_mismatch` | error | none | 0.12.0 | active | settled | written | The strategic projection could not use the supplied catalog generation or one of its required templates. |
-| `strategy_numeric_overflow` | error | none | 0.12.0 | active | pending | TBD | The strategic projection overflowed an integer. |
-| `strategy_report_invalid` | error | none | 0.12.0 | active | pending | TBD | A strategic report is invalid. |
-| `strategy_template_ambiguous` | error | none | 0.12.0 | active | pending | TBD | A strategic report's assessment matches more than one conditional template. |
+| `strategy_numeric_overflow` | error | none | 0.12.0 | active | settled | written | The strategic projection computed a quantity too large for its integer type. |
+| `strategy_report_invalid` | error | none | 0.12.0 | active | settled | written | The strategic projection found a well-formed report inconsistent with the pinned facts or the catalog. |
+| `strategy_template_ambiguous` | error | none | 0.12.0 | active | settled | written | The strategic projection could not settle one plan for an instance: several templates of a goal matched, or its goals' templates use conflicting activity… |
 | `task_cooldown_active` | info | none | 0.12.0 | active | settled | written | The scheduler deferred an eligible task or refresh reader because its dispatch interval had not elapsed. |
-| `task_eligible` | info | none | 0.12.0 | active | pending | TBD | A scheduling candidate's trigger passed and its feedback stop did not fire: the task is eligible on the instance. |
+| `task_eligible` | info | none | 0.12.0 | active | settled | written | The task's trigger passed and its feedback stop did not hold on this instance, so the scheduler counted the task as eligible there. |
 | `timeline_active` | info | none | 0.12.0 | active | settled | written | The scheduler evaluated an applicable timeline event with positive duration. |
 | `timeline_unavailable` | info | none | 0.12.0 | active | settled | written | The timeline predicate was unknown because no instance matched both scopes or the event duration was zero. |
 | `trigger_false` | info | none | 0.12.0 | active | pending | TBD | Scheduling decision reason: the task trigger evaluated to false for the instance. |

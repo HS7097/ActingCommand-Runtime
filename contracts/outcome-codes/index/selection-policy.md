@@ -6,11 +6,11 @@ it by hand. The [summary](README.md) says what each column means. 27 codes.
 
 | Code | Category | Ladder class | Since | Status | Review | Text | Description |
 |---|---|---|---|---|---|---|---|
-| `arithmetic_overflow` | error | none | 0.12.0 | active | pending | TBD | A selection-policy evaluation is refused: a score, weight or transform computation leaves the integer range. |
+| `arithmetic_overflow` | error | none | 0.12.0 | active | settled | written | A weighted term or a candidate's total score did not fit in a signed 64-bit milli integer. |
 | `candidate_ranked` | info | none | 0.12.0 | active | settled | written | A surviving candidate received a one-based position after scoring and sorting. |
 | `candidate_scored` | info | none | 0.12.0 | active | settled | written | The evaluator assigned a total score in milli units to a surviving candidate before resolving tie-break keys. |
 | `candidate_selected` | info | none | 0.12.0 | active | settled | written | This candidate's ID was included in the selected set for the decision. |
-| `float_rejected` | error | none | 0.12.0 | active | pending | TBD | A selection-policy document or evaluation input is refused because it holds a floating-point number; scores and values are milli integers. |
+| `float_rejected` | error | none | 0.12.0 | active | settled | written | A selection policy, candidate set or fact snapshot was refused because one of its numbers was read as floating point, and these documents hold integers only. |
 | `gate_rejected` | info | none | 0.12.0 | active | settled | written | A gate returned false or substituted a failing verdict, so the candidate did not reach scoring. |
 | `gate_unknown_aborted` | info | none | 0.12.0 | active | settled | written | An unknown gate input stopped the entire evaluation under the gate's abort rule. |
 | `gate_unknown_dropped` | info | none | 0.12.0 | active | settled | written | The evaluator dropped this candidate because the gate could not decide and its rule specified dropping unknowns. |
@@ -24,9 +24,9 @@ it by hand. The [summary](README.md) says what each column means. 27 codes.
 | `selection_insufficient` | info | none | 0.12.0 | active | settled | written | Fewer candidates survived than the policy requires. |
 | `selection_outcome_key_chosen` | info | none | 0.12.0 | active | settled | written | The evaluator mapped the final selection outcome to the policy's declared outcome key. |
 | `selection_policy_identity` | info | none | 0.12.0 | active | settled | written | The decision records the SHA-256 identity of the canonical selection policy used for this evaluation. |
-| `selection_requirement_declared` | info | none | 0.12.0 | active | pending | TBD | A selection decision names the selection mode and count its document requires. |
+| `selection_requirement_declared` | info | none | 0.12.0 | active | settled | written | A selection decision notes that its policy declares a selection mode and a candidate count. |
 | `selection_selected` | info | none | 0.12.0 | active | settled | written | The evaluator chose a positive number of ranked survivors without an unresolved tie at the cutoff. |
-| `selection_table_list_max` | info | none | 0.12.50 | active | pending | TBD | A selection evaluation read one list maximum, once before any candidate: the largest integer of the standard-pack table table_id's column table_column over the… |
+| `selection_table_list_max` | info | none | 0.12.50 | active | settled | written | A selection evaluation read one table maximum: the largest value of table_column over the distinct keys of the lists in fact_keys. |
 | `selection_unknown` | info | none | 0.12.0 | active | settled | written | Selection ended without a choice because a required list was unreadable or an unknown gate or term required an abort. |
 | `term_fallback_used` | info | none | 0.12.37 | active | settled | written | A selection rule used a declared table fallback, either another value column or an alternate source for a pin. |
 | `term_unknown_aborted` | info | none | 0.12.0 | active | settled | written | An unresolved scoring term stopped the entire selection evaluation under its abort rule. |
