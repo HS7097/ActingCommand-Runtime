@@ -188,7 +188,10 @@ application runs is not an open's condition.
   also from the main display 0 to the package's display 0, invalidates the geometry of every
   earlier frame, so no touch is decided on a frame of another display; the session itself stays,
   so a run keeps its geometry producer. Application commands still invalidate the display, and the
-  geometry fence, deadlines and the unconfirmed-contact rules are unchanged.
+  geometry fence, deadlines and the unconfirmed-contact rules are unchanged. Since 0.12.190 a key and
+  a text, which go out through the instance's adb, are looked up the same way and name that display
+  (`input -d`); that Nemu's number of a display is Android's is not proven (`adb_display_mapping`
+  `unproven` in a frame's geometry).
 - **An open that fails releases what it made.** An open that fails after it connected (its
   resolution probe, its first frame, its memory admission) and before it handed its backend over
   releases the connection it made itself under `LocalOnly`, nothing having been pressed on it; the

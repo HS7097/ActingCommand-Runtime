@@ -1055,7 +1055,7 @@ impl DeviceError {
 
     /// Workflow #463 KB-1 fix round 1 (the coordinator's ruling R2 of 11-16): this error as the
     /// refusal of an input its backend does not perform, made before anything was sent (the Nemu
-    /// input's key on an emulator library without the key calls). Not a device failure: the
+    /// input's of a key or a text it does not send). Not a device failure: the
     /// Runtime answers it as the input capability's denial, nothing performed.
     pub fn with_input_unsupported(mut self) -> Self {
         self.evidence

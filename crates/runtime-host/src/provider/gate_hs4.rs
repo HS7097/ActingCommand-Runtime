@@ -4,16 +4,16 @@
 //! the capability table of an instance whose input is `nemu_ipc` says what the Nemu input
 //! performs, as the input declares it (`NemuInputSupport`, which the host's input gate and the
 //! kernel follow): the tap, the long tap, the swipe, the segmented drags and the reset, (Workflow
-//! #463 KB-1, register §1.447) the back key, and no `text`. Nothing is opened: the table is built
-//! from the configured choices.
+//! #463 KB-1, register §1.447) the back key, and (since 0.12.190) a key by its code and a text.
+//! Nothing is opened: the table is built from the configured choices.
 
 use super::*;
 use actingcommand_contract::{InputAction, InputPathPoint};
 use actingcommand_device::NemuInputSupport;
 
 /// One input action of every kind an input capability covers; none for another capability.
-/// Workflow #463 KB-1: the key is the back key, the one key the Nemu input's row claims (its
-/// failure semantics name it).
+/// Workflow #463 KB-1: the key is the back key and, since 0.12.190, one by its Android code, as the
+/// Nemu input's row claims (its failure semantics name both).
 fn actions_of(capability: EmulatorCapability) -> Vec<InputAction> {
     match capability {
         EmulatorCapability::InputTap => vec![InputAction::Tap { x: 10, y: 10 }],
@@ -68,9 +68,11 @@ fn actions_of(capability: EmulatorCapability) -> Vec<InputAction> {
                 corner_hold_ms: 0,
             },
         ],
-        EmulatorCapability::InputKey => vec![InputAction::Key {
-            key: "back".to_owned(),
-        }],
+        EmulatorCapability::InputKey => ["back", "66"]
+            .map(|key| InputAction::Key {
+                key: key.to_owned(),
+            })
+            .to_vec(),
         EmulatorCapability::InputText => vec![InputAction::Text {
             text: "neutral".to_owned(),
         }],
@@ -83,7 +85,7 @@ fn actions_of(capability: EmulatorCapability) -> Vec<InputAction> {
 // every action of its kind, and each it refuses is one the input does not perform; the design's
 // list (§4.4) is the result: the long tap and the reset are now performed, and the segmented
 // drags, which the input performed already, are no longer left unclaimed. Workflow #463 KB-1: the
-// back key is performed and claimed.
+// back key is performed and claimed; since 0.12.190 so is a text.
 #[test]
 fn hs4_capability_profile_matches_view() {
     let profile = capability_profile(TouchBackendChoice::NemuIpc, CaptureBackendChoice::NemuIpc)
@@ -115,7 +117,7 @@ fn hs4_capability_profile_matches_view() {
             (EmulatorCapability::InputSwipe, true),
             (EmulatorCapability::InputSegmentedSwipe, true),
             (EmulatorCapability::InputKey, true),
-            (EmulatorCapability::InputText, false),
+            (EmulatorCapability::InputText, true),
             (EmulatorCapability::InputReset, true),
         ])
     );

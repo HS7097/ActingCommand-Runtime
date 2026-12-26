@@ -3,26 +3,31 @@
 //! Workflow #463 KB-1 (0.12.69; register §1.447; the owner's ruling on board #463 that a package
 //! may press the back key, the coordinator's rulings of 11-16): the host's half of the back key.
 //!
-//! - The capability table says which inputs send a key: `nemu_ipc` and `adb_shell_input` the back
-//!   key alone (their row's failure semantics name it), `maatouch` every key, `minitouch` none;
-//!   `input.text` stays `maatouch`'s alone. It follows a backend switch, as HS-2's table does.
+//! - The capability table says which inputs send a key: `adb_shell_input` the back key alone (its
+//!   row's failure semantics name it), `maatouch` and, since 0.12.190, `nemu_ipc` every key,
+//!   `minitouch` none; `input.text` those two alone. It follows a backend switch, as HS-2's table
+//!   does.
 //! - On an instance whose input is `nemu_ipc` (configured so, neutral values; the fake provider
-//!   opens no Nemu session, so the device's own key calls are `capture/nemu_input/gate_463_kb1.rs`'s):
-//!   every other key and a text are refused before anything is sent
+//!   opens no Nemu session, so what the device's adb is asked is
+//!   `capture/nemu_input/gate_463_kb1.rs`'s): a key of another spelling than Android's code and a
+//!   text adb cannot type as it is are refused before anything is sent
 //!   (`nemu_input_capability_unsupported`), the back key without a frame
 //!   (`nemu_input_frame_required`), and the back key on a frame the Runtime captured reaches the
 //!   device, once.
+//! - Since 0.12.190 a text and a key by its code reach the device there with no frame, and are denied
+//!   where `maatouch`'s are, with the same codes: under no lease, from another connection than the
+//!   lease's, and so while the device is lent; a scheduling pause holds neither input back.
 //!
 //! Since 0.12.185 a key, as a tap, is sent whatever is in front (`gate_fg_gate_removed`).
 //!
 //! Fix round 1 (the coordinator's rulings R2, R3 and R5 of 11-16):
 //!
-//! - A back key the Nemu input refuses before it sends anything because its library lacks the key
-//!   calls (the device's refusal `input_unsupported`, which the fake input answers here) is denied
+//! - A key the Nemu input refuses itself before it sends anything (the device's refusal
+//!   `input_unsupported`, which the fake input answers here) is denied
 //!   `nemu_input_capability_unsupported`: nothing performed, the input's failure record says its
 //!   effect not performed, and the lease is kept.
 //! - On an instance whose input is `adb_shell_input`, another key is refused before anything is
-//!   sent and before an intent is written, as on the Nemu input; the back key reaches the device.
+//!   sent and before an intent is written; the back key reaches the device.
 //!
 //! Nothing here sleeps or reads a clock.
 
@@ -42,6 +47,23 @@ fn back() -> InputAction {
     InputAction::Key {
         key: "back".to_owned(),
     }
+}
+
+fn text(text: &str) -> InputAction {
+    InputAction::Text {
+        text: text.to_owned(),
+    }
+}
+
+/// Since 0.12.190: a text and a key by its Android code (Enter), which the Nemu input sends with no
+/// frame, as `maatouch` does.
+fn typed() -> [InputAction; 2] {
+    [
+        text("NEUTRAL17"),
+        InputAction::Key {
+            key: "66".to_owned(),
+        },
+    ]
 }
 
 /// The instance's input actions the fake device took, in order.
@@ -118,8 +140,9 @@ fn input(
 }
 
 // The capability table of an instance says which input sends a key, and follows a switch of its
-// backends: minitouch none; adb shell input and the Nemu input the back key alone, which their
-// row's failure semantics name; maatouch every key. Text is maatouch's alone. Nothing is opened.
+// backends: minitouch none; adb shell input the back key alone, which its row's failure semantics
+// name; maatouch and (since 0.12.190) the Nemu input every key, and they alone a text. Nothing is
+// opened.
 #[test]
 fn kb1_the_capability_table_says_which_inputs_send_the_back_key() {
     use actingcommand_device::{
@@ -176,8 +199,8 @@ fn kb1_the_capability_table_says_which_inputs_send_the_back_key() {
         (
             TouchBackendChoice::NemuIpc,
             CaptureBackendChoice::NemuIpc,
-            false,
-            false,
+            true,
+            true,
         ),
     ] {
         registry
@@ -197,18 +220,31 @@ fn kb1_the_capability_table_says_which_inputs_send_the_back_key() {
             "{touch:?}: input.text"
         );
     }
-    let (_, semantics, _) = row(&registry, EmulatorCapability::InputKey);
-    assert!(
-        semantics.contains("a library without those calls sends no key"),
-        "the Nemu input's row: {semantics}"
-    );
+    // The Nemu input's rows say what its adb is given and what is refused before.
+    for (capability, sent) in [
+        (
+            EmulatorCapability::InputKey,
+            "every key given by Android's key code",
+        ),
+        (
+            EmulatorCapability::InputText,
+            "a text of printable ASCII characters",
+        ),
+    ] {
+        let (_, semantics, source) = row(&registry, capability);
+        assert!(
+            semantics.contains(sent) && semantics.contains(UNSUPPORTED),
+            "the Nemu input's row {capability:?}: {semantics}"
+        );
+        assert_eq!(source, "nemu_ipc", "{capability:?}");
+    }
 }
 
-// On an instance whose input is the emulator's own: every other key (by its word, its Android
-// code and a word of no key) and a text are refused before anything is sent
-// (`nemu_input_capability_unsupported`); the back key without a frame is refused
-// (`nemu_input_frame_required`); the back key on a frame the Runtime captured and committed is
-// completed and reaches the device once, the key it names.
+// On an instance whose input is the emulator's own: a key of another spelling than Android's code (a
+// word, a name, a word of no key) and a text adb cannot type as it is are refused before anything is
+// sent (`nemu_input_capability_unsupported`); the back key without a frame is refused, its code with
+// leading zeros too (`nemu_input_frame_required`); the back key on a frame the Runtime captured and
+// committed is completed and reaches the device once, the key it names.
 #[test]
 fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_rest() {
     let root = TempDir::new().expect("tempdir");
@@ -247,14 +283,13 @@ fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_re
             key: "home".to_owned(),
         },
         InputAction::Key {
-            key: "3".to_owned(),
+            key: "KEYCODE_HOME".to_owned(),
         },
         InputAction::Key {
             key: "neutral".to_owned(),
         },
-        InputAction::Text {
-            text: "neutral".to_owned(),
-        },
+        text("n\u{e9}utre"),
+        text("neutral%s"),
     ] {
         let receipt = input(&mut client, &token, Some(frame), action.clone());
         assert_eq!(
@@ -268,13 +303,23 @@ fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_re
             "{action:?}: {receipt:?}"
         );
     }
-    let receipt = input(&mut client, &token, None, back());
-    assert_eq!(receipt.state(), RuntimeReceiptState::Denied, "{receipt:?}");
-    assert_eq!(
-        receipt.outcome().code().as_str(),
-        FRAME_REQUIRED,
-        "{receipt:?}"
-    );
+    // The code is a number: `04` and `004` are the back key as `4` is, and need its frame.
+    for key in ["back", "4", "04", "004"] {
+        let action = InputAction::Key {
+            key: key.to_owned(),
+        };
+        let receipt = input(&mut client, &token, None, action);
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Denied,
+            "{key}: {receipt:?}"
+        );
+        assert_eq!(
+            receipt.outcome().code().as_str(),
+            FRAME_REQUIRED,
+            "{key}: {receipt:?}"
+        );
+    }
     assert!(device_inputs(&state).is_empty(), "nothing was sent");
 
     let receipt = input(&mut client, &token, Some(frame), back());
@@ -295,9 +340,9 @@ fn kb1_the_host_sends_the_back_key_on_a_frame_of_a_nemu_input_and_refuses_the_re
     host.close().expect("close host");
 }
 
-// Fix round 1 (R2, R5): on an instance whose input is the emulator's own, the back key on a frame
-// the Runtime captured, which its input refuses before it sends anything because the library lacks
-// the key calls (the device's refusal `input_unsupported`), is the capability's refusal: denied
+// Fix round 1 (R2, R5): on an instance whose input is the emulator's own, a key on a frame the
+// Runtime captured, which its input refuses itself before it sends anything (the device's refusal
+// `input_unsupported`), is the capability's refusal: denied
 // `nemu_input_capability_unsupported`, nothing performed on the device, the input's one failure
 // record saying its effect not performed (nothing recorded as indeterminate, nothing committed),
 // and the lease kept, as for a key the host refuses itself.
@@ -306,7 +351,7 @@ fn kb1_fix1_a_key_the_library_cannot_send_is_denied_and_recorded_not_performed()
     let root = TempDir::new().expect("tempdir");
     let state = Arc::new(FakeState::default());
     *state.input_error_once.lock().expect("one-shot input error") =
-        Some(DeviceError::fatal("neutral library without the key calls").with_input_unsupported());
+        Some(DeviceError::fatal("neutral input without the key").with_input_unsupported());
     let host = configured_host(&root, &state, "nemu_ipc", "nemu_ipc");
     let mut observer = TestClient::connect(&host);
     let frame = observed_frame(&mut observer);
@@ -360,8 +405,8 @@ fn kb1_fix1_a_key_the_library_cannot_send_is_denied_and_recorded_not_performed()
 
 // Fix round 1 (R3, R5): on an instance whose input is `adb_shell_input`, which sends the back key
 // alone, another key (by its word, its Android code and a word of no key) is refused before
-// anything is sent and before an intent is written, as on the Nemu input: denied, no input record
-// in the ledger, nothing on the device. The back key is then completed and reaches the device
+// anything is sent and before an intent is written: denied, no input record in the ledger,
+// nothing on the device. The back key is then completed and reaches the device
 // once. Adapted by the key train (register §1.447, "Train": the coordinator's correction of the
 // code, one code for one cause and no other backend's name): the refusal is
 // `input_key_unsupported`, the Nemu input keeping its own.
@@ -420,4 +465,172 @@ fn kb1_fix1_adb_shell_input_refuses_another_key_before_its_intent() {
     drop(client);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close host");
+}
+
+// Since 0.12.190: on an instance whose input is the emulator's own, a text and a key by its code are
+// each completed with no frame and reach the device once, as they are, each with its intent and its
+// commit; no record as the ledger keeps it holds the text, and the two intents hold their action
+// redacted.
+#[test]
+fn nemu_typing_the_host_sends_a_text_and_a_key_by_its_code_with_no_frame() {
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let host = configured_host(&root, &state, "nemu_ipc", "nemu_ipc");
+    let mut client = TestClient::connect(&host);
+    let (_, token) = client.acquire(ALIAS);
+    for action in typed() {
+        let receipt = input(&mut client, &token, None, action.clone());
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{action:?}: {receipt:?}"
+        );
+    }
+    assert_eq!(device_inputs(&state), typed());
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger");
+    let of = |event_type: EventType| {
+        events
+            .iter()
+            .filter(|event| event.event_type() == event_type)
+            .count()
+    };
+    assert_eq!(
+        (
+            of(EventType::InputIntent),
+            of(EventType::InputCommitted),
+            of(EventType::InputFailed)
+        ),
+        (2, 2, 0)
+    );
+    // The records as the ledger keeps them, not their projections, which hold no action at all: each
+    // intent has its action, the text and the key in it redacted before it was stored.
+    for event in &events {
+        let stored = serde_json::to_string(event.payload()).expect("a record's payload");
+        assert!(!stored.contains("NEUTRAL17"), "the text: {stored}");
+        if event.event_type() == EventType::InputIntent {
+            assert!(stored.contains("[redacted]"), "the intent: {stored}");
+        }
+    }
+    let kept = events
+        .iter()
+        .filter_map(|event| match event.payload() {
+            EventPayload::Input(InputPayload::Intent(intent)) => intent
+                .provenance()
+                .map(|provenance| provenance.input_action.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kept,
+        [
+            text("[redacted]"),
+            InputAction::Key {
+                key: "[redacted]".to_owned(),
+            },
+        ]
+    );
+    let release = client.request(RuntimeOperation::ReleaseLease { token });
+    assert_eq!(
+        client.send(&release).state(),
+        RuntimeReceiptState::Completed
+    );
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+}
+
+/// What a text and a key by its code are answered on an instance whose touch is `touch`, each
+/// refusal by its code: from another connection than the lease's while the device is lent as a run
+/// lends it, the same once it is back, and on the lease's connection after its release. Nothing
+/// reached the device by then. Then under a scheduling pause of the instance, on a lease a person
+/// took: whether each was completed.
+fn typed_answers(touch: &str, capture: &str) -> (Vec<String>, Vec<bool>) {
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let host = configured_host(&root, &state, touch, capture);
+    let mut client = TestClient::connect(&host);
+    let mut other = TestClient::connect(&host);
+    let (_, token) = client.acquire(ALIAS);
+
+    let refused = |client: &mut TestClient, token: &LeaseToken| {
+        typed().map(|action| {
+            let receipt = input(client, token, None, action.clone());
+            assert_eq!(
+                receipt.state(),
+                RuntimeReceiptState::Denied,
+                "{touch}, {action:?}: {receipt:?}"
+            );
+            receipt.outcome().code().as_str().to_owned()
+        })
+    };
+    let mut codes = Vec::new();
+    host.lend_and_end_for_test(&token, false, || {
+        codes.extend(refused(&mut other, &token));
+    })
+    .expect("the device lent and back");
+    codes.extend(refused(&mut other, &token));
+    let release = client.request(RuntimeOperation::ReleaseLease {
+        token: token.clone(),
+    });
+    assert_eq!(
+        client.send(&release).state(),
+        RuntimeReceiptState::Completed
+    );
+    codes.extend(refused(&mut client, &token));
+    assert!(
+        device_inputs(&state).is_empty(),
+        "{touch}: nothing was sent"
+    );
+
+    let pause = client.request(RuntimeOperation::PauseScheduling {
+        scope: actingcommand_contract::SchedulingPauseScope::Instance {
+            instance_alias: ALIAS.to_owned(),
+        },
+        pause_reason: actingcommand_contract::SchedulingPauseReason::new("neutral_pause")
+            .expect("pause reason"),
+        drain_timeout_ms: 1_000,
+        pause_mode: actingcommand_contract::SchedulingPauseMode::Stand,
+        expires_at_unix_ms: None,
+    });
+    assert_eq!(client.send(&pause).state(), RuntimeReceiptState::Completed);
+    let (_, token) = client.acquire(ALIAS);
+    let paused = typed()
+        .map(|action| {
+            input(&mut client, &token, None, action).state() == RuntimeReceiptState::Completed
+        })
+        .to_vec();
+    let release = client.request(RuntimeOperation::ReleaseLease { token });
+    assert_eq!(
+        client.send(&release).state(),
+        RuntimeReceiptState::Completed
+    );
+    drop(other);
+    drop(client);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    host.close().expect("close host");
+    (codes, paused)
+}
+
+// Since 0.12.190: a text and a key on an instance whose input is the emulator's own are held to what
+// `maatouch`'s are: with no lease and on another connection than the lease's, the device lent or
+// not, each is denied with the code it is denied with there, nothing sent; and a scheduling pause,
+// which holds the instance's own work and no person's lease, answers alike.
+#[test]
+fn nemu_typing_a_text_and_a_key_are_denied_where_maatouchs_are_with_the_same_codes() {
+    let maatouch = typed_answers("maatouch", "adb");
+    let nemu = typed_answers("nemu_ipc", "nemu_ipc");
+    assert_eq!(nemu, maatouch);
+    let (codes, paused) = nemu;
+    assert_eq!(paused, [true, true], "a pause holds no person's lease");
+    assert_eq!(codes.len(), 6, "three cases of two inputs: {codes:?}");
+    assert!(
+        codes[..4].iter().all(|code| *code == codes[0]),
+        "another connection's, lent or not: {codes:?}"
+    );
+    assert!(
+        !codes.iter().any(|code| code == UNSUPPORTED),
+        "none is the capability's: {codes:?}"
+    );
 }

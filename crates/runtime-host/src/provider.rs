@@ -1166,6 +1166,10 @@ impl ExecutionBackendEntry {
                 command_timeout: input.adb_config.command_timeout,
                 shutdown_timeout: input.maatouch_config.shutdown_timeout,
                 tap_hold: input.maatouch_config.tap_hold,
+                // Since 0.12.190: its keys and its texts go out through the instance's adb, the
+                // one its application commands run on.
+                adb: input.adb_config,
+                target: input.target,
             },
             memory,
         )
@@ -2182,13 +2186,13 @@ fn device_system_capability_profile(
 /// Records implementation/configuration only; this path never opens or probes a backend.
 ///
 /// HS-4 (#402, design §4.4): the Nemu input performs the tap, the long tap, the swipe, the
-/// segmented drags and the reset (`NemuInputSupport`), and no `text`. Workflow #463 KB-1
-/// (0.12.69): `input.key` is supported on `maatouch`, which sends every key it is given, and on
-/// `nemu_ipc` and `adb_shell_input`, which send the back key alone (`DeviceKey`), as their row's
-/// failure semantics say (the Nemu input only where its library has the key calls, which this path
-/// does not open); `minitouch` sends none. The key train's second round: the row reads the inputs
-/// that send the key vocabulary alone from `DeviceKey::sent_alone_by`, the list the host's refusal
-/// of another key reads, so the two cannot disagree. `input.text` stays `maatouch`'s alone.
+/// segmented drags and the reset (`NemuInputSupport`). Workflow #463 KB-1 (0.12.69): `input.key` is
+/// supported on `maatouch`, which sends every key it is given, and on `adb_shell_input` and `acipb`,
+/// which send the back key alone (`DeviceKey`), as their row's failure semantics say; `minitouch`
+/// sends none. The key train's second round: the row reads the inputs that send the key vocabulary
+/// alone from `DeviceKey::sent_alone_by`, the list the host's refusal of another key reads, so the
+/// two cannot disagree. Since 0.12.190 `nemu_ipc` sends keys and texts through the instance's adb:
+/// both rows are supported there and on `maatouch`, and on no other input `input.text`.
 fn capability_profile(
     input: TouchBackendChoice,
     capture: CaptureBackendChoice,
@@ -2214,12 +2218,13 @@ fn capability_profile(
                 input.as_str(),
             ),
             EmulatorCapability::InputKey => (
-                input == TouchBackendChoice::MaaTouch
+                matches!(input, TouchBackendChoice::MaaTouch | TouchBackendChoice::NemuIpc)
                     || actingcommand_device::DeviceKey::sent_alone_by(input),
                 input.as_str(),
             ),
             EmulatorCapability::InputText => (
-                input == TouchBackendChoice::MaaTouch, input.as_str(),
+                matches!(input, TouchBackendChoice::MaaTouch | TouchBackendChoice::NemuIpc),
+                input.as_str(),
             ),
             EmulatorCapability::CaptureFrame => (true, capture.as_str()),
             EmulatorCapability::ApplicationLaunch | EmulatorCapability::ApplicationStop
@@ -2240,9 +2245,12 @@ fn capability_profile(
              "The registered backend does not implement this capability; it must not be executed through this capability claim.")
         };
         // Workflow #463 KB-1: an input that sends the back key alone says which key it sends.
+        // Since 0.12.190 the Nemu input says what it sends through adb.
         let refusal = match (capability, input) {
             (EmulatorCapability::InputKey, TouchBackendChoice::NemuIpc) =>
-                "Implementation selected for the back key alone (back), through the emulator library's key calls on a frame the Runtime captured; a library without those calls sends no key, and every other key is refused before it is sent. Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+                "Implementation selected: one input keyevent through the instance's adb shell, for the back key (back, on a frame the Runtime captured) and every key given by Android's key code; any other spelling is refused before it is sent (nemu_input_capability_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
+            (EmulatorCapability::InputText, TouchBackendChoice::NemuIpc) =>
+                "Implementation selected: one input text through the instance's adb shell, for a text of printable ASCII characters; one with any other character, or with the two characters %s, is refused before it is sent (nemu_input_capability_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
             (EmulatorCapability::InputKey, TouchBackendChoice::AdbShellInput) =>
                 "Implementation selected for the back key alone (back), as one input keyevent KEYCODE_BACK through adb shell; every other key is refused before it is sent (input_key_unsupported). Version, assets, connection and device availability have not been verified. Execution requires the existing Runtime admission and backend checks.",
             // Workflow #515 ACIPB-WIRE: the back key goes the system's way, not ACIPB's session.
@@ -3056,7 +3064,7 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
         })
     }
 
-    /// Workflow #463 KB-1: the key on its step's frame, as the Nemu input presses it.
+    /// Workflow #463 KB-1: the key with its step's context, as the Nemu input takes it.
     fn key_in_frame(
         &mut self,
         witness: &FencedWrite,
@@ -3071,6 +3079,18 @@ impl InputBackend for DeviceRegistryInputDiagnosticBackend {
     fn text(&mut self, witness: &FencedWrite, text: &str) -> DeviceResult<()> {
         self.run(DeviceLocation::InputText, |backend| {
             backend.text(witness, text)
+        })
+    }
+
+    /// Since 0.12.190: the text with its step's context, as the Nemu input takes it.
+    fn text_with_check(
+        &mut self,
+        witness: &FencedWrite,
+        text: &str,
+        context: &actingcommand_device::InputExecutionContext,
+    ) -> DeviceResult<()> {
+        self.run(DeviceLocation::InputText, |backend| {
+            backend.text_with_check(witness, text, context)
         })
     }
 

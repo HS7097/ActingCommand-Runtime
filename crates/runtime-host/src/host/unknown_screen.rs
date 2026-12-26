@@ -1432,7 +1432,7 @@ impl RuntimeContainedTask<'_> {
     /// The one place anything is sent: `press`, by `gesture`, on the frame taken last, of a screen of
     /// `digest`. It is recorded, and `after_press_ms` waited out; or the handling's answer where the
     /// device's own gate refused it and nothing was sent; or a back key the instance's input answered
-    /// it does not perform (a library without the calls), nothing sent and nothing recorded here, as
+    /// it does not perform (whatever its table says), nothing sent and nothing recorded here, as
     /// where the table of its backends says so (item 36). The screens that follow are seen anew.
     fn press_gesture(
         &mut self,
