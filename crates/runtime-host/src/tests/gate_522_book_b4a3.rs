@@ -250,17 +250,30 @@ struct Bench {
     approved: Cell<bool>,
     writes: Cell<u32>,
     on: Vec<&'static str>,
+    /// Whether the instances are device fakes rather than the fixture simulation, which refuses a
+    /// client's pause, lease and input (`fixture_execution_scope_forbidden`).
+    physical: bool,
     host: RuntimeHost,
 }
 
 impl Bench {
     // A bench of `catalog` whose switch is on for the instances `on`, written in the configuration.
     fn new(catalog: &CatalogSources, on: &[&'static str]) -> Self {
-        Self::of(catalog, on, None)
+        Self::of(catalog, on, None, false)
     }
 
-    // [`Self::new`] with `reader` A's recognition maintenance package.
-    fn of(catalog: &CatalogSources, on: &[&'static str], reader: Option<&[u8]>) -> Self {
+    // [`Self::new`] on device fakes, for what a client does to an instance outside a run.
+    fn physical(catalog: &CatalogSources, on: &[&'static str]) -> Self {
+        Self::of(catalog, on, None, true)
+    }
+
+    // [`Self::new`] with `reader` A's recognition maintenance package, on device fakes if `physical`.
+    fn of(
+        catalog: &CatalogSources,
+        on: &[&'static str],
+        reader: Option<&[u8]>,
+        physical: bool,
+    ) -> Self {
         let root = TempDir::new().expect("tempdir");
         if let Some(reader) = reader {
             fs::write(root.path().join(READER), reader).expect("write the recognition package");
@@ -278,7 +291,7 @@ impl Bench {
             },
         ));
         let ids = [instance_id(), instance_id()];
-        let host = Self::start(&root, &clock, ids, &state, on);
+        let host = Self::start(&root, &clock, ids, &state, on, physical);
         host.activate_policy_catalog(catalog)
             .expect("the fixture catalog");
         Self {
@@ -290,6 +303,7 @@ impl Bench {
             approved: Cell::new(false),
             writes: Cell::new(0),
             on: on.to_vec(),
+            physical,
             host,
         }
     }
@@ -300,6 +314,7 @@ impl Bench {
         ids: [InstanceId; 2],
         state: &Arc<FakeState>,
         on: &[&'static str],
+        physical: bool,
     ) -> RuntimeHost {
         let mut parameters = [A, B]
             .into_iter()
@@ -328,18 +343,17 @@ impl Bench {
             configured =
                 configured.with_recognition_packages(BTreeMap::from([(A.to_owned(), reader)]));
         }
-        RuntimeHost::start(
-            configured,
-            Arc::new(
-                FakeProvider::from_entries([
-                    (A.to_owned(), ids[0], Arc::clone(state)),
-                    (B.to_owned(), ids[1], Arc::new(FakeState::default())),
-                ])
-                .fixture_simulation()
-                .with_vision_provider(Arc::new(TerminalReadings)),
-            ),
-        )
-        .expect("the two-instance host")
+        let provider = FakeProvider::from_entries([
+            (A.to_owned(), ids[0], Arc::clone(state)),
+            (B.to_owned(), ids[1], Arc::new(FakeState::default())),
+        ])
+        .with_vision_provider(Arc::new(TerminalReadings));
+        let provider = if physical {
+            provider
+        } else {
+            provider.fixture_simulation()
+        };
+        RuntimeHost::start(configured, Arc::new(provider)).expect("the two-instance host")
     }
 
     // The same root, instances and clock under another start of the Runtime.
@@ -353,11 +367,12 @@ impl Bench {
             approved,
             writes,
             on,
+            physical,
             host,
         } = self;
         host.close().expect("close the first host");
         clock.advance(1_000);
-        let host = Self::start(&root, &clock, ids, &state, &on);
+        let host = Self::start(&root, &clock, ids, &state, &on, physical);
         Self {
             root,
             clock,
@@ -367,6 +382,7 @@ impl Bench {
             approved,
             writes,
             on,
+            physical,
             host,
         }
     }
@@ -839,6 +855,7 @@ fn book_b4a3_e4_a_stopped_row_is_read_once_and_then_known() {
         &sources(READ_KEY, "less_than"),
         &[A],
         Some(&recognition_package(false)),
+        false,
     );
     let at = bench.advance(1_000);
     let event = bench.read(A, READ_KEY, 40);
@@ -1022,7 +1039,7 @@ fn book_b4a3_e6_a_stop_that_could_not_be_written_counts_as_a_stop() {
 #[test]
 fn book_b4a3_e10_a_stop_outside_a_run_that_could_not_be_written_counts_as_a_stop() {
     for case in ["a pause", "an input"] {
-        let bench = Bench::new(&sources(KEY_A, "greater_than_or_equal"), &[A, B]);
+        let bench = Bench::physical(&sources(KEY_A, "greater_than_or_equal"), &[A, B]);
         let at = bench.advance(1_000);
         let event = bench.read(A, KEY_A, 100);
         bench.read(B, KEY_A, 100);

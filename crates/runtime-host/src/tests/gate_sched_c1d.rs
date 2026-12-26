@@ -559,7 +559,9 @@ fn sched_c1d_h4_a_runtime_that_never_has_an_episode_records_no_fact() {
 const KEPT: &str = "pool.kept";
 
 /// [`capped_sources`] with [`KEPT`], its consumer due at every evaluation, stopped by nothing, and
-/// holding [`KEPT`] to 10: while that pool was not read, the reserve gate refuses it.
+/// holding [`KEPT`] to 10: while that pool was not read, the reserve gate refuses it. Once it is
+/// read the consumer is dispatched, so its yield points are those the fixture manifest binds its
+/// procedure with, as catalog-a's task of H4.
 fn reserved_sources() -> CatalogSources {
     let mut sources = capped_sources();
     let mut tasks: Value = serde_json::from_slice(&sources.tasks.bytes).expect("the tasks");
@@ -588,6 +590,7 @@ fn reserved_sources() -> CatalogSources {
         }
     });
     task["reserves"] = json!([{"pool_id": KEPT, "at_least": 10}]);
+    task["yield_points"] = json!(["after_observation"]);
     sources.tasks.bytes = serde_json::to_vec(&tasks).expect("the tasks' bytes");
     let mut pools: Value = serde_json::from_slice(&sources.pools.bytes).expect("the pools");
     pools["pools"]
