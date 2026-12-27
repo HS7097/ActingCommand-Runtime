@@ -3,20 +3,23 @@
 // Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the gate's judgment by itself, on a
 // machine of the test's own: who counts as the protected adb and who does not, what each request of
 // adb's protocol is, and what becomes of it in each mode; what waits until it is recorded; whose process
-// on adb's own port is ended, and how often.
+// on adb's own port is ended, and how often; and what the program of an external step may ask.
 // No socket is opened and no process is looked at; `tests/relay.rs` and `tests/post.rs` run the gate
 // itself.
 
 use crate::judge::{Gate, Judgment, Mode, Refusal};
+use crate::loans::Narrowed;
 use crate::occupant::{Cleared, Closes, clear};
 use crate::peer::{
     Connection, Digest, Known, Machine, NamedProgram, NotEnded, RunningProcess, Untold, Unusable,
 };
 use crate::record::{KEPT, Said, Times};
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, News, Refused, Rules,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Loan, News, Refused, Rules,
 };
+use actingcommand_contract::adb_lent::STEP_JOBS;
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_host_metrics::LoopbackListener;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
@@ -89,6 +92,9 @@ const INSTALLATIONS: [(&str, u8); 6] = [
 /// What the system says of who listens on a port.
 type Listens = Result<LoopbackListener, u32>;
 
+/// Which external step's job the system says the process that connects is in, as it is when it is asked.
+type InAJob = Arc<Mutex<Result<Option<u32>, u32>>>;
+
 /// A machine of the test's own.
 struct FakeMachine {
     /// Who holds the client's end of the connection, look by look; the last answer stays.
@@ -106,6 +112,9 @@ struct FakeMachine {
     /// What becomes of a process that is ended, and which were.
     ending: Result<(), NotEnded>,
     ended: Mutex<Vec<u32>>,
+    step_job: InAJob,
+    /// adb's list of port forwards; none where it does not come.
+    forwards: Option<&'static str>,
 }
 
 impl Machine for FakeMachine {
@@ -135,6 +144,19 @@ impl Machine for FakeMachine {
             SERVER_PORT => then.map_or(self.listener, |(_, server)| server),
             other => panic!("the port {other} was asked for"),
         }
+    }
+
+    fn step_job(&self, _id: u32) -> Result<Option<u32>, u32> {
+        *self.step_job.lock().expect("the job")
+    }
+
+    fn sees_step_job(&self, job: u32) -> Result<(), u32> {
+        if job == UNSEEN { Err(5) } else { Ok(()) }
+    }
+
+    fn forwards(&self, server_port: u16) -> Option<Vec<u8>> {
+        assert_eq!(server_port, SERVER_PORT);
+        self.forwards.map(|list| list.as_bytes().to_vec())
     }
 
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
@@ -180,6 +202,8 @@ fn machine(owners: &[Option<u32>], processes: &[(u32, &'static str, u64)]) -> Fa
         held: AtomicBool::new(false),
         ending: Ok(()),
         ended: Mutex::default(),
+        step_job: Arc::new(Mutex::new(Ok(None))),
+        forwards: None,
     }
 }
 
@@ -998,6 +1022,18 @@ impl Machine for Crowd {
         Ok(LoopbackListener::Process(0))
     }
 
+    fn step_job(&self, _id: u32) -> Result<Option<u32>, u32> {
+        Ok(None)
+    }
+
+    fn sees_step_job(&self, _job: u32) -> Result<(), u32> {
+        panic!("a step's job was looked for");
+    }
+
+    fn forwards(&self, _server_port: u16) -> Option<Vec<u8>> {
+        panic!("the port forwards were asked for");
+    }
+
     fn resolved(&self, path: &Path) -> Option<PathBuf> {
         Some(path.to_owned())
     }
@@ -1217,6 +1253,241 @@ fn the_rules_are_told_anew_while_the_gate_runs() {
     );
 }
 
+/// The device a step lends in the tests of one, and another of the machine's.
+const LENT: &str = "127.0.0.1:16384";
+const OTHER: &str = "127.0.0.1:16416";
+/// The job of an external step, and one the system does not show the gate.
+const JOB: u32 = 3;
+const UNSEEN: u32 = 5;
+/// The port forwards there are.
+const FORWARDS: &str = "127.0.0.1:16416 tcp:1717 localabstract:tool\n\
+                        127.0.0.1:16384 tcp:1718 localabstract:tool\n";
+
+/// A machine on which the one process that connects runs `image` in the job [`JOB`], as long as the
+/// test does not say otherwise.
+fn in_a_step(image: &'static str) -> (FakeMachine, InAJob) {
+    let machine = FakeMachine {
+        step_job: Arc::new(Mutex::new(Ok(Some(JOB)))),
+        forwards: Some(FORWARDS),
+        ..running(image)
+    };
+    let step_job = Arc::clone(&machine.step_job);
+    (machine, step_job)
+}
+
+fn loan(job: u32, device: Option<&str>) -> Loan {
+    Loan {
+        job,
+        device: device.map(str::to_owned),
+    }
+}
+
+/// A request for `device` that names it.
+fn state_of(device: &str) -> String {
+    format!("host-serial:{device}:get-state")
+}
+
+// Since 0.12.198 (contracts/linear-steps.md, "The adb gate"): a program an external step started has the
+// one device the step lends it, whatever file it runs, the protected adb as another one or a program on no
+// list: that device by its name and behind a choice of it, its rows of a list, and the server's version.
+// Another device, none, the whole server, a restart of its own device and what is not known are refused by
+// the word the adb guard has for it; so it is recorded, without a device's name. A gate that only observes
+// lets it all through but what nobody may, and one that is switched off too; a device that was chosen
+// meanwhile is not the lent one once the gate enforces again.
+#[test]
+fn an_external_steps_program_has_the_lent_device_and_nothing_else() {
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let refused = |refusal| Judgment::Refused(Refusal::Step(refusal));
+    let choice_of = |device: &str| format!("host:transport:{device}");
+    for image in [PROTECTED, OTHER_VERSION, SPEAKER] {
+        let (gate, said) = gate(in_a_step(image).0, Mode::Enforce);
+        let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+        for request in ["host:version".to_owned(), state_of(LENT), choice_of(LENT)] {
+            assert_eq!(
+                judged(&gate, Some(&request)).1,
+                Judgment::Allowed,
+                "{image} {request}"
+            );
+        }
+        for (request, refusal) in [
+            (state_of(OTHER), AdbRefusal::DeviceNotLent),
+            (choice_of(OTHER), AdbRefusal::DeviceNotLent),
+            ("host:transport-any".to_owned(), AdbRefusal::DeviceNotNamed),
+            ("shell:id".to_owned(), AdbRefusal::DeviceNotNamed),
+            ("host:kill".to_owned(), AdbRefusal::CommandNotAllowed),
+            (
+                "host:killforward-all".to_owned(),
+                AdbRefusal::FormNotAllowed,
+            ),
+            ("host:made-up".to_owned(), AdbRefusal::CommandNotAllowed),
+        ] {
+            assert_eq!(
+                judged(&gate, Some(&request)).1,
+                refused(refusal),
+                "{image} {request}"
+            );
+        }
+        assert_eq!(judged(&gate, None).1, Judgment::Refused(Refusal::NoRequest));
+
+        let mut caller = gate.caller(client, ACCEPTED_AT);
+        let choice = choice_of(LENT);
+        gate.judge(&mut caller, Some(choice.as_bytes()));
+        assert!(caller.narrowed().is_none());
+        caller.chose();
+        for (request, expected) in [
+            ("shell:id", Judgment::Allowed),
+            ("root:", refused(AdbRefusal::CommandNotAllowed)),
+            ("host:kill", refused(AdbRefusal::CommandNotAllowed)),
+        ] {
+            let judgment = gate.judge(&mut caller, Some(request.as_bytes())).1;
+            assert_eq!(judgment, expected, "{image} {request}");
+        }
+        gate.judge(&mut caller, Some(b"host:devices"));
+        assert!(
+            matches!(caller.narrowed(), Some(Narrowed::Rows { device }) if device == LENT),
+            "{image}"
+        );
+
+        let (news, _) = gate.news();
+        let News::Refused(first) = &news[0] else {
+            panic!("{news:?}");
+        };
+        assert_eq!(
+            (first.refusal, first.adb_refusal),
+            (
+                AdbGateRefusal::ExternalStep,
+                Some(AdbRefusal::DeviceNotLent)
+            )
+        );
+        for said in heard(&said) {
+            let said = said.to_string();
+            assert!(!said.contains(LENT) && !said.contains(OTHER), "{said}");
+        }
+    }
+
+    let (gate, _) = gate(in_a_step(PROTECTED).0, Mode::Observe);
+    let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    let mut caller = gate.caller(client, ACCEPTED_AT);
+    let choice = choice_of(OTHER);
+    assert_eq!(
+        gate.judge(&mut caller, Some(choice.as_bytes())).1,
+        Judgment::WouldRefuse(Refusal::Step(AdbRefusal::DeviceNotLent))
+    );
+    caller.chose();
+    gate.judge(&mut caller, Some(b"host:devices"));
+    assert!(caller.narrowed().is_none());
+    gate.set_mode(Mode::Off);
+    assert_eq!(
+        gate.judge(&mut caller, Some(choice.as_bytes())).1,
+        Judgment::Allowed
+    );
+    caller.chose();
+    assert_eq!(
+        gate.judge(&mut caller, Some(b"host:kill")).1,
+        refused(AdbRefusal::CommandNotAllowed)
+    );
+    gate.set_mode(Mode::Enforce);
+    assert_eq!(
+        gate.judge(&mut caller, Some(b"shell:id")).1,
+        refused(AdbRefusal::DeviceNotNamed)
+    );
+}
+
+// A loan lasts as long as whoever told it holds on, so that none outlives the step or the Runtime. While
+// the step's job is there and nobody says what is lent, before a loan, after one, and after a Runtime that
+// ended, its programs reach no device, the one they were lent neither, on a connection they had before too;
+// the next loan is the next one's device alone, and while two are said of one job there is none. Once the
+// step is over the same process is a stranger as any other: the protected adb, or a program on no list.
+// Where the system does not say whether a process is a step's, who would pass is refused. A loan without a
+// device lets nothing through, and one of a job the gate cannot tell, or the system does not show, is none.
+#[test]
+fn a_loan_ends_with_whoever_told_it_and_a_step_without_one_reaches_no_device() {
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let untold = Judgment::Refused(Refusal::StepUntold);
+    let not_lent = Judgment::Refused(Refusal::Step(AdbRefusal::DeviceNotLent));
+    let (machine, step_job) = in_a_step(PROTECTED);
+    let (gate, _) = gate(machine, Mode::Enforce);
+    let asked = |device: &str| judged(&gate, Some(&state_of(device))).1;
+    assert_eq!(asked(LENT), untold);
+
+    let first = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    assert_eq!(asked(LENT), Judgment::Allowed);
+    let mut caller = gate.caller(client, ACCEPTED_AT);
+    drop(first);
+    assert_eq!(gate.judge(&mut caller, Some(b"host:version")).1, untold);
+    assert_eq!(asked(LENT), untold);
+    assert_eq!(asked(OTHER), untold);
+
+    let second = gate.lend(loan(JOB, Some(OTHER))).expect("a loan");
+    assert_eq!(asked(LENT), not_lent);
+    assert_eq!(asked(OTHER), Judgment::Allowed);
+    let third = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    assert_eq!(asked(LENT), untold);
+    assert_eq!(asked(OTHER), untold);
+    drop(second);
+    assert_eq!(asked(LENT), Judgment::Allowed);
+    assert_eq!(asked(OTHER), not_lent);
+
+    *step_job.lock().expect("the job") = Ok(None);
+    assert_eq!(asked(LENT), Judgment::Allowed);
+    assert_eq!(asked(OTHER), Judgment::Allowed);
+    *step_job.lock().expect("the job") = Err(5);
+    assert_eq!(
+        asked(LENT),
+        Judgment::Refused(Refusal::Untold(Untold::StepJobs(5)))
+    );
+    *step_job.lock().expect("the job") = Ok(Some(JOB));
+    drop(third);
+
+    let _nothing = gate.lend(loan(JOB, None)).expect("a loan");
+    assert_eq!(asked(LENT), not_lent);
+    assert_eq!(judged(&gate, Some("host:version")).1, not_lent);
+    for (lent, why) in [
+        (loan(STEP_JOBS, Some(LENT)), Answer::NotUnderstood),
+        (loan(JOB, Some("")), Answer::NotUnderstood),
+        (loan(UNSEEN, Some(LENT)), Answer::JobUnseen { os_error: 5 }),
+    ] {
+        assert_eq!(gate.lend(lent).err(), Some(why));
+    }
+}
+
+// The port forwards: one is made only at an end no other device holds, and removed only when the step's
+// own program made it and the lent device holds it; where adb's list does not come nobody can say so.
+#[test]
+fn an_external_step_makes_and_removes_its_own_port_forwards_alone() {
+    let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+    let (gate, _) = gate(in_a_step(SPEAKER).0, Mode::Enforce);
+    let kept = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    let named = |asked: &str| format!("host-serial:{LENT}:{asked}");
+    let asked = |request: &str| judged(&gate, Some(&named(request))).1;
+    let not_lent = Judgment::Refused(Refusal::Step(AdbRefusal::DeviceNotLent));
+
+    assert_eq!(asked("forward:tcp:1717;tcp:1"), not_lent);
+    let mut caller = gate.caller(client, ACCEPTED_AT);
+    let made = named("forward:tcp:1718;tcp:1");
+    assert_eq!(
+        gate.judge(&mut caller, Some(made.as_bytes())).1,
+        Judgment::Allowed
+    );
+    let Some(Narrowed::Forward { loan: of, local }) = caller.narrowed() else {
+        panic!("the forward is noted");
+    };
+    assert_eq!(asked("killforward:tcp:1718"), not_lent);
+    of.upgrade().expect("the loan").note(local);
+    kept.note("tcp:1717".to_owned());
+    assert_eq!(asked("killforward:tcp:1718"), Judgment::Allowed);
+    assert_eq!(asked("killforward:tcp:1717"), not_lent);
+
+    let without_a_list = FakeMachine {
+        forwards: None,
+        ..in_a_step(SPEAKER).0
+    };
+    let (gate, _) = self::gate(without_a_list, Mode::Enforce);
+    let _loan = gate.lend(loan(JOB, Some(LENT))).expect("a loan");
+    let made = named("forward:tcp:1719;tcp:1");
+    assert_eq!(judged(&gate, Some(&made)).1, not_lent);
+}
+
 // What the gate did and what it first refused waits in the order it came until it is recorded: it is
 // said again as long as it is not, what came after it stays, and a program that is refused again for the
 // same reason adds nothing. Past the bound what is new is counted as lost, which is said until that is
@@ -1239,6 +1510,7 @@ fn what_is_to_be_recorded_waits_until_it_is() {
             sha256: Some(Digest([4; 32]).to_string()),
             class,
             refusal,
+            adb_refusal: None,
             at_ms,
         })
     };

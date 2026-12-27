@@ -8,9 +8,10 @@
 use super::*;
 use actingcommand_adb_gate_link::{
     AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedServer, Counted,
-    Counts, KeptGate, Mode, News, Place, Refused, Rules, Status, Trouble,
+    Counts, HeldLoan, KeptGate, Loan, Mode, News, Place, Refused, Rules, Status, Trouble,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::external_adb::AdbRefusal;
 use actingcommand_contract::outcome::{Category, Outcome};
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, PublicEventPayload,
@@ -42,8 +43,38 @@ struct Said {
     asked: usize,
 }
 
+/// The loans the gate goes by now, and which gate it is: one that was started anew knows none.
+#[derive(Default)]
+struct Loans {
+    gate: u32,
+    lent: Vec<Loan>,
+}
+
+/// A loan on the line it was told on.
+struct Told {
+    loan: Loan,
+    gate: u32,
+    loans: Arc<Mutex<Loans>>,
+}
+
+impl HeldLoan for Told {
+    fn stands(&mut self) -> bool {
+        self.loans.lock().expect("the loans").gate == self.gate
+    }
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        let mut loans = self.loans.lock().expect("the loans");
+        if loans.gate == self.gate {
+            loans.lent.retain(|loan| *loan != self.loan);
+        }
+    }
+}
+
 struct FakeGate {
     said: Mutex<Said>,
+    loans: Arc<Mutex<Loans>>,
     /// Where each question is told.
     heard: Option<mpsc::Sender<()>>,
 }
@@ -77,12 +108,25 @@ impl FakeGate {
                 told: Vec::new(),
                 asked: 0,
             }),
+            loans: Arc::default(),
             heard: None,
         }
     }
 
     fn said(&self) -> std::sync::MutexGuard<'_, Said> {
         self.said.lock().expect("the gate")
+    }
+
+    /// The loans the gate goes by now.
+    fn lent(&self) -> Vec<Loan> {
+        self.loans.lock().expect("the loans").lent.clone()
+    }
+
+    /// Another gate stands in place of this one from now on.
+    fn started_anew(&self) {
+        let mut loans = self.loans.lock().expect("the loans");
+        loans.gate += 1;
+        loans.lent.clear();
     }
 }
 
@@ -120,6 +164,19 @@ impl KeptGate for FakeGate {
             other => panic!("the Runtime asks no gate {other:?}"),
         }
         Ok(Answer::Status(Box::new(said.status.clone())))
+    }
+
+    fn lend(&self, loan: &Loan) -> Result<Box<dyn HeldLoan>, Trouble> {
+        if let Some(trouble) = self.said().trouble {
+            return Err(Trouble::of(trouble));
+        }
+        let mut loans = self.loans.lock().expect("the loans");
+        loans.lent.push(loan.clone());
+        Ok(Box::new(Told {
+            loan: loan.clone(),
+            gate: loans.gate,
+            loans: Arc::clone(&self.loans),
+        }))
     }
 }
 
@@ -344,6 +401,7 @@ fn first_refusal(path: &str, byte: u8) -> News {
         sha256: Some(format!("{byte:02x}").repeat(32)),
         class: AdbRequestClass::Server,
         refusal: AdbGateRefusal::NotListed,
+        adb_refusal: None,
         at_ms: 1_001,
     })
 }
@@ -503,6 +561,7 @@ fn what_the_gate_did_and_first_refused_is_recorded_once() {
         sha256: Some("04".repeat(32)),
         class: AdbRequestClass::WholeServer,
         refusal: AdbGateRefusal::WholeServer,
+        adb_refusal: None,
         at_ms: 1_005,
     });
     {
@@ -895,6 +954,126 @@ fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
     assert_eq!(rows(&without), None);
     assert!(without.recorded().is_empty());
     without.close();
+}
+
+// Since 0.12.198 (contracts/linear-steps.md, "The adb gate"): the gate goes by the job and the device of
+// an external step while the step runs, by those of two while two run, and of none once they ended. A gate
+// that was started anew meanwhile knows none and is told at the very next tick, once. One that does not
+// answer as the step begins is said with why and stops nothing, and is told as soon as it answers.
+#[test]
+fn an_external_step_is_known_to_the_gate_for_as_long_as_it_runs() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let loan = |job| Loan {
+        job,
+        device: Some("127.0.0.1:16384".to_owned()),
+    };
+    let step = |job, during: &dyn Fn(Option<AdbGateTrouble>)| {
+        runtime
+            .host
+            .lend_at_gate_for_test(loan(job), during)
+            .expect("a step");
+    };
+    step(3, &|trouble| {
+        assert_eq!(trouble, None);
+        assert_eq!(gate.lent(), [loan(3)]);
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(3)], "it is told once");
+        gate.started_anew();
+        assert!(gate.lent().is_empty());
+        runtime.tick();
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(3)]);
+        step(4, &|_| assert_eq!(gate.lent(), [loan(3), loan(4)]));
+        assert_eq!(gate.lent(), [loan(3)]);
+    });
+    assert!(gate.lent().is_empty());
+
+    gate.said().trouble = Some(AdbGateTrouble::Silent);
+    step(5, &|trouble| {
+        assert_eq!(trouble, Some(AdbGateTrouble::Silent));
+        runtime.tick();
+        assert!(gate.lent().is_empty());
+        gate.said().trouble = None;
+        runtime.tick();
+        assert_eq!(gate.lent(), [loan(5)]);
+    });
+    runtime.tick();
+    assert!(gate.lent().is_empty());
+    runtime.close();
+}
+
+// What an external step's program was refused is recorded with what the step does not lend it, in the adb
+// guard's words, each of them once: in the warning, in the count of an hour later and in the fact's row.
+#[test]
+fn what_a_step_does_not_lend_is_recorded_in_the_guards_words() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let words = [AdbRefusal::DeviceNotLent, AdbRefusal::CommandNotAllowed];
+    let sha256 = "04".repeat(32);
+    {
+        let mut said = gate.said();
+        said.news = words
+            .map(|word| {
+                News::Refused(Refused {
+                    program: Some(PathBuf::from(SPEAKER)),
+                    sha256: Some(sha256.clone()),
+                    class: AdbRequestClass::Choice,
+                    refusal: AdbGateRefusal::ExternalStep,
+                    adb_refusal: Some(word),
+                    at_ms: 1_001,
+                })
+            })
+            .to_vec();
+        said.rows = words
+            .map(|word| Counted {
+                refusal: Some(AdbGateRefusal::ExternalStep),
+                adb_refusal: Some(word),
+                ..counted(SPEAKER, 4, false, 2)
+            })
+            .to_vec();
+    }
+    runtime.tick();
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    let mut recorded = runtime
+        .recorded()
+        .iter()
+        .map(|(_, outcome)| {
+            assert_eq!(
+                outcome.value("adb_gate_refusal"),
+                Some(&json!("external_step"))
+            );
+            (
+                outcome.code().as_str().to_owned(),
+                outcome.value("adb_refusal").cloned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    recorded.sort_by_key(|(code, word)| (code.clone(), word.as_ref().map(Value::to_string)));
+    let told = |code: &str, word: &str| (code.to_owned(), Some(json!(word)));
+    assert_eq!(
+        recorded,
+        [
+            told("adb_gate_program_refused", "command_not_allowed"),
+            told("adb_gate_program_refused", "device_not_lent"),
+            told("adb_gate_refusals_counted", "command_not_allowed"),
+            told("adb_gate_refusals_counted", "device_not_lent"),
+        ]
+    );
+    let shown = runtime
+        .rows()
+        .1
+        .iter()
+        .map(|row| row["adb_refusal"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(shown.len(), 2);
+    for word in words {
+        assert!(shown.contains(&text(word.as_str())), "{shown:?}");
+    }
+    runtime.close();
 }
 
 // The watch runs on a thread of its own once the Runtime starts it, asks the gate without being told to,
