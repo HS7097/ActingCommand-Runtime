@@ -252,7 +252,8 @@ naming this file.
   file; absent or false answers its text. `ac_frame` always writes the frame there and answers the
   file. `ac_report_export` (Workflow #467 RPT-1) always writes its problem report archive there,
   `problem-report-<YYYYMMDD-HHMMSS>Z-<8 hex>.zip`, and answers its `path`, `sha256` and `size`
-  (`contracts/problem-report.md`). None of them takes `out`: the server gives its own directory.
+  (`contracts/problem-report.md`); with `view` `run` and `id` it holds that one run. None of them
+  takes `out`: the server gives its own directory.
 - A file that cannot be written is `material_export_failed`; on a child's overflow and on a rescue
   tool's header (section 5; Workflow #434 PP-1) it is the first warning instead, and the answer
   has no `export`: the header's parts are all of the answer there is, and a header that does not

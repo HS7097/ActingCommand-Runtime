@@ -7,10 +7,11 @@
 // - `rpt1_report_export_is_the_tables_row_and_the_placeholder_is_gone`: the words are no command
 //   of actinglab's own (not a group of its dispatch, not in the inventory
 //   `ratchet/actinglab_commands.json`, not among the help's own commands) and the row's slice is
-//   built; `main`'s route gives them to the module, whose words read the row's parameters; the
-//   placeholder's `--last-error` is refused by name before anything is read or written; an output
-//   inside the state root is refused before the Runtime is reached; without a Runtime the row
-//   answers the client's failure and writes nothing.
+//   built; `main`'s route gives them to the module, whose words read the row's parameters (since
+//   RPT-2 the view `run` and its `--id` too); the placeholder's `--last-error` is refused by name
+//   before anything is read or written; an output inside the state root is refused before the
+//   Runtime is reached; without a Runtime the row answers the client's failure and writes
+//   nothing.
 // No Runtime, no device: an isolated environment whose Runtime state root does not exist.
 
 use super::env_lock;
@@ -99,6 +100,24 @@ fn rpt1_report_export_is_the_tables_row_and_the_placeholder_is_gone() {
             "max_runs": 3,
             "since": "48h",
         })
+    );
+    // Workflow #467 RPT-2: one run by its id.
+    let run = "run_0123456789abcdef0123456789abcdef";
+    let line = [
+        "report",
+        "export",
+        "--view",
+        "run",
+        "--id",
+        run,
+        "--out",
+        out.as_str(),
+    ];
+    let call = words::parse(table, &owned(&line))
+        .unwrap_or_else(|outcome| panic!("{line:?} is read: {outcome}"));
+    assert_eq!(
+        Value::Object(call.params),
+        json!({"view": "run", "id": run, "out": out})
     );
 
     // The placeholder's switch is refused by name, before anything is read or written.

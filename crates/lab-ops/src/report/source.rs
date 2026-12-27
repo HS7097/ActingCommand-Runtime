@@ -6,9 +6,9 @@
 //! `run evidence`, `events` and `material`. Every read names a request id, or an instance with
 //! the report's window (Workflow #467 RPT-2: the view `run` names its run, by its request id or
 //! its run id, and never a window); none reads without one. No method writes, captures, pins or
-//! confirms anything: the trait has no such method. Fix round 1: a read that answers nothing says why
-//! ([`Missed`], vocabulary `report_part_reason`), and a listing or a search that stopped before
-//! its end says so ([`Listed::cut`], [`Errors::stopped`]).
+//! confirms anything: the trait has no such method. Fix round 1: a read that answers nothing says
+//! why ([`Missed`], vocabulary `report_part_reason`), and a listing or a search that stopped
+//! before its end says so ([`Listed::cut`], [`Errors::stopped`]).
 
 use super::READ_STEP;
 use crate::cli_line;

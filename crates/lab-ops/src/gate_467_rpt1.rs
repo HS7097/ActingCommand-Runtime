@@ -92,6 +92,22 @@
 //!   `an`, `and`, `plan` and `values` are whole in a message and its `Users` folder's segment is
 //!   replaced, once and doubly escaped; with the user `val`, `val` alone is replaced and `values`
 //!   is not (item 2).
+//!
+//! Workflow #467 RPT-2, the view `run`, adapting the row's test (its parameter `id`, its two views)
+//! and the reads' code (the named run's read), and five new tests:
+//! - `rpt2_a_run_that_succeeded_is_exported_by_its_id`: the archive of a run that ended normally:
+//!   its own parts alone, the page with its last step, scores, display line and frames, the view
+//!   and no window in the manifest, the summary's data and the answer; `no_frames` and the size
+//!   bound hold.
+//! - `rpt2_a_failed_run_is_written_as_the_errors_view_writes_it`: every entry of a failed run, by
+//!   either id, is the errors view's of the same run byte for byte, and so is its summary row.
+//! - `rpt2_an_unknown_run_and_a_run_whose_evidence_is_gone_answer_apart`: an id no run has is
+//!   `run_unknown`, nothing else read and nothing written; a run whose frames and stream were
+//!   removed is written, each part that is gone named.
+//! - `rpt2_every_read_of_the_view_run_names_the_run`: the reads in order, none of an instance or a
+//!   window.
+//! - `rpt2_a_parameter_of_the_other_view_is_refused_by_name`: through the row, each parameter the
+//!   view asked for does not take, and the id absent or no id, before the Runtime is reached.
 
 use crate::code_lookup::{self, Answer, Query};
 use crate::codes::{
@@ -105,8 +121,8 @@ use crate::events::{CursorBinding, EventPages};
 use crate::front::Connection;
 use crate::material_export::MAX_EXPORT_BYTES;
 use crate::report::{
-    self, DisplayFacts, Errors, Exported, Geometry, Installed, Instance, Listed, Mask, Missed,
-    PageVerdict, Recognition, Request, RunRow, Source, TargetVerdict, Which, Window,
+    self, DisplayFacts, Errors, ErrorsAsked, Exported, Geometry, Installed, Instance, Listed, Mask,
+    Missed, PageVerdict, Recognition, Request, RunRow, Source, TargetVerdict, View, Which, Window,
 };
 use crate::run_evidence::{Evidence, StepDetail, StepEvidence};
 use crate::table::{
@@ -319,6 +335,16 @@ impl Source for Fake {
                 id: None,
             })
             .collect())
+    }
+
+    fn named(&self, id: &str) -> Result<RunRow, Outcome> {
+        self.note(format!("named {id}"));
+        self.runs
+            .iter()
+            .map(|run| &run.row)
+            .find(|row| row.request_id == id || row.run_id.as_deref() == Some(id))
+            .cloned()
+            .ok_or_else(|| Outcome::new(ActingctlCode::RunUnknown).run_state(RunState::NotFound))
     }
 
     fn runs(
@@ -821,14 +847,20 @@ fn versions() -> Installed {
     }
 }
 
+/// The view `errors` of `instance`, or of every one, a day back.
+fn asked_of(instance: Option<&str>) -> View {
+    View::Errors(ErrorsAsked {
+        instance: instance.map(str::to_owned),
+        window: day(),
+        max_runs: 5,
+    })
+}
+
 fn asked(out: &Path, frames: bool, max_bytes: u64) -> Request {
     Request {
-        instance: None,
+        view: asked_of(None),
         out: out.to_path_buf(),
-        since_unix_ms: SINCE,
-        until_unix_ms: None,
         now_unix_ms: NOW,
-        max_runs: 5,
         max_bytes,
         frames,
     }
@@ -1610,9 +1642,11 @@ fn rpt1_the_report_only_reads_and_confirms_no_evidence() {
     // Workflow #468 S5: the two more an instance's run listing has, its asks of the run index
     // (`run_index`'s two reads of a `QueryRuns` page): the first page of the listing, which decides
     // whether the index answers it or the listing above does, and each later page while the
-    // index's rows are fewer than the listing's limit.
+    // index's rows are fewer than the listing's limit. Workflow #467 RPT-2: the run the view `run`
+    // names, by its id (`named_run_status`, the status read of `run show`).
     let reaching = [
         "self.client.status(",
+        "self.client.named_run_status(",
         "self.client.list_contained_runs(",
         "self.client.visit_events(",
         "errors_view(self.client,",
@@ -1876,7 +1910,7 @@ fn rpt1_every_read_names_a_request_or_an_instance_and_the_window() {
     let folder = TempDir::new().expect("a temporary folder");
     let source = fake(64, 0);
     let named = Request {
-        instance: Some("beta".to_owned()),
+        view: asked_of(Some("beta")),
         ..asked(folder.path(), true, default_bound())
     };
     let exported = export_from(&source, &named, &versions());
@@ -1932,8 +1966,15 @@ fn rpt1_the_tables_row_report_export() {
     assert_eq!(param(row, "instance").value_type, ParamType::Instance);
     assert_eq!(
         param(row, "view").value_type,
-        ParamType::Enum(vec![report::VIEW_ERRORS.to_owned()])
+        ParamType::Enum(vec![
+            report::VIEW_ERRORS.to_owned(),
+            report::VIEW_RUN.to_owned()
+        ])
     );
+    // Workflow #467 RPT-2: the view `run`'s run, named as `run show` names it, required by that view
+    // alone.
+    assert_eq!(param(row, "id").value_type, ParamType::RunRef);
+    assert!(!param(row, "id").required);
     assert_eq!(param(row, "out").value_type, ParamType::Dir);
     assert_eq!(
         param(row, "out").required_in,
@@ -2556,6 +2597,10 @@ impl Source for Searched<'_> {
             .collect())
     }
 
+    fn named(&self, id: &str) -> Result<RunRow, Outcome> {
+        self.fake.named(id)
+    }
+
     fn runs(
         &self,
         instance: &Instance,
@@ -3115,4 +3160,395 @@ fn rpt1_fix3_a_name_of_one_or_two_characters_is_replaced_in_a_path_only() {
     let mut alone = json!({"message": "val read the values"});
     val.value(&mut alone);
     assert_eq!(alone, json!({"message": "<user> read the values"}));
+}
+
+// ---- Workflow #467 RPT-2: the view `run`
+
+/// A request_id and a run_id as the Runtime spells them, which no made-up run has.
+const REQUEST: &str = "request_0123456789abcdef0123456789abcdef";
+const RUN: &str = "run_0123456789abcdef0123456789abcdef";
+
+/// The view `run` of the run `id` names.
+fn asked_run(out: &Path, id: &str, frames: bool, max_bytes: u64) -> Request {
+    Request {
+        view: View::Run(id.to_owned()),
+        ..asked(out, frames, max_bytes)
+    }
+}
+
+/// [`fake`], its run A ended normally: no step of it failed.
+fn succeeded_fake() -> Fake {
+    let mut source = fake(64, 0);
+    let run = &mut source.runs[0];
+    run.row.state = RunState::Succeeded;
+    run.row.ended_with = None;
+    for step in &mut run.steps {
+        step.failed = false;
+    }
+    source
+}
+
+#[test]
+fn rpt2_a_run_that_succeeded_is_exported_by_its_id() {
+    let folder = TempDir::new().expect("a temporary folder");
+    let source = succeeded_fake();
+    let exported = export_from(
+        &source,
+        &asked_run(folder.path(), "req-a", true, default_bound()),
+        &versions(),
+    );
+    let entries = archive_entries(&exported.path);
+    // The run's own parts, and nothing of its instance or of another run.
+    assert_eq!(
+        names(&entries),
+        [
+            "report/SUMMARY.md",
+            "report/manifest.json",
+            "report/summary.json",
+            "report/versions.json",
+            "report/runs/run-a/run.json",
+            "report/runs/run-a/steps.json",
+            "report/runs/run-a/scores.json",
+            "report/runs/run-a/geometry.json",
+            "report/runs/run-a/overlay-excerpt.jsonl",
+            "report/runs/run-a/frames/41-decided.png",
+            "report/runs/run-a/frames/47-step-last.png",
+            "report/runs/run-a/frames/52-run-last.png",
+        ]
+    );
+    assert!(exported.warnings.is_empty(), "{:?}", exported.warnings);
+
+    // The page: the view and its run, how it ended, its last step with the page, the targets'
+    // scores against their thresholds, the display line and the frames; no listing, no errors
+    // view and no word that it failed.
+    let summary = text(&entries, "report/SUMMARY.md");
+    assert!(
+        summary.starts_with(
+            "# Problem report / 问题报告\n\nView / 视图: run · instances / 实例: alpha · run / 运行: \
+             req-a · Runtime online / Runtime 在运行 · frames: included / 带截图\n\n"
+        ),
+        "{summary}"
+    );
+    for line in [
+        "## Runs / 运行: the one asked for / 指定的这一趟\n",
+        "| 1 | alpha | succeeded | neutral.collect |  | menu | 2026-11-14 23:00:00Z |",
+        "## Run 1 / 运行 1: run-a (req-a)",
+        "- Ended / 结束: succeeded\n",
+        "- Step / 步骤: 1 (started on page `menu`; the run started on page `start`)",
+        "- Last page recognised / 最后识别的页: `menu`",
+        "- Display / 显示: device 1920×1080, package 1280×720, scale 3/2, recognition on the \
+         reduced frame",
+        "| confirm_button | template | no | 0.620 | 0.740 | 0.850 | -0.230 | 2 |  |",
+        "- Frames / 截图: runs/run-a/frames/41-decided.png, runs/run-a/frames/47-step-last.png, \
+         runs/run-a/frames/52-run-last.png",
+    ] {
+        assert!(summary.contains(line), "{line}\n{summary}");
+    }
+    for absent in [
+        "failed or unfinished",
+        "Listing of",
+        "Errors view",
+        "before 1",
+    ] {
+        assert!(!summary.contains(absent), "{absent}\n{summary}");
+    }
+
+    // The manifest, the summary's data and the answer say the view, and that it has no window.
+    let manifest = document(&entries, "report/manifest.json");
+    let data = document(&entries, "report/summary.json");
+    let answer = report::line(&exported)
+        .line
+        .unwrap_or_else(|text| panic!("the answer is a line: {text}"));
+    for said in [&manifest, &data, &answer] {
+        assert_eq!(said["view"], report::VIEW_RUN, "{said}");
+        assert_eq!(said["window"], Value::Null, "{said}");
+        assert_eq!(said["instances"], json!(["alpha"]), "{said}");
+        assert!(
+            said["not_in_this_report_yet"]
+                .as_array()
+                .expect("what is not in it yet")
+                .contains(&json!({
+                    "part": "the view package (successes included)",
+                    "slice": "RPT-2",
+                })),
+            "{said}"
+        );
+    }
+    assert_eq!(manifest["max_runs"], Value::Null, "{manifest}");
+    assert_eq!(data["listings"], json!([]), "{data}");
+    assert_eq!(data["errors"], json!([]), "{data}");
+    assert_eq!(data["succeeded_before_newest"], Value::Null, "{data}");
+    assert_eq!(
+        answer["runs"],
+        json!([{
+            "request_id": "req-a",
+            "run_id": "run-a",
+            "alias": "alpha",
+            "state": "succeeded",
+            "package": "neutral.collect",
+        }]),
+        "{answer}"
+    );
+    assert_eq!(answer["frames"], 3, "{answer}");
+
+    // `no_frames` and the size bound hold here too.
+    let folder = TempDir::new().expect("a temporary folder");
+    let without = export_from(
+        &source,
+        &asked_run(folder.path(), "req-a", false, default_bound()),
+        &versions(),
+    );
+    assert_eq!(without.frames, 0);
+    for (name, bytes) in archive_entries(&without.path) {
+        assert!(
+            !name.ends_with(".png") && !String::from_utf8_lossy(&bytes).contains("Welcome back"),
+            "{name}"
+        );
+    }
+    let folder = TempDir::new().expect("a temporary folder");
+    let bounded = export_from(
+        &source,
+        &asked_run(folder.path(), "req-a", true, 1024),
+        &versions(),
+    );
+    assert!(!bounded.within_bound);
+    assert_eq!(
+        bounded
+            .left_out
+            .iter()
+            .map(|left| left["file"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        [
+            "runs/run-a/frames/52-run-last.png",
+            "runs/run-a/frames/47-step-last.png",
+            "runs/run-a/frames/41-decided.png",
+            "runs/run-a/overlay-excerpt.jsonl",
+        ]
+    );
+}
+
+#[test]
+fn rpt2_a_failed_run_is_written_as_the_errors_view_writes_it() {
+    let folder = TempDir::new().expect("a temporary folder");
+    let listed = export_from(
+        &fake(64, 0),
+        &asked(folder.path(), true, default_bound()),
+        &versions(),
+    );
+    let listed = archive_entries(&listed.path);
+    let of_run = |entries: &[(String, Vec<u8>)], dir: &str| {
+        entries
+            .iter()
+            .filter(|(name, _)| name.starts_with(dir))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let every = document(&listed, "report/summary.json");
+    // Run A by its request id and by its run id, run B by its run id: the same entries, byte for
+    // byte, and the same row of the summary's data.
+    for (id, dir, place) in [
+        ("req-a", "report/runs/run-a/", 0),
+        ("run-a", "report/runs/run-a/", 0),
+        ("run-b", "report/runs/run-b/", 1),
+    ] {
+        let folder = TempDir::new().expect("a temporary folder");
+        let one = export_from(
+            &fake(64, 0),
+            &asked_run(folder.path(), id, true, default_bound()),
+            &versions(),
+        );
+        let entries = archive_entries(&one.path);
+        let expected = of_run(&listed, dir);
+        assert!(expected.len() > 5, "setup: {id}: {:?}", names(&expected));
+        assert_eq!(of_run(&entries, dir), expected, "{id}");
+        let data = document(&entries, "report/summary.json");
+        assert_eq!(data["runs"], json!([every["runs"][place]]), "{id}");
+    }
+}
+
+#[test]
+fn rpt2_an_unknown_run_and_a_run_whose_evidence_is_gone_answer_apart() {
+    // No run has the id: its own code, nothing else is read and nothing is written.
+    let folder = TempDir::new().expect("a temporary folder");
+    let out = folder.path().join("reports");
+    let source = fake(64, 0);
+    let unknown = report::export(
+        &source,
+        &asked_run(&out, "req-z", true, default_bound()),
+        &versions(),
+        &mask(),
+    )
+    .expect_err("no run has this id");
+    assert!(unknown.is(ActingctlCode::RunUnknown), "{unknown}");
+    assert_eq!(source.reads(), ["named req-z"]);
+    assert!(!out.exists());
+
+    // The cleaner removed the run's frames and its diagnostic stream: the report is written from
+    // what the ledger holds, each part that is gone named with the read's own outcome.
+    let mut source = succeeded_fake();
+    source.materials.clear();
+    let exported = export_from(
+        &source,
+        &asked_run(&out, "run-a", true, default_bound()),
+        &versions(),
+    );
+    assert_eq!(exported.frames, 0);
+    for (part, file) in [
+        (ReportPart::RunExcerpt, "runs/run-a/overlay-excerpt.jsonl"),
+        (ReportPart::Frame, "runs/run-a/frames/41-decided.png"),
+        (ReportPart::Frame, "runs/run-a/frames/47-step-last.png"),
+        (ReportPart::Frame, "runs/run-a/frames/52-run-last.png"),
+    ] {
+        let warning = missing_part(
+            &exported,
+            part,
+            ReportPartReason::RuntimeRefused,
+            "file",
+            file,
+        );
+        assert_eq!(warning.value("request_id"), Some(&json!("req-a")));
+        assert_eq!(warning.causes().len(), 1, "{warning}");
+    }
+    assert_eq!(exported.warnings.len(), 4, "{:?}", exported.warnings);
+    let entries = archive_entries(&exported.path);
+    let steps = document(&entries, "report/runs/run-a/steps.json");
+    assert_eq!(steps["steps"].as_array().map(Vec::len), Some(2), "{steps}");
+    let scores = document(&entries, "report/runs/run-a/scores.json");
+    assert_eq!(scores["scores"]["from"], "recognition", "{scores}");
+}
+
+#[test]
+fn rpt2_every_read_of_the_view_run_names_the_run() {
+    let folder = TempDir::new().expect("a temporary folder");
+    let source = fake(64, 0);
+    export_from(
+        &source,
+        &asked_run(folder.path(), "run-a", true, default_bound()),
+        &versions(),
+    );
+    let stream = report::MAX_STREAM_BYTES;
+    let frame_bound = MAX_EXPORT_BYTES as u64;
+    // No instance, no listing, no errors view and no window: the run by its id, then its reads by
+    // its request id and its materials by their references.
+    assert_eq!(
+        source.reads(),
+        [
+            "named run-a".to_owned(),
+            "run req-a".to_owned(),
+            "evidence req-a".to_owned(),
+            "geometry req-a".to_owned(),
+            "recognitions req-a 40 None".to_owned(),
+            format!("material {A_STREAM} {stream}"),
+            format!("material {A_DECIDED} {frame_bound}"),
+            format!("material {A_STEP_LAST} {frame_bound}"),
+            format!("material {A_RUN_LAST} {frame_bound}"),
+        ]
+    );
+}
+
+#[test]
+fn rpt2_a_parameter_of_the_other_view_is_refused_by_name() {
+    // Through the row, before the Runtime is reached (no Runtime runs on this state root).
+    let folder = TempDir::new().expect("a temporary folder");
+    let root = folder.path().join("ActingCommand");
+    let state_root = folder.path().join("state");
+    fs::create_dir_all(&root).expect("the installation root");
+    fs::create_dir_all(&state_root).expect("the state root");
+    let table = operation_table().unwrap_or_else(|outcome| panic!("the table reads: {outcome}"));
+    let operation = table
+        .operation(report::ROW)
+        .unwrap_or_else(|| panic!("the table has the row {}", report::ROW));
+    let place = || Place {
+        state_root: Ok(state_root.clone()),
+        root: Some(root.clone()),
+    };
+    let caller = Caller {
+        place: &place,
+        unlocated: "the state root is not located",
+        connection: Connection::per_call(),
+        budget: None,
+        cursor: CursorBinding::fresh(),
+    };
+    let answered = |out: &Path, given: Value| {
+        let Value::Object(mut params) = given else {
+            panic!("the parameters are an object");
+        };
+        params.insert("out".to_owned(), json!(out.display().to_string()));
+        let exit = core_ops::answer(operation, &params, &caller);
+        let line = exit.line.expect("a line");
+        assert_eq!(exit.code, 1, "{line}");
+        line["outcome"].clone()
+    };
+    let out = folder.path().join("reports");
+    for (given, argument, problem) in [
+        // What chooses the runs of the view `errors`, beside the view `run`.
+        (
+            json!({"view": "run", "id": REQUEST, "instance": "alpha"}),
+            "--instance",
+            "conflicting",
+        ),
+        (
+            json!({"view": "run", "id": REQUEST, "since": "1h"}),
+            "--since",
+            "conflicting",
+        ),
+        (
+            json!({"view": "run", "id": REQUEST, "until_unix_ms": NOW}),
+            "--until-unix-ms",
+            "conflicting",
+        ),
+        (
+            json!({"view": "run", "id": REQUEST, "max_runs": 5}),
+            "--max-runs",
+            "conflicting",
+        ),
+        // The view `run` without its run, and with text that is no id.
+        (json!({"view": "run"}), "--id", "required"),
+        (
+            json!({"view": "run", "id": "neutral"}),
+            "--id",
+            "not_recognised",
+        ),
+        // The view `errors`, named or by default, with a run.
+        (
+            json!({"view": "errors", "id": REQUEST}),
+            "--id",
+            "conflicting",
+        ),
+        (json!({"id": RUN}), "--id", "conflicting"),
+        // A view that is none.
+        (json!({"view": "package"}), "--view", "not_recognised"),
+    ] {
+        let outcome = answered(&out, given.clone());
+        assert_eq!(
+            outcome["code"],
+            ActingctlCode::ActingctlUsageInvalid.as_str(),
+            "{given}: {outcome}"
+        );
+        assert_eq!(
+            (
+                &outcome["values"]["argument"],
+                &outcome["values"]["argument_problem"]
+            ),
+            (&json!(argument), &json!(problem)),
+            "{given}: {outcome}"
+        );
+    }
+    assert!(!out.exists());
+
+    // The view `run` by either id, with the parameters both views take, passes them all: the
+    // output inside the installation root is what is refused.
+    let inside = root.join("reports");
+    for id in [REQUEST, RUN] {
+        let outcome = answered(
+            &inside,
+            json!({"view": "run", "id": id, "max_mib": 8, "no_frames": true}),
+        );
+        assert_eq!(
+            outcome["code"],
+            ActingctlCode::ReportOutputRefused.as_str(),
+            "{id}: {outcome}"
+        );
+    }
+    assert!(!inside.exists());
 }
