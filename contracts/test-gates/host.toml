@@ -4443,6 +4443,15 @@ tests = [
 ]
 incident = ["LIVE-VIEW-PROBE"]
 
+# gate_live_view_run (surface): the console's live view, the run a frame is of (since 0.12.198; runtime-client 45; contracts/live-view-surface.md, "Layout v1", run_id and frame_id), one process, no clock: a slot gives back the run and the frame its frame names, each the text the ledger's records spell, and a later frame in the same slot that names neither leaves nothing of them (s1); the bytes a Runtime before 0.12.198 leaves zero read as no run and no frame, and a text cut short or another kind's identifier is reported, never read as one (s2). Adapted: the frames gate_live_view_s1, gate_live_view_probe and the Lab's gate_live_view_probe write name neither
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-live-view-surface::lib::gate_live_view_run::live_run_s1_a_slot_names_its_frames_run_and_frame_and_none_of_the_frame_before",
+    "actingcommand-live-view-surface::lib::gate_live_view_run::live_run_s2_zero_bytes_name_nothing_and_bytes_of_no_identifier_are_reported",
+]
+incident = ["live view run"]
+
 # Workflow #407 GPU-1 C (0.12.44; register §1.286; brief rd-1031/perf-407/brief-gpu1c.md; design rd-1031/perf-407/design-gpu1.md §2.4, §6.2 and §7 row C): the task diagnostic's post-admission OCR row of a DirectML request records requested_provider directml and resolved_provider directml, or cpu after a whole-model fallback, with the evidence's flags as they are (fallback not forbidden, observed) and no CUDA member, and the row round-trips in the ledger's existing free-text members (ledger 7)
 [[gate]]
 coverage = "Y"
@@ -8392,6 +8401,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_live_first_frame::lff_h2_the_display_turned_after_the_first_frame_drops_none",
 ]
 incident = ["live view first frame"]
+
+# gate_live_view_run (host): the console's live view and the run on its device (since 0.12.198; runtime-client 45; contracts/live-view.md, "The words of a view"; contracts/live-view-surface.md, "Layout v1"), on gate_live_view_s2's fake device and manual clock, read through the surface's reader (Windows only): a view of a device a run holds is following_work with until_unix_ms, the run's host deadline as its answer names it, in the status and in the header, the same after the clock moved on, and none before the run and after it (a); the slot of a run's frame names the run and the frame its capture.completed links, the slot of an observation's names its own frame and no run (b)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_live_view_run::live_run_a_a_view_that_follows_a_run_says_the_runs_host_deadline",
+    "actingcommand-runtime-host::lib::tests::gate_live_view_run::live_run_b_a_slot_names_the_run_and_the_frame_the_ledger_holds",
+]
+incident = ["live view run"]
 
 # gate_fg_gate_removed (0.12.185; the owner's decision of 12-24; the coordinator's rulings of 12-25 on the foreground gate; contracts/application-lifecycle.md, "The foreground gate"; no new code, no ledger word, no configuration key, no interface revision), in the place of Workflow #515 FREE-TOUCH's row: no input of an emulator or an Android handset is refused by what is in front, and none reads it, on a fake device that counts each foreground and each window focus query. An emulator with another application in front sends a tap, a long tap, a swipe, two drags and the back key, each with one intent and one commit, no command.rejected, the front never read (s1). An Android handset whose default display's focus is another package's window, a system window, nothing, no block of it or a read that would fail sends a tap and the back key each time, neither the front nor the focus read (s2). With adb answering nothing a tap is sent, device.connected, application.foreground and task.page stay and the instance is not fenced (s3). (s4), a Lab tap while the application does not run, is hs5_a_lab_tap_before_the_application_runs_is_sent_and_recorded_performed, in HS-5e's row. A scheduled run whose one tap leaves a screen its package does not know, another application in front throughout, ends with the arrival wait's own code (contained_task_step_unconfirmed), and the shipped trigger item pack_logic starts one ladder for it (s5). The switch before a run writes application.foreground: the instance's own package when it changed and nothing when it did not, another one read in front and, once the startup run succeeded, the instance's own again, not after a startup run that failed (gate_mapp2b's s6); an iOS handset's writes none, its application in front or behind (s6). A store update package's own run on an Android handset with another application in front and holding the focus throughout completes on home, its store step's tap sent, neither the front nor the focus read; with no store allowed it is denied application_store_not_allowed before any capture or input (s7). Since 0.12.196 s1, s2, s5 and s7 also count that no input of an emulator or an Android handset, with a frame or without, reads an iOS handset's orientation
 [[gate]]

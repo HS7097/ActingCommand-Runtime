@@ -60,6 +60,8 @@ fn meta(frame: u64) -> FrameMeta {
         scale: ImageScale { num: 2, den: 1 },
         geometry: None,
         session_alias: Some(ALIAS.to_owned()),
+        run_id: None,
+        frame_id: None,
     }
 }
 

@@ -1005,6 +1005,11 @@ mod gate_live_view_s5;
 // it, a close that is not clean, the whole ledger the same, the shutdown and the five keys.
 #[cfg(windows)]
 mod gate_live_view_s6;
+// The console's live view (0.12.198; `runtime-client` 45): a view that follows a run says the run's
+// host deadline, and a slot names the run and the frame the ledger holds (Windows only, as the
+// surface).
+#[cfg(windows)]
+mod gate_live_view_run;
 // The console's live view (0.12.190): a view opened before any session took a frame of its device
 // shows the first one (Windows only, as the surface).
 #[cfg(windows)]

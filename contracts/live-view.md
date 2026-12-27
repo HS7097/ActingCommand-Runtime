@@ -23,6 +23,10 @@ and of 12-25 on the S6 review, shaped what follows.
   observation, a monitor probe) is handed by the session's worker to its frame tap the moment the
   backend gave it (`crates/execution-kernel`, `frame_tap.rs`). Its width, height and backend are
   noted then, with or without a view: three numbers, nothing copied.
+- Since 0.12.198 a frame a view shows names itself and, when a run's capture took it, the run, by the
+  identifiers the ledger's records link (`run_id` and `frame_id` of its slot,
+  [live-view-surface.md](live-view-surface.md)): two numbers handed over with the frame, by which the
+  console finds the picture in the ledger. Nothing is recorded for it.
 - Without a view the worker reads one flag beyond that and looks at its backend's stream (S3, one
   call and one comparison with no stream) and does nothing else. With one, the frame is
   copied into a spare frame the view's writer made beforehand (two of the device's size kept

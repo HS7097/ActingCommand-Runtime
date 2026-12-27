@@ -125,4 +125,7 @@ pub enum Inconsistency {
     Capacity,
     /// The session alias's length over 256 bytes, or bytes that are no instance alias.
     Alias,
+    /// Bytes of the run's or the frame's identifier that are neither all zero nor its text (since
+    /// 0.12.198).
+    Identity,
 }

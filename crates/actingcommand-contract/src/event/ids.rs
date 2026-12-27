@@ -161,6 +161,32 @@ typed_id!(
     mint_agent_session_id
 );
 
+/// The identifiers a live view's slot carries as text (since 0.12.198;
+/// `contracts/live-view-surface.md`, "Layout v1"): the text the ledger's records spell, whose
+/// length is fixed. Reading one back gives the transport identity alone, as decoding a record does,
+/// never an issued one.
+macro_rules! spelled_id {
+    ($name:ident, $prefix:literal) => {
+        impl $name {
+            /// The bytes of the identifier's text: its prefix and 32 lowercase hexadecimal digits.
+            pub const TEXT_BYTES: usize = $prefix.len() + 32;
+
+            /// The identifier's text, as every record and answer spells it.
+            pub fn text(&self) -> String {
+                self.canonical()
+            }
+
+            /// The identifier `text` spells; `None` for any other text.
+            pub fn from_text(text: &str) -> Option<Self> {
+                Self::parse(text).ok()
+            }
+        }
+    };
+}
+
+spelled_id!(RunId, "run_");
+spelled_id!(FrameId, "frame_");
+
 macro_rules! verified_transport {
     ($issued:ident, $transport:ident) => {
         impl $issued {

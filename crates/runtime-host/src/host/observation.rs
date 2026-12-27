@@ -4,7 +4,7 @@ use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::error::spelled;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
-use actingcommand_execution_kernel::FrameOwner;
+use actingcommand_execution_kernel::{CaptureLinks, FrameOwner};
 // #411 A35 (A35-S2): the Runtime's one frame-change measure (#411 B12), through the kernel.
 use actingcommand_execution_kernel::{ColorDigest, Scene, frame_change_digest};
 
@@ -473,7 +473,12 @@ impl HostShared {
             .execution()?
             .capture_frame_retained_with_registration_guard(
                 instance_alias,
-                links.frame_id().copied(),
+                // Since 0.12.198 with the run its records name (a Lab debug run's), if any: a live
+                // view's slot names what they name.
+                CaptureLinks {
+                    frame_id: links.frame_id().copied(),
+                    run_id: links.run_id().copied(),
+                },
                 owner,
                 registration,
                 memory,

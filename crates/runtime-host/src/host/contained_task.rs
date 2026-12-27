@@ -25,7 +25,7 @@ use actingcommand_contract::{
     TaskGeometryUnknownReason, TaskRunIdentity,
 };
 use actingcommand_execution_kernel::{
-    CaptureGeometrySessionRef, ContainedTaskGuardEvaluation, DesignatedEffectCap,
+    CaptureGeometrySessionRef, CaptureLinks, ContainedTaskGuardEvaluation, DesignatedEffectCap,
     ExecutionKernelCode, FrameOwner, ListReadingDeclaration, ListReadingMiss, ListReadingRows,
     ResourceAdjustmentResult, ResourceReadingProblem, ResourceReadingValue, Scene, StepPacing,
 };
@@ -6521,7 +6521,11 @@ impl RuntimeContainedTask<'_> {
                 .execution()?
                 .capture_frame_retained_with_geometry_session_and_registration_guard(
                     self.instance_alias,
-                    Some(*frame_id.transport()),
+                    // Since 0.12.198 with the run's: a live view's slot names both.
+                    CaptureLinks {
+                        frame_id: Some(*frame_id.transport()),
+                        run_id: Some(*self.run_id.transport()),
+                    },
                     floor,
                     registration,
                     memory,
@@ -15608,10 +15612,6 @@ impl HostShared {
         Ok(now < deadline.saturating_add(self.run_end_grace_ms()?))
     }
 
-    /// Registers the run `request_id` of `instance_id`: `client_cancellable` for a client's direct
-    /// run, `host` for a run the host starts itself (Workflow #390 EXEC-3), marked before the run
-    /// enters the registry so that no stop ever sees a host run unmarked (Workflow #429 R-6b2).
-    fn begin_contained_run(
     /// The console's live view (since 0.12.198; `contracts/live-view.md`, "The words of a view"): the
     /// host deadline, on the Runtime's monotonic clock, of the run that executes under `lease_id`
     /// ([`ContainedRunControl::note_lease`]); the latest one when a run of the host's own executes on
@@ -15631,6 +15631,10 @@ impl HostShared {
         )
     }
 
+    /// Registers the run `request_id` of `instance_id`: `client_cancellable` for a client's direct
+    /// run, `host` for a run the host starts itself (Workflow #390 EXEC-3), marked before the run
+    /// enters the registry so that no stop ever sees a host run unmarked (Workflow #429 R-6b2).
+    fn begin_contained_run(
         &self,
         request_id: RequestId,
         instance_id: InstanceId,

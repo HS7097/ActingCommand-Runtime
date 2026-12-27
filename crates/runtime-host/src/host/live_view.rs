@@ -123,7 +123,7 @@ use actingcommand_device::{
     CaptureBackendChoice, LiveStream, LiveStreamGeometry, LiveStreamWait, PixelFormat,
 };
 use actingcommand_execution_kernel::{
-    FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
+    CaptureLinks, FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
 };
 use actingcommand_runtime_config::LiveViewConfig;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -248,6 +248,9 @@ struct Picture<'a> {
     /// The application whose session took the frame or handed the stream; none for a picture of
     /// the managed stream.
     session_alias: Option<&'a str>,
+    /// What the ledger names a session's frame by, the run that took it included (since 0.12.198);
+    /// neither for a picture of a stream, which no record names.
+    links: CaptureLinks,
     captured_at_unix_ms: u64,
     written_at_unix_ms: u64,
     device: CaptureExtent,
@@ -344,12 +347,12 @@ struct Conditions {
     level_cap: u32,
     /// A lease holds the device.
     working: bool,
-    /// The application the view named is no longer registered.
-    removed: bool,
-}
     /// The host deadline, on the Runtime's monotonic clock, of the run that executes under that
     /// lease; `None` when none does.
     work_deadline_monotonic_ms: Option<u64>,
+    /// The application the view named is no longer registered.
+    removed: bool,
+}
 
 fn denied(error: RuntimeHostError) -> RequestFailure {
     RequestFailure::request(error, RuntimeReceiptState::Denied, None)
@@ -423,10 +426,10 @@ fn shown_of(
     request: &LiveViewRequest,
     streaming: bool,
     idle: Idle,
+    now: RuntimeClockSample,
 ) -> ShownStatus {
     let phase = if streaming {
         if conditions.level_cap == 0 {
-    now: RuntimeClockSample,
             Phase::Paused(LiveViewPause::HostBusy)
         } else {
             Phase::Live
@@ -452,9 +455,6 @@ fn shown_of(
     }
 }
 
-/// The milliseconds between two frames at `fps_cap` frames a second, rounded up so the cap holds.
-fn frame_interval_ms(fps_cap: u32) -> u64 {
-    1_000_u64.div_ceil(u64::from(fps_cap.max(1)))
 /// The instant `monotonic_ms` of the Runtime's monotonic clock, past or to come, in Unix
 /// milliseconds as the two clocks stand at `now`.
 const fn unix_ms_at(monotonic_ms: u64, now: RuntimeClockSample) -> u64 {
@@ -465,6 +465,9 @@ const fn unix_ms_at(monotonic_ms: u64, now: RuntimeClockSample) -> u64 {
     }
 }
 
+/// The milliseconds between two frames at `fps_cap` frames a second, rounded up so the cap holds.
+fn frame_interval_ms(fps_cap: u32) -> u64 {
+    1_000_u64.div_ceil(u64::from(fps_cap.max(1)))
 }
 
 /// The answer's word for the backend that gave a frame; `None` for a simulation's fixture, which
@@ -936,10 +939,10 @@ impl HostShared {
                 pause: idle_pause(named_latest, capture_backend),
                 next_try_unix_ms: managed.next_try_unix_ms,
             },
+            now,
         );
         // The spares the first copies go into, made here, never on a session's worker, the device's
         // very first frame's too. A view that follows the device's stream takes no frame of the tap
-            now,
         // and makes none.
         let mailbox = Arc::new(FrameMailbox::new());
         if !streaming {
@@ -1454,6 +1457,7 @@ impl HostShared {
                     source: LiveViewSource::Work,
                     source_seq: None,
                     session_alias: Some(&frame.session_alias),
+                    links: frame.links,
                     captured_at_unix_ms: unix_ms_of(frame.captured_at),
                     written_at_unix_ms: now.unix_ms,
                     device: CaptureExtent::new(frame.width, frame.height)
@@ -1607,6 +1611,7 @@ impl HostShared {
             source: LiveViewSource::Stream,
             source_seq: Some(sequence),
             session_alias: followed.session.as_ref().map(|tap| tap.alias()),
+            links: CaptureLinks::default(),
             captured_at_unix_ms: unix_ms_of(picture.captured_at()),
             written_at_unix_ms: now.unix_ms,
             device,
@@ -1987,6 +1992,8 @@ mod surface {
                 scale: ImageScale { num, den },
                 geometry: picture.geometry.map(geometry),
                 session_alias: picture.session_alias.map(str::to_owned),
+                run_id: picture.links.run_id,
+                frame_id: picture.links.frame_id,
             };
             self.writer
                 .write_frame(&meta, picture.pixels)

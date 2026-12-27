@@ -4,13 +4,13 @@ use crate::codes::ExecutionKernelCode;
 use crate::display_stream::DisplayStreams;
 use crate::frame_tap::FrameTaps;
 use crate::{
-    DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome, ExecutionKernelError,
-    ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession, FrameOwner,
-    FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedExecutionInstance,
+    CaptureLinks, DisplayStreamFailure, ExecutionBackendProvider, ExecutionInputOutcome,
+    ExecutionKernelError, ExecutionKernelResult, ExecutionResourceCloseOutcome, ExecutionSession,
+    FrameOwner, FrameTapPoint, InputFrameContext, PreparedInputAction, ResolvedExecutionInstance,
 };
 use actingcommand_contract::{
     ApplicationLifecycleAction, CaptureGeometryObservation, EmulatorInstanceAction, FencedWrite,
-    FrameId, InputAction, InputFrameReference, InstanceId, MonitorObservation,
+    InputAction, InputFrameReference, InstanceId, MonitorObservation,
 };
 use actingcommand_device::{
     DeviceCloseAuthority, DisplayStreamSettings, EmulatorControlOutcome, EmulatorControlResult,
@@ -241,7 +241,7 @@ impl ExecutionKernel {
     ) -> ExecutionKernelResult<Frame> {
         self.capture_owned_frame(
             instance_alias,
-            None,
+            CaptureLinks::default(),
             owner,
             None,
             registration_guard,
@@ -250,19 +250,20 @@ impl ExecutionKernel {
         .map(|(frame, _)| frame)
     }
 
-    /// A capture of `owner` whose frame `frame_id` becomes `owner`'s pending input frame (#411
-    /// A49: a read-only observe is an observer's, a Lab operation the lease holder's).
+    /// A capture of `owner` whose frame, by the identity `links` give it, becomes `owner`'s pending
+    /// input frame (#411 A49: a read-only observe is an observer's, a Lab operation the lease
+    /// holder's).
     pub fn capture_frame_retained_with_registration_guard<G>(
         &self,
         instance_alias: &str,
-        frame_id: Option<FrameId>,
+        links: impl Into<CaptureLinks>,
         owner: FrameOwner,
         registration_guard: G,
         memory: actingcommand_device::FrameMemoryBudget,
     ) -> ExecutionKernelResult<Frame> {
         self.capture_owned_frame(
             instance_alias,
-            frame_id,
+            links.into(),
             owner,
             None,
             registration_guard,
@@ -280,28 +281,28 @@ impl ExecutionKernel {
     ) -> ExecutionKernelResult<(Frame, CaptureGeometrySessionRef)> {
         self.capture_frame_retained_with_geometry_session_and_registration_guard(
             instance_alias,
-            None,
+            CaptureLinks::default(),
             None,
             registration_guard,
             memory,
         )
     }
 
-    /// Carries the producing session and the pending input frame identity together. `floor`
+    /// Carries the producing session and the pending input frame identity (`links`) together. `floor`
     /// (#398 R1 §5.2, RD-3i) is the bound the frame must meet: after an input, that input's
     /// completion; while polling, the sequence of the frame delivered last. The capture is the
     /// lease holder's (#411 A49), a run's.
     pub fn capture_frame_retained_with_geometry_session_and_registration_guard<G>(
         &self,
         instance_alias: &str,
-        frame_id: Option<FrameId>,
+        links: impl Into<CaptureLinks>,
         floor: Option<actingcommand_device::CaptureFloor>,
         registration_guard: G,
         memory: actingcommand_device::FrameMemoryBudget,
     ) -> ExecutionKernelResult<(Frame, CaptureGeometrySessionRef)> {
         self.capture_owned_frame(
             instance_alias,
-            frame_id,
+            links.into(),
             FrameOwner::Lease,
             floor,
             registration_guard,
@@ -312,7 +313,7 @@ impl ExecutionKernel {
     fn capture_owned_frame<G>(
         &self,
         instance_alias: &str,
-        frame_id: Option<FrameId>,
+        links: CaptureLinks,
         owner: FrameOwner,
         floor: Option<actingcommand_device::CaptureFloor>,
         registration_guard: G,
@@ -321,7 +322,7 @@ impl ExecutionKernel {
         let session = self.session(instance_alias)?;
         drop(registration_guard);
         let frame = session
-            .capture_frame_retained(frame_id, owner, Some(memory), floor)
+            .capture_frame_retained(links, owner, Some(memory), floor)
             .map_err(|error| error.with_instance_id(session.resolved().instance_id()))?;
         let reference = CaptureGeometrySessionRef {
             instance_id: session.resolved().instance_id(),
