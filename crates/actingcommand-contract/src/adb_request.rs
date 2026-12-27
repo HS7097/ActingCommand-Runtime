@@ -55,10 +55,10 @@ crate::outcome_vocabulary! {
 const DIRECT: [&str; 3] = ["host:", "host-usb:", "host-local:"];
 
 /// What it begins with when a device's name stands before the request itself.
-const BEHIND_A_SERIAL: &str = "host-serial:";
+pub(crate) const BEHIND_A_SERIAL: &str = "host-serial:";
 
 /// What it begins with when the number of a device's transport does.
-const BEHIND_A_NUMBER: &str = "host-transport-id:";
+pub(crate) const BEHIND_A_NUMBER: &str = "host-transport-id:";
 
 /// The class of `request`, a request of adb's protocol without its length. `server_ports` are the
 /// ports of this machine by which the server is reached.
@@ -121,7 +121,7 @@ fn named_class(named: &str, asked: Option<&str>, server_ports: &[u16]) -> AdbReq
 /// the name is one part, of any characters but a colon, with the kind of name or the protocol before
 /// it where it has one, an address in brackets as it stands, and the port behind it when that is all
 /// digits. `None` where adb finds no request.
-fn behind_a_serial(named: &str) -> Option<&str> {
+pub(crate) fn behind_a_serial(named: &str) -> Option<&str> {
     /// The kinds of name that have no port.
     const KINDS: [&str; 5] = ["usb:", "product:", "model:", "device:", "localfilesystem:"];
     let asked = if let Some(name) = KINDS.iter().find_map(|kind| named.strip_prefix(kind)) {
@@ -148,7 +148,7 @@ fn behind_a_serial(named: &str) -> Option<&str> {
 }
 
 /// The request behind the number of a transport in `named`; `None` where adb finds none.
-fn behind_a_number(named: &str) -> Option<&str> {
+pub(crate) fn behind_a_number(named: &str) -> Option<&str> {
     let (number, asked) = named.split_once(':')?;
     let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
     (is_number && !asked.is_empty()).then_some(asked)
