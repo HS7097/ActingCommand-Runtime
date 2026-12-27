@@ -2803,7 +2803,9 @@ that hold ended.
   - *Held by a value*: `benefit_unknown` with `benefit_gap` `reading_unknown`; `pool_line_held`
     with `pool_line_hold` `capped_not_head`, `capped_cap_unknown` or (Workflow #522 BOOK-B4a-3)
     `goal_pool_book_stopped`, and with `capped_not_dispatchable` when its `gate_code` is itself held.
-  - Never held: what a person, the configuration or the values said (the control gates, a
+  - Never held: the closed disk capacity gate (`capacity_admission_refused`, since 0.12.198: one
+    cause for every pair, told once as the error `capacity_gate_closed`); what a person, the
+    configuration or the values said (the control gates, a
     suspension, a blackout and its quiet, the day boundary, a closed package, a remedy stopped for
     a person, a spent budget, a closed activity window, a paused pair (told once instead,
     [policy-suspension.md](../policy-suspension.md), "Telling a pause"), a placement the
@@ -4688,9 +4690,9 @@ the admission record. Not behind the switch.
   admission that follows it. The evaluation reads, of the performance state, the pacing stage
   (the owed reruns' gate), the balance controller's level (the heavy dispatch limit) and its latest
   observation (the responsiveness and third-party pressure behind the ranking's contention
-  penalty); the admission reads the committed capacity sample (the disk gate). A
-  `perf.pacing_changed`, `perf.dispatch_share_changed`, `perf.run_hold`, `perf.balance_changed`,
-  `perf.pressure_started`, `perf.pressure_ended`, `perf.monitor_degraded` and
+  penalty); the admission and (since 0.12.198) the evaluation read the committed capacity sample
+  (the disk gate). A `perf.pacing_changed`, `perf.dispatch_share_changed`, `perf.run_hold`,
+  `perf.balance_changed`, `perf.pressure_started`, `perf.pressure_ended`, `perf.monitor_degraded` and
   `perf.monitor_recovered` each wake it at once, as before. A `perf.stutter_detected` (an
   instance's frames stalling) wakes it never: the frame gap joins the pipeline samples, from which
   the next control observation reads the responsiveness, and a level that changes from it is a

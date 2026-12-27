@@ -8858,3 +8858,16 @@ tests = [
     "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display",
 ]
 incident = ["12-28 handsets unwatched"]
+
+# The closed disk capacity gate and the policy (since 0.12.198; contracts/capacity-admission.md, "While the gate is closed"; contracts/scheduling-blackout.md, "Order of the deferrals", position 2a), the performance loop held, the Runtime clock manual, the free space the test's: with no space free a due task waits with capacity_admission_refused, operation evaluate_policy_cycle, no wake and no dispatch intent, the schedule explanation names it and since when, and rounds minutes apart write no policy record, no failure, no summary and nothing of severity error; the sample that closes the gate and the one that opens it each wake the driver once, for one summary and one pressure record, the samples between them never, and the round after the opening is dispatched and granted; a threshold raised above the free space by instruction holds the task and clearing it wakes the driver and lets the next round dispatch; another volume that closes or opens the gate is recorded and wakes the driver within the material changes' floor, another with room waits for it; each closing, by a full volume, one that cannot be read (its cause) or a raised threshold, is one runtime.failed record capacity_gate_closed of severity error with the volume's uses, its free bytes and the hard line, each opening one capacity_gate_opened of severity info with how long it was closed, each handed to the daemon's log once, a changed threshold's before its request is answered, and with no space free the closing's is the one error; a start whose restored threshold closes the gate says so once more, its ticks and rounds never, and the opening counts from that start; an asleep instance has neither a due task nor a wake while the gate is closed and is woken in the round after it opened, an awake one's due task stays due.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_due_task_waits_with_its_reason_and_no_round_writes_a_record",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_the_opening_wakes_the_policy_once_and_the_next_round_dispatches",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_threshold_above_the_free_space_holds_the_due_task_until_it_is_cleared",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_a_start_that_finds_the_gate_closed_says_so_once_and_counts_from_there",
+    "actingcommand-runtime-host::lib::tests::gate_capacity_closed::capacity_closed_another_volume_that_closes_or_opens_the_gate_is_recorded_and_wakes_at_once",
+    "actingcommand-runtime-host::lib::tests::gate_486_asleep::capacity_closed::capacity_closed_an_asleep_instance_is_woken_for_no_task_until_the_gate_opens",
+]
+incident = ["#513 hot 2"]

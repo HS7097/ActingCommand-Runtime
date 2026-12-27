@@ -3429,6 +3429,10 @@
     "interrupted_by": {
       "type": "vocab:ledger_check_interruption",
       "description": "What ended that whole-file check; there whenever interrupted_at_unix_ms is (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "capacity_purposes": {
+      "type": "list<vocab:capacity_purpose>",
+      "description": "What the volume that closed the disk capacity gate is used for, on capacity_gate_closed; the capacity sample of the perf.summary beside it names the volume by the same words (contracts/capacity-admission.md \"While the gate is closed\", since 0.12.198)."
     }
   },
   "vocabularies": {
@@ -13817,6 +13821,28 @@
         },
         "record_form_differs": {
           "description": "The record's origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
+        }
+      }
+    },
+    "capacity_purpose": {
+      "description": "What the Runtime uses a volume for, whose free space the disk capacity gate watches (contracts/capacity-admission.md). One volume can have several uses.",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/performance/capacity.rs",
+        "enum": "CapacityPurpose"
+      },
+      "tokens": {
+        "installation": {
+          "description": "The folder of the Runtime's own program."
+        },
+        "state": {
+          "description": "The state root: the ledger and the Runtime's database."
+        },
+        "artifact": {
+          "description": "The stored artifacts: frames, diagnostics and evidence."
+        },
+        "artifact_staging": {
+          "description": "Where an artifact is written before it is stored."
         }
       }
     }

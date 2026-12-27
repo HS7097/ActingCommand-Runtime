@@ -1723,6 +1723,10 @@ impl PerformanceMonitor {
     /// The one "is a summary due now" decision fed by the system and the capacity tick:
     /// none recorded yet, the summary interval elapsed, a capacity state change, or a
     /// material capacity change at least `MATERIAL_SUMMARY_MIN_INTERVAL` after the last one.
+    /// Since 0.12.198: or a sample that closes or opens the gate new business is admitted by, also
+    /// where no volume kept its identity (another volume behind a path), which no state change
+    /// tells. So the last recorded sample and the live one never differ in it, and each closing and
+    /// opening is one summary that wakes the policy driver.
     fn summary_due(
         &self,
         now_unix_ms: u64,
@@ -1744,6 +1748,7 @@ impl PerformanceMonitor {
                     .and_then(|owner| owner.recorded.as_ref())
                     .is_none_or(|recorded| {
                         capacity::state_change(recorded, live)
+                            || capacity::gate_closed(recorded) != capacity::gate_closed(live)
                             || (elapsed >= material_floor
                                 && capacity::material_change(recorded, live))
                     })

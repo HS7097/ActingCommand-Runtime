@@ -2790,6 +2790,44 @@
       "common_causes": "The operating system failed to return the executable path, or the path had no parent directory.",
       "handling": "Check the executable location and access from the service account. Restore a resolvable installation path and verify capacity preflight on restart."
     },
+    "capacity_gate_closed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "limit_bytes": "required",
+        "capacity_purposes": "optional",
+        "free_bytes": "optional",
+        "count": "optional",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The disk capacity gate closed: the free space of a volume the Runtime writes to fell below the hard line, or cannot be read. Result: no new work is let in on any application until it opens. Due tasks wait and are not dispatched, a run, a lease or a capture a client asks for is refused capacity_admission_refused; the Runtime does not stop, and work under way goes on as far as its own writes are let in. limit_bytes is the hard line (capacity_thresholds.hard_bytes), capacity_purposes what the volume is used for, free_bytes its free space, absent when it cannot be read, and count how many volumes keep the gate closed; of several, the one with the least free space is named. One runtime.failed record and one ERROR line of the daemon's log for each closing, and once more by a start that finds the gate closed; none while it stays closed (contracts/capacity-admission.md, \"While the gate is closed\").",
+      "common_causes": "The disk is full, or capacity_thresholds.hard_bytes was set above the space that is free. Caused by capacity_sample_unavailable, the volume did not answer: a disk that was taken away or an access that was refused.",
+      "handling": "Operation: free space on that volume until more than limit_bytes is free, or lower capacity_thresholds.hard_bytes, or clear it when an instruction set it. Nothing else has to be done: the next sample opens the gate, capacity_gate_opened says so, and the waiting tasks are dispatched. A start is refused while the space is below the configuration file's own line, so free the space before a restart."
+    },
+    "capacity_gate_opened": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "elapsed_ms": "required",
+        "limit_bytes": "required",
+        "operation": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The disk capacity gate opened again: every volume the Runtime writes to has at least limit_bytes free, the hard line. Result: new work is let in, and the next policy evaluation dispatches the tasks that waited. elapsed_ms is how long the gate was closed, counted from its capacity_gate_closed by this start of the Runtime. One runtime.failed record and one INFO line of the daemon's log for each opening (contracts/capacity-admission.md, \"While the gate is closed\").",
+      "common_causes": "Space was freed on the volume, or capacity_thresholds.hard_bytes was lowered or cleared.",
+      "handling": "Nothing has to be done. When it closes and opens again and again, the free space stands at the hard line: free more."
+    },
     "capacity_projection_poisoned": {
       "category": "error",
       "ladder_class": "none",

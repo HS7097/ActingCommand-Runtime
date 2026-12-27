@@ -40,9 +40,11 @@ use actingcommand_runtime_config::{DefaultsFile, mechanism_rows, render_paramete
 use serde_json::{Value, json};
 
 const ALIAS: &str = "node.a";
-const MIB: u64 = 1024 * 1024;
+pub(super) const MIB: u64 = 1024 * 1024;
 
-const fn pair(hard: u64, soft: u64) -> CapacityThresholds {
+// The thresholds, the volumes, the file layer and the settings are also the closed gate's tests'
+// (`gate_capacity_closed.rs`, `gate_486_asleep/capacity_closed.rs`).
+pub(super) const fn pair(hard: u64, soft: u64) -> CapacityThresholds {
     CapacityThresholds {
         hard_bytes: hard * MIB,
         soft_bytes: soft * MIB,
@@ -55,7 +57,7 @@ const FREE: u64 = 6 * MIB;
 
 /// A host sampler whose every volume has the free bytes the test names, and whose host samples are
 /// taken at the time each tick asks for.
-struct Volumes(Arc<AtomicU64>);
+pub(super) struct Volumes(pub(super) Arc<AtomicU64>);
 
 impl HostSampler for Volumes {
     fn sample_capacity(&mut self, targets: &[CapacityTarget]) -> Vec<CapacitySample> {
@@ -88,7 +90,7 @@ impl HostSampler for Volumes {
 }
 
 /// The file layer actingd reports: the file's thresholds, and the other three keys' defaults.
-fn manifest(file: CapacityThresholds) -> RuntimeConfigManifest {
+pub(super) fn manifest(file: CapacityThresholds) -> RuntimeConfigManifest {
     let bytes = |bytes: u64| FactScalar::Integer(i64::try_from(bytes).expect("bytes"));
     let mut parameters = [
         (
@@ -178,7 +180,7 @@ fn configure(
     client.send(&request)
 }
 
-fn set(client: &mut TestClient, changes: &[(&str, Option<Value>)]) {
+pub(super) fn set(client: &mut TestClient, changes: &[(&str, Option<Value>)]) {
     let receipt = configure(client, changes);
     assert_eq!(
         receipt.state(),
@@ -187,7 +189,7 @@ fn set(client: &mut TestClient, changes: &[(&str, Option<Value>)]) {
     );
 }
 
-fn set_pair(client: &mut TestClient, pair: CapacityThresholds) {
+pub(super) fn set_pair(client: &mut TestClient, pair: CapacityThresholds) {
     set(
         client,
         &[
@@ -221,7 +223,7 @@ fn decided(
 }
 
 /// The capacity samples this start recorded, in ledger order.
-fn recorded(host: &RuntimeHost) -> Vec<PerformanceCapacitySample> {
+pub(super) fn recorded(host: &RuntimeHost) -> Vec<PerformanceCapacitySample> {
     let owner_epoch = host.runtime_info().owner_epoch();
     host.query_persisted_events_for_test(EventQuery {
         event_type: Some(EventType::PerformanceSummary),

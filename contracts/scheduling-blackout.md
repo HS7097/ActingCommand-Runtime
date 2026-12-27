@@ -275,6 +275,12 @@ its code is the decision's reason:
    Readers of not-run reasons take the four codes as one class (vocabulary `instance_gate`);
 2. the instance is held or in takeover cooldown (`dispatch_instance_held`,
    `dispatch_instance_cooldown`);
+   - **2a.** (since 0.12.198) the disk capacity gate is closed (`capacity_admission_refused`, value
+     `operation` `evaluate_policy_cycle`; [capacity-admission.md](capacity-admission.md), "While the
+     gate is closed"). It holds every instance alike, with no wake: the sample that opens the gate
+     wakes the evaluation. It is a hold of the instance in all this contract says of positions 1 and
+     2 (no fact refresh demand, no turn taken in a capped order), and a waiting gate for the
+     clock-slot records;
 3. the task package is suspended (`pack_admission_suspended`, `policy-suspension.md`);
 4. a blackout is active (`blackout_active`; SR-4a2: judged once per instance as the cycle
    starts, wake at the blackout's end);
@@ -532,7 +538,10 @@ the Runtime ends the evaluation, any other goes to the daemon's log as a skipped
 ([runtime-config.md](runtime-config.md)). This look ahead serves the idle plan alone: the order above, the
 reason and wake each deferral answers, the not-run explanation, the clock-slot records of Workflow
 #372 K2 and the budgets' accounting are what they were. A position added to the order is added to
-the look ahead (`PolicyHost::evaluate`, `look_ahead`). Of position 4b (Workflow #490 ENTRY-A) the
+the look ahead (`PolicyHost::evaluate`, `look_ahead`). While position 2a holds (since 0.12.198), a
+candidate of an asleep instance is held back with no time, due now or later, since its wake's
+startup package would be refused; on an awake instance it stays due, as behind any hold, so a gate
+that closes for a moment puts nothing to sleep. Of position 4b (Workflow #490 ENTRY-A) the
 look ahead reads, after 4a, a pair's wait and its being set aside, on an instance not blocked or
 for a store update task that passes the block, with its end as the release (#486 ASLEEP-1 fix
 round 2: otherwise a plan made while the idle action's own claim held the key counted the waiting

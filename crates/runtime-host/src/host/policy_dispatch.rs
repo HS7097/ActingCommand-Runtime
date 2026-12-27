@@ -2685,6 +2685,10 @@ impl HostShared {
             .iter()
             .map(|alias| Ok(((*alias).to_owned(), self.effective_pacing_stage(alias)?)))
             .collect::<RuntimeHostResult<BTreeMap<_, _>>>()?;
+        // Since 0.12.198 (`contracts/capacity-admission.md`, "While the gate is closed"): whether
+        // the disk capacity gate is closed as this cycle starts, read the same way. A gate that
+        // opens after this read wakes the driver, so the next cycle dispatches.
+        let capacity_closed = self.capacity_gate_closed()?;
         // Workflow #427-A (C1), tests: what happens between the sample above and its validation
         // below, and the forced snapshot changes.
         #[cfg(any(test, feature = "test-hooks"))]
@@ -2744,6 +2748,7 @@ impl HostShared {
                     sampled_at_monotonic_ms: observed_monotonic_ms,
                     control_gates: &control_gates,
                     instance_occupancy: &|instance_alias| occupancy.get(instance_alias).copied(),
+                    capacity_closed,
                     suspension_lift: &suspension_lift,
                     pack_admission: &self.pack_admission,
                     fact_refresh: FactRefreshContext {
@@ -2934,6 +2939,7 @@ impl HostShared {
                     switch_cooldowns.get(instance_alias).copied(),
                     device_group_holds.get(instance_alias),
                     occupancy.get(instance_alias).copied(),
+                    capacity_closed,
                 )
                 .is_some()
                     || blackout_holds.contains_key(instance_alias)

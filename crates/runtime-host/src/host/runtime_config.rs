@@ -1044,7 +1044,9 @@ impl HostShared {
             thresholds,
             &self.ledger,
             &self.events,
-        )
+        )?;
+        // Since 0.12.198: a pair that closed or opened the gate says so before the answer, too.
+        self.record_capacity_gate()
     }
 
     /// Workflow #513: `performance.monitor.sample_interval_ms` in effect (settable), read at each
