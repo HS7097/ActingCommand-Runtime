@@ -1264,6 +1264,16 @@ tests = [
 ]
 incident = ["#522 BOOK-B5"]
 
+# The press in one action (0.12.195; runtime-client 42; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action press is written with its input and run_ms and reads back, run_ms 0 where it is not written; it takes a tap, a long tap, a swipe and a key with 0 to 10000 ms, and 10001 ms, a text and a reset are invalid_realtime_control, a negative coordinate and a long tap of no time refused under every input's own codes (c1); the longest it judges, and the receipt wait of a client, is two judgements of 40 000 ms, the countdown's 5 000, the time a long tap or a swipe holds the touch and run_ms: 85 000, 95 000 and 155 000 ms (c2); a step's answer writes no agent_press; an answer with it holds together only where the judgements beside it allow it, reads back, and falls short where the input was not sent though the battle was seen running, may have been sent, or was sent with no judgement of the pause, not where the battle was not on, a pause judged beside an input not sent also where another page came after the resume's press; no judgement is about the agent's input or lacks what only that input can (c3). Adapted: the action is no longer Copy (a press carries its input), so gate_realtime_s2's (e), and actinglab's gate_realtime_s4 and gate_realtime_s5 clone it, and every answer they write out names agent_press none, asserting what they did; and, the requirement raising runtime-client max to 42, actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 42])
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_realtime_press::realtime_press_c1_the_action_takes_four_inputs_and_zero_to_ten_seconds",
+    "actingcommand-contract::lib::runtime::gate_realtime_press::realtime_press_c2_its_bound_holds_two_judgements_the_countdown_the_input_and_the_time_asked",
+    "actingcommand-contract::lib::runtime::gate_realtime_press::realtime_press_c3_an_answer_says_what_became_of_the_input_and_falls_short_by_it",
+]
+incident = ["Realtime press"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"
