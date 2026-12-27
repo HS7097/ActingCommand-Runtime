@@ -5,6 +5,12 @@
 //! ended. The Runtime and its adb guard tell the machine's adb server by it (since 0.12.194, in the
 //! device crate until 0.12.195), and the deploy check the one on the configured port
 //! (`contracts/install-cli.md`, "Guards").
+//!
+//! And which process holds the client's end of a connection within this machine, by the system's
+//! table of connections: the adb gate tells by it who asks (`contracts/runtime-config.md`, "The adb
+//! gate").
+
+use std::net::{Ipv4Addr, SocketAddrV4};
 
 /// The words of one row of the system's table: how many there are, and which hold the port and the
 /// owner.
@@ -33,6 +39,13 @@ const IPV6_ROW: TableRow = TableRow {
     owner: 13,
 };
 
+/// The port a word of the table holds, in network byte order in its low half.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn table_port(word: u32) -> u16 {
+    let [first, second, ..] = word.to_le_bytes();
+    u16::from_be_bytes([first, second])
+}
+
 /// The owner of the first row of `table` whose local port is `port`. The table is the number of its
 /// rows, then the rows; a port is in network byte order in the low half of its word.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -40,11 +53,26 @@ fn owner_of_port(table: &[u32], row: TableRow, port: u16) -> Option<u32> {
     let (count, rows) = table.split_first()?;
     rows.chunks_exact(row.words)
         .take(usize::try_from(*count).unwrap_or(usize::MAX))
-        .find(|words| {
-            let [first, second, ..] = words[row.port].to_le_bytes();
-            u16::from_be_bytes([first, second]) == port
-        })
+        .find(|words| table_port(words[row.port]) == port)
         .map(|words| words[row.owner])
+}
+
+/// The owner of the row of `table`, the system's IPv4 connections, that goes from `client` to
+/// `server`; `None` without such a row, and for one that no process holds any more.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn owner_of_connection(table: &[u32], client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+    let address = |ip: &Ipv4Addr| u32::from_ne_bytes(ip.octets());
+    let (count, rows) = table.split_first()?;
+    rows.chunks_exact(IPV4_ROW.words)
+        .take(usize::try_from(*count).unwrap_or(usize::MAX))
+        .find(|words| {
+            words[1] == address(client.ip())
+                && table_port(words[2]) == client.port()
+                && words[3] == address(server.ip())
+                && table_port(words[4]) == server.port()
+        })
+        .map(|words| words[IPV4_ROW.owner])
+        .filter(|owner| *owner != 0)
 }
 
 /// The id of the process that listens on `port` of this machine now; `None` when none does, and on
@@ -66,6 +94,21 @@ pub fn listening_process(port: u16) -> Result<Option<u32>, u32> {
     }
 }
 
+/// Since 0.12.195: the id of the process that holds the end `client` of the TCP connection from
+/// `client` to `server`, both of this machine, now; `None` when none does, and on an operating
+/// system other than Windows. The error is the system's number.
+pub fn connection_owner(client: SocketAddrV4, server: SocketAddrV4) -> Result<Option<u32>, u32> {
+    #[cfg(windows)]
+    {
+        Ok(owner_of_connection(&os::connections()?, client, server))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (client, server);
+        Ok(None)
+    }
+}
+
 #[cfg(windows)]
 mod os {
     use std::ffi::c_void;
@@ -73,7 +116,8 @@ mod os {
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER,
+        GetExtendedTcpTable, TCP_TABLE_CLASS, TCP_TABLE_OWNER_PID_CONNECTIONS,
+        TCP_TABLE_OWNER_PID_LISTENER,
     };
 
     /// `AF_INET` and `AF_INET6`.
@@ -84,6 +128,16 @@ mod os {
 
     /// The table of the listening TCP sockets of `family` with their owners, in words.
     pub(super) fn listeners(family: u32) -> Result<Vec<u32>, u32> {
+        rows(family, TCP_TABLE_OWNER_PID_LISTENER)
+    }
+
+    /// The table of the IPv4 TCP connections with their owners, in words; its rows are those of the
+    /// listening sockets.
+    pub(super) fn connections() -> Result<Vec<u32>, u32> {
+        rows(IPV4, TCP_TABLE_OWNER_PID_CONNECTIONS)
+    }
+
+    fn rows(family: u32, class: TCP_TABLE_CLASS) -> Result<Vec<u32>, u32> {
         let mut table: Vec<u32> = Vec::new();
         for _ in 0..READS {
             let mut bytes = u32::try_from(table.len() * size_of::<u32>()).unwrap_or(u32::MAX);
@@ -99,7 +153,7 @@ mod os {
                     &mut bytes,
                     0,
                     family,
-                    TCP_TABLE_OWNER_PID_LISTENER,
+                    class,
                     0,
                 )
             };
