@@ -597,9 +597,23 @@ impl ExecutionKernel {
         self.provider.observe_window_focus(instance_alias)
     }
 
-    /// Workflow #479 IOS-RUN: read-only, the foreground gate of an iOS handset for a frame of
-    /// `width` x `height` (`ExecutionBackendProvider::observe_ios_front`), driven on the provider
-    /// directly outside any session; the device error comes back untyped for the host.
+    /// Since 0.12.196: read-only, the interface's orientation of an iOS handset for a frame of
+    /// `width` x `height` a coordinate input was decided on
+    /// (`ExecutionBackendProvider::observe_ios_orientation`), driven on the provider directly outside
+    /// any session; the device error comes back untyped for the host.
+    pub fn observe_ios_orientation(
+        &self,
+        instance_alias: &str,
+        width: u32,
+        height: u32,
+    ) -> actingcommand_device::DeviceResult<actingcommand_device::IosFrameOrientation> {
+        self.provider
+            .observe_ios_orientation(instance_alias, width, height)
+    }
+
+    /// Workflow #479 IOS-RUN: read-only, whether the application is in front of an iOS handset for a
+    /// frame of `width` x `height` (`ExecutionBackendProvider::observe_ios_front`), driven on the
+    /// provider directly outside any session; the device error comes back untyped for the host.
     pub fn observe_ios_front(
         &self,
         instance_alias: &str,

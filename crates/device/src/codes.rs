@@ -91,7 +91,9 @@ actingcommand_contract::outcome_codes! {
         /// handles it; the Runtime goes on (coordinator ruling 10-13 09:2x: every scrcpy code is
         /// instance-level).
         ScrcpyVideoSizeMismatch => "scrcpy_video_size_mismatch": error / environment_fault,
-        /// No frame encoded after the capture floor arrived within the configured wait.
+        /// No frame encoded after the capture floor arrived within the configured wait. In an
+        /// outcome: an input whose frame is no longer the screen, an ACIPB touch's or (since
+        /// 0.12.196) an iOS handset's, whose interface is of the other shape than the frame.
         CaptureFrameStale => "capture_frame_stale": error / environment_fault,
     }
 }
@@ -367,8 +369,10 @@ actingcommand_contract::outcome_vocabulary! {
         /// An earlier gesture of this handset ended without an answer that says its press was
         /// lifted: nothing is sent to it until its application was stopped and launched again.
         IosPressUnsettled => "ios_press_unsettled",
-        /// No reading of `acib front` was taken for this input's frame before it (the host's
-        /// foreground gate reads one before every coordinate input); nothing was sent.
+        /// The interface's orientation was not read for this input's frame before it (since
+        /// 0.12.196 the host reads it with `acib orientation` before every coordinate input, and
+        /// denies the input with this word when it cannot, `ios_front_problem` beside it saying
+        /// why; until then `acib front` read it); nothing was sent.
         IosFrontUnread => "ios_front_unread",
         /// The gesture is longer than `acib` takes in all (60 s); nothing was sent.
         IosGestureTooLong => "ios_gesture_too_long",
@@ -406,7 +410,9 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Workflow #479 IOS-RUN (vocabulary `ios_front_mismatch`): what `acib front` read that
     /// disagrees with the configured application in front of an iOS handset, beside
-    /// `application_not_foreground`.
+    /// `application_not_foreground` until 0.12.196; since then `ios_orientation_differs` alone is
+    /// given, beside the `capture_frame_stale` of an input whose frame is of the other shape than
+    /// the interface.
     pub enum IosFrontMismatch: "ios_front_mismatch" {
         /// The bundle is not installed (`not_installed`).
         IosNotInstalled => "ios_not_installed",
@@ -415,7 +421,7 @@ actingcommand_contract::outcome_vocabulary! {
         /// The phone says it suspended the application: another is in front (`suspended`).
         IosSuspended => "ios_suspended",
         /// The interface's orientation is of the other shape than the frame's
-        /// (`orientation_differs`).
+        /// (`orientation_differs`, or the orientation `acib orientation` read).
         IosOrientationDiffers => "ios_orientation_differs",
     }
 }
@@ -423,7 +429,9 @@ actingcommand_contract::outcome_vocabulary! {
 actingcommand_contract::outcome_vocabulary! {
     /// Workflow #479 IOS-RUN (vocabulary `ios_front_problem`): why `acib front` could not tell
     /// whether the configured application is in front of an iOS handset, beside
-    /// `application_foreground_unknown`. A word of `acib`'s of the device or the tunnel maps to the
+    /// `application_foreground_unknown`; since 0.12.196 also why `acib orientation` gave no
+    /// orientation before an input, beside the `input_ios_failed` whose `ios_input_problem` is
+    /// `ios_front_unread`. A word of `acib`'s of the device or the tunnel maps to the
     /// cause its step names (the word kept beside it in `acib_problem`); the Runtime's own words
     /// say what it saw of the child.
     pub enum IosFrontProblem: "ios_front_problem" {
@@ -450,10 +458,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// `notifications_enable_failed`, `notifications_read_failed`).
         IosStateUnheard => "ios_state_unheard",
         /// The interface's orientation could not be read or was reported unknown
-        /// (`orientation_failed`, `orientation_unknown`).
+        /// (`orientation_failed`, `orientation_unknown`; of `acib orientation` also its service not
+        /// reached, `service_unreachable`).
         IosOrientationUnread => "ios_orientation_unread",
-        /// The application is in front upside down, an orientation `acib`'s touch does not take;
-        /// nothing is pressed on it.
+        /// The interface is upside down, an orientation `acib`'s touch does not take; nothing is
+        /// pressed on it.
         IosOrientationUnsupported => "ios_orientation_unsupported",
         /// `acib`'s own deadline passed (`deadline_passed`).
         AcibDeadlinePassed => "acib_deadline_passed",
@@ -463,7 +472,7 @@ actingcommand_contract::outcome_vocabulary! {
         AcibNoAnswerInTime => "acib_no_answer_in_time",
         /// `acib` ended without its whole answer.
         AcibAnswerIncomplete => "acib_answer_incomplete",
-        /// The output is not one of `acib front`'s answers.
+        /// The output is not one of the command's answers.
         AcibAnswerUnreadable => "acib_answer_unreadable",
         /// The child's standard error could not be read to its end.
         AcibErrorsUnreadable => "acib_errors_unreadable",

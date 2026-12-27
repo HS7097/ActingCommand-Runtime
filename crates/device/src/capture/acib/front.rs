@@ -1,44 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
-//! gate"): whether the configured application is in front of an iOS handset for the frame a
-//! coordinate input was decided on, read by one read-only `acib front` child
-//! (`apps/acib/README.md`, "Is it in front"): `acib front --device-key <key> --key-salt-env <NAME>
-//! --bundle <bundle> --expect <shape> --timeout-ms <deadline>`, `<shape>` the frame's (`landscape`
-//! when it is wider than it is high, else `portrait`), through the launcher, from the program and
-//! under the salt the handset's frames are taken with.
+//! What the Runtime reads of an iOS handset's screen by one read-only `acib` child, through the
+//! launcher, from the program and under the salt the handset's frames are taken with
+//! (`contracts/device-binding.md`, "An iOS handset").
 //!
-//! Its words are answered as they are: `in_front` with the interface's orientation, which the
-//! input on that frame then takes ([`AcibTouchState`]); `not_in_front` with the read that
-//! disagrees ([`IosFrontMismatch`]); `unknown`, a refusal of the whole command and every way the
-//! child gave no answer, with their cause ([`IosFrontProblem`]). `in_front` upside down is no
-//! orientation `acib`'s touch takes, so it is unknown (`ios_orientation_unsupported`). A handset
-//! whose press is not known to have ended asks nothing: [`IosFront::PressUnsettled`]. A child whose
-//! end cannot be confirmed is the one error: its resources are unconfirmed (the host fences the
+//! **Before a coordinate input** (since 0.12.196; the owner's decision of 12-24; the coordinator's
+//! rulings of 12-25 on the foreground gate, ruling 2; "The orientation before an input"): the
+//! orientation of the interface, by `acib orientation --device-key <key> --key-salt-env <NAME> --via
+//! springboard --timeout-ms <deadline>` (`apps/acib/README.md`), the one reader that builds no
+//! tunnel. [`observe_acib_orientation`] answers it for the frame the input was decided on: of the
+//! frame's shape, it is the input's ([`AcibTouchState`]); of the other shape, the frame is no longer
+//! the phone's screen; not read, or upside down, which `acib`'s touch does not take, with its cause
+//! ([`IosFrontProblem`]). Which application is in front is not asked.
+//!
+//! **Which application is in front** (Workflow #479 IOS-RUN; `apps/acib/README.md`, "Is it in
+//! front"): `acib front --device-key <key> --key-salt-env <NAME> --bundle <bundle> --expect <shape>
+//! --timeout-ms <deadline>`, `<shape>` a frame's (`landscape` when it is wider than it is high, else
+//! `portrait`). Its words are answered as they are: `in_front` with the interface's orientation;
+//! `not_in_front` with the read that disagrees ([`IosFrontMismatch`]); `unknown`, a refusal of the
+//! whole command and every way the child gave no answer, with their cause. Asked for a frame before a
+//! press on a screen no page is recognised on ([`observe_acib_front`]), and, Workflow #479 G3 ("The
+//! application in front"), about no frame, by the switch before a run of a device group's member and
+//! every read of the application in front of an iOS handset: [`observe_acib_application_front`] asks
+//! about a landscape frame and, only when the phone's interface is of the other shape, once more
+//! about a portrait one. Neither leaves a reading for an input.
+//!
+//! A handset whose press is not known to have ended is asked nothing of either. A child whose end
+//! cannot be confirmed is the one error: its resources are unconfirmed (the host fences the
 //! instance).
-//!
-//! Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
-//! the same reading answers a question about no frame, whether the application is in front at all
-//! (the switch before a run of a device group's member, and every read of the application in front
-//! of an iOS handset): [`observe_acib_application_front`] asks about a landscape frame and, only when
-//! the phone's interface is of the other shape, once more about a portrait one; it leaves no reading
-//! for an input, whose own gate asks again.
 
-use super::input::{AcibTouchState, FrontReading};
+use super::input::{AcibTouchState, OrientationReading, command_base};
 use super::{
-    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_KEY_SALT_VARIABLE, ACIB_POLL, AcibCaptureSource,
-    AcibCommand, ChildEnded, ChildProblem, run_child,
+    ACIB_ANSWER_LINE_LIMIT_BYTES, ACIB_POLL, AcibCaptureSource, ChildEnded, ChildProblem, run_child,
 };
 use crate::{AcibProblem, DeviceError, DeviceResult, IosFrontMismatch, IosFrontProblem};
 use serde::Deserialize;
 use std::time::Duration;
 
-/// `acib`'s own deadline for one `acib front` (`--timeout-ms`), below the Runtime's wait.
+/// `acib`'s own deadline for one `acib front` or `acib orientation` (`--timeout-ms`), below the
+/// Runtime's wait.
 pub const ACIB_FRONT_DEADLINE_MS: u64 = 8_000;
-/// How long the Runtime waits for one `acib front` to end with its answer.
+/// How long the Runtime waits for one `acib front` or `acib orientation` to end with its answer.
 pub const ACIB_FRONT_WAIT_MS: u64 = 10_000;
 
 const _: () = assert!(ACIB_FRONT_WAIT_MS > ACIB_FRONT_DEADLINE_MS);
+
+/// The one reader of `acib orientation` the Runtime asks (`--via`): the lockdown service, no tunnel.
+const ORIENTATION_READER: &str = "springboard";
 
 /// Workflow #479 IOS-RUN: the interface orientations `acib`'s touch takes (`--orientation`), in
 /// `acib orientation`'s words.
@@ -67,8 +75,15 @@ impl IosOrientation {
     }
 }
 
-/// Workflow #479 IOS-RUN: why `acib front` could not tell, and `acib`'s own word where it answered
-/// one of the device or the tunnel.
+/// Every orientation `acib`'s touch takes.
+const TOUCHED_ORIENTATIONS: [IosOrientation; 3] = [
+    IosOrientation::Portrait,
+    IosOrientation::LandscapeRight,
+    IosOrientation::LandscapeLeft,
+];
+
+/// Workflow #479 IOS-RUN: why `acib front` could not tell, or (since 0.12.196) why no orientation was
+/// read before an input, and `acib`'s own word where it answered one of the device or the tunnel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IosFrontUnknown {
     pub problem: IosFrontProblem,
@@ -84,7 +99,21 @@ impl IosFrontUnknown {
     }
 }
 
-/// Workflow #479 IOS-RUN: what the foreground gate of an iOS handset answers for one frame.
+/// Since 0.12.196: what the read of the interface's orientation before a coordinate input of an iOS
+/// handset answers for the frame the input was decided on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IosFrameOrientation {
+    /// The interface is in this orientation, of the frame's shape.
+    Fits(IosOrientation),
+    /// The interface is of the other shape: the frame is no longer the phone's screen.
+    Differs,
+    /// The orientation was not read, or is one `acib`'s touch does not take.
+    Unread(IosFrontUnknown),
+    /// An earlier gesture's press is not known to have ended: nothing was asked.
+    PressUnsettled,
+}
+
+/// Workflow #479 IOS-RUN: what `acib front` answers of an iOS handset for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IosFront {
     /// The application is in front, the interface in this orientation, of the frame's shape.
@@ -97,9 +126,32 @@ pub enum IosFront {
     PressUnsettled,
 }
 
-/// Workflow #479 IOS-RUN: the foreground gate of the iOS handset whose key is `device_key`, for its
-/// application `bundle` and a frame of `width` x `height`, through the `acib` of `source`; an
-/// answer `in_front` leaves its reading for that frame's input in `touch`.
+/// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
+/// input"): the orientation of the interface of the iOS handset whose key is `device_key`, read for a
+/// coordinate input decided on a frame of `width` x `height`, through the `acib` of `source`; one of
+/// the frame's shape leaves its reading for that input in `touch`.
+pub fn observe_acib_orientation(
+    source: &AcibCaptureSource,
+    device_key: &str,
+    (width, height): (u32, u32),
+    touch: &AcibTouchState,
+) -> DeviceResult<IosFrameOrientation> {
+    // A reading is of this check alone.
+    touch.forget_reading();
+    let answer = ask_acib_orientation(source, device_key, width > height, touch)?;
+    if let IosFrameOrientation::Fits(orientation) = answer {
+        touch.note_reading(OrientationReading {
+            width,
+            height,
+            orientation,
+        });
+    }
+    Ok(answer)
+}
+
+/// Workflow #479 IOS-RUN: whether the application `bundle` is in front of the iOS handset whose key
+/// is `device_key` for a frame of `width` x `height`, through the `acib` of `source`. Since 0.12.196
+/// no input asks it, and it leaves no reading for one.
 pub fn observe_acib_front(
     source: &AcibCaptureSource,
     device_key: &str,
@@ -107,26 +159,15 @@ pub fn observe_acib_front(
     (width, height): (u32, u32),
     touch: &AcibTouchState,
 ) -> DeviceResult<IosFront> {
-    let answer = ask_acib_front(source, device_key, bundle, width > height, touch)?;
-    if let IosFront::InFront(orientation) = answer {
-        touch.note_front(
-            FrontReading {
-                width,
-                height,
-                orientation,
-            },
-            bundle,
-        );
-    }
-    Ok(answer)
+    ask_acib_front(source, device_key, bundle, width > height, touch)
 }
 
 /// Workflow #479 G3 (`contracts/device-binding.md`, "An iOS handset", "The application in front"):
 /// whether the application `bundle` is in front of the iOS handset whose key is `device_key`, of
 /// either shape, through the `acib` of `source`: one `acib front` asked about a landscape frame and,
 /// only when the phone's interface is of the other shape (`not_in_front` with `orientation_differs`),
-/// one more asked about a portrait frame, whose answer is the question's. The words are the gate's
-/// ([`observe_acib_front`]); no answer leaves a reading for an input.
+/// one more asked about a portrait frame, whose answer is the question's. The words are
+/// [`observe_acib_front`]'s; no answer leaves a reading for an input.
 pub fn observe_acib_application_front(
     source: &AcibCaptureSource,
     device_key: &str,
@@ -140,74 +181,89 @@ pub fn observe_acib_application_front(
     ask_acib_front(source, device_key, bundle, false, touch)
 }
 
-/// One `acib front` for `bundle`, asked about a frame that is landscape when `landscape`: the
-/// reading an earlier check left is forgotten first, and none is left; a handset whose press is not
-/// known to have ended asks nothing. Workflow #479 IOS-INPUT fix round 1: an input's read again
-/// before an ask again is this one, after the input took its own reading.
-pub(super) fn ask_acib_front(
+/// One `acib front` for `bundle`, asked about a frame that is landscape when `landscape`; a handset
+/// whose press is not known to have ended asks nothing.
+fn ask_acib_front(
     source: &AcibCaptureSource,
     device_key: &str,
     bundle: &str,
     landscape: bool,
     touch: &AcibTouchState,
 ) -> DeviceResult<IosFront> {
-    // A reading is of this check alone.
-    touch.forget_front();
     if touch.press_unsettled() {
         return Ok(IosFront::PressUnsettled);
     }
-    let unknown = |problem| Ok(IosFront::Unknown(IosFrontUnknown::of(problem)));
+    let shape = if landscape { "landscape" } else { "portrait" };
+    let own = ["--bundle", bundle, "--expect", shape];
+    Ok(match ask(source, device_key, "front", &own)? {
+        Ok(ended) => read_answer(ended, landscape),
+        Err(problem) => IosFront::Unknown(IosFrontUnknown::of(problem)),
+    })
+}
+
+/// Since 0.12.196: one `acib orientation` for a frame that is landscape when `landscape`, leaving no
+/// reading; a handset whose press is not known to have ended asks nothing. An input's read again
+/// before an ask again is this one, after the input took its own reading.
+pub(super) fn ask_acib_orientation(
+    source: &AcibCaptureSource,
+    device_key: &str,
+    landscape: bool,
+    touch: &AcibTouchState,
+) -> DeviceResult<IosFrameOrientation> {
+    if touch.press_unsettled() {
+        return Ok(IosFrameOrientation::PressUnsettled);
+    }
+    let own = ["--via", ORIENTATION_READER];
+    Ok(match ask(source, device_key, "orientation", &own)? {
+        Ok(ended) => read_orientation(ended, landscape),
+        Err(problem) => IosFrameOrientation::Unread(IosFrontUnknown::of(problem)),
+    })
+}
+
+/// One read-only `acib` child of `verb` with its flags `own` for the phone whose key is
+/// `device_key`, run to its end; or, inside, why it gave no answer the Runtime could read. The error
+/// is a child whose end could not be confirmed.
+fn ask(
+    source: &AcibCaptureSource,
+    device_key: &str,
+    verb: &str,
+    own: &[&str],
+) -> DeviceResult<Result<ChildEnded, IosFrontProblem>> {
     let Some(program) = source.program().filter(|program| program.is_file()) else {
-        return unknown(IosFrontProblem::AcibMissing);
+        return Ok(Err(IosFrontProblem::AcibMissing));
     };
-    let command = AcibCommand {
-        program: program.to_path_buf(),
-        arguments: [
-            "front",
-            "--device-key",
-            device_key,
-            "--key-salt-env",
-            ACIB_KEY_SALT_VARIABLE,
-            "--bundle",
-            bundle,
-            "--expect",
-            if landscape { "landscape" } else { "portrait" },
-            "--timeout-ms",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .chain([ACIB_FRONT_DEADLINE_MS.to_string()])
-        .collect(),
-        environment: vec![(ACIB_KEY_SALT_VARIABLE, source.key_salt.clone())],
-    };
-    let ended = match run_child(
+    let mut command = command_base(source, program, verb, device_key);
+    command
+        .arguments
+        .extend(own.iter().map(|argument| (*argument).to_owned()));
+    command.arguments.extend([
+        "--timeout-ms".to_owned(),
+        ACIB_FRONT_DEADLINE_MS.to_string(),
+    ]);
+    let refused = match run_child(
         &*source.launcher,
         &command,
         Duration::from_millis(ACIB_FRONT_WAIT_MS),
         ACIB_POLL,
         ACIB_ANSWER_LINE_LIMIT_BYTES.saturating_add(1),
     ) {
-        Ok(ended) => ended,
-        Err(refused) => {
-            if let Some(cleanup) = refused.unconfirmed {
-                // The child or a stream of it may still run: the instance's resources are
-                // unconfirmed, which the host fences.
-                return Err(DeviceError::transient(format!(
-                    "acib front gave no answer: {}",
-                    child_cause_of(refused.problem)
-                        .map_or("acib_not_ended", IosFrontProblem::as_str)
-                ))
-                .merge_resource_cleanup(*cleanup));
-            }
-            return match child_cause_of(refused.problem) {
-                Some(problem) => unknown(problem),
-                None => Err(DeviceError::transient(
-                    "acib front gave no answer: acib_not_ended",
-                )),
-            };
-        }
+        Ok(ended) => return Ok(Ok(ended)),
+        Err(refused) => refused,
     };
-    Ok(read_answer(ended, landscape))
+    let cause = child_cause_of(refused.problem);
+    let not_answered = || {
+        DeviceError::transient(format!(
+            "acib {verb} gave no answer: {}",
+            cause.map_or("acib_not_ended", IosFrontProblem::as_str)
+        ))
+    };
+    match (refused.unconfirmed, cause) {
+        // The child or a stream of it may still run: the instance's resources are unconfirmed,
+        // which the host fences.
+        (Some(cleanup), _) => Err(not_answered().merge_resource_cleanup(*cleanup)),
+        (None, Some(problem)) => Ok(Err(problem)),
+        (None, None) => Err(not_answered()),
+    }
 }
 
 /// The foreground's cause of what the Runtime saw of a child; `None` for a child whose end could
@@ -279,12 +335,38 @@ fn problem_of(word: &str) -> Option<IosFrontUnknown> {
     if let Some(problem) = own {
         return Some(IosFrontUnknown::of(problem));
     }
-    let acib_problem = AcibProblem::ALL
-        .iter()
-        .copied()
-        .find(|known| known.as_str() == word)?;
+    let acib_problem = shared_word(word)?;
     Some(IosFrontUnknown {
         problem: shared_cause_of(acib_problem)?,
+        acib_problem: Some(acib_problem),
+    })
+}
+
+/// `acib`'s word `word` of the device, the tunnel or a service.
+fn shared_word(word: &str) -> Option<AcibProblem> {
+    AcibProblem::ALL
+        .iter()
+        .copied()
+        .find(|known| known.as_str() == word)
+}
+
+/// `acib orientation`'s word `word` (its one reader's, or of a refusal of the whole command) as its
+/// cause; `None` for a word of none of its answers. The service the reader asks is the interface's
+/// own, so one that could not be reached is an orientation not read.
+fn orientation_problem_of(word: &str) -> Option<IosFrontUnknown> {
+    if word == "orientation_failed" {
+        return Some(IosFrontUnknown::of(IosFrontProblem::IosOrientationUnread));
+    }
+    let acib_problem = shared_word(word)?;
+    let problem = match acib_problem {
+        AcibProblem::ServiceNotListed
+        | AcibProblem::ServiceUnreachable
+        | AcibProblem::ServiceHandshakeFailed => IosFrontProblem::IosOrientationUnread,
+        AcibProblem::ChannelRefused => return None,
+        shared => shared_cause_of(shared)?,
+    };
+    Some(IosFrontUnknown {
+        problem,
         acib_problem: Some(acib_problem),
     })
 }
@@ -303,28 +385,99 @@ struct AcibInterface {
     orientation: Option<String>,
 }
 
-/// What `acib front`'s answer `ended` says of a frame that is landscape when `landscape`: exactly
-/// one line; a problem word is its cause; otherwise, of a child that ended with status 0, its
-/// verdict.
-fn read_answer(ended: ChildEnded, landscape: bool) -> IosFront {
-    let unknown = |problem| IosFront::Unknown(IosFrontUnknown::of(problem));
-    let ChildEnded { output, success } = ended;
+/// The members of `acib orientation`'s line the Runtime reads; every other member is left unread.
+#[derive(Deserialize)]
+struct AcibOrientationLine {
+    problem: Option<String>,
+    candidates: Option<Vec<AcibOrientationReader>>,
+}
+
+/// What one reader of `acib orientation` answered.
+#[derive(Deserialize)]
+struct AcibOrientationReader {
+    via: Option<String>,
+    orientation: Option<String>,
+    problem: Option<String>,
+}
+
+/// The one line of `output`, its line feed the last byte: the line, or the cause of an output that
+/// is not one line.
+fn line_of(output: &[u8]) -> Result<&[u8], IosFrontProblem> {
     let limit = ACIB_ANSWER_LINE_LIMIT_BYTES;
     let Some(end) = output
         .iter()
         .take(limit.saturating_add(1))
         .position(|byte| *byte == b'\n')
     else {
-        return unknown(if output.len() > limit {
+        return Err(if output.len() > limit {
             IosFrontProblem::AcibAnswerTooLong
         } else {
             IosFrontProblem::AcibAnswerIncomplete
         });
     };
     if end.saturating_add(1) != output.len() {
-        return unknown(IosFrontProblem::AcibAnswerUnreadable);
+        return Err(IosFrontProblem::AcibAnswerUnreadable);
     }
-    let Ok(line) = serde_json::from_slice::<AcibFrontLine>(&output[..end]) else {
+    Ok(&output[..end])
+}
+
+/// What `acib orientation`'s answer `ended` says of a frame that is landscape when `landscape`:
+/// exactly one line, of the one reader asked; a problem word, of the whole command or the reader's,
+/// is its cause; otherwise, of a child that ended with status 0, its orientation.
+fn read_orientation(ended: ChildEnded, landscape: bool) -> IosFrameOrientation {
+    let unread = |problem| IosFrameOrientation::Unread(IosFrontUnknown::of(problem));
+    let ChildEnded { output, success } = ended;
+    let line = match line_of(&output) {
+        Ok(line) => line,
+        Err(problem) => return unread(problem),
+    };
+    let Ok(line) = serde_json::from_slice::<AcibOrientationLine>(line) else {
+        return unread(IosFrontProblem::AcibAnswerUnreadable);
+    };
+    let reader = match line.candidates.as_deref() {
+        Some([reader]) if reader.via.as_deref() == Some(ORIENTATION_READER) => Some(reader),
+        _ => None,
+    };
+    let problem = line
+        .problem
+        .as_deref()
+        .or_else(|| reader.and_then(|reader| reader.problem.as_deref()));
+    if let Some(word) = problem {
+        return orientation_problem_of(word).map_or_else(
+            || unread(IosFrontProblem::AcibAnswerUnreadable),
+            IosFrameOrientation::Unread,
+        );
+    }
+    if !success {
+        // It ended otherwise than with its answer (ended by another party).
+        return unread(IosFrontProblem::AcibAnswerIncomplete);
+    }
+    match reader.and_then(|reader| reader.orientation.as_deref()) {
+        Some("unknown") => unread(IosFrontProblem::IosOrientationUnread),
+        Some("portrait_upside_down") if landscape => IosFrameOrientation::Differs,
+        Some("portrait_upside_down") => unread(IosFrontProblem::IosOrientationUnsupported),
+        word => match TOUCHED_ORIENTATIONS
+            .into_iter()
+            .find(|known| Some(known.as_str()) == word)
+        {
+            Some(known) if known.landscape() == landscape => IosFrameOrientation::Fits(known),
+            Some(_) => IosFrameOrientation::Differs,
+            None => unread(IosFrontProblem::AcibAnswerUnreadable),
+        },
+    }
+}
+
+/// What `acib front`'s answer `ended` says of a frame that is landscape when `landscape`: exactly
+/// one line; a problem word is its cause; otherwise, of a child that ended with status 0, its
+/// verdict.
+fn read_answer(ended: ChildEnded, landscape: bool) -> IosFront {
+    let unknown = |problem| IosFront::Unknown(IosFrontUnknown::of(problem));
+    let ChildEnded { output, success } = ended;
+    let line = match line_of(&output) {
+        Ok(line) => line,
+        Err(problem) => return unknown(problem),
+    };
+    let Ok(line) = serde_json::from_slice::<AcibFrontLine>(line) else {
         return unknown(IosFrontProblem::AcibAnswerUnreadable);
     };
     if let Some(word) = line.problem.as_deref() {
@@ -347,17 +500,13 @@ fn read_answer(ended: ChildEnded, landscape: bool) -> IosFront {
                 "portrait_upside_down" if !landscape => {
                     unknown(IosFrontProblem::IosOrientationUnsupported)
                 }
-                word => [
-                    IosOrientation::Portrait,
-                    IosOrientation::LandscapeRight,
-                    IosOrientation::LandscapeLeft,
-                ]
-                .into_iter()
-                .find(|known| known.as_str() == word && known.landscape() == landscape)
-                .map_or_else(
-                    || unknown(IosFrontProblem::AcibAnswerUnreadable),
-                    IosFront::InFront,
-                ),
+                word => TOUCHED_ORIENTATIONS
+                    .into_iter()
+                    .find(|known| known.as_str() == word && known.landscape() == landscape)
+                    .map_or_else(
+                        || unknown(IosFrontProblem::AcibAnswerUnreadable),
+                        IosFront::InFront,
+                    ),
             }
         }
         Some("not_in_front") => match line.mismatch.as_deref() {

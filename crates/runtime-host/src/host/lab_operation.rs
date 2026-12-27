@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::contained_task::{contained_task_sampling_seed, input_send_failure};
+use super::foreground::refused_by_gate;
 use super::online_observation::{
     observation_admission_error, observation_artifact_failure, observation_integrity_failure,
     observation_kernel_error,
@@ -346,14 +347,14 @@ impl HostShared {
                 }
                 Err(failure) => (failure.terminal, Some(failure)),
             };
-            let foreground_refused = input_failure.as_ref().is_some_and(foreground_refusal);
+            let refused_unsent = input_failure.as_ref().is_some_and(refused_before_intent);
             record.input_returned = true;
             record.effect = EffectDisposition::Indeterminate;
             if let Err(mut evidence_failure) = self.resolve_lab_input_evidence(
                 &mut record,
                 input_terminal,
                 input_failure.is_some(),
-                foreground_refused,
+                refused_unsent,
             ) {
                 if let Some(original_failure) = input_failure {
                     evidence_failure.error =
@@ -1106,7 +1107,7 @@ impl HostShared {
         record: &mut LabOperationRecord,
         returned_terminal: Option<TerminalEvent>,
         input_failed: bool,
-        foreground_refused: bool,
+        refused_unsent: bool,
     ) -> Result<(), RequestFailure> {
         let prepared = &record.prepared;
         let evidence = self.resolve_lab_input(
@@ -1120,10 +1121,10 @@ impl HostShared {
             (0, record.prepared_artifact.verified.sequence),
             returned_terminal,
             input_failed,
-            foreground_refused,
+            refused_unsent,
         )?;
-        // #402 HS-5e: an input the foreground check refused before its intent never reached its
-        // input; the record says so, as for any failure before input.
+        // #402 HS-5e: an input its own check refused before its intent never reached its input; the
+        // record says so, as for any failure before input.
         if evidence.not_reached {
             record.input_returned = false;
             record.effect = EffectDisposition::NotPerformed;
@@ -1149,8 +1150,8 @@ impl HostShared {
     /// `intent_floor`), the one `InputCommitted` or `InputFailed` of its physical action, and the
     /// check of the terminal the input returned. LR-10 (#412 B-3 S2): an attempt of a declared
     /// operation reads from after the previous attempt's events, as an element press reads the
-    /// request's one input. #402 HS-5e: with `foreground_refused` (the input failed with a
-    /// `foreground_refusal`), no intent and a returned terminal that is this action's own
+    /// request's one input. #402 HS-5e: with `refused_unsent` (the input failed with a
+    /// [`refused_before_intent`]), no intent and a returned terminal that is this action's own
     /// `command.rejected` with effect `not_performed`, the input never reached its input
     /// (`not_reached`).
     fn resolve_lab_input(
@@ -1159,7 +1160,7 @@ impl HostShared {
         (query_after, intent_floor): (u64, u64),
         returned_terminal: Option<TerminalEvent>,
         input_failed: bool,
-        foreground_refused: bool,
+        refused_unsent: bool,
     ) -> Result<LabInputEvidence, RequestFailure> {
         let identity_matches = |event: &PersistedEvent| {
             event.links().request_id() == Some(&identity.request_id)
@@ -1286,7 +1287,7 @@ impl HostShared {
                     HostCode::LabReturnedInputTerminalMismatch,
                 ));
             }
-            evidence.not_reached = foreground_refused
+            evidence.not_reached = refused_unsent
                 && intents.is_empty()
                 && event.event_type() == EventType::CommandRejected
                 && Some(event.payload().action()) == identity.action
@@ -1948,22 +1949,19 @@ struct LabInputEvidence {
     intent: Option<TerminalEvent>,
     event: Option<TerminalEvent>,
     effect: Option<EffectDisposition>,
-    /// #402 HS-5e: an iOS handset's foreground check refused the input before its intent was
-    /// written: it never reached its input (`input_returned` false, effect `not_performed`).
+    /// #402 HS-5e: an iOS handset's own check refused the input before its intent was written: it
+    /// never reached its input (`input_returned` false, effect `not_performed`).
     not_reached: bool,
 }
 
-/// #402 HS-5e (register §1.281): a refusal of the foreground check, which since 0.12.185 only an
-/// iOS handset's coordinate input has (`HostShared::require_ios_front`) and which
-/// `HostShared::input` makes before it writes the input's intent: `application_not_foreground` or
-/// `application_foreground_unknown`, its terminal the input's own `command.rejected` with effect
-/// `not_performed`. A refusal the check fenced fails with the fence's code and is not one; nor is
-/// any failure after the intent.
-fn foreground_refusal(failure: &RequestFailure) -> bool {
-    let code = failure.error.code();
-    failure.terminal.is_some()
-        && (code == HostCode::ApplicationNotForeground.as_str()
-            || code == HostCode::ApplicationForegroundUnknown.as_str())
+/// #402 HS-5e (register §1.281): a refusal `HostShared::input` makes before it writes the input's
+/// intent, with its terminal, the input's own `command.rejected` with effect `not_performed`. Since
+/// 0.12.185 only an iOS handset's coordinate input has one ([`refused_by_gate`]); since 0.12.196 an
+/// earlier press not known to have ended (`input_ios_press_unsettled`) is one too. A refusal whose
+/// read fenced the instance fails with the fence's code and is not one; nor is any failure after the
+/// intent.
+fn refused_before_intent(failure: &RequestFailure) -> bool {
+    failure.terminal.is_some() && refused_by_gate(failure)
 }
 
 /// The page a failed step attempt finished on when its last frame matched none (the kernel's
@@ -2295,7 +2293,7 @@ impl LabOperationRuntime<'_> {
             .and_then(|previous| self.attempts.get(previous))
             .and_then(|previous| previous.input_event.or(previous.input_intent))
             .map_or(prepared_sequence, |event| event.sequence);
-        let foreground_refused = input_failure.as_ref().is_some_and(foreground_refusal);
+        let refused_unsent = input_failure.as_ref().is_some_and(refused_before_intent);
         let evidence = self.host.resolve_lab_input(
             &LabInputIdentity {
                 request_id: self.prepared.request_id,
@@ -2307,7 +2305,7 @@ impl LabOperationRuntime<'_> {
             (floor, floor),
             returned,
             input_failure.is_some(),
-            foreground_refused,
+            refused_unsent,
         );
         let attempt = &mut self.attempts[index];
         attempt.input_returned = true;
@@ -2329,8 +2327,8 @@ impl LabOperationRuntime<'_> {
                 return Err(evidence_failure);
             }
         };
-        // #402 HS-5e: an attempt whose input an iOS handset's foreground check refused before its
-        // intent never reached its input.
+        // #402 HS-5e: an attempt whose input an iOS handset's own check refused before its intent
+        // never reached its input.
         if evidence.not_reached {
             attempt.input_returned = false;
             attempt.effect = EffectDisposition::NotPerformed;

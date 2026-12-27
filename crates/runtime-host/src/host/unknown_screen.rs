@@ -51,7 +51,8 @@
 //!   No input of an emulator or an Android handset asks what is in front (since 0.12.185), so there
 //!   this read is the only one before the press. The press is the run's own input: its stop, its
 //!   deadline, its instance's fence, its key and its display map hold for it, and an iOS handset's
-//!   own read before a coordinate input. A press that read refuses leaves the screen.
+//!   own read of its orientation before a coordinate input (since 0.12.196 the orientation alone).
+//!   A press that read refuses leaves the screen.
 //! - **Afterwards** the screen is waited for until it is still again. A page: the wait goes on.
 //!   Every other screen is read again before anything else is pressed on it, whether its frame
 //!   changed or not, since a dialog in the place of another changes a frame too little to tell. An
@@ -88,7 +89,7 @@
 //!   (item 54), and over a press by its words (item 56). So a dialog that took the place of another
 //!   passes, a screen that goes on moving is dealt with by its words alone, and one that goes on
 //!   between two buttons is not read again. The time a press keeps is the device's (item 30): an iOS
-//!   handset's two reads of what is in front take longer.
+//!   handset's two reads, of what is in front and of its orientation, may take longer.
 //!   A frame the run cannot use after a press ends the run, whatever is in front. Every press and every
 //!   end is a `navigation_warning` of the run; the texts of the screen go to its diagnostics alone.
 
@@ -880,10 +881,10 @@ fn unusable(refused: &ContainedTaskRunError<RequestFailure>) -> bool {
 
 impl HostShared {
     /// Ruling 5: what is in front of the instance `instance_alias`, by one read-only query of its
-    /// device: `ForegroundView`'s, or for an iOS handset the one its coordinate input makes, for the
-    /// frame `frame`, with nothing recorded or invalidated. It is no gate: a query that fails says
-    /// nothing. A child of it left unconfirmed is settled as every adb check of an
-    /// instance's own is, the instance fenced and the run failing with the fence.
+    /// device: `ForegroundView`'s, or for an iOS handset one `acib front` for the frame `frame`
+    /// (which no input asks since 0.12.196), with nothing recorded or invalidated. It is no gate: a
+    /// query that fails says nothing. A child of it left unconfirmed is settled as every adb check of
+    /// an instance's own is, the instance fenced and the run failing with the fence.
     fn front_application(
         &self,
         request: &ValidatedRuntimeRequest<'_>,

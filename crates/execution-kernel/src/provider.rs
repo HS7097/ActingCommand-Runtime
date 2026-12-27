@@ -2201,10 +2201,27 @@ pub trait ExecutionBackendProvider: Send + Sync + 'static {
         )
     }
 
-    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The foreground
-    /// gate"): read-only, whether the instance's assigned application is in front of its iOS
-    /// handset for a frame of `width` x `height`, the one the coordinate input about to be sent was
-    /// decided on. Opens no device session. Providers without an iOS handset keep this refusal.
+    /// Since 0.12.196 (`contracts/device-binding.md`, "An iOS handset", "The orientation before an
+    /// input"): read-only, the orientation of the interface of the instance's iOS handset for a
+    /// frame of `width` x `height`, the one the coordinate input about to be sent was decided on;
+    /// what is in front is not asked. Opens no device session. Providers without an iOS handset
+    /// keep this refusal.
+    fn observe_ios_orientation(
+        &self,
+        _instance_alias: &str,
+        _width: u32,
+        _height: u32,
+    ) -> DeviceResult<actingcommand_device::IosFrameOrientation> {
+        Err(DeviceError::transient(
+            "iOS orientation observation unsupported by this provider",
+        ))
+    }
+
+    /// Workflow #479 IOS-RUN (`contracts/device-binding.md`, "An iOS handset", "The application in
+    /// front"): read-only, whether the instance's assigned application is in front of its iOS
+    /// handset for a frame of `width` x `height`. Since 0.12.196 no input asks it: a run does before
+    /// it presses by itself on a screen no page is recognised on. Opens no device session.
+    /// Providers without an iOS handset keep this refusal.
     fn observe_ios_front(
         &self,
         _instance_alias: &str,

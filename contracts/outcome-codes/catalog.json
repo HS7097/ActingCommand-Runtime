@@ -2159,7 +2159,7 @@
     },
     "acib_problem": {
       "type": "vocab:acib_problem",
-      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or a service inside it (Workflow #479 IOS-APPSVC-RT: the application service of a launch, the instruments server of a stop) for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front)."
+      "description": "acib's own word for a refused or failed screenshot, kept beside the cause it maps to; never its error text (Workflow #479 F-3a). Workflow #479 IOS-APP: also beside application_ios_failed, acib's word of the device, the tunnel or a service inside it (Workflow #479 IOS-APPSVC-RT: the application service of a launch, the instruments server of a stop) for a launch or a stop. Workflow #479 IOS-RUN: also beside input_ios_failed (its word of the device, the tunnel or the display and HID services) and beside application_foreground_unknown of an iOS handset (its word of the device, the tunnel or the instruments server for acib front). Since 0.12.196 beside input_ios_failed with ios_front_unread it is acib orientation's word."
     },
     "acib_stage": {
       "type": "vocab:acib_stage",
@@ -2179,11 +2179,11 @@
     },
     "ios_front_mismatch": {
       "type": "vocab:ios_front_mismatch",
-      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN)."
+      "description": "What acib read of an iOS handset's screen that disagrees: since 0.12.196 ios_orientation_differs alone, beside the capture_frame_stale of an input whose frame is of the other shape than the interface; until then what acib front read beside application_not_foreground (Workflow #479 IOS-RUN)."
     },
     "ios_front_problem": {
       "type": "vocab:ios_front_problem",
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN)."
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown (Workflow #479 IOS-RUN); since 0.12.196 also why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread."
     },
     "acib_probe_part": {
       "type": "token",
@@ -8511,7 +8511,7 @@
           "description": "An earlier gesture of this handset ended without an answer saying its press was lifted: nothing is sent until its application was stopped and launched again."
         },
         "ios_front_unread": {
-          "description": "No reading of acib front was taken for this input's frame before it (the foreground gate reads one before every coordinate input); nothing was sent."
+          "description": "The interface's orientation was not read for this input's frame before it: since 0.12.196 acib orientation is asked before every coordinate input, and one it cannot be read for is denied, ios_front_problem beside it saying why (until then acib front read it); nothing was sent."
         },
         "ios_gesture_too_long": {
           "description": "The gesture is longer than acib takes in all (60 s); nothing was sent."
@@ -8558,7 +8558,7 @@
       }
     },
     "ios_front_mismatch": {
-      "description": "What acib front read that disagrees with the configured application in front of an iOS handset, beside application_not_foreground (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "description": "What acib read of an iOS handset's screen that disagrees (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The orientation before an input): since 0.12.196 ios_orientation_differs alone is given, beside the capture_frame_stale of an input whose frame is of the other shape than the interface; until then each word was acib front's, beside application_not_foreground.",
       "tokens": {
         "ios_not_installed": {
           "description": "The bundle is not installed (acib: not_installed)."
@@ -8570,12 +8570,12 @@
           "description": "The phone says it suspended the application: another is in front (acib: suspended)."
         },
         "ios_orientation_differs": {
-          "description": "The interface's orientation is of the other shape than the frame's (acib: orientation_differs)."
+          "description": "The interface's orientation is of the other shape than the frame's (acib front: orientation_differs; acib orientation: the orientation it read)."
         }
       }
     },
     "ios_front_problem": {
-      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The foreground gate).",
+      "description": "Why acib front could not tell whether the configured application is in front of an iOS handset, beside application_foreground_unknown, or (since 0.12.196) why acib orientation gave no orientation before an input, beside input_ios_failed with ios_input_problem ios_front_unread: a word of acib's of the device or the tunnel mapped to the cause its step names (the word kept in acib_problem), a word of its own, or what the Runtime saw of the child, each word one cause (Workflow #479 IOS-RUN, contracts/device-binding.md, An iOS handset, The orientation before an input).",
       "tokens": {
         "ios_device_not_listed": {
           "description": "No phone usbmuxd lists has the handset's key (acib: device_key_unknown, device_not_listed)."
@@ -8602,10 +8602,10 @@
           "description": "The application's own state was not heard from the phone's notifications (acib: state_not_heard, state_unrecognized, channel_refused, notifications_enable_failed, notifications_read_failed)."
         },
         "ios_orientation_unread": {
-          "description": "The interface's orientation could not be read or was reported unknown (acib: orientation_failed, orientation_unknown)."
+          "description": "The interface's orientation could not be read or was reported unknown (acib: orientation_failed, orientation_unknown; of acib orientation also service_unreachable, the interface's own service)."
         },
         "ios_orientation_unsupported": {
-          "description": "The application is in front upside down, an orientation acib's touch does not take; nothing is pressed on it."
+          "description": "The interface is upside down, an orientation acib's touch does not take; nothing is pressed on it."
         },
         "acib_deadline_passed": {
           "description": "acib's own deadline passed (acib: deadline_passed)."
@@ -8620,7 +8620,7 @@
           "description": "acib ended without its whole answer (ended by another party, or no line end)."
         },
         "acib_answer_unreadable": {
-          "description": "The output is not one of acib front's answers (an in_front of the other shape among them)."
+          "description": "The output is not one of the command's answers (an in_front of the other shape of acib front among them)."
         },
         "acib_errors_unreadable": {
           "description": "The Runtime could not read the child's standard error to its end; the answer is not taken."
