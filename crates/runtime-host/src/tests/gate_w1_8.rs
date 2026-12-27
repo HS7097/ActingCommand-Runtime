@@ -117,7 +117,7 @@ fn w1_8_t8_the_performance_status_shows_the_reader_pools_pages() {
     let host = host(&root);
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let pages = |host: &RuntimeHost| {
-        let receipt = read(host, &ids, RuntimeOperation::PerformanceStatus);
+        let receipt = read(host, &ids, RuntimeOperation::performance_status());
         let Some(RuntimeResult::PerformanceStatus { status }) = receipt.result() else {
             panic!("a performance status: {receipt:?}");
         };

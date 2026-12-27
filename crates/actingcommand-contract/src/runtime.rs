@@ -241,6 +241,11 @@ pub use task_pause_lift::*;
 // the answer member `RealtimeControlAnswer.agent_press` (`realtime.rs`), which no client of 41 sends or
 // gets (every other action and its answer are byte for byte those of 41); `min` stays 18, declared
 // [18, 42].
+// Revision 43 (since 0.12.196; 42 is the number of another change under way): the request member
+// `PerformanceStatus.with_ledger_check` and the answer member `ledger_check`
+// (`performance_status.rs`), which only a request that asks for the ledger's background check sends
+// and gets (a request without it is byte for byte that of 41, its answer too); `min` stays 18,
+// declared [18, 43].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4463,7 +4468,16 @@ pub enum RuntimeOperation {
     /// Reads the shadow measurement's state (Workflow #385 P-m, PERF §4.6; register §1.61 W15):
     /// a general read from memory that reads and records nothing in the ledger. The answer is
     /// `RuntimeResult::PerformanceStatus`.
-    PerformanceStatus,
+    ///
+    /// Since 0.12.196 (`runtime-client` 43): `with_ledger_check` asks how far the ledger's background
+    /// check is too ([`LedgerCheckStatus`], the answer's `ledger_check`). Absent (false), the request
+    /// serializes, and is answered, byte for byte as under revision 41. A Runtime of 41 or lower does
+    /// not know the member and answers as if it were absent (an internally tagged unit variant
+    /// passes over the members it does not name), so a client may send it to any Runtime.
+    PerformanceStatus {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_ledger_check: bool,
+    },
     /// Reads what the scheduler's fact refresh waits for now (Workflow #384 D2-S5, D2 model
     /// §6 S5; register §1.68): a general read from memory that reads and records nothing in the
     /// ledger. The answer is `RuntimeResult::FactRefreshStatus`.
@@ -5041,6 +5055,22 @@ impl RuntimeOperation {
         }
     }
 
+    /// The performance status, as every revision sends it (`PerformanceStatus` without
+    /// `with_ledger_check`).
+    pub const fn performance_status() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: false,
+        }
+    }
+
+    /// Since 0.12.196 (`runtime-client` 43): the performance status with how far the ledger's
+    /// background check is.
+    pub const fn performance_status_with_ledger_check() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: true,
+        }
+    }
+
     /// The whole read of the Runtime's own facts, as every revision sends it
     /// (`RuntimeFactSnapshot` without `key_prefixes`).
     pub const fn runtime_fact_snapshot() -> Self {
@@ -5117,7 +5147,7 @@ impl RuntimeOperation {
             | Self::Status { .. }
             | Self::MonitorStatus
             | Self::RuntimeFactSnapshot { key_prefixes: None }
-            | Self::PerformanceStatus
+            | Self::PerformanceStatus { .. }
             | Self::FactRefreshStatus
             | Self::StartReport
             | Self::DiscoverInstances
@@ -5580,7 +5610,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::InstanceFactSnapshot { .. } => {
                 "RuntimeOperation::InstanceFactSnapshot(<redacted>)"
             }
-            Self::PerformanceStatus => "RuntimeOperation::PerformanceStatus",
+            Self::PerformanceStatus { .. } => "RuntimeOperation::PerformanceStatus",
             Self::FactRefreshStatus => "RuntimeOperation::FactRefreshStatus",
             Self::ScheduleExplanation { .. } => "RuntimeOperation::ScheduleExplanation(<redacted>)",
             Self::StartReport => "RuntimeOperation::StartReport",
@@ -8030,6 +8060,11 @@ mod gate_realtime_press;
 // `records_total` (`runtime-client` 27).
 #[cfg(test)]
 mod gate_fact_prefix;
+
+// Since 0.12.196: the request member `PerformanceStatus.with_ledger_check` and the answer member
+// `ledger_check` (`runtime-client` 43).
+#[cfg(test)]
+mod gate_ledger_check;
 
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).

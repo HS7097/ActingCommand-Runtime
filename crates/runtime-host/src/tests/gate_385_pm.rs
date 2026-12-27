@@ -515,7 +515,7 @@ fn tm_12_the_status_read_answers_from_memory_and_appends_nothing() {
     let mut client = TestClient::connect(&host);
     let mut reader = TestClient::connect(&host);
     let head = ledger_head(&mut reader);
-    let request = client.request(RuntimeOperation::PerformanceStatus);
+    let request = client.request(RuntimeOperation::performance_status());
     let receipt = client.send(&request);
     assert_eq!(
         receipt.state(),

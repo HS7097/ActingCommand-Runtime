@@ -157,6 +157,11 @@
 // reads it and the rows that state it (revision 25 its floor, revision 42 the range); the second asks
 // the update from the build before this one, now [18, 41], and the way back to it; the third asks the
 // same refused edge on [18, 42] (I [18, 42] in the refused row).
+// The ledger's background check in the performance status (0.12.196; the `runtime-client` row of
+// revision 43) raises `max` to 43 and keeps the floor: this build declares [18, 43]. The first test,
+// renamed for the range it asserts, reads it and the rows that state it (revision 25 its floor,
+// revision 43 the range); the second asks the update from the build before this one, now [18, 42], and
+// the way back to it; the third asks the same refused edge on [18, 43] (I [18, 43] in the refused row).
 // No Runtime, no clock.
 
 use super::manifest::{Speaks, parse_declaration};
@@ -227,23 +232,23 @@ fn client_row(revision: u64) -> &'static str {
 }
 
 #[test]
-fn pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so() {
-    assert_eq!(own().get(CLIENT), Some(&[18, 42]));
+fn pg2e_the_build_declares_runtime_client_18_to_43_and_its_rows_say_so() {
+    assert_eq!(own().get(CLIENT), Some(&[18, 43]));
     assert!(
         client_row(25).contains("`min` is 18"),
         "the row of revision 25 states the floor"
     );
     assert!(
-        client_row(42).contains("declares [18, 42]"),
-        "the row of revision 42 states the range"
+        client_row(43).contains("declares [18, 43]"),
+        "the row of revision 43 states the range"
     );
 }
 
 #[test]
 fn pg2e_the_update_from_the_build_before_and_the_way_back_to_it_pass() {
-    // The build before the press in one action (Workflow #522 BOOK-B5-3's [18, 41]), for the
-    // interfaces these edges read.
-    let previous = with_client([18, 41]);
+    // The build before the ledger's background check in the performance status (the press in one
+    // action's [18, 42]), for the interfaces these edges read.
+    let previous = with_client([18, 42]);
     let this = own();
     for (installer, live, target, operation) in [
         (&previous, &previous, &this, InstallLocation::UpdatePlan),
@@ -284,7 +289,7 @@ fn pg2e_the_way_back_to_a_build_whose_tools_end_at_11_is_refused_installer_meets
             "check": "installer_meets_next",
             "result": "fail",
             "parties": [
-                {"party": "I", "source": "declaration", "range": [18, 42]},
+                {"party": "I", "source": "declaration", "range": [18, 43]},
                 {"party": "R*", "source": "manifest", "range": [3, 11]},
             ],
         })

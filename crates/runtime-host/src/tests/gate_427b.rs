@@ -93,7 +93,7 @@ fn two_instance_host_on(
 /// The pacing mode the host's status read answers.
 fn pacing_mode(host: &RuntimeHost) -> PerformancePacingMode {
     let mut client = TestClient::connect(host);
-    let receipt = client.send(&client.request(RuntimeOperation::PerformanceStatus));
+    let receipt = client.send(&client.request(RuntimeOperation::performance_status()));
     let Some(RuntimeResult::PerformanceStatus { status }) = receipt.result() else {
         panic!("expected a performance status, got {receipt:?}");
     };

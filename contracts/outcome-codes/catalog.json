@@ -3373,6 +3373,46 @@
     "prior_epoch_refusal": {
       "type": "vocab:prior_epoch_refusal",
       "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
+    },
+    "check_position": {
+      "type": "integer",
+      "description": "The ledger sequence of the last record the background check's pass had read and authenticated when this was written; 0 before its first. The next open of the ledger authenticates that record again and goes on after it, unless check_phase is waiting (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_phase": {
+      "type": "vocab:ledger_check_phase",
+      "description": "What the ledger's background check does from here on (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "checked_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the latest round of the ledger's background check ended with the ledger found sound: a pass over every record and the check of the whole database file after it. Absent while no round has ended (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "unchecked_since_unix_ms": {
+      "type": "unix_ms",
+      "description": "While no round of the ledger's background check has ended: when the first Runtime that keeps these times opened the ledger, from which the interval of the whole-file check and an overdue round are counted. Absent once a round has ended (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "rows_checked_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When a pass of the ledger's background check last ended: it had read and authenticated every record, whatever became of the check of the whole database file after it. Absent while none has (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_tail_only": {
+      "type": "boolean",
+      "description": "True from the end of a pass of the ledger's background check, at rows_checked_at_unix_ms, until the check of the whole database file after it has ended; absent otherwise. An open that finds it reads only the records written since, which does not change rows_checked_at_unix_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_missing": {
+      "type": "vocab:ledger_check_part",
+      "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "overdue_said_unix_ms": {
+      "type": "unix_ms",
+      "description": "When ledger_check_overdue was last said for the round that is still missing; absent when it was not (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "interrupted_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When the latest whole-file check that did not run to its end was ended, or, for one the end of the Runtime cut off, when the next open of the ledger found it so; absent when none was (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "interrupted_by": {
+      "type": "vocab:ledger_check_interruption",
+      "description": "What ended that whole-file check; there whenever interrupted_at_unix_ms is (contracts/ledger-observer.md §15, since 0.12.196)."
     }
   },
   "vocabularies": {
@@ -7805,6 +7845,60 @@
         },
         "fact_refresh_transitions": {
           "description": "The fact-refresh transition recorder."
+        }
+      }
+    },
+    "ledger_check_phase": {
+      "description": "What the ledger's background check does from the record or the daemon line that carries it on.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
+        "enum": "LedgerCheckPhase"
+      },
+      "tokens": {
+        "searching": {
+          "description": "The ledger was just opened, and the check looks among its health records for the newest one it wrote of itself. In the daemon log and the performance status alone; no record of the ledger carries it."
+        },
+        "rows": {
+          "description": "The pass goes on with the record after check_position."
+        },
+        "whole_file": {
+          "description": "The pass has read every record, and the check of the whole database file starts. An open that finds this as the latest word knows that the Runtime ended while that check ran."
+        },
+        "waiting": {
+          "description": "Nothing is under way. The next pass reads from the first record."
+        }
+      }
+    },
+    "ledger_check_part": {
+      "description": "Which part of a round of the ledger's background check is missing.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
+        "enum": "LedgerCheckPart"
+      },
+      "tokens": {
+        "rows": {
+          "description": "No pass has read every record within the limit, and so no check of the whole database file followed one."
+        },
+        "whole_file": {
+          "description": "A pass has read every record within the limit; only the check of the whole database file after it has not run to its end."
+        }
+      }
+    },
+    "ledger_check_interruption": {
+      "description": "What ended a check of the whole database file before it had read all of it.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/runtime/performance_status.rs",
+        "enum": "LedgerCheckInterruption"
+      },
+      "tokens": {
+        "log_over_limit": {
+          "description": "The write-ahead log passed ledger_observer.wal_limit_bytes, so the check gave its read snapshot back."
+        },
+        "runtime_ended": {
+          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger runs that check again, from its beginning, once the records written since are read and the ledger has been open for ten minutes."
         }
       }
     },

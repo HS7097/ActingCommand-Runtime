@@ -316,7 +316,12 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// ledger_whole_file_check_stopped wal_bytes=…`, `ERROR actingd: ledger_wal_checkpoint_failed
     /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…` (without the edge
     /// each time the log doubled meanwhile), and at the close `ERROR actingd: ledger_close_timeout
-    /// timeout_ms=… stage=ledger_wal_checkpoint`.
+    /// timeout_ms=… stage=ledger_wal_checkpoint`. Since 0.12.196 at each open `INFO actingd:
+    /// ledger_check_progress at=search …`, the background check looks for its newest record, then
+    /// `INFO actingd: ledger_check_progress at=open checked_at_unix_ms=… phase=… rows_checked=…
+    /// rows_total=… search=… searched_records=… search_ms=…`, when it last ended, where it goes on and
+    /// what the search read; `INFO actingd: ledger_check_round_ended …` and, once a day while no round
+    /// ends, `WARN actingd: ledger_check_overdue …`.
     fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&daemon_lines(outcome, Some(developer)));
     }

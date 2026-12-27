@@ -139,7 +139,7 @@ fn start_host(root: &TempDir, sampler: Sampler) -> RuntimeHost {
 fn status(host: &RuntimeHost, ids: &IdentifierIssuer) -> RuntimePerformanceStatus {
     let receipt = host
         .process_request_for_test(
-            &runtime_request(ids, RuntimeOperation::PerformanceStatus),
+            &runtime_request(ids, RuntimeOperation::performance_status()),
             ConnectionId::new(1).expect("connection"),
         )
         .expect("a receipt");

@@ -182,7 +182,10 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   [5, 70]. External runners R1 raises it to 71: the members `kind`, `home` and `instance` of a
 ///   runner of `external_runners`, which an earlier Runtime refuses; revisions 5 to 70 are still
 ///   read, so [5, 71]. The adb gate, S0, raises it to 72: the `adb_gate` section (`server_port`),
-///   which an earlier Runtime refuses; revisions 5 to 71 are still read, so [5, 72].
+///   which an earlier Runtime refuses; revisions 5 to 71 are still read, so [5, 72]. The record of
+///   the ledger's background check (0.12.196) raises it to 73: the `ledger_observer` keys
+///   `scrub_progress_interval_ms` and `scrub_overdue_days`, which an earlier Runtime refuses;
+///   revisions 5 to 72 are still read, so [5, 73].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -246,7 +249,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   view, S5 (0.12.194), raises `max` to 20: the closed action `runtime.live_view` with the
 ///   member `view_id` of its `command.received`, a view's open, and the runtime payload
 ///   `live_view_ended`, its end; revision-3 to revision-19 ledgers are still read, so [3, 20], one
-///   way.
+///   way. The record of the ledger's background check (0.12.196) raises `max` to 21: a
+///   `ledger.health_observed` takes an info too; revision-3 to revision-20 ledgers are still read, so
+///   [3, 21], one way.
 /// - `package` 3: the one `package` bump of v0.12.0 (register §6); only bundle index v4 is read.
 ///   Workflow #411 B15 R1 (register §1.111) raises `max` to 4 in v0.12.3: a pack's `remedy` and
 ///   `provides`; a revision-3 pack is still read. Workflow #406 T3 (register §1.137) raises it to
@@ -544,23 +549,26 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   39 and answered as before, so `min` stays: [18, 40]. Workflow #522 BOOK-B5-3 (0.12.193) raises
 ///   `max` to 41: the request member `GoalPageView.with_book` with the member `booked_pools` of the
 ///   row `set`, which only a page that asks for the book sends and gets; every request without it is
-///   byte for byte that of 40 and answered as before, so `min` stays: [18, 41]. The press in one
-///   action (0.12.195) raises `max` to 42: the action `press` of `RealtimeControl` with the answer's
-///   `agent_press`, which no client of 41 sends or gets; every other action and its answer are byte for
-///   byte those of 41, so `min` stays: [18, 42].
+    ///   byte for byte that of 40 and answered as before, so `min` stays: [18, 41]. The press in one
+    ///   action (0.12.195) raises `max` to 42: the action `press` of `RealtimeControl` with the answer's
+    ///   `agent_press`, which no client of 41 sends or gets; every other action and its answer are byte for
+    ///   byte those of 41, so `min` stays: [18, 42]. The record of the ledger's background check (0.12.196)
+    ///   raises `max` to 43: the request member `PerformanceStatus.with_ledger_check` with the answer's
+    ///   `ledger_check`, which only a request that asks for it sends and gets; every request without it is
+    ///   byte for byte that of 42 and answered as before, so `min` stays: [18, 43].
 /// - `runtime-outcomes` [1, 1]: the new interface of model-378 §10.
 /// - `external-proxy` [1, 1] (Workflow #501 P1, contracts/external-proxy.md): the line protocol
 ///   between the Runtime and an external runner over its standard streams, a negotiation the
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 72]),
+    ("actingd-config", [5, 73]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),
-    ("ledger", [3, 20]),
+    ("ledger", [3, 21]),
     ("package", [3, 59]),
-    ("runtime-client", [18, 42]),
+    ("runtime-client", [18, 43]),
     ("runtime-outcomes", [1, 1]),
 ];
 

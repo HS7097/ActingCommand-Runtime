@@ -1168,4 +1168,21 @@ outcome_keys! {
     // contracts/ledger-observer.md §9.4): why such a record was refused, beside `path` the dump
     // (`prior_epoch_close_admission_conflict`). ----
     prior_epoch_refusal: vocab(prior_epoch_refusal),
+    // ---- The ledger's background check (since 0.12.196; contracts/ledger-observer.md §15): what an
+    // open of the ledger needs to go on where the check before it stood. Every record the check
+    // writes of itself carries all of it: the last record its pass authenticated, what comes next,
+    // the end of the latest round (or, while none has ended, since when they are counted), when a
+    // pass last ended and whether the one under way is that one, when a missing round was last said
+    // and the latest interruption of a whole-file check. `check_missing` is the missing round's
+    // alone: which part of it is. ----
+    check_position: integer,
+    check_phase: vocab(ledger_check_phase),
+    checked_at_unix_ms: unix_ms,
+    unchecked_since_unix_ms: unix_ms,
+    rows_checked_at_unix_ms: unix_ms,
+    check_tail_only: boolean,
+    check_missing: vocab(ledger_check_part),
+    overdue_said_unix_ms: unix_ms,
+    interrupted_at_unix_ms: unix_ms,
+    interrupted_by: vocab(ledger_check_interruption),
 }

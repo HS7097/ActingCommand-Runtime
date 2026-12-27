@@ -109,6 +109,17 @@ actingcommand_contract::outcome_codes! {
         LedgerCaptureBufferBusy => "ledger_capture_buffer_busy": warning / none,
         LedgerCaptureBufferOverloaded => "ledger_capture_buffer_overloaded": warning / none,
         LedgerCaptureSpilled => "ledger_capture_spilled": warning / none,
+        /// Warning (since 0.12.196, `contracts/ledger-observer.md` §15). No round of the background
+        /// check, a pass over every record and the check of the whole database file, has ended for
+        /// `ledger_observer.scrub_overdue_days` (`check_missing`: whether the pass or only the check
+        /// after it is missing); said once a day until one ends.
+        LedgerCheckOverdue => "ledger_check_overdue": warning / none,
+        /// Info (since 0.12.196). How far the background check is: recorded as its pass goes on, so
+        /// that the next open goes on there, and said at each open.
+        LedgerCheckProgress => "ledger_check_progress": info / none,
+        /// Info (since 0.12.196). A round of the background check ended: every record and the whole
+        /// database file were read, and the ledger is sound.
+        LedgerCheckRoundEnded => "ledger_check_round_ended": info / none,
         /// Error (#411 A51 R4). The close waited `ledger_observer.close_timeout_ms`
         /// (`timeout_ms`) for the writer to answer its shutdown and end, and the writer was still
         /// busy (`stage`, the operation of its command in progress, for `elapsed_ms`); the

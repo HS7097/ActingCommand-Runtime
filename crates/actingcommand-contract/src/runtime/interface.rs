@@ -860,7 +860,7 @@ impl RuntimeOperation {
             Self::MonitorStatus => Kind::MonitorStatus,
             Self::RuntimeFactSnapshot { .. } => Kind::RuntimeFactSnapshot,
             Self::InstanceFactSnapshot { .. } => Kind::InstanceFactSnapshot,
-            Self::PerformanceStatus => Kind::PerformanceStatus,
+            Self::PerformanceStatus { .. } => Kind::PerformanceStatus,
             Self::FactRefreshStatus => Kind::FactRefreshStatus,
             Self::ScheduleExplanation { .. } => Kind::ScheduleExplanation,
             Self::StartReport => Kind::StartReport,

@@ -6,8 +6,8 @@
 
 use super::VocabularyToken;
 use crate::{
-    EventActor, EventSource, InstallSlot, InstallTransitionPhase, LedgerSegmentEdge, LedgerSource,
-    RuntimeReceiptState, Sensitivity,
+    EventActor, EventSource, InstallSlot, InstallTransitionPhase, LedgerCheckInterruption,
+    LedgerCheckPhase, LedgerSegmentEdge, LedgerSource, RuntimeReceiptState, Sensitivity,
 };
 
 crate::outcome_vocabulary! {
@@ -270,6 +270,19 @@ crate::outcome_vocabulary! {
     }
 }
 
+crate::outcome_vocabulary! {
+    /// Which part of a round of the ledger's background check has been missing for too long, on
+    /// `ledger_check_overdue` (vocabulary `ledger_check_part`; `contracts/ledger-observer.md` §15,
+    /// since 0.12.196).
+    pub enum LedgerCheckPart: "ledger_check_part" {
+        /// No pass has read every record within the limit, so the check of the whole database file
+        /// after it had no chance either.
+        Rows => "rows",
+        /// A pass has; the check of the whole database file after it has not run to its end.
+        WholeFile => "whole_file",
+    }
+}
+
 impl IoKind {
     /// The token of a Rust error kind; a kind this vocabulary does not list is `uncategorized`.
     pub fn from_error_kind(kind: std::io::ErrorKind) -> Self {
@@ -417,6 +430,35 @@ impl VocabularyToken for LedgerSegmentEdge {
         match self {
             Self::Started => "started",
             Self::Ended => "ended",
+        }
+    }
+}
+
+/// Since 0.12.196 (`contracts/ledger-observer.md` §15): where the ledger's background check stands,
+/// in its own records, and `searching` in its first daemon line of an open alone. The tokens are the
+/// wire's own spellings.
+impl VocabularyToken for LedgerCheckPhase {
+    const VOCABULARY: &'static str = "ledger_check_phase";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Searching => "searching",
+            Self::Rows => "rows",
+            Self::WholeFile => "whole_file",
+            Self::Waiting => "waiting",
+        }
+    }
+}
+
+/// Since 0.12.196: what ended the ledger's latest unfinished whole-file check, in its own records.
+/// The tokens are the wire's own spellings.
+impl VocabularyToken for LedgerCheckInterruption {
+    const VOCABULARY: &'static str = "ledger_check_interruption";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::LogOverLimit => "log_over_limit",
+            Self::RuntimeEnded => "runtime_ended",
         }
     }
 }

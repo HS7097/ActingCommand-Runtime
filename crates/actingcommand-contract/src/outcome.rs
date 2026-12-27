@@ -534,8 +534,8 @@ mod keys;
 mod vocabulary;
 
 pub use vocabulary::{
-    BlackoutSource, CauseRelation, FileState, IoKind, IoOp, LadderClass, RawSource, RemedyProblem,
-    RemedySource, RunOrigin, StateProblem,
+    BlackoutSource, CauseRelation, FileState, IoKind, IoOp, LadderClass, LedgerCheckPart,
+    RawSource, RemedyProblem, RemedySource, RunOrigin, StateProblem,
 };
 
 /// The merged outcome catalog, embedded at build time. The crate's `build.rs` generates it from
