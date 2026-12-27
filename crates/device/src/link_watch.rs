@@ -8,8 +8,13 @@
 //!   line per device, `<serial>\t<state>\n`; an empty list is the frame `0000`. A
 //!   [`TrackDevicesDecoder`] takes the output as it arrives and yields every whole frame as a
 //!   [`TrackedDevices`] list; a frame cut by a read waits for its rest. A length that is not four
-//!   hexadecimal digits, a payload that is not text, or a line that is not a serial, a tab and a
-//!   state is [`TrackDevicesProtocolInvalid`]: nothing is guessed (§4.1).
+//!   hexadecimal digits, a payload that does not end with a newline, or one no line of which is a
+//!   serial, a tab and a state is [`TrackDevicesProtocolInvalid`]: nothing is guessed (§4.1).
+//! - **Lines.** Since 0.12.198 a line is cut at its first tab, and its serial is taken as adb wrote
+//!   it, spaces and all (`(no serial number)`, a wireless device's name). A line that is no text, or
+//!   has no serial or no printable state around that tab, is skipped and counted
+//!   ([`TrackedDevices::skipped_lines`]); the other lines of its list are read, so one device adb
+//!   lists oddly takes no other device's state away.
 //! - **Windows.** There adb's standard output is in text mode (seen on 2026-12-28 with adb
 //!   37.0.1): each `\n` of a frame arrives as `\r\n`, while the length still counts the `\n`
 //!   alone. The decoder takes `\r\n` as `\n` before it reads a length or cuts a payload, wherever
@@ -54,6 +59,7 @@ struct TrackedDevice {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct TrackedDevices {
     devices: Vec<TrackedDevice>,
+    skipped_lines: usize,
 }
 
 impl TrackedDevices {
@@ -84,6 +90,11 @@ impl TrackedDevices {
     pub fn states(&self) -> Vec<DeviceLinkState> {
         self.devices.iter().map(|device| device.state).collect()
     }
+
+    /// The number of the list's lines that are no serial, tab and state, which it leaves out.
+    pub fn skipped_lines(&self) -> usize {
+        self.skipped_lines
+    }
 }
 
 impl fmt::Debug for TrackedDevices {
@@ -91,6 +102,7 @@ impl fmt::Debug for TrackedDevices {
         formatter
             .debug_struct("TrackedDevices")
             .field("states", &self.states())
+            .field("skipped_lines", &self.skipped_lines)
             .finish()
     }
 }
@@ -174,32 +186,41 @@ fn frame_length(digits: &[u8]) -> Result<usize, TrackDevicesProtocolInvalid> {
     usize::from_str_radix(text, 16).map_err(|_| TrackDevicesProtocolInvalid)
 }
 
-/// One frame's payload: lines `<serial>\t<state>\n`, the serial printable without white
-/// space, the state printable (`no permissions` has spaces); nothing else.
+/// One frame's payload: lines `<serial>\t<state>\n`, or nothing. A line that is no such line is
+/// skipped and counted; a payload without any line of the shape is of an unknown shape as a whole.
 fn parse_list(payload: &[u8]) -> Result<TrackedDevices, TrackDevicesProtocolInvalid> {
-    let text = std::str::from_utf8(payload).map_err(|_| TrackDevicesProtocolInvalid)?;
-    if text.is_empty() {
-        return Ok(TrackedDevices::default());
+    let mut list = TrackedDevices::default();
+    if payload.is_empty() {
+        return Ok(list);
     }
-    let body = text.strip_suffix('\n').ok_or(TrackDevicesProtocolInvalid)?;
-    let mut devices = Vec::new();
-    for line in body.split('\n') {
-        let (serial, state) = line.split_once('\t').ok_or(TrackDevicesProtocolInvalid)?;
-        let serial_valid = !serial.is_empty() && serial.bytes().all(|byte| byte.is_ascii_graphic());
-        let state_valid = !state.is_empty()
-            && !state.starts_with(' ')
-            && state
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() || byte == b' ');
-        if !serial_valid || !state_valid {
-            return Err(TrackDevicesProtocolInvalid);
+    let body = payload
+        .strip_suffix(b"\n")
+        .ok_or(TrackDevicesProtocolInvalid)?;
+    for line in body.split(|byte| *byte == b'\n') {
+        match parse_line(line) {
+            Some(device) => list.devices.push(device),
+            None => list.skipped_lines += 1,
         }
-        devices.push(TrackedDevice {
-            serial: serial.to_owned(),
-            state: link_state_of_adb_state(state),
-        });
     }
-    Ok(TrackedDevices { devices })
+    if list.devices.is_empty() {
+        return Err(TrackDevicesProtocolInvalid);
+    }
+    Ok(list)
+}
+
+/// One line, cut at its first tab: the serial as it is (compared only, so any text will do) and
+/// the state, printable (`no permissions` has spaces). `None` for a line without the two.
+fn parse_line(line: &[u8]) -> Option<TrackedDevice> {
+    let (serial, state) = std::str::from_utf8(line).ok()?.split_once('\t')?;
+    let state_printable = !state.is_empty()
+        && !state.starts_with(' ')
+        && state
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+    (!serial.is_empty() && state_printable).then(|| TrackedDevice {
+        serial: serial.to_owned(),
+        state: link_state_of_adb_state(state),
+    })
 }
 
 /// One event of a running `adb track-devices` process.

@@ -1799,8 +1799,10 @@ fn table_refusal(code: Code, values: impl FnOnce(Outcome) -> Outcome) -> Request
 
 /// A run-ending failure the interrupt handling (Workflow #373 NAV-5: or the navigation) decides
 /// itself, with its full outcome: the run's terminal carries it, for a direct and a scheduled
-/// run alike.
+/// run alike. It is the run's verdict and no failure of its device
+/// ([`RuntimeHostError::into_run_verdict`]).
 pub(super) fn interrupt_failure(error: RuntimeHostError) -> ContainedTaskRunError<RequestFailure> {
+    let error = error.into_run_verdict();
     let outcome = error.outcome();
     let mut failure = RequestFailure::request(error, RuntimeReceiptState::Failed, None);
     failure.task_failure = Some(TaskFailureEvidence {

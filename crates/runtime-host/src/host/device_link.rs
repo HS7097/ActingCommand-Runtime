@@ -38,10 +38,21 @@
 //!   and unavailable, emulators go on, and a person's self-check of a handset starts it again.
 //!   Since 0.12.197 each `device_watch_failed` record is also a line of the daemon's log, an
 //!   error ([`HostShared::record_watch_failure`]).
+//! - **A first list that does not come** (since 0.12.198). adb writes the device list as soon as it is
+//!   asked, so an opened watch has the time adb has for one command
+//!   (`DeviceLinkWatch::first_list_within`) to give its first. One that has not is told as a failed
+//!   watch, once (`device_watch_failed`, `first_list_overdue`), and every handset is `unwatched`;
+//!   but its process runs, so it is left reading: a first list that comes after all is
+//!   `device_watch_recovered`, and each handset goes on by its state in it, one at `device` through
+//!   its settle wait and its restore. Its end is any watch's (it is started again), and a person's
+//!   self-check of a handset meanwhile starts another in its place.
+//! - **Lines no device is read from** (since 0.12.198). They are left out of their list, and the other
+//!   lines are read; a list with more of them than the one before it is `device_watch_lines_skipped`.
 //! - **In flight.** A run whose device failed while the watch sees its handset at another state
 //!   than `device` ends with `device_link_lost` (the device failure its cause,
 //!   [`HostShared::device_link_lost`]); since 0.12.197 one that failed while its handset is
-//!   `unwatched`, and one whose display map or task geometry failed, keeps its own code. A
+//!   `unwatched`, and one whose display map or task geometry failed, keeps its own code; since
+//!   0.12.198 so does one that its navigation, or a page or a dialog it met, ended. A
 //!   climbing ladder is interrupted (A9, `device_link_hold`).
 //! - **A handset added while the Runtime runs** (Workflow #513 B1-H1, the coordinator's rulings of
 //!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
@@ -146,6 +157,18 @@ enum WatchState {
     Failed,
 }
 
+/// Since 0.12.198: where the running watch's first list stands.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum FirstList {
+    /// It came, or no watch runs.
+    #[default]
+    Settled,
+    /// It has until `due_ms`.
+    Awaited { due_ms: u64 },
+    /// It did not come in time and that was told; the watch still runs.
+    Overdue,
+}
+
 /// What a handset's link change asks the host to do (model-398 §4.2, §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LinkAction {
@@ -180,6 +203,8 @@ pub(super) enum WatchAction {
     Restart { problem: DeviceWatchProblem },
     /// `device_watch_failed`; every handset is then `unwatched` (its own `Waiting`).
     Failed { problem: DeviceWatchProblem },
+    /// `device_watch_recovered`: the first list of a watch told `first_list_overdue`.
+    Recovered,
     /// Workflow #513 B1-H1: a person's self-check of a handset the running watch does not list:
     /// start a watch that lists it, and stop the running one once the new one runs.
     Relist,
@@ -218,11 +243,13 @@ const fn reported_by_adb(state: DeviceLinkState) -> bool {
 /// Whether a lost device link can be why a run failed with `error`
 /// ([`HostShared::device_link_lost`]): a failure of the device itself, told by its projection. A
 /// failure of the run's display map or task geometry has that projection too and is none
-/// ([`RuntimeHostError::into_display_failure`]): the device delivered its frame.
+/// ([`RuntimeHostError::into_display_failure`]): the device delivered its frame. Nor is a verdict of
+/// the run itself ([`RuntimeHostError::into_run_verdict`]): the page it met, or missed, ended it.
 fn lost_link_explains(error: &RuntimeHostError) -> bool {
     error.lifecycle.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
         && error.code() != HostCode::ExternalAdbServerChanged.as_str()
         && !error.is_display_failure()
+        && !error.is_run_verdict()
         && matches!(
             error.projection().code,
             RuntimeErrorCode::BackendOperationFailed
@@ -237,6 +264,7 @@ fn lost_link_explains(error: &RuntimeHostError) -> bool {
 pub(super) struct LinkMachine {
     handsets: BTreeMap<InstanceId, HandsetLink>,
     watch: Option<WatchState>,
+    first_list: FirstList,
     /// The monotonic times of the watch's restarts that are still within the window.
     restarts: VecDeque<u64>,
     /// Workflow #513 B1-H1: the handsets added while the watch ran, which its process does not list
@@ -270,6 +298,7 @@ impl LinkMachine {
                 })
                 .collect(),
             watch: Some(WatchState::Idle),
+            first_list: FirstList::Settled,
             restarts: VecDeque::new(),
             unlisted: BTreeSet::new(),
             relist_due: false,
@@ -337,6 +366,7 @@ impl LinkMachine {
     /// The watch ended with the last handset: as before the first one.
     fn watch_closed(&mut self) {
         self.watch = Some(WatchState::Idle);
+        self.first_list = FirstList::Settled;
         self.restarts.clear();
         self.unlisted.clear();
         self.relist_due = false;
@@ -387,6 +417,22 @@ impl LinkMachine {
             .map(|handset| handset.alias.as_str())
     }
 
+    /// The alias of the watched handset `instance_id` when its step `action` still stands: `None`
+    /// for a step to a link state the handset is no longer in.
+    fn alias_for(&self, instance_id: InstanceId, action: &LinkAction) -> Option<&str> {
+        let handset = self.handsets.get(&instance_id)?;
+        let stands = match *action {
+            LinkAction::Waiting { state, .. } | LinkAction::LinkState { state, .. } => {
+                handset.state == Some(state)
+            }
+            LinkAction::Linked { .. }
+            | LinkAction::Prepare { .. }
+            | LinkAction::Reconnect { .. }
+            | LinkAction::Restored { .. } => true,
+        };
+        stands.then_some(handset.alias.as_str())
+    }
+
     /// The link state that holds a watched handset: its last known state when that is not
     /// `device`; `None` for a handset at `device` or not yet listed, and for any other
     /// instance.
@@ -401,8 +447,14 @@ impl LinkMachine {
     /// is unlisted.
     pub(super) fn watch_opened(&mut self) {
         self.watch = Some(WatchState::Running);
+        self.first_list = FirstList::Settled;
         self.unlisted.clear();
         self.relist_due = false;
+    }
+
+    /// The watch that opened has until `due_ms` to give its first list ([`Self::on_tick`]).
+    pub(super) fn await_first_list(&mut self, due_ms: u64) {
+        self.first_list = FirstList::Awaited { due_ms };
     }
 
     /// The watch could not be started, at the start or at a restart (`spawn_failed`): it is
@@ -416,7 +468,8 @@ impl LinkMachine {
     /// #437 AG-1 (the coordinator's ruling 5): a reconnect is sent once per device and `offline`
     /// episode; a member whose device's reconnect another member sent counts it as its own. A handset
     /// the running watch does not list (added since it opened) is not read from its list, which may
-    /// name the alias by the phone a handset removed before had.
+    /// name the alias by the phone a handset removed before had. The first list of a watch told
+    /// `first_list_overdue` is its recovery.
     pub(super) fn on_links(
         &mut self,
         now_ms: u64,
@@ -425,6 +478,9 @@ impl LinkMachine {
         prepared: &BTreeSet<InstanceId>,
     ) -> LinkActions {
         let mut actions = LinkActions::default();
+        if std::mem::take(&mut self.first_list) == FirstList::Overdue {
+            actions.watch = Some(WatchAction::Recovered);
+        }
         let devices = &self.devices;
         let device_of =
             |instance_id: InstanceId| devices.get(&instance_id).copied().unwrap_or(instance_id);
@@ -494,7 +550,8 @@ impl LinkMachine {
     }
 
     /// The timers due at `now_ms`: a handset settled at `device` for `settle_ms`, a restore
-    /// retry, a watch restart.
+    /// retry, a watch restart, a first list that did not come: the watch goes on, told as a failed
+    /// one, and every handset is `unwatched` until its first list or a person's self-check.
     pub(super) fn on_tick(&mut self, now_ms: u64, config: &DeviceLinkConfig) -> LinkActions {
         let mut actions = LinkActions::default();
         if let Some(WatchState::Restarting { due_ms, problem }) = self.watch
@@ -507,6 +564,18 @@ impl LinkMachine {
         // Workflow #513 B1-H1: a restart lists every handset; otherwise a self-check's relist.
         if std::mem::take(&mut self.relist_due) && actions.watch.is_none() && self.relists() {
             actions.watch = Some(WatchAction::Relist);
+        }
+        if let FirstList::Awaited { due_ms } = self.first_list
+            && now_ms >= due_ms
+            && actions.watch.is_none()
+        {
+            self.first_list = FirstList::Overdue;
+            actions.watch = Some(WatchAction::Failed {
+                problem: DeviceWatchProblem::FirstListOverdue,
+            });
+            for (instance_id, handset) in &mut self.handsets {
+                unwatch(*instance_id, handset, &mut actions.links);
+            }
         }
         for (instance_id, handset) in &mut self.handsets {
             let attempt = match handset.restore {
@@ -577,6 +646,7 @@ impl LinkMachine {
         if self.watch != Some(WatchState::Running) {
             return LinkActions::default();
         }
+        self.first_list = FirstList::Settled;
         if problem == DeviceWatchProblem::ProtocolInvalid {
             return self.fail_watch(problem);
         }
@@ -599,13 +669,14 @@ impl LinkMachine {
         LinkActions::default()
     }
 
-    /// A person's self-check of a handset (§4.3 end): a failed watch is started again at the
-    /// next tick with a fresh restart budget, and every `unwatched` handset waits for the
-    /// watch's first list.
+    /// A person's self-check of a handset (§4.3 end): a failed watch, or one whose first list is
+    /// overdue, is started again at the next tick with a fresh restart budget, and every
+    /// `unwatched` handset waits for the watch's first list.
     pub(super) fn rewatch(&mut self, now_ms: u64) {
-        if self.watch != Some(WatchState::Failed) {
+        if self.watch != Some(WatchState::Failed) && self.first_list != FirstList::Overdue {
             return;
         }
+        self.first_list = FirstList::Settled;
         self.restarts.clear();
         self.watch = Some(WatchState::Restarting {
             due_ms: now_ms,
@@ -622,6 +693,7 @@ impl LinkMachine {
     /// B1-H1: no process runs, so none is unlisted; a person's self-check restarts it.
     fn fail_watch(&mut self, problem: DeviceWatchProblem) -> LinkActions {
         self.watch = Some(WatchState::Failed);
+        self.first_list = FirstList::Settled;
         self.unlisted.clear();
         self.relist_due = false;
         let mut actions = LinkActions {
@@ -635,12 +707,14 @@ impl LinkMachine {
     }
 }
 
-/// The handset is `unwatched`: its restore and its kick forgotten, and its `Waiting` once.
+/// The handset is `unwatched`: its restore and its kick forgotten, and its `Waiting` once; again
+/// after a person's self-check took that state back ([`LinkMachine::rewatch`]), whose preparation may
+/// have made the handset available since.
 fn unwatch(instance_id: InstanceId, handset: &mut HandsetLink, links: &mut Vec<LinkAction>) {
-    handset.state = Some(DeviceLinkState::Unwatched);
+    let was = handset.state.replace(DeviceLinkState::Unwatched);
     handset.restore = Restore::Idle;
     handset.kicked = false;
-    if handset.waiting != Some(DeviceLinkState::Unwatched) {
+    if was != Some(DeviceLinkState::Unwatched) {
         handset.waiting = Some(DeviceLinkState::Unwatched);
         links.push(LinkAction::Waiting {
             instance_id,
@@ -838,6 +912,7 @@ fn open_watch_held(
     restart: Option<DeviceWatchProblem>,
 ) -> RuntimeHostResult<()> {
     stop_watch(shared)?;
+    let opened_ms = shared.monotonic_ms()?;
     let opened = shared.execution()?.open_device_link_watch();
     let watch = match opened {
         Ok(Some(watch)) => watch,
@@ -854,7 +929,7 @@ fn open_watch_held(
             return shared.apply_link_actions(&actions.links);
         }
     };
-    run_watch(shared, watch, restart)
+    run_watch(shared, watch, opened_ms, restart)
 }
 
 /// Workflow #513 B1-H1 (the coordinator's rulings 45 and 47): a watch that lists the handsets the
@@ -879,6 +954,7 @@ fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
     {
         return Ok(());
     }
+    let opened_ms = shared.monotonic_ms()?;
     let watch = match shared.execution()?.open_device_link_watch() {
         Ok(Some(watch)) => watch,
         // Fix round 1 (the coordinator's ruling 58): a provider that opens no watch, while the
@@ -915,21 +991,25 @@ fn relist_held(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
             ),
         });
     }
-    run_watch(shared, watch, None)
+    run_watch(shared, watch, opened_ms, None)
 }
 
-/// The opened `watch` runs: the machine's watch is running, its stopper kept and its reader
-/// started under the current generation (`restart` names the problem a restart follows). A reader
-/// that cannot start stops the process and is fatal.
+/// The `watch` opened at `opened_ms` runs: the machine's watch is running, its first list awaited
+/// from then, its stopper kept and its reader started under the current generation (`restart` names
+/// the problem a restart follows). A reader that cannot start stops the process and is fatal.
 fn run_watch(
     shared: &Arc<HostShared>,
     watch: Box<dyn DeviceLinkWatch>,
+    opened_ms: u64,
     restart: Option<DeviceWatchProblem>,
 ) -> RuntimeHostResult<()> {
     let stopper = watch.stopper();
+    let within_ms = u64::try_from(watch.first_list_within().as_millis()).unwrap_or(u64::MAX);
+    let first_list_due_ms = opened_ms.saturating_add(within_ms);
     let generation = {
         let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
         links.machine.watch_opened();
+        links.machine.await_first_list(first_list_due_ms);
         links.stopper = Some(Arc::clone(&stopper));
         links.generation
     };
@@ -984,7 +1064,10 @@ fn read_watch(
         if shared.fatal.is_shutdown_requested() {
             return Ok(());
         }
-        let over = !matches!(event, DeviceLinkWatchEvent::Links(_));
+        let over = matches!(
+            event,
+            DeviceLinkWatchEvent::Ended | DeviceLinkWatchEvent::ProtocolInvalid
+        );
         if let Err(error) = shared.device_link_event(generation, event) {
             shared.fatal.mark(error.clone())?;
             return Err(error);
@@ -1039,10 +1122,10 @@ pub(super) fn tick(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
 fn apply(shared: &Arc<HostShared>, actions: LinkActions) -> RuntimeHostResult<()> {
     match actions.watch {
         Some(WatchAction::Restart { problem }) => open_watch(shared, Some(problem))?,
-        Some(WatchAction::Failed { problem }) => {
-            shared.record_device_watch_failed(problem, None)?
-        }
         Some(WatchAction::Relist) => relist_watch(shared)?,
+        Some(told @ (WatchAction::Failed { .. } | WatchAction::Recovered)) => {
+            shared.record_watch_action(told)?;
+        }
         None => {}
     }
     shared.apply_link_actions(&actions.links)
@@ -1050,8 +1133,8 @@ fn apply(shared: &Arc<HostShared>, actions: LinkActions) -> RuntimeHostResult<()
 
 impl HostShared {
     /// One event of the watch of `generation`; an older watch's event changes nothing. A
-    /// list moves the handsets' states; an end or an unknown output ends the watch. Only a
-    /// fatal failure is returned.
+    /// list moves the handsets' states; an end or an unknown output ends the watch; the lines a
+    /// list leaves out are only recorded. Only a fatal failure is returned.
     pub(super) fn device_link_event(
         &self,
         generation: u64,
@@ -1083,6 +1166,7 @@ impl HostShared {
                 DeviceLinkWatchEvent::Links(states) => {
                     links.machine.on_links(now_ms, &config, states, &prepared)
                 }
+                DeviceLinkWatchEvent::LinesSkipped(_) => LinkActions::default(),
                 DeviceLinkWatchEvent::Ended => {
                     links
                         .machine
@@ -1095,11 +1179,31 @@ impl HostShared {
                 ),
             }
         };
-        if let Some(WatchAction::Failed { problem }) = actions.watch {
-            self.record_device_watch_failed(problem, None)?;
+        if let DeviceLinkWatchEvent::LinesSkipped(lines) = event {
+            self.record_device_link_observed(
+                self.events.system_links()?,
+                Outcome::new(HostCode::DeviceWatchLinesSkipped).count(lines),
+            )?;
         }
         // A list or an end never restarts the watch at once: the restart waits for its tick.
+        if let Some(told) = actions.watch {
+            self.record_watch_action(told)?;
+        }
         self.apply_link_actions(&actions.links)
+    }
+
+    /// The record of a watch that failed or whose overdue first list came. A restart and a relist
+    /// have theirs where they open a watch.
+    fn record_watch_action(&self, action: WatchAction) -> RuntimeHostResult<()> {
+        match action {
+            WatchAction::Failed { problem } => self.record_device_watch_failed(problem, None),
+            WatchAction::Recovered => self.record_device_link_observed(
+                self.events.system_links()?,
+                Outcome::new(HostCode::DeviceWatchRecovered)
+                    .device_watch_problem(DeviceWatchProblem::FirstListOverdue),
+            ),
+            WatchAction::Restart { .. } | WatchAction::Relist => Ok(()),
+        }
     }
 
     /// Whether `instance_id` is a handset the machine has: not any more once its removal's door closed.
@@ -1138,7 +1242,8 @@ impl HostShared {
     /// holds the run's task for a person, which a lost link does not.
     /// Since 0.12.197 only a state adb reports is a lost link: while the link is `unwatched` nobody
     /// knows whether the handset left, and the failure keeps its own code. So does a failure of the
-    /// run's display map or task geometry, whatever the link ([`lost_link_explains`]).
+    /// run's display map or task geometry and, since 0.12.198, a verdict of the run itself, whatever
+    /// the link ([`lost_link_explains`]).
     pub(super) fn device_link_lost(
         &self,
         instance_id: InstanceId,
@@ -1193,7 +1298,9 @@ impl HostShared {
     /// is recorded under the handset's links and the next action goes on; a fatal one is
     /// returned. A step of a handset removed while it ran is moot, and so is its failure for want of the
     /// instance (`for_want_of_instance`), which is observed alone: the machine lost the handset before
-    /// anything else of it went. Any other failure of such a step goes its usual way.
+    /// anything else of it went. Any other failure of such a step goes its usual way. A step to a state
+    /// the handset left meanwhile is moot too: a tick told the first list overdue as the reader brought
+    /// it, whose own step says the state it is in.
     fn apply_link_actions(&self, actions: &[LinkAction]) -> RuntimeHostResult<()> {
         for action in actions {
             let instance_id = match *action {
@@ -1206,7 +1313,7 @@ impl HostShared {
             };
             let Some(alias) = lock(&self.device_links, HostLocation::DeviceLinkApply)?
                 .machine
-                .alias(instance_id)
+                .alias_for(instance_id, action)
                 .map(str::to_owned)
             else {
                 continue;
@@ -1430,7 +1537,8 @@ impl HostShared {
     }
 
     /// `device_watch_failed` with its problem under system links; a watch that could not be
-    /// started carries the OS text as its `caused_by` link.
+    /// started carries the OS text as its `caused_by` link. One whose first list is overdue still
+    /// runs.
     fn record_device_watch_failed(
         &self,
         problem: DeviceWatchProblem,

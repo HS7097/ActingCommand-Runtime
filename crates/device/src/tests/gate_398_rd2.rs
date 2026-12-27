@@ -3,9 +3,10 @@
 // Workflow #398 RD-2 (model-398 v1.1 §4.1, §4.2 and §12 row RD-2-T1): the decoder of
 // `adb track-devices` output. Several length-prefixed frames in one read, the empty list and a
 // frame cut anywhere by reads give the right device lists; an output of unknown shape (bad
-// hexadecimal, a line that is not a serial, a tab and a state, a payload that is not text, a
+// hexadecimal, a payload no line of which is a serial, a tab and a state, one that is not text, a
 // carriage return without its newline) is refused, never guessed; the carriage return a Windows
-// adb writes before each newline is not. Every frame is hand-written neutral text and no process
+// adb writes before each newline is not, and a line that names no device beside one that does is
+// left out alone. Every frame is hand-written neutral text and no process
 // runs; the serials are neutral fakes, distinct from the other device tests' so their labels stay
 // their own, and a list never shows one.
 
@@ -245,4 +246,86 @@ fn rd2_t1_a_carriage_return_without_its_newline_is_protocol_invalid() {
     let counted = frame(&format!("{SERIAL_A}\tdevice\r\n"));
     assert_eq!(decoder.push(&counted), Ok(Vec::new()));
     assert_eq!(decoder.push(b"0000"), Err(TrackDevicesProtocolInvalid));
+}
+
+// Since 0.12.198: a line is cut at its first tab and its serial kept as adb wrote it, spaces and all
+// (adb writes `(no serial number)` for a device without one), so such a device beside a bound
+// handset costs that handset nothing.
+#[test]
+fn rd2_t1_a_serial_with_spaces_is_kept_as_it_is_and_the_others_are_read() {
+    const SPACED: &str = "TEST SERIAL  0025";
+    let bytes = frame(&format!(
+        "(no serial number)\tdevice\n{SPACED}\toffline\n{SERIAL_A}\tunauthorized\n"
+    ));
+    let lists = lists_of([bytes.as_slice()]);
+    let [list] = lists.as_slice() else {
+        panic!("one list: {lists:?}");
+    };
+    assert_eq!(
+        list.states(),
+        [
+            DeviceLinkState::Device,
+            DeviceLinkState::Offline,
+            DeviceLinkState::Unauthorized
+        ]
+    );
+    assert_eq!(list.skipped_lines(), 0);
+    for (serial, state) in [
+        (SPACED, DeviceLinkState::Offline),
+        (SERIAL_A, DeviceLinkState::Unauthorized),
+        ("TESTSERIAL0025", DeviceLinkState::Absent),
+    ] {
+        assert_eq!(
+            list.state_of(&DeviceSerial::handset(serial, "rd2-decoder-spaced")),
+            state,
+            "{serial}"
+        );
+    }
+    assert!(!format!("{list:?}").contains(SPACED), "{list:?}");
+}
+
+// Since 0.12.198: a line that is no serial, tab and state is left out of its list and counted, before
+// or after a line that is one, which is read; a payload with no other line is still of an unknown
+// shape, never an empty list.
+#[test]
+fn rd2_t1_a_line_that_names_no_device_is_left_out_and_counted_and_takes_no_other_with_it() {
+    let bound = format!("{SERIAL_A}\tdevice\n").into_bytes();
+    let handset = DeviceSerial::handset(SERIAL_A, "rd2-decoder-a");
+    let framed = |payload: &[u8]| {
+        let mut bytes = format!("{:04x}", payload.len()).into_bytes();
+        bytes.extend_from_slice(payload);
+        bytes
+    };
+    let lines: [(&str, &[u8]); 7] = [
+        ("no tab", b"TESTSERIAL0026 device\n"),
+        ("no serial", b"\tdevice\n"),
+        ("no state", b"TESTSERIAL0026\t\n"),
+        ("a tab in the serial", b"TESTSERIAL\t0026\tdevice\n"),
+        (
+            "a control character in the state",
+            b"TESTSERIAL0026\tdev\x07ice\n",
+        ),
+        ("not text", b"TESTSERIAL\xff26\tdevice\n"),
+        ("nothing", b"\n"),
+    ];
+    for (case, line) in lines {
+        for payload in [
+            [line, bound.as_slice()].concat(),
+            [bound.as_slice(), line].concat(),
+        ] {
+            let bytes = framed(&payload);
+            let lists = lists_of([bytes.as_slice()]);
+            let [list] = lists.as_slice() else {
+                panic!("one list for {case}: {lists:?}");
+            };
+            assert_eq!(list.states(), [DeviceLinkState::Device], "{case}");
+            assert_eq!(list.state_of(&handset), DeviceLinkState::Device, "{case}");
+            assert_eq!(list.skipped_lines(), 1, "{case}");
+        }
+        assert_eq!(
+            TrackDevicesDecoder::new().push(&framed(line)),
+            Err(TrackDevicesProtocolInvalid),
+            "{case}, alone"
+        );
+    }
 }

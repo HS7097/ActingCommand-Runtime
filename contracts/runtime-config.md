@@ -1162,12 +1162,24 @@ link change, restore or timer. The values are starting points the real-device ch
   and unavailable until a person's self-check of a handset starts the watch again. Since 0.12.197
   each such record is also a line of the daemon's log, `ERROR actingd: device_watch_failed` with
   its `device_watch_problem`.
+- Since 0.12.198 a watch that runs and gives no first list is told too. adb writes the list as soon
+  as it is asked, so the watch has the time its adb has for one command from its opening, a restart's
+  included (`command_timeout_ms` of the first bound handset by alias, 12 000 ms by default; no key of
+  its own). Then it is one `device_watch_failed` with `first_list_overdue`, with its line in the
+  daemon's log, and every handset is `unwatched` and unavailable. The watch is left running: its
+  first list, when it comes, is `device_watch_recovered`, and each handset goes on by its state in
+  it, one at `device` through `settle_ms` and its preparation, with nobody asked. If the watch ends
+  instead it is started again as above; a person's self-check of a handset starts another at once.
 - The watch reads one frame each time the device list changes: four hexadecimal digits, the
   payload's length in bytes, then the payload, one line `<serial>`, a tab, `<state>` and a newline
   per device (`0000` for no device). A Windows adb writes each newline as a carriage return and a
   newline while the length still counts the newline alone; since 0.12.197 the pair is read as the
   newline (until 0.12.196 it was an output of unknown shape). A carriage return without its newline
-  still is one.
+  still is one. Since 0.12.198 a line is cut at its first tab and its serial kept as it is, spaces
+  included. A line that is no text, or has no serial or no printable state around that tab, is left
+  out and the others are read; a list with more such lines than the one before it is one
+  `device_watch_lines_skipped` with their `count`. A payload in which no line can be read is still an
+  output of unknown shape (until 0.12.197 one such line, or a serial with a space, made it one).
 - A run whose device fails (its capture or its input does not open or fails) while the watch sees
   its handset at another state than `device` ends with `device_link_lost`, that failure its cause.
   Since 0.12.197 two failures keep their own code: any met while the handset is `unwatched`, when
@@ -1181,6 +1193,13 @@ link change, restore or timer. The values are starting points the real-device ch
   ladder, which the link's guard stops at once; a direct run isolates nothing. The other
   applications of the handset are not touched. Either way a person's self-check of the handset is
   what brings it back, as before, when the watch failed.
+  Since 0.12.198 an end the run itself decided on what the handset had shown keeps its own code too,
+  whatever the link: its navigation's (`contained_task_navigation_*`), a page or a dialog's (an
+  interrupt page's limit or end, `contained_task_application_update_required`,
+  `contained_task_person_required`, `contained_task_maintenance`,
+  `contained_task_environment_reset`, a choice on a screen no page is recognised on), and a capture
+  pause for memory that the run's stop ended. A device failure met on the way there is still the
+  link's.
 - A handset back at `device` for `settle_ms` gets its preparation on a self-check claim; a failed
   one is tried again after each wait of `restore_retry_ms`, and when they are used up the Runtime
   waits for the next link change or a person's self-check.

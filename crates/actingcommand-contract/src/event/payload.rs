@@ -2148,8 +2148,10 @@ pub enum RuntimeLifecyclePhase {
     /// failed and every handset is then `unwatched`, with system links; Workflow #513 B1-H1 (since
     /// 0.12.134), with `device_label`, the watch that would list that handset, added while the
     /// Runtime runs, could not start: the running watch goes on and that handset alone is
-    /// `unwatched`, linked to its instance. No value names a device serial: a handset is its label
-    /// `handset:<alias>`.
+    /// `unwatched`, linked to its instance. Since 0.12.198 also, with system links,
+    /// `device_watch_recovered` (info; the first list of a watch told `first_list_overdue` came)
+    /// and `device_watch_lines_skipped` (warning; a list has more lines than the one before it that
+    /// name no device). No value names a device serial: a handset is its label `handset:<alias>`.
     DeviceLinkObserved {
         outcome: Outcome,
     },

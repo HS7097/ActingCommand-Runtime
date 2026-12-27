@@ -1928,8 +1928,17 @@ actingcommand_contract::outcome_codes! {
         /// ended more often than its restart budget allows: every handset is `unwatched` and
         /// unavailable until a person's self-check (keys `device_watch_problem`). Workflow #513
         /// B1-H1: one with `device_label` is the watch that would list that handset, added while
-        /// the Runtime runs: it alone is `unwatched`, and the running watch goes on.
+        /// the Runtime runs: it alone is `unwatched`, and the running watch goes on. Since 0.12.198
+        /// one with `first_list_overdue` is a watch that runs and gave no first list in time: it is
+        /// left running, and its first list ends the wait (`device_watch_recovered`).
         DeviceWatchFailed => "device_watch_failed": error / none,
+        /// Info. Since 0.12.198: the first list of a watch told `first_list_overdue` came after all:
+        /// every handset's link state is read again (keys `device_watch_problem`).
+        DeviceWatchRecovered => "device_watch_recovered": info / none,
+        /// Warning. Since 0.12.198: a list of the watch has more lines than the one before it that
+        /// are no serial, tab and state; they are left out and the others are read (keys `count`,
+        /// the list's such lines).
+        DeviceWatchLinesSkipped => "device_watch_lines_skipped": warning / none,
         /// Warning. The one reconnect of an `offline` handset's transport
         /// (`device_link.offline_action = kick_once`) failed; the Runtime waits for the link as
         /// under `wait` (keys `device_label`; adb's text is the cause).

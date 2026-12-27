@@ -34,7 +34,9 @@ use actingcommand_device::{
     discover_mumu_installation, mumu_state_wait,
 };
 use actingcommand_device::{AdbDeviceStateShell, DeviceStateShell};
-use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper};
+use actingcommand_device::{
+    AdbTrackDevices, DeviceSerial, TrackDevicesEvent, TrackDevicesStopper, TrackedDevices,
+};
 pub use actingcommand_execution_kernel::{
     DeviceLinkWatch, DeviceLinkWatchEvent, DeviceLinkWatchStop, DeviceProcessPresence,
     DiscoveredInstanceBinding, EmulatorControlFailure, EmulatorControlOutcome,
@@ -458,7 +460,7 @@ impl RegistryEntry {
     }
 
     /// Workflow #398 RD-2: a bound handset's serial and adb; `None` for every other entry.
-    fn bound_handset(&self) -> Option<(DeviceSerial, String)> {
+    fn bound_handset(&self) -> Option<(DeviceSerial, AdbConfig)> {
         match self {
             Self::Real(entry) => entry.bound_handset(),
             #[cfg(feature = "fixture-backends")]
@@ -1588,13 +1590,12 @@ impl ExecutionBackendEntry {
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): the serial of a bound handset and the adb it
     /// is reached through; `None` for an emulator and for a handset the private binding file
     /// binds no device to.
-    fn bound_handset(&self) -> Option<(DeviceSerial, String)> {
+    fn bound_handset(&self) -> Option<(DeviceSerial, AdbConfig)> {
         let endpoint = self.endpoint();
         match endpoint.handset() {
-            Some(HandsetEndpoint::Bound(binding)) => Some((
-                binding.serial().clone(),
-                self.application_adb.adb_path.clone(),
-            )),
+            Some(HandsetEndpoint::Bound(binding)) => {
+                Some((binding.serial().clone(), self.application_adb.clone()))
+            }
             // Workflow #479 F-2: an iOS handset has no serial, and no adb reaches it.
             Some(HandsetEndpoint::Unbound | HandsetEndpoint::Ios(_)) | None => None,
         }
@@ -1641,21 +1642,62 @@ impl ExecutionBackendEntry {
 /// serials stay here; the watch's events name aliases only.
 struct RegistryLinkWatch {
     process: AdbTrackDevices,
+    lists: HandsetLists,
+    /// The time the handsets' adb has for one command (its `command_timeout`).
+    first_list_within: Duration,
+}
+
+/// The watched handsets, and what one watch's lists say of them.
+struct HandsetLists {
     handsets: Vec<(String, DeviceSerial)>,
+    /// How many lines the last list left out.
+    skipped_lines: usize,
+    /// The list whose left-out lines were told first.
+    told: Option<DeviceLinkWatchEvent>,
+}
+
+impl HandsetLists {
+    fn new(handsets: Vec<(String, DeviceSerial)>) -> Self {
+        Self {
+            handsets,
+            skipped_lines: 0,
+            told: None,
+        }
+    }
+
+    /// The next event of `list`: its links; or, when it leaves out more lines than the list before
+    /// it, how many, its links then being the next event ([`Self::told`]). A device adb lists oddly
+    /// is in every list, so it is told once and not with each.
+    fn event_of(&mut self, list: &TrackedDevices) -> DeviceLinkWatchEvent {
+        let links = DeviceLinkWatchEvent::Links(
+            self.handsets
+                .iter()
+                .map(|(alias, serial)| (alias.clone(), list.state_of(serial)))
+                .collect(),
+        );
+        let before = std::mem::replace(&mut self.skipped_lines, list.skipped_lines());
+        if self.skipped_lines <= before {
+            return links;
+        }
+        self.told = Some(links);
+        DeviceLinkWatchEvent::LinesSkipped(self.skipped_lines)
+    }
 }
 
 impl DeviceLinkWatch for RegistryLinkWatch {
     fn next_event(&mut self) -> DeviceLinkWatchEvent {
+        if let Some(links) = self.lists.told.take() {
+            return links;
+        }
         match self.process.next_event() {
-            TrackDevicesEvent::List(list) => DeviceLinkWatchEvent::Links(
-                self.handsets
-                    .iter()
-                    .map(|(alias, serial)| (alias.clone(), list.state_of(serial)))
-                    .collect(),
-            ),
+            TrackDevicesEvent::List(list) => self.lists.event_of(&list),
             TrackDevicesEvent::Ended => DeviceLinkWatchEvent::Ended,
             TrackDevicesEvent::ProtocolInvalid => DeviceLinkWatchEvent::ProtocolInvalid,
         }
+    }
+
+    fn first_list_within(&self) -> Duration {
+        self.first_list_within
     }
 
     fn stopper(&self) -> Arc<dyn DeviceLinkWatchStop> {
@@ -2564,21 +2606,25 @@ impl ExecutionBackendProvider for ExecutionBackendRegistry {
 
     /// Workflow #398 RD-2 (model-398 v1.1 §4.1): one `adb track-devices` process for every
     /// bound handset, through the first one's adb (the installation's); none when the registry
-    /// has no bound handset, so an emulator-only configuration runs no watch process.
+    /// has no bound handset, so an emulator-only configuration runs no watch process. Its first
+    /// list may take the time that adb has for one command.
     fn open_device_link_watch(&self) -> DeviceResult<Option<Box<dyn DeviceLinkWatch>>> {
-        let mut adb_path = None;
+        let mut first_adb = None;
         let mut handsets = Vec::new();
         for (alias, entry) in self.registered_entries() {
-            if let Some((serial, path)) = entry.bound_handset() {
-                adb_path.get_or_insert(path);
+            if let Some((serial, adb)) = entry.bound_handset() {
+                first_adb.get_or_insert(adb);
                 handsets.push((alias, serial));
             }
         }
-        let Some(adb_path) = adb_path else {
+        let Some(adb) = first_adb else {
             return Ok(None);
         };
-        let process = AdbTrackDevices::spawn(&adb_path)?;
-        Ok(Some(Box::new(RegistryLinkWatch { process, handsets })))
+        Ok(Some(Box::new(RegistryLinkWatch {
+            process: AdbTrackDevices::spawn(&adb.adb_path)?,
+            lists: HandsetLists::new(handsets),
+            first_list_within: adb.command_timeout,
+        })))
     }
 
     fn reconnect_handset(&self, instance_alias: &str) -> DeviceResult<()> {
@@ -3684,6 +3730,51 @@ mod tests {
                 .expect("segmented swipe actions"),
             [SegmentedDragAction::VerticalBrake(action)]
         );
+    }
+
+    // Since 0.12.198 (`contracts/runtime-config.md`, "The `device_link` section"): what the
+    // registry's watch gives of the decoder's lists. A list that leaves out more lines than the one
+    // before it is told first by how many, and its links are the next event; one that leaves out as
+    // many, fewer or none gives its links alone.
+    #[test]
+    fn rd2_t1_lines_left_out_of_a_list_are_told_before_its_links_and_not_with_each_list() {
+        use actingcommand_contract::DeviceLinkState;
+        const PHONE: &str = "neutral.lines-phone";
+        const SERIAL: &str = "TESTSERIAL0398";
+        let mut lists = HandsetLists::new(vec![(
+            PHONE.to_owned(),
+            DeviceSerial::handset(SERIAL, PHONE),
+        )]);
+        for (step, (odd_lines, word, state, told)) in [
+            (0, "device", DeviceLinkState::Device, None),
+            (1, "device", DeviceLinkState::Device, Some(1)),
+            (1, "offline", DeviceLinkState::Offline, None),
+            (3, "device", DeviceLinkState::Device, Some(3)),
+            (2, "device", DeviceLinkState::Device, None),
+            (0, "offline", DeviceLinkState::Offline, None),
+            (1, "device", DeviceLinkState::Device, Some(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let payload = format!("{SERIAL}\t{word}\n{}", "no device\n".repeat(odd_lines));
+            let list = actingcommand_device::TrackDevicesDecoder::new()
+                .push(format!("{:04x}{payload}", payload.len()).as_bytes())
+                .expect("a known output")
+                .remove(0);
+            let links = DeviceLinkWatchEvent::Links(BTreeMap::from([(PHONE.to_owned(), state)]));
+            let event = lists.event_of(&list);
+            match told {
+                Some(lines) => {
+                    assert_eq!(event, DeviceLinkWatchEvent::LinesSkipped(lines), "{step}");
+                    assert_eq!(lists.told.take(), Some(links), "{step}");
+                }
+                None => {
+                    assert_eq!(event, links, "{step}");
+                    assert_eq!(lists.told.take(), None, "{step}");
+                }
+            }
+        }
     }
 
     #[test]
