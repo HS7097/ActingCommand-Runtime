@@ -2679,11 +2679,41 @@ The rescue face:
     application the file has, in its order, `runners` each `{runner, kind}` it may use, `[]` for none.
     `last_run` is a run of the runner's kind on its own application; of a runner attached to none, on
     any.
+- **Knowing a program by its folder** (External runners L2, since 0.12.195;
+  [external-runner-declaration.md](external-runner-declaration.md), "The second version"). One row,
+  `writes` false, `runtime` `optional`: `external-runner inspect <folder> [--instance <alias>]
+  [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--config <file>]` says which
+  program is in a folder before anything is registered. It runs nothing.
+  - **Where a declaration is looked for.** The one `--declaration` names, and then no other. Without it
+    every `external-runner.json` in a folder of the folder `runner-hosts` beside the program's own
+    (`<around>\runner-hosts\<any name>\external-runner.json` for `<around>\<program>`, once links are
+    resolved). `declarations` lists each one looked at, `{path, source, id, state, missing?, cause?}`:
+    `source` `given` or `beside_program`; `state` `recognised`, `file_missing` (`missing` the file of its
+    `detect` that is not there), `no_detect` (one of the first version, which does not say how to know
+    its program) or `unread` (`cause`). `searched` lists the folders looked through.
+  - **Nothing is guessed.** No declaration that knows the program is `runner_not_recognised` (`path`,
+    `count` how many were looked at, `json_pointer` for one that was named); more than one
+    `runner_kind_ambiguous` (`path`, `count`): name the one meant. One that does not read refuses
+    nothing by itself and is linked to such a refusal.
+  - **`in_use`** `{path, external_runner, alias}`, beside a refusal too: the folder is a copy that runner
+    has already, for that application (`null` for a runner attached to none); another application takes
+    a copy in another folder. `null` when it is nobody's.
+  - **What is found**: `kind`, `label`, `declaration` `{path, source}`, `version` `{min, max, file,
+    version, read, in_range, cause?}` (`null` for a declaration without `versions`; `in_range` `null` when
+    it cannot be told, `false` shown and never refused), `adb_server` as the declaration writes it, and
+    `folders`, the declaration's others, `{name, from, optional, path}`, `path` `null` for one the caller
+    has not given.
+  - **`registration`**: what `external-runner add --plan` of the same words answers of the entry, `null`
+    when none can be composed. With `--instance` its `entry_sha256` is what the `add`'s `--expect` takes.
+    **`add_refused`** is the outcome that `add` would be refused with over the entry, or `null`; the
+    root's Runtime and check-config judge only the `add`. Without `--instance` a `null` does not say
+    that an `add` would pass: which application has a runner of the kind already, and whether another
+    runner has a folder the arguments name, is judged only with the application. Ask again with it.
 - **Changing one external runner** (External runners E3, since 0.12.191; the coordinator's rulings
   of 2026-12-26 under the owner's direction that a program is added and removed without a restart;
   [external-runner-declaration.md](external-runner-declaration.md)). Three rows, `writes`,
   `irreversible`, `runtime` `optional`: `external-runner add --instance <alias> --home <absolute path>
-  --declaration <file> --dir <name>=<absolute path>... [--kind <kind>] [--id <id>]`, `external-runner
+  [--declaration <file>] [--dir <name>=<absolute path>...] [--kind <kind>] [--id <id>]`, `external-runner
   update <runner> [--instance <alias>] [--home <absolute path>] [--declaration <file> --dir ...]` and
   `external-runner remove <runner>`. Each makes one change of `external_runners` in
   the live file, every other value and the members' order as they were. Nothing is downloaded.
@@ -2701,7 +2731,9 @@ The rescue face:
       declaration goes on naming its folders by `--dir`. A `--home` the program does not lie in and no
       argument names is `runner_home_unrelated` (`path`, `external_runner`); so is one the program
       lies in that no argument names while one names another folder (`json_pointer` that argument): the
-      program registered is a host of its own then, and what it loads is in the other folder.
+      program registered is a host of its own then, and what it loads is in the other folder. An `update`
+      without a declaration that leaves an attached runner its folder and its arguments is not asked it
+      again.
     - **One copy, one application.** An entry that would be a copy another runner has already is
       `runner_home_in_use`: `path` the folder in use, `external_runner` that runner, `alias` the
       application it is attached to (left out for one attached to none). Folders are compared as a
@@ -2736,6 +2768,18 @@ The rescue face:
       `external_runner_remove` names the removal of each.
     - Changing where a runner belongs needs no restart, whatever the application's device is: only
       `external_runners` changes, never the application's own entry.
+  - **From the program's folder alone** (External runners L2, since 0.12.195). Without `--declaration` an
+    `add` takes the one declaration that knows the program in `--home`, looked for and refused as
+    `external-runner inspect` does; an `update` looks for none, and without one keeps the entry's files as
+    before. A declaration of the second version says which folder is the program's own, so a `--home` that
+    is not is `runner_not_recognised`, one that is the declaration's own, in it or around it
+    `runner_home_of_host`, and two applications are never given one engine by two wrong folders; one of
+    the first version still needs its `--dir`. An `update` from one of the second needs neither: the
+    folder the runner has is taken. Their answers have `declaration`, `version`, `adb_server` and
+    `folders` too, and no digest is written for the program's own files but `program`. So an `update
+    --home` without the declaration cannot tell whether the folder is that program's: of a file without
+    a digest it asks only that one is at its place there. Give the declaration with it, which knows the
+    program by its `detect`.
   - **The entry.** `add` composes it from the declaration and its folders and registers it by `--id`,
     where one that is registered already is `runner_exists`, or without it by its kind, or by
     `<kind>_<n>` with the first free number from 2 on, which the answer's `runner` says. `update`
@@ -3973,6 +4017,12 @@ the fragment registers, names the command.
   `runner_home_left_named` (`path`, `external_runner`, `json_pointer`), each before anything is written;
   the existing `instance_invalid` of `add`, `update` and `instance remove`, and `interface_edge` with
   the edge `runtime_reads_attachment` of `actingd-config`; no code, location or key is new.
+- **External runners L2** (since 0.12.195; "Knowing a program by its folder"): the location
+  `install_external_runner_inspect`; `install_refusal` `runner_not_recognised` (`path`, `count`,
+  `json_pointer`) and `runner_kind_ambiguous` (`path`, `count`), of `external-runner inspect` and `add`,
+  the first of `update` too, and `runner_home_of_host` (`path`, `json_pointer`) of `add` and `update`,
+  which an `inspect` shows as `add_refused`; a version's file that is too large is the existing
+  `mcp_file_too_large` (`path`, `limit_bytes`) as the `cause` of `version`; no code or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
   `pack_declaration_unknown`, `post_check_mismatch`, `restart_required`,
   `config_overridden_by_instruction`, `pack_restart_needed`, `pack_full_check_skipped`,

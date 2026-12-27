@@ -247,17 +247,7 @@ pub(crate) fn shown(runner: &ExternalRunner) -> Map<String, Value> {
     }
     if let Some(describe) = &runner.describe {
         let read = files::read_json::<Value>(&describe.file);
-        let at = |pointer: &str| {
-            let text = match read.as_ref().ok()?.pointer(pointer)? {
-                Value::String(text) => text.clone(),
-                Value::Number(number) => number.to_string(),
-                _ => return None,
-            };
-            let shows = !text.is_empty()
-                && text.len() <= MAX_SHOWN_BYTES
-                && !text.chars().any(char::is_control);
-            shows.then_some(text)
-        };
+        let at = |pointer: &str| text_at(read.as_ref().ok()?, pointer);
         let (name, version) = (at(&describe.name), at(&describe.version));
         let mut row = json!({
             "file": describe.file.to_string_lossy(),
@@ -272,6 +262,19 @@ pub(crate) fn shown(runner: &ExternalRunner) -> Map<String, Value> {
         shown.insert("describe".to_owned(), row);
     }
     shown
+}
+
+/// The text or the number `pointer` leads to in `document`, as it is shown: at most
+/// [`MAX_SHOWN_BYTES`] bytes of one line; `None` for one that leads to nothing to show.
+pub(crate) fn text_at(document: &Value, pointer: &str) -> Option<String> {
+    let text = match document.pointer(pointer)? {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    let shows =
+        !text.is_empty() && text.len() <= MAX_SHOWN_BYTES && !text.chars().any(char::is_control);
+    shows.then_some(text)
 }
 
 /// The row `name` against the candidate configuration `file`: no root and no Runtime is read.

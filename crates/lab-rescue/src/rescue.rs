@@ -111,6 +111,9 @@
 //!   change, `update` gives it to another or follows its program to another folder, a removal takes
 //!   both back; and an `instance remove` of an application a runner is attached to names that removal
 //!   first.
+//! - **`external-runner inspect <folder>`** (External runners L2; `crate::install::runner_inspect`),
+//!   read only, whether or not a Runtime runs: which program is in that folder, by the declarations
+//!   there are, and what an `add` of it would register; `--config <file>` as the list's.
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -131,7 +134,7 @@ use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
     self, Answer, Face, config_swap, external_runner, instance_add, instance_change,
-    instance_device, instance_remove, place, runner_change, runner_edit, update,
+    instance_device, instance_remove, place, runner_change, runner_edit, runner_inspect, update,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
@@ -169,8 +172,8 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
 /// #513 B1-3b: and `instance remove`; External runners E2: and `external-runner` and
 /// `external-runner check`; External runners E3: and `external-runner add`, `external-runner remove`
-/// and `external-runner update`).
-pub const SERVED: [&str; 46] = [
+/// and `external-runner update`; External runners L2: and `external-runner inspect`).
+pub const SERVED: [&str; 47] = [
     "up",
     "restart",
     "down",
@@ -203,6 +206,7 @@ pub const SERVED: [&str; 46] = [
     "vision place",
     external_runner::LIST_ROW,
     external_runner::CHECK_ROW,
+    runner_inspect::ROW,
     runner_edit::ADD_ROW,
     runner_edit::REMOVE_ROW,
     runner_edit::UPDATE_ROW,
@@ -347,6 +351,8 @@ pub(crate) fn answer_with(
         // External runners E2: with `--config` answered above.
         external_runner::LIST_ROW => external_runner::list_row(context),
         external_runner::CHECK_ROW => external_runner::check_row(context, params),
+        // External runners L2: the same.
+        runner_inspect::ROW => runner_inspect::row(context, params),
         // External runners E3: the same.
         runner_edit::ADD_ROW | runner_edit::REMOVE_ROW | runner_edit::UPDATE_ROW => {
             external_runner_change(context, name, params)
@@ -364,7 +370,8 @@ pub(crate) fn answer_with(
 /// configuration `--config` names, as `devices bind --config` reads one: neither the root's
 /// configuration nor its Runtime is read. `None` for every other row, and without the option.
 /// External runners E3: the rows that change an entry change it in that candidate, which is never
-/// `own`, the located root's own configuration; only they ask which that is.
+/// `own`, the located root's own configuration; only they ask which that is. External runners L2: and
+/// `external-runner inspect` looks beside the runners of that candidate.
 fn against_candidate(
     host: &dyn Host,
     own: runner_edit::OwnConfig<'_>,
@@ -372,14 +379,19 @@ fn against_candidate(
     params: &Map<String, Value>,
 ) -> Option<Answered> {
     let change = runner_edit::Action::of(name);
-    if change.is_none() && ![external_runner::LIST_ROW, external_runner::CHECK_ROW].contains(&name)
-    {
+    let reads = [
+        external_runner::LIST_ROW,
+        external_runner::CHECK_ROW,
+        runner_inspect::ROW,
+    ];
+    if change.is_none() && !reads.contains(&name) {
         return None;
     }
     let read = rescue_reads::read_here(name, params)?;
     let candidate = Path::new(text(read, external_runner::CONFIG)?);
     Some(Answered::Line(match change {
         Some(action) => runner_edit::against_candidate(host, own, action, read, candidate),
+        None if name == runner_inspect::ROW => runner_inspect::against_candidate(read, candidate),
         None => external_runner::against_candidate(name, read, candidate),
     }))
 }

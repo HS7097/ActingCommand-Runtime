@@ -41,6 +41,10 @@ pub(crate) mod host;
 pub(crate) mod runner_change;
 pub(crate) mod runner_declaration;
 pub(crate) mod runner_edit;
+// External runners L2: which program is in a folder, by the declarations there are, and the version of
+// the one that is there.
+pub(crate) mod runner_inspect;
+pub(crate) mod runner_version;
 // Workflow #421 INST-5 (first slice): the rescue module's `instance add`, its candidate.
 pub(crate) mod instance_add;
 // Workflow #513 B1-2: the rescue module's `instance add` applied by a running Runtime, without a
@@ -357,6 +361,10 @@ mod gate_external_e3;
 // take, write and say, and `instance remove` of an application a runner is attached to.
 #[cfg(test)]
 mod gate_external_l1;
+// Test-only: External runners L2, the second version of a declaration, an `add` from the program's
+// folder alone and the rescue row `external-runner inspect`.
+#[cfg(test)]
+mod gate_external_l2;
 // Test-only: the adb gate, S0, the guard `adb` on the adb server of the configuration's port, and
 // what the check's adb is started with.
 #[cfg(test)]
