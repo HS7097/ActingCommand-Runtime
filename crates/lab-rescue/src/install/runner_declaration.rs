@@ -918,7 +918,7 @@ impl<'a> Reading<'a> {
             (file.relative.to_lowercase(), places[*at].1.folder.clone())
         });
         // Where each file listed is in `listed`; the program is not in it.
-        let mut seen = BTreeMap::from([(identity(program), None)]);
+        let mut seen = BTreeMap::from([(identity(program), None::<usize>)]);
         let mut listed = Vec::<Filed>::new();
         for (at, file) in matched {
             let (pointer, place) = &places[at];
