@@ -229,6 +229,9 @@ actingcommand_contract::outcome_codes! {
         PlanningRecoveryIntervalInvalid => "planning_recovery_interval_invalid": error / none,
         PlanningRecoverySequenceOverflow => "planning_recovery_sequence_overflow": error / none,
         PlanningRecoveryUpperMissing => "planning_recovery_upper_missing": error / none,
+        /// Error. A record closing a prior owner is not one its own writer's reconcile wrote at this
+        /// place. Since 0.12.195 `prior_epoch_refusal` says why, and `path` names the ledger dump
+        /// the record is in when a start refused it there.
         PriorEpochCloseAdmissionConflict => "prior_epoch_close_admission_conflict": error / none,
         PriorEpochCloseDeadline => "prior_epoch_close_deadline": error / none,
         PriorEpochCloseInvalid => "prior_epoch_close_invalid": error / none,
@@ -335,6 +338,44 @@ actingcommand_contract::outcome_codes! {
         WriterSpawnFailed => "writer_spawn_failed": error / none,
         WriterStartCancelled => "writer_start_cancelled": error / none,
         WriterUnavailable => "writer_unavailable": error / none,
+    }
+}
+
+/// Why the ledger refused a record closing a prior owner before it read what the record says
+/// (since 0.12.195; `contracts/ledger-observer.md` §9.4): the value of
+/// `prior_epoch_close_admission_conflict`. Written out, not by `outcome_vocabulary!`: the ledger's
+/// owner guard reads every item of this crate and resolves the two registry macros only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PriorEpochRefusal {
+    /// Its line in the dump is not marked as the record the dump's writer was writing itself:
+    /// a dump of a build before 0.12.195, or a record a capture brought.
+    NotMarkedOwn,
+    /// It is marked so, but the dump's header names another owner than its writer, or none.
+    DumpOwnerDiffers,
+    /// Its writer is not the ledger's latest owner at its place: another start wrote records
+    /// after its writer's.
+    WriterNotLatest,
+    /// Its origin or its links are not those the ledger gives such a record.
+    RecordFormDiffers,
+}
+
+impl PriorEpochRefusal {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotMarkedOwn => "not_marked_own",
+            Self::DumpOwnerDiffers => "dump_owner_differs",
+            Self::WriterNotLatest => "writer_not_latest",
+            Self::RecordFormDiffers => "record_form_differs",
+        }
+    }
+}
+
+/// The catalog vocabulary `prior_epoch_refusal`.
+impl actingcommand_contract::outcome::VocabularyToken for PriorEpochRefusal {
+    const VOCABULARY: &'static str = "prior_epoch_refusal";
+
+    fn token(self) -> &'static str {
+        self.as_str()
     }
 }
 

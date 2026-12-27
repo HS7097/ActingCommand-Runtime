@@ -428,6 +428,7 @@ fn realtime_answer(alias: &str, judgement: RealtimeJudgement) -> RealtimeControl
         judgement: Some(Box::new(judgement)),
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -440,6 +441,7 @@ fn normal_answer(alias: &str) -> RealtimeControlAnswer {
         judgement: None,
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -599,7 +601,7 @@ fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, Rea
             } => Some((
                 instance_alias.clone(),
                 hold_reason.as_str().to_owned(),
-                *action,
+                action.clone(),
             )),
             _ => None,
         })

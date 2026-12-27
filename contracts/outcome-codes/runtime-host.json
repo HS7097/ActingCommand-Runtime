@@ -27301,9 +27301,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "A real-time judgment lacked evidence for a safe press. It sent no press for that judgment, though an earlier phase may have acted.",
-      "common_causes": "Matches were ambiguous, or the recognition window ended without a usable target or while another press was still suppressed.",
-      "handling": "Review realtime_press, realtime_evidence and any realtime_limit. Check both phases and a fresh observation before requesting more input; do not replay an earlier press."
+      "description": "A real-time judgment lacked evidence for a safe press. It sent no press for that judgment, though an earlier phase may have acted. With realtime_press agent (since 0.12.195) the battle was seen running and the agent's own input was refused before anything was sent; the battle was then paused again if it could be.",
+      "common_causes": "Matches were ambiguous, or the recognition window ended without a usable target or while another press was still suppressed. With realtime_press agent: a point of the input lies outside the frame that showed the battle, the instance's input does not perform that key or coordinate, or the takeover or its lease ended first; the linked cause says which.",
+      "handling": "Review realtime_press, realtime_evidence and any realtime_limit. Check both phases and a fresh observation before requesting more input; do not replay an earlier press. With realtime_press agent, correct the input by the linked cause; the answer's judgement says whether the battle is paused again."
     },
     "realtime_unconfirmed": {
       "category": "error",
@@ -27328,8 +27328,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.182",
-      "description": "A realtime takeover pressed the game's pause or resume control but could not confirm the result, so the game may be paused or running. realtime_press names the control and presses counts the presses that were sent. The request failed; its answer, with the last frames read, is on the receipt. If the same request declared the takeover realtime, that declaration still stands.",
-      "common_causes": "The expected page did not appear within confirm_within_ms of the set (realtime_limit confirm) or within the request's own bound (total), for example because of a slow menu, a countdown or a page the package does not recognise. Without realtime_limit, either a step still saw the pause page after its resume, or a capture, an input, the lease or the hold failed after the press and is linked as the cause.",
+      "description": "A realtime takeover pressed the game's pause or resume control but could not confirm the result, so the game may be paused or running. realtime_press names the control and presses counts the presses that were sent. The request failed; its answer, with the last frames read, is on the receipt. If the same request declared the takeover realtime, that declaration still stands. With realtime_press agent (since 0.12.195) it is the agent's own input that was sent (presses 1) with no pause judged after it, or that failed at its device and may have been sent (presses 0).",
+      "common_causes": "The expected page did not appear within confirm_within_ms of the set (realtime_limit confirm) or within the request's own bound (total), for example because of a slow menu, a countdown or a page the package does not recognise. Without realtime_limit, either a step still saw the pause page after its resume, or a capture, an input, the lease or the hold failed after the press and is linked as the cause; for a press in one action (since 0.12.195) also its terminal record that could not be written, where the pause itself may have been seen.",
       "handling": "Do not press the control again on the strength of this code. Look at the answer's last frames and any linked cause, then take a fresh frame to see whether the game is paused or running; an input linked as the cause is not counted in presses and may have landed as well. After that, act by hand or ask for a new realtime pause or resume, which reads the screen first and presses only on the page that press belongs to. If the right page was on screen but was not recognised or came late, correct the package's page or the confirm_within_ms of realtime_set in the game's realtime.json."
     },
     "contained_task_unknown_screen_pressed": {

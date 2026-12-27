@@ -4700,3 +4700,19 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_a2a::gate_an_igno
 ruling = "Workflow #513, the retirement of the transition leftovers, first piece (the coordinator's brief of 12-27, under the owner's approach that a retirement writes no compatibility path; contracts/component-interfaces.md, the actingd-config row of revision 75)"
 reason = "Removed with what it tested: actingd reads none of the ACTINGCOMMAND_* fallback variables any more, so none is ignored and warned about; allow_env_overrides, env_override_ignored, the subsystem row env_overrides and its member ignored_variables went together."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::config::tests::retire1_a_configuration_naming_a_retired_member_is_refused_as_unknown, in the apps.toml row of this piece: a configuration that still names allow_env_overrides, on or off, is refused, so nobody believes the variables are read. The rest of row K12 (the outcome envelope, its links and its budget) stays."
+
+# The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
+# (runtime-client [18, 42]).
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_41"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] the build declared since Workflow #522 BOOK-B5-3, while the test asserts [18, 42] (runtime-client max 42), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_429_r0b_pairing::r0b_the_build_declares_runtime_client_18_to_42, in the apps.toml row of Workflow #429 R-0b: the build's own declaration speaks runtime-client [18, 42]."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_41_and_its_rows_say_so"
+ruling = "The press in one action (the owner's direction of 12-27 that resuming a paused battle, the agent's press and pausing again are one action, and the coordinator's rulings of 12-27 on it; contracts/component-interfaces.md, the runtime-client row of revision 42: the action press of RealtimeControl and the answer member agent_press, declared [18, 42])"
+reason = "Renamed: the name gave the range [18, 41] and the row of revision 41, while the test asserts the declaration [18, 42] and the rows of revision 25 (its floor 18) and 42 (the range), so the name said a range the build no longer declares."
+covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_42_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 42], the row of revision 25 says min is 18 and the row of revision 42 declares [18, 42]."

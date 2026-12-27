@@ -2145,13 +2145,19 @@ impl RuntimeHost {
         // P0-LO: the open's values report the configured deadline.
         let timeout_ms = observer.open_timeout_ms;
         let ledger = opened.map_err(|error| {
-            RuntimeHostError::relayed_fatal(
+            let failure = RuntimeHostError::relayed_fatal(
                 error.code(),
                 error.operation(),
                 RuntimeErrorCode::LedgerFailure,
             )
-            .with_native_detail(format!("{error:?}"))
-            .with_note(ledger_open_outcome(
+            .with_native_detail(format!("{error:?}"));
+            // Since 0.12.195 (`contracts/ledger-observer.md` §9.4): with the values the ledger
+            // attached, which name the dump it refused and why.
+            let failure = match error.outcome_values() {
+                Some(values) => failure.with_outcome_values(|_| values.clone()),
+                None => failure,
+            };
+            failure.with_note(ledger_open_outcome(
                 HostCode::LedgerOpenMeasured,
                 &timing,
                 timeout_ms,
@@ -2704,6 +2710,8 @@ impl RuntimeHost {
             route_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             linear_detail_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            realtime_record_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
@@ -8751,6 +8759,11 @@ struct HostShared {
     // content check refuses.
     #[cfg(test)]
     linear_detail_refusal_for_test: AtomicBool,
+    // Since 0.12.195, test only: the artifact store refuses the next terminal record of a
+    // `RealtimeControl` for want of room, which leaves the Runtime running
+    // (`HostShared::persist_realtime_record`).
+    #[cfg(test)]
+    realtime_record_refusal_for_test: AtomicBool,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]

@@ -355,6 +355,7 @@ fn judged(judgement: RealtimeJudgement) -> RealtimeControlAnswer {
         judgement: Some(Box::new(judgement)),
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -363,6 +364,7 @@ fn stepped() -> RealtimeControlAnswer {
     RealtimeControlAnswer {
         resumed: Some(Box::new(resumed_once())),
         ran_ms: Some(480),
+        agent_press: None,
         ..judged(paused_once())
     }
 }
@@ -376,6 +378,7 @@ fn normal() -> RealtimeControlAnswer {
         judgement: None,
         resumed: None,
         ran_ms: None,
+        agent_press: None,
     }
 }
 
@@ -641,7 +644,7 @@ fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, Rea
             } => Some((
                 instance_alias.clone(),
                 hold_reason.as_str().to_owned(),
-                *action,
+                action.clone(),
             )),
             _ => None,
         })
@@ -1162,7 +1165,7 @@ fn realtime_s5_r1_the_rows_answer_their_judgement_and_the_paused_look() {
     assert_eq!(resumed["realtime"]["judgement"]["press"], "resume");
 
     let step = RealtimeAction::Step { run_ms: 500 };
-    let stepped_line = row_answer(&place, step, &mut ports).expect("the step");
+    let stepped_line = row_answer(&place, step.clone(), &mut ports).expect("the step");
     assert_eq!(
         members_of(&stepped_line["realtime"]),
         ["judgement", "resumed", "ran_ms"],
