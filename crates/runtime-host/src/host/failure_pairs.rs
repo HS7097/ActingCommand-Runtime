@@ -186,17 +186,31 @@ impl HostShared {
     }
 
     /// External runners E4 (`runner_change.rs`): the external runners `runners` were registered, new
-    /// or with another entry: the pairs of every instance that wait, or are set aside, over a run that
-    /// ended for want of one of them are released with their evidence, as a changed package releases
-    /// its game's, and as there nothing is recorded of it; no other pair is touched. No pair of
-    /// ENTRY-A's waits over such a failure, whose code's class (`declaration_error`) is none of an
-    /// entry's.
+    /// or with another entry (External runners R2: each the alias of the application it is attached to
+    /// and the kind that application's packages name it by): the pairs of that application that wait,
+    /// or are set aside, over a run that ended for want of that kind are released with their evidence,
+    /// as a changed package releases its game's, and as there nothing is recorded of it; no other pair
+    /// is touched, another application's over the same kind included. No pair of ENTRY-A's waits over
+    /// such a failure, whose code's class (`declaration_error`) is none of an entry's.
     pub(super) fn release_pairs_of_runners(
         &self,
-        runners: &BTreeSet<String>,
+        runners: &BTreeSet<(String, String)>,
     ) -> RuntimeHostResult<()> {
+        let mut of_instances = BTreeSet::new();
+        for (instance_id, instance) in lock(
+            &self.registered_instances,
+            HostLocation::InstanceTaskFailurePacing,
+        )?
+        .iter()
+        {
+            for (alias, kind) in runners {
+                if *alias == instance.instance_alias {
+                    of_instances.insert((*instance_id, kind.clone()));
+                }
+            }
+        }
         lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?
-            .release_of_runners(runners);
+            .release_of_runners(&of_instances);
         Ok(())
     }
 

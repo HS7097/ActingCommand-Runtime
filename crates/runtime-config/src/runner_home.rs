@@ -18,6 +18,9 @@
 //!
 //! What a `home` may be ([`folder_named`]): an absolute path on a drive of this machine without `..`.
 //! A path of a network share, whose other names on this machine nothing here could tell, is none.
+//! Fix round 1 of R2: nor is one that leads to a share on the disk ([`Place::on_a_drive`]): a drive
+//! letter mapped to a share is written as any other, and the operating system resolves it to the
+//! share, which may be a folder of this machine under another drive.
 //!
 //! External runners L1: where a longer text, an argument, names a folder or a place in it
 //! ([`named_in`]), by the same letters.
@@ -53,6 +56,23 @@ impl Place {
     /// What `path` leads to now, every link of it resolved.
     pub(crate) fn on_disk(path: &Path) -> std::io::Result<Self> {
         std::fs::canonicalize(path).map(|resolved| Self::written(&resolved))
+    }
+
+    /// Fix round 1 of R2: what `path` leads to now or, where nothing is there, the nearest folder
+    /// around it that is, which lies in a folder that is there exactly when `path` does; `None` when
+    /// nothing of it resolves.
+    pub(crate) fn nearest_on_disk(path: &Path) -> Option<Self> {
+        path.ancestors().find_map(|at| Self::on_disk(at).ok())
+    }
+
+    /// Fix round 1 of R2: whether it is on a drive, its first component the drive's letter. A share
+    /// resolves to `\\?\UNC\server\share`, whose first component is none.
+    pub(crate) fn on_a_drive(&self) -> bool {
+        match self.0.first().map(String::as_bytes) {
+            Some([letter, b':']) => letter.is_ascii_lowercase(),
+            // Outside Windows a path has no drive.
+            _ => cfg!(not(windows)),
+        }
     }
 
     /// Whether `other` is this place or lies inside it.
@@ -127,4 +147,20 @@ pub(crate) fn folder_named(path: &Path) -> bool {
             .to_string_lossy()
             .split(['/', '\\'])
             .any(|part| part == "..")
+}
+
+/// Fix round 1 of R2: the paths the argument `argument` of a program names: of the whole of it and of
+/// what follows each `=` and `;` in it (`name=path`, a list of paths), each also up to its next `;`,
+/// those that are absolute and on a drive. Any other text is no path here: which folder a relative
+/// one is of is the program's to say.
+pub(crate) fn paths_named(argument: &str) -> impl Iterator<Item = &Path> {
+    std::iter::once(argument)
+        .chain(
+            argument
+                .match_indices(['=', ';'])
+                .map(move |(at, _)| &argument[at + 1..]),
+        )
+        .flat_map(|text| std::iter::once(text).chain(text.split_once(';').map(|(path, _)| path)))
+        .map(Path::new)
+        .filter(|path| path.is_absolute() && Place::written(path).on_a_drive())
 }

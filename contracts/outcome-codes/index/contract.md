@@ -102,7 +102,7 @@ column means. 965 codes.
 | `external_proxy_protocol_invalid` | error | declaration_error | 0.12.165 | active | settled | written | The external step reported a proxy protocol violation after the ready reply, or a defensive check failed while the host encoded a protocol message. |
 | `external_proxy_request_unsupported` | warning | none | 0.12.165 | active | settled | written | The external step encountered unsupported proxy requests. |
 | `external_runner_hash_mismatch` | error | declaration_error | 0.12.165 | active | settled | written | A declared external runner file could not be verified against its configured identity. |
-| `external_runner_unknown` | error | declaration_error | 0.12.165 | active | settled | written | The requested external runner is not available under its declared name. |
+| `external_runner_unknown` | error | declaration_error | 0.12.165 | active | settled | written | The external runner a package's step names is not available to this run: no runner of that kind is attached to the application the run is of. |
 | `fact_field_limit_exceeded` | error | none | 0.12.0 | active | settled | written | A record in a fact contains too many fields. |
 | `fact_invalidation_identity_conflict` | error | none | 0.12.0 | active | settled | written | The same invalidation identity describes different fact changes. |
 | `fact_invalidation_source_mismatch` | error | none | 0.12.0 | active | settled | written | The replayed fact invalidation does not agree with its source. |

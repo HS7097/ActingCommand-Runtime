@@ -17,6 +17,10 @@
 // Runtime clock, its tasks due at every evaluation in the activity window of `gate_372k2`; each run is
 // evaluated, admitted and settled at once as the test says, with the outcome the kernel gives a run
 // that ended for want of its runner. No program, no device is reached and nothing sleeps.
+// External runners R2: an application uses a runner that is attached to it, so each runner a run here
+// uses is a copy attached to the run's application, in a folder of its own (`copy`); a runner of a
+// test in which no run uses it stays attached to none, as an entry written before is (`runner`).
+// What that attachment decides is `attached`'s.
 
 use super::super::gate_372k2::{SlotTask, at, slot_sources};
 use super::super::instance_workers::{admit_ladder_run, wait_until};
@@ -50,6 +54,25 @@ fn runner(programs: &TempDir, program: &str, access: &str) -> Value {
     let path = programs.path().join(program);
     fs::write(&path, b"no program").expect("the program's file");
     json!({"program": path, "max_ms": 1000, "device_access": access})
+}
+
+/// The name of the program of a [`copy`], in its folder.
+const COPY_PROGRAM: &str = "runner.bin";
+
+/// A copy of a runner's program in the folder `folder` of `programs`, made here, attached to the
+/// application `alias` and reaching the device by `access`.
+fn copy(programs: &TempDir, folder: &str, alias: &str, access: &str) -> Value {
+    let home = programs.path().join(folder);
+    fs::create_dir_all(&home).expect("the copy's folder");
+    let program = home.join(COPY_PROGRAM);
+    fs::write(&program, b"no program").expect("the program's file");
+    json!({
+        "home": home,
+        "instance": alias,
+        "program": program,
+        "max_ms": 1000,
+        "device_access": access
+    })
 }
 
 /// `manifest` with the section `section` and its subsystem row, on when it names a runner.
@@ -241,12 +264,24 @@ fn assert_changed(receipt: &RuntimeReceipt, changed: &[&str], dry_run: bool) {
     );
 }
 
-/// The apply of the file the reader was last given, which removes or replaces ONE, while a run of
-/// `alias` uses it: Denied `external_runner_in_use` naming `alias` (`aliases`) and ONE (`keys`), the
-/// request recorded as its command, `command.received` and `command.rejected` alone, and the summary,
-/// the Runtime's facts, the runners in effect and what the reader adopted as they were.
+/// [`assert_refused_in_use_of`] ONE.
 #[track_caller]
 fn assert_refused_in_use(bench: &RunnersBench, alias: &str, label: &str) {
+    assert_refused_in_use_of(bench, alias, ONE, label);
+}
+
+/// The apply of the file the reader was last given, which removes or replaces the runner of the entry
+/// `runner`, while `alias` uses it: Denied `external_runner_in_use` naming `alias` (`aliases`) and that
+/// runner (`keys`), the request recorded as its command, `command.received` and `command.rejected`
+/// alone, and the summary, the Runtime's facts, the runners in effect and what the reader adopted as
+/// they were. Answers the refusal.
+#[track_caller]
+fn assert_refused_in_use_of(
+    bench: &RunnersBench,
+    alias: &str,
+    runner: &str,
+    label: &str,
+) -> Outcome {
     let host = &bench.host;
     let adopted = || bench.reader.adopted.lock().expect("the reader").clone();
     let before = summary(host);
@@ -261,9 +296,9 @@ fn assert_refused_in_use(bench: &RunnersBench, alias: &str, label: &str) {
     );
     let refused = outcome.expect("the refusal's outcome");
     assert_eq!(list(&refused, "aliases"), [alias], "{label}");
-    assert_eq!(list(&refused, "keys"), members(&[ONE]), "{label}");
+    assert_eq!(list(&refused, "keys"), members(&[runner]), "{label}");
     assert_eq!(
-        problem(Some(refused)),
+        problem(Some(refused.clone())),
         InstanceChangeProblem::ExternalRunnerInUse.as_str(),
         "{label}"
     );
@@ -280,6 +315,7 @@ fn assert_refused_in_use(bench: &RunnersBench, alias: &str, label: &str) {
         "{label}: the runners in effect stay"
     );
     assert_eq!(adopted(), taken, "{label}: nothing adopted");
+    refused
 }
 
 /// The strings of the list `key` of `outcome`.
@@ -524,8 +560,8 @@ fn e1_2_a_runner_a_registered_run_names_is_refused_and_any_other_is_changed() {
     let states = [(); 3].map(|()| Arc::new(FakeState::default()));
     stays_at_home(&states[1]);
     let package = external_package(&root);
-    let one = runner(&programs, "one.bin", "lent");
-    let one_again = runner(&programs, "one-again.bin", "lent");
+    let one = copy(&programs, "one", B, "lent");
+    let one_again = copy(&programs, "one-again", B, "lent");
     let two = runner(&programs, "two.bin", "lent");
     let two_again = runner(&programs, "two-again.bin", "lent");
     let three = runner(&programs, "three.bin", "lent");
@@ -708,7 +744,7 @@ fn e1_4_a_run_registered_between_the_look_and_the_change_reads_the_new_section_a
     let states = [(); 3].map(|()| Arc::new(FakeState::default()));
     stays_at_home(&states[1]);
     let package = external_package(&root);
-    let in_use = json!({ONE: runner(&programs, "one.bin", "lent")});
+    let in_use = json!({ONE: copy(&programs, "one", B, "lent")});
     let bench = start_runners(&root, ids, &states, Some(&in_use));
     let host = &bench.host;
     bench
@@ -855,8 +891,8 @@ fn e1_6_a_prepared_run_that_waits_for_its_turn_uses_its_runner() {
     let states = [(); 3].map(|()| Arc::new(FakeState::default()));
     stays_at_home(&states[1]);
     let package = external_package(&root);
-    let in_use = json!({ONE: runner(&programs, "one.bin", "lent")});
-    let one_again = runner(&programs, "one-again.bin", "lent");
+    let in_use = json!({ONE: copy(&programs, "one", B, "lent")});
+    let one_again = copy(&programs, "one-again", B, "lent");
     let bench = start_runners(&root, ids, &states, Some(&in_use));
     let host = &bench.host;
     let claim = host
@@ -919,8 +955,8 @@ fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
     stays_at_home(&state);
     let package = external_package(&root);
     let file = |section: &Value| policy_file(id, section);
-    let one = runner(&programs, "one.bin", "lent");
-    let one_again = runner(&programs, "one-again.bin", "lent");
+    let one = copy(&programs, "one", POLICY_INSTANCE_ALIAS, "lent");
+    let one_again = copy(&programs, "one-again", POLICY_INSTANCE_ALIAS, "lent");
     let bench = start_file(
         &root,
         FakeProvider::one(POLICY_INSTANCE_ALIAS, id, Arc::clone(&state)),
@@ -1217,7 +1253,7 @@ fn e4_8_a_runner_registered_releases_the_tasks_that_waited_for_it_and_names_thos
     let held = evaluate_at(host, &clock, now + 1_000);
     assert!(dispatched(&held).is_empty(), "{held:#?}");
 
-    let registered = json!({ONE: runner(&programs, "one.bin", "lent")});
+    let registered = json!({ONE: copy(&programs, "one", POLICY_INSTANCE_ALIAS, "lent")});
     bench.reader.answer(policy_file(id, &registered), &[ONE]);
     let change = applied_asking(host);
     assert_eq!(change.changed_members, members(&[ONE]));
@@ -1277,9 +1313,9 @@ fn e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_
     let root = TempDir::new().expect("tempdir");
     let programs = TempDir::new().expect("tempdir");
     let id = instance_id();
-    let one = runner(&programs, "one.bin", "lent");
-    let two = runner(&programs, "two.bin", "lent");
-    let two_again = runner(&programs, "two-again.bin", "lent");
+    let one = copy(&programs, "one", POLICY_INSTANCE_ALIAS, "lent");
+    let two = copy(&programs, "two", POLICY_INSTANCE_ALIAS, "lent");
+    let two_again = copy(&programs, "two-again", POLICY_INSTANCE_ALIAS, "lent");
     let mut shown = one.clone();
     shown["label"] = json!("Neutral one");
     let section = json!({ONE: one, TWO: two});
@@ -1343,3 +1379,6 @@ fn e4_9_a_removal_releases_nothing_and_a_replaced_runner_releases_the_task_that_
     assert_eq!(dispatched(&again), [WAITS], "{again:#?}");
     restarted.host.close().expect("close the restarted host");
 }
+
+// External runners R2: what a runner's attachment to one application decides while the Runtime runs.
+mod attached;

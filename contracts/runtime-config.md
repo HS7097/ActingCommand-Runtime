@@ -3244,7 +3244,10 @@ hand all the same.
   start as before. No instance is paused and no run is stopped: a run of a package that names none
   of the changed runners goes on, and a runner that is removed or replaced while a run of a package
   that names it is registered is refused (`external_runner_in_use`, the runs' instances named),
-  nothing waited for. From the apply on every run reads the new section; a restart of the file
+  nothing waited for. External runners R2 (since 0.12.194): it is the runner's own application that is
+  asked, so another's run of the same kind holds back nothing, and a runner whose program's processes
+  could not be confirmed gone is in use, with no run registered, until its application's fence is
+  lifted. From the apply on every run reads the new section; a restart of the file
   leaves the same. An apply completes whatever state the programs' files are in, as a start does:
   a runner one of whose files does not pass is set aside, and what says so is its
   `external_runner_unavailable` in the row `external_runners` of the `config.subsystems` the apply
@@ -3289,7 +3292,9 @@ hand all the same.
   - `kind`, what a package's external step names, of an identifier's form; the runner's own
     identifier when left out.
   - `home`, the program's own folder, which is the copy: an absolute path on a drive of this machine
-    without `..`; a network path is none.
+    without `..`; a network path is none. The folder must be on a disk of this machine: a drive letter
+    mapped to a network share is written as any other, and the runner is set aside once the disk
+    resolves it to the share (`home_unresolved`, "The files" below).
   - `instance`, the alias of the application the runner is attached to. Left out, it is attached to
     none, as every entry written before this revision is; nothing is refused over it, and a start
     (one line of its log) and check-config (a `note`) name each such runner,
@@ -3305,9 +3310,18 @@ hand all the same.
     changed. Several may start one `program` that lies in no `home`. The paths are compared by their
     letters: case, `/` and `\`, a doubled or trailing separator, a `.` and a leading `\\?\` make no
     difference. One application has one runner of a `kind` at most.
+  - Two runners are one copy too when one of them is attached and an argument of its `args`, `{home}`
+    filled, names the other's `home` or a path in it (External runners R2 fix round 1). An argument
+    names a path where the whole of it, or what follows a `=` or a `;` in it (`name=path`, a list of
+    paths), is an absolute path on a drive. A relative path, and one that leads to a network share, is
+    compared with nothing, and the arguments a package's own step gives are not looked at.
   - What the disk says comes after and refuses nothing, as with the files below: with every link
-    resolved, two runners that are one copy are both set aside, and so is one whose `home` is no
-    folder now or cannot be resolved ("The files" below).
+    resolved, those of the paths arguments name included, two runners that are one copy are both set
+    aside, and so is one whose `home` is no folder now or cannot be resolved ("The files" below).
+  - A run finds its runner by the kind its package names and its own application (External runners R2,
+    since 0.12.194): with none attached there it ends `external_runner_unknown` before it reaches the
+    device, whatever runner of that kind another application has
+    ([linear-steps.md](linear-steps.md), "External steps").
 - **The probe.** `probe`, optional, says what the host keeps of what the program reports during
   one external step and the most one step keeps; each of its three members is optional and takes
   its default when left out, and a runner without `probe` takes all three: `level` `off`
@@ -3365,8 +3379,9 @@ hand all the same.
   back, and a change of an instance is not refused because it would turn on or off meanwhile.
   External runners R1: a runner whose folder does not hold on the disk is set aside the same way,
   over that and not over a file, with `state` `home_shared` (`keys` the entries of the others; each
-  of them is set aside too) or `home_unresolved` (no folder is there, or the operating system does
-  not resolve it, its failure the `caused_by`); `external_runner_file` is then 0 and names no file.
+  of them is set aside too) or `home_unresolved` (no folder is there, the operating system does
+  not resolve it, its failure the `caused_by`, or it leads to a network share); `external_runner_file`
+  is then 0 and names no file.
   External runners E2: the state of every file now, not only the first, is the Lab's
   `external-runner check` ([install-cli.md](install-cli.md), "The external runners of a
   configuration").
@@ -3386,7 +3401,10 @@ hand all the same.
   passes its recheck without a restart (and one whose files were updated on purpose passes it once
   the file with their new digests is applied). Workflow #501 S4: the host rechecks a run's runners once
   its start is recorded, before any layer of it runs, and again at each step, whose files it lets
-  go once its program started.
+  go once its program started. External runners R2: it looks at the runner's folder again too, with the
+  files open: one that is another runner's on the disk now, or is gone, is
+  `external_runner_hash_mismatch` with the `state` the start sets it aside with (`home_shared`,
+  `home_unresolved`).
 - **Older Runtimes** refuse a file that names the member (the file denies unknown members): remove
   it before going back below 0.12.165. A Runtime before 0.12.169 (Workflow #501 P2,
   `actingd-config` 51) refuses a runner whose `device_access` is `proxy` or that names

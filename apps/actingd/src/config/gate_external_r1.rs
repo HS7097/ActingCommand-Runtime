@@ -21,11 +21,15 @@
 //   argument (`{home}`, which a start of the program fills), an application of the configuration,
 //   and to be the only one of its kind there.
 // - a4: two folders that became one on the disk after both were written, and one that is gone, set
-//   those registrations aside; the start goes on and a third registration stays available.
+//   those registrations aside; the start goes on and a third registration stays available. External
+//   runners R2: the recheck before a start of a program refuses the two and passes the third.
 // - a5: the record of the section carries the three members and reads back the same; without the
 //   section nothing of the configuration differs.
 // - a6: on a running host, the registration of before starts, is attached by an applied file
 //   without a restart, and the candidates that break a rule are refused by the dry run.
+// - a7 (fix round 1 of R2): an argument of an attached registration that names another's folder, or
+//   a path in it, makes the two one copy, by what is written and by what the disk says later; one
+//   that names no folder of another does not.
 //
 // Every folder and file is made by the test in its own temporary folder; nothing of them is started.
 // The ids, names and the phone's key are made up; no device is touched.
@@ -630,6 +634,25 @@ fn external_r1_folders_that_became_one_on_the_disk_are_set_aside_and_the_start_g
         values(&set_aside()),
         [one_copy(ENGINE, SECOND), one_copy(SECOND, ENGINE)]
     );
+
+    // External runners R2: so does the recheck a run makes before the program starts, which names
+    // each of the two alone; the third passes it.
+    let runners = in_effect(&started(&root, &section));
+    for runner in [ENGINE, SECOND] {
+        let refusal = runners
+            .recheck(runner)
+            .expect_err("one copy with the other");
+        let outcome = refusal.outcome();
+        assert!(
+            outcome.is(SharedCode::ExternalRunnerHashMismatch),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            Value::Object(outcome.values().clone()),
+            aside(runner, "home_shared")
+        );
+    }
+    assert!(runners.recheck("engine_c").is_ok(), "the third");
 }
 
 // a5.
@@ -767,4 +790,93 @@ fn external_r1_a_running_host_takes_an_attached_registration_and_refuses_the_res
     assert_eq!(file_state(&host), after, "a restart of the file");
     drop(client);
     host.close().expect("close the host");
+}
+
+// a7: each registration has a folder of its own, and the name of one begins the other's; the
+// argument asked about stands beside one that names the registration's own folder.
+#[test]
+fn external_r1_an_argument_that_names_anothers_folder_is_that_copy() {
+    let root = machine();
+    let (one, two) = (folder(&root, "engine-a"), folder(&root, "engine-a-2"));
+    let (one, two) = (text(&one), text(&two));
+    let naming = |home: &str, alias: &str, argument: &str| {
+        let args = json!(["--log", r"{home}\log", "--engine", argument]);
+        with(attached(&root, home, alias), "args", args)
+    };
+    let shared = json!({
+        "config_value_problem": "runner_home_shared",
+        "external_runner": SECOND,
+        "alias": EMULATOR,
+        "keys": ["external_runners.engine_a"],
+    });
+    for argument in [
+        one.to_owned(),
+        one.to_uppercase(),
+        one.replace('\\', "/"),
+        format!(r"{one}\plugins\new"),
+        format!("--engine={one}"),
+        format!(r"{{home}}\parts;{one}"),
+    ] {
+        let section = json!({
+            ENGINE: attached(&root, one, EMULATOR),
+            SECOND: naming(two, PHONE, &argument),
+        });
+        refused(&root, &section, shared.clone());
+    }
+    // The earlier registration's argument names the later one's folder.
+    let section = json!({
+        ENGINE: naming(one, EMULATOR, two),
+        SECOND: attached(&root, two, PHONE),
+    });
+    refused(&root, &section, shared);
+
+    // A folder of neither whose name begins as theirs do, a relative path, and no path at all.
+    let beside = folder(&root, "engine-a-20");
+    for argument in [text(&beside), r"parts\engine-a", "engine-a", "--mode=fast"] {
+        let section = json!({
+            ENGINE: attached(&root, one, EMULATOR),
+            SECOND: naming(two, PHONE, argument),
+        });
+        let assembly = started(&root, &section);
+        assert!(
+            assembly.external_runners_unavailable.is_empty(),
+            "{argument}"
+        );
+    }
+    // The registration of before, attached to nothing, whose argument names the first one's folder.
+    let section = json!({ ENGINE: attached(&root, one, EMULATOR), SECOND: before(&root) });
+    let assembly = started(&root, &section);
+    assert!(assembly.external_runners_unavailable.is_empty());
+
+    // A file to be made in a folder that becomes a link to the first one's after both were written.
+    let link = root.path().join("elsewhere");
+    let log = link.join("new.log");
+    let section = json!({
+        ENGINE: attached(&root, one, EMULATOR),
+        SECOND: naming(two, PHONE, text(&log)),
+    });
+    let assembly = started(&root, &section);
+    assert!(assembly.external_runners_unavailable.is_empty());
+    junction(&link, Path::new(one));
+    let assembly = started(&root, &section);
+    let aside = assembly
+        .external_runners_unavailable
+        .iter()
+        .map(|warning| (warning.value("external_runner"), warning.value("state")))
+        .collect::<Vec<_>>();
+    let state = json!("home_shared");
+    assert_eq!(
+        aside,
+        [
+            (Some(&json!(ENGINE)), Some(&state)),
+            (Some(&json!(SECOND)), Some(&state)),
+        ]
+    );
+    let runners = in_effect(&assembly);
+    for runner in [ENGINE, SECOND] {
+        let refusal = runners
+            .recheck(runner)
+            .expect_err("one copy with the other");
+        assert_eq!(refusal.outcome().value("state"), Some(&state), "{runner}");
+    }
 }

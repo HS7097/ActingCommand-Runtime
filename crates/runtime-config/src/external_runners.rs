@@ -37,8 +37,10 @@
 //!   program is given as the entry's `home` ([`ExternalRunner::filled_args`]), so that the folder
 //!   compared and the folder the program is told are one text. Two entries whose `home` is one
 //!   folder or lies in the other's, or one of which registers a program or a file in the other's
-//!   `home`, are one copy registered twice, and one application has one entry of a `kind` at most:
-//!   each refuses the section. How two folders are compared is `crate::runner_home`'s. An
+//!   `home`, are one copy registered twice (fix round 1 of R2: so are two of which one is attached
+//!   and an argument of it names the other's `home` or a path in it), and one application has one
+//!   entry of a `kind` at most: each refuses the section. How two folders are compared, and what of
+//!   an argument is a path, is `crate::runner_home`'s. An
 //!   application's side of it is read from here and stored nowhere else:
 //!   [`ExternalRunners::attached_to`], [`ExternalRunners::attached`].
 //! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
@@ -101,10 +103,17 @@
 //!   again as the operating system resolves them, and refuses nothing over it: two entries that are
 //!   one copy there are both set aside (`home_shared`, each naming the other by its key, `keys`),
 //!   and so is one whose `home` is no folder now or cannot be resolved (`home_unresolved`, the
-//!   operating system's failure as the cause), since nothing then says whose copy it is. Each is
+//!   operating system's failure as the cause) or, fix round 1 of R2, leads to a network share (the
+//!   same word, no cause), since nothing then says whose copy it is. Each is
 //!   `external_runner_unavailable` as a file that does not pass is, before it when both are so, with
 //!   `external_runner_file` 0 though the finding is of the folder: the two words say it is. A
-//!   section without a `home` is compared with nothing and read as before.
+//!   section without a `home` is compared with nothing and read as before. External runners R2: the
+//!   recheck compares them again before each start of a program and refuses a runner so found
+//!   (`external_runner_hash_mismatch`, the same `state`).
+//! - **Which runner a run may use** is not a name's but an application's (External runners R2): the
+//!   host finds the entry by the `kind` its package names and the application the run is of
+//!   ([`ExternalRunners::attached`]) and rechecks that one; with none attached the run ends
+//!   `external_runner_unknown`, whatever other application has one of that kind.
 //!
 //! External runners E2: [`ExternalRunner::failing_files`] reads the same files the same way for a
 //! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
@@ -643,7 +652,8 @@ impl FileProblem {
         }
     }
 
-    /// External runners R1: a `home` that is no folder now, or that `failed` the operating system.
+    /// External runners R1: a `home` that is no folder of a drive of this machine now, or that
+    /// `failed` the operating system.
     fn home_unresolved(failed: Option<(&std::io::Error, IoOp)>) -> Self {
         Self {
             state: FileState::HomeUnresolved,
@@ -894,10 +904,28 @@ fn attachable(
 }
 
 /// External runners R1: where one runner is: its `home`, when it has one that resolves, and its
-/// program and files.
+/// program and files; fix round 1 of R2: and what its arguments name, when it is attached to an
+/// application ([`named_places`]).
 struct RunnerPlaces {
     home: Option<Place>,
     files: Vec<Place>,
+    named: Vec<Place>,
+}
+
+/// Fix round 1 of R2: where the paths lie that the arguments of `runner` name
+/// (`runner_home::paths_named`), each argument as a start of the program is given it, `{home}`
+/// filled, and each path as `place` finds it. None for a runner attached to no application: no run
+/// starts it, and an entry of before attaches nothing, whatever its arguments name.
+fn named_places(runner: &ExternalRunner, place: impl Fn(&Path) -> Option<Place>) -> Vec<Place> {
+    if runner.instance.is_none() {
+        return Vec::new();
+    }
+    runner
+        .filled_args()
+        .iter()
+        .flat_map(|argument| runner_home::paths_named(argument))
+        .filter_map(place)
+        .collect()
 }
 
 impl RunnerPlaces {
@@ -909,12 +937,14 @@ impl RunnerPlaces {
                 .registered()
                 .map(|file| Place::written(&file.path))
                 .collect(),
+            named: named_places(runner, |path| Some(Place::written(path))),
         }
     }
 
     /// As the disk resolves them now (`Place::on_disk`), and why its `home` does not, when it does
     /// not. A program or a file that does not resolve is left out here: the look at the files
-    /// themselves names it (`open_checked`).
+    /// themselves names it (`open_checked`). Of a path an argument names, a file to be made perhaps,
+    /// it is the nearest folder that is there (`Place::nearest_on_disk`).
     fn on_disk(runner: &ExternalRunner) -> (Self, Option<FileProblem>) {
         let (home, unresolved) = match runner.home.as_deref().map(folder_on_disk) {
             None => (None, None),
@@ -925,33 +955,45 @@ impl RunnerPlaces {
             .registered()
             .filter_map(|file| Place::on_disk(&file.path).ok())
             .collect();
-        (Self { home, files }, unresolved)
+        let named = named_places(runner, Place::nearest_on_disk);
+        (Self { home, files, named }, unresolved)
     }
 
     /// Whether this runner and `other` are one copy of a program: the `home` of one is the other's
-    /// or lies in it, or the program or a file of one lies in the other's `home`.
+    /// or lies in it, or the program or a file of one, or a path its arguments name, lies in the
+    /// other's `home`.
     fn same_copy(&self, other: &Self) -> bool {
         self.reaches_into(other) || other.reaches_into(self)
     }
 
-    /// Whether this runner's `home`, program or one of its files is or lies in `other`'s `home`.
+    /// Whether this runner's `home`, program or one of its files, or a path its arguments name, is
+    /// or lies in `other`'s `home`.
     fn reaches_into(&self, other: &Self) -> bool {
-        other
-            .home
-            .as_ref()
-            .is_some_and(|home| self.home.iter().chain(&self.files).any(|at| home.holds(at)))
+        other.home.as_ref().is_some_and(|home| {
+            self.home
+                .iter()
+                .chain(&self.files)
+                .chain(&self.named)
+                .any(|at| home.holds(at))
+        })
     }
 }
 
 /// External runners R1: the folder at `home` as the disk resolves it now; `home_unresolved` when no
-/// folder is there or the operating system does not say what is.
+/// folder is there or the operating system does not say what is; fix round 1 of R2: and when it is
+/// on no drive of this machine, a drive letter mapped to a network share (`Place::on_a_drive`).
 fn folder_on_disk(home: &Path) -> Result<Place, FileProblem> {
     let failed = |error: std::io::Error, op| FileProblem::home_unresolved(Some((&error, op)));
     let metadata = std::fs::metadata(home).map_err(|error| failed(error, IoOp::Metadata))?;
     if !metadata.is_dir() {
         return Err(FileProblem::home_unresolved(None));
     }
-    Place::on_disk(home).map_err(|error| failed(error, IoOp::Canonicalize))
+    let place = Place::on_disk(home).map_err(|error| failed(error, IoOp::Canonicalize))?;
+    if place.on_a_drive() {
+        Ok(place)
+    } else {
+        Err(FileProblem::home_unresolved(None))
+    }
 }
 
 /// External runners R1 (module documentation, *One copy, one application*): the first two of
@@ -1167,7 +1209,8 @@ impl ExternalRunner {
 
     /// External runners E2: every file of the runner that does not pass now, in the order of their
     /// places, each read as [`ExternalRunners::recheck`] reads it; empty exactly when a recheck
-    /// now would pass. Nothing stays open.
+    /// now would find no fault with a file (External runners R2: it looks at the folders too,
+    /// [`ExternalRunners::home_problems`]). Nothing stays open.
     pub fn failing_files(&self) -> Vec<RunnerRefusal> {
         self.opened().filter_map(Result::err).collect()
     }
@@ -1292,8 +1335,8 @@ impl ExternalRunners {
 
     /// External runners R1 (module documentation, *The folders on the disk*): the runners whose
     /// `home` does not hold on the disk now, in identifier order: `home_unresolved` for one that is
-    /// no folder there or cannot be resolved, `home_shared` for each of two that are one copy
-    /// there, naming the other. Nothing is read for a section without a `home`.
+    /// no folder there, cannot be resolved or leads to a network share, `home_shared` for each of two
+    /// that are one copy there, naming the other. Nothing is read for a section without a `home`.
     pub fn home_problems(&self) -> Vec<RunnerRefusal> {
         if self.runners.iter().all(|runner| runner.home.is_none()) {
             return Vec::new();
@@ -1352,10 +1395,23 @@ impl ExternalRunners {
     /// takes, the probe in effect and whether the program's digest was compared, the files still
     /// open (`VerifiedRunner`). An identifier the section does not have is
     /// `external_runner_unknown`; a file that does not match `external_runner_hash_mismatch`,
-    /// whatever the assembly found for the runner at the start.
+    /// whatever the assembly found for the runner at the start. External runners R2: so is a runner
+    /// whose folder does not hold on the disk now ([`Self::home_problems`]: it became one with
+    /// another runner's, or it is gone), over that and not over a file, as [`Self::unavailable`]
+    /// says it. The folders are looked at with the runner's files open, which keeps the folder that
+    /// holds one of them from being replaced meanwhile. Which runner a run may ask for is the
+    /// host's to find first ([`Self::attached`]).
     pub fn recheck(&self, id: &str) -> Result<VerifiedRunner, RunnerRefusal> {
         let runner = self.get(id).ok_or_else(|| RunnerRefusal::unknown(id))?;
-        let held = runner.open_files()?;
+        let opened = runner.open_files();
+        if let Some(refusal) = self
+            .home_problems()
+            .into_iter()
+            .find(|refusal| refusal.runner == runner.id)
+        {
+            return Err(refusal);
+        }
+        let held = opened?;
         Ok(VerifiedRunner {
             id: runner.id.clone(),
             program: runner.program.path.clone(),
