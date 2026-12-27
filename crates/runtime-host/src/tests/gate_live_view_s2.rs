@@ -26,13 +26,16 @@
 // - s2_g9: a request past a bound is still S0's `invalid_live_view_request`; an unknown view is
 //   refused `live_view_unknown`.
 // - s2_g10: another application's session on the same device takes a frame: it reaches the view.
-// No test reads the wall clock or sleeps; the views' writers read the manual clock.
+// No test reads the wall clock or sleeps; the views' writers read the manual clock. A view whose
+// lease ran out may be ended by its writer's thread, so s2_g4 waits, within a bound, for the header
+// to say so (`ended_header_of`).
 // The helpers marked `pub(super)` serve the S3, S5 and S6 gates too (`gate_live_view_s3`,
 // `gate_live_view_s5`, `gate_live_view_s6`), so the gates open, read and compare views and ledgers
 // the same way;
 // `gate_unknown_screen_s2` compares two hosts' ledgers by the same normalisation
 // (`normalised_ledger`).
 
+use super::instance_workers::wait_until_or;
 use super::*;
 use actingcommand_contract::{
     EventAction, InstanceStuckRecovery, LiveViewEdge, LiveViewEnd, LiveViewFpsCapReason,
@@ -254,6 +257,26 @@ pub(super) fn header_of(reader: &SurfaceReader) -> HeaderSnapshot {
         }
     }
     panic!("the writer kept the status");
+}
+
+/// The header of `reader` once it says that its view ended, whatever the end. The hub marks a view
+/// ended first, which `LiveViewStatus` answers from then on, and writes the header's `ended` after
+/// it, so while the view's writer thread is the one that ends it a status may be a moment ahead of
+/// the header. A wait that gives up says what the header held.
+fn ended_header_of(reader: &SurfaceReader) -> HeaderSnapshot {
+    wait_until_or(
+        "the surface's header to say that the view ended",
+        || {
+            let read = reader.read_header().expect("a header of layout v1");
+            matches!(
+                read,
+                HeaderRead::Read(header)
+                    if matches!(header.status.state, SurfaceState::Ended { .. })
+            )
+        },
+        || format!("the header: {:?}", reader.read_header()),
+    );
+    header_of(reader)
 }
 
 /// The neutral task run directly on `ALIAS` by `connection`, its package under `root`.
@@ -821,7 +844,7 @@ fn s2_g4_past_its_lease_a_view_ends_expired_and_a_renewal_keeps_it() {
         (LiveViewState::Ended, Some(LiveViewEnd::Expired))
     );
     assert_eq!(
-        header_of(&lapsing_reader).status.state,
+        ended_header_of(&lapsing_reader).status.state,
         SurfaceState::Ended {
             end: EndWord::Expired
         }
