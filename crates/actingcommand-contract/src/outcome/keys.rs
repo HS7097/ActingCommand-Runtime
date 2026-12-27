@@ -784,6 +784,10 @@ outcome_keys! {
     frame_height: integer,
     base_width: integer,
     base_height: integer,
+    // Since 0.12.197 (contracts/display-adapter.md section 15): how far the farthest mark of a
+    // calibration's candidate lies from its place; beside it `target_id` names that mark,
+    // `factor_milli` and `score_milli` the candidate, `page_id` the page it was measured on.
+    misplaced_px: integer,
     // ---- Workflow #392 DA-1: end ----
     // ---- RB-2 (actingd's own memory and I/O priority at start): begin ----
     memory_priority_requested: integer,

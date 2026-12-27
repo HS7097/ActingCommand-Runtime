@@ -78,8 +78,8 @@ pub const CALIBRATION_DROP_STEPS: u32 = 2;
 /// measured on a device.
 pub const CALIBRATION_TOLERANCE_PX: u32 = 2;
 
-/// One candidate of a sweep: its factor, its score, whether it qualifies and its position
-/// difference.
+/// One candidate of a sweep: its factor, its score, whether it qualifies, its position difference
+/// and the mark that lies so far.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalibrationPoint {
     pub factor_milli: u32,
@@ -93,6 +93,22 @@ pub struct CalibrationPoint {
     /// place, over the known axes of its marks' base places; `None` where none is known or
     /// nothing was searched.
     pub misplaced_px: Option<u32>,
+    /// Which mark lies that far, by its place among the marks the candidate is judged by, the
+    /// first of several; `None` where `misplaced_px` is.
+    pub misplaced_mark: Option<usize>,
+}
+
+impl CalibrationPoint {
+    /// Whether the placement takes this candidate before `other`: the smaller position difference,
+    /// then the higher score.
+    pub(crate) fn placed_before(&self, other: &Self) -> bool {
+        placement_order(self, other).is_lt()
+    }
+
+    /// Whether this candidate scores higher than `other`.
+    pub(crate) fn scores_above(&self, other: &Self) -> bool {
+        rank(self.score) > rank(other.score)
+    }
 }
 
 /// A plan that is no plan, in thousandths of a factor.
@@ -726,13 +742,14 @@ impl CalibrationMatching<'_> {
                 score: 0.0,
                 qualified: false,
                 misplaced_px: None,
+                misplaced_mark: None,
             });
         }
         let mut spectra = RegionSpectra::default();
         let mut lowest: Option<f32> = None;
         let mut qualified = true;
-        let mut misplaced: Option<u32> = None;
-        for mark in self.marks {
+        let mut misplaced: Option<(u32, usize)> = None;
+        for (place, mark) in self.marks.iter().enumerate() {
             let searched = |error: RecognitionError| CalibrationScoreError::Unsearched {
                 mark: mark.id.to_owned(),
                 error: Box::new(error),
@@ -758,15 +775,18 @@ impl CalibrationMatching<'_> {
             lowest = Some(lowest.map_or(best.score, |low| low.min(best.score)));
             qualified =
                 qualified && self.allowance.admits(best.score, mark.threshold) && matches == 1;
-            if let Some(off) = mark.misplaced_px(map, (best.x, best.y)) {
-                misplaced = Some(misplaced.map_or(off, |worst| worst.max(off)));
+            if let Some(off) = mark.misplaced_px(map, (best.x, best.y))
+                && misplaced.is_none_or(|(worst, _)| off > worst)
+            {
+                misplaced = Some((off, place));
             }
         }
         Ok(CalibrationPoint {
             factor_milli,
             score: lowest.unwrap_or(0.0),
             qualified,
-            misplaced_px: misplaced,
+            misplaced_px: misplaced.map(|(off, _)| off),
+            misplaced_mark: misplaced.map(|(_, place)| place),
         })
     }
 }

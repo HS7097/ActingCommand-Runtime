@@ -2107,7 +2107,7 @@
     },
     "factor_milli": {
       "type": "integer",
-      "description": "A pacing factor in thousandths, at least 1000 (Workflow #385 P-m)."
+      "description": "A factor in thousandths, at least 1000: a pacing factor (Workflow #385 P-m), or, on display_map_unresolved, the display scale a calibration's candidate was measured at (contracts/display-adapter.md section 15, since 0.12.197)."
     },
     "pacing_cause": {
       "type": "vocab:pacing_cause",
@@ -2590,6 +2590,10 @@
     "base_height": {
       "type": "integer",
       "description": "The height of a task package's base coordinate space (its coordinate_space), pixels (Workflow #392 DA-1)."
+    },
+    "misplaced_px": {
+      "type": "integer",
+      "description": "How far, in scale-frame pixels, never negative, the farthest mark of a display calibration's candidate was found from where the map moves its base place, the larger of both axes; target_id beside it names that mark (contracts/display-adapter.md section 15, since 0.12.197)."
     },
     "memory_priority_requested": {
       "type": "integer",
@@ -11175,13 +11179,13 @@
           "description": "Workflow #522 C2b: a calibrated instance has no factor to map this frame by. Since C3 only the run's own capture calibrates a display; a Lab request, a recovery comparison and DisplayRuleView cannot start a sweep."
         },
         "calibration_unmatched": {
-          "description": "Workflow #522 C3: on no declared page did every mark match exactly once at a qualifying factor."
+          "description": "Workflow #522 C3: on no declared page did every mark match exactly once at a qualifying factor. Since 0.12.197 page_id names the declared page that came nearest, factor_milli its candidate of the highest score and score_milli that score, the lowest of the marks'; one that reaches their thresholds usually means a mark found more than once."
         },
         "calibration_misplaced": {
-          "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places."
+          "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places. Since 0.12.197 page_id names the declared page, factor_milli the candidate chosen, score_milli its lowest mark score, misplaced_px how far its farthest mark lies and target_id that mark."
         },
         "calibration_unverified": {
-          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape."
+          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape. Since 0.12.197 the same values as calibration_misplaced describe the candidate, and page_ids lists every page recognised, empty when none was; it is absent when the second frame had another shape and no page was judged."
         },
         "calibration_undeclared": {
           "description": "Workflow #522 C3: no usable calibration declaration, page list or feature package of the run's server."

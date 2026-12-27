@@ -492,6 +492,7 @@ impl SweepPoint {
             score: self.score,
             qualified: self.qualified,
             misplaced_px: None,
+            misplaced_mark: None,
         }
     }
 }
