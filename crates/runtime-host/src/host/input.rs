@@ -1018,7 +1018,8 @@ impl HostShared {
     /// [`Self::send_application_command`]; Workflow #526 standby: a command no run sent (a client's
     /// start, restart or stop, a ladder's, the switch's stop of another member, the idle action's
     /// close) that was not denied before its device is noted on it (`HostShared::note_device_acted`);
-    /// a run's own is the run's, which was noted as it began.
+    /// a run's own is the run's, which was noted as it began. Workflow #526 rest here, fix round 3: the
+    /// switch's stop of another member is no work by itself (`HostShared::note_device_upkeep`).
     #[allow(clippy::too_many_arguments)]
     fn control_application_of(
         &self,
@@ -1045,8 +1046,11 @@ impl HostShared {
                 .as_ref()
                 .is_err_and(|failure| failure.state == RuntimeReceiptState::Denied)
         {
-            self.note_device_acted(token.instance_id())
-                .map_err(RequestFailure::poison_without_terminal)?;
+            let noted = match of {
+                ApplicationOf::KeyHolder(_) => self.note_device_acted(token.instance_id()),
+                ApplicationOf::Member(_) => self.note_device_upkeep(token.instance_id()),
+            };
+            noted.map_err(RequestFailure::poison_without_terminal)?;
         }
         controlled
     }

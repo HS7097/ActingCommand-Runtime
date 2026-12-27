@@ -1151,7 +1151,10 @@ model-398 §16 item 2).
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: `fact_ttl_ms` is at
-least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`.
+least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`. Since 0.12.193
+`in_use_gate` is not `true` while a device group of several rests on one of its members
+(`instance.<id>.idle.rest_device_here`, "The member a device rests on"), whatever the device; the
+refusal names that member's key.
 
 ## The `startup_discovery` section (Workflow #390 DISC-1)
 
@@ -1748,7 +1751,12 @@ check that found the instance in use), `task_due`, `reading_due`, `next_work_clo
 or reading closer than the threshold), `device_cannot_rest` (a handset under `auto`),
 `handset_unready` (a handset that may not rest gave the stretch up), `failed_stop_hold` (the hold of
 a failed idle stop) and `abandoned_on_key` (a rest decided, given up on its key and decided again).
-The record changes nothing of whether or when the instance rests. No key is added.
+The record changes nothing of whether or when the instance rests. No key is added. Since 0.12.193
+(Workflow #526 rest here, "The member a device rests on" below) the same code with `operation`
+`run_idle_action` is another case: a device that was to move to the member it is told to rest on was
+left as it was, for `outside_in_front` (an application of none of its members, or its home screen;
+this word comes only here), `other_in_front` (that member itself too, when somebody opened it),
+`front_unknown` or `handset_unready`.
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
@@ -2336,6 +2344,29 @@ package named, the key cleared and a start end the row. The same package named a
 still holds it does not. A run a person's pause stopped is no failure of the package: nothing is set
 aside, the row stays as it was, and once the pause is lifted the instance rests by the package again.
 
+### The member a device rests on
+
+Workflow #526 rest here, since 0.12.193 (`actingd-config` revision 70). A device shared by several
+applications rests on the one in front; it may be told to rest on a given one instead:
+
+| Key | Type | Default | Settable |
+|---|---|---|---|
+| `instance.<instance id>.idle.rest_device_here` | boolean; in the file the entry's `idle.rest_device_here`; the section `idle` has no such member and refuses it | none: `false` | yes; read at every idle check |
+
+`true` on one member of a device group at most, in the file and with instructions together
+(`config_value_invalid`, `section_check`); one request that sets one member `false` (or clears it) and
+another `true` moves it. Not beside `device_state.in_use_gate` `true`, refused in the same way on the
+member's key whichever of the two was set last: the application a move uncovers would hold the whole
+device as somebody's, its work too, until somebody closes it. On an instance alone on its device it has
+no effect. The device is moved to
+that member once nobody has used it for the member's `idle.return_home_min_gap_ms` and no work of the
+device is closer than its `idle.min_gap_ms`: the application in front is stopped and the member's
+startup package run; then the member rests by its own `idle.action`. Somebody who plays on the device
+itself without a pause is not seen, and the application is stopped under them: pause it, or take it
+over, first. The conditions, what is never touched and what a failure does are
+[device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
+back to a Runtime before 0.12.193.
+
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 
 Workflow #392 DA-4b-D (Alice's ruling 69 of 2026-10-26: 「只有安全区适配不做，但是需要留出来声明式的安全区接口，
@@ -2774,7 +2805,14 @@ switch cooldown is MAPP-2's, not built yet):
   turns the action on: `instance.<id>.start_emulator`, `instance.<id>.idle.action`, the section's
   `idle.action` while a member takes it, `instance.<id>.recovery_ladder_profile` (also when a
   change of `recovery_ladder.profiles` puts `emulator_restart` into the profile it names), and
-  `recovery_ladder.kind_profiles` or `recovery_ladder.rungs` where a member climbs by them.
+  `recovery_ladder.kind_profiles` or `recovery_ladder.rungs` where a member climbs by them. The same
+  check, in the file and with an instruction alike, refuses a second member whose
+  `instance.<id>.idle.rest_device_here` is `true` (Workflow #526 rest here, "The member a device rests
+  on"), on that member's key in the order of `instances`. At a start whose file rests the device on
+  another member, the instruction values of this key of the group are dropped
+  (`config_override_dropped`) and no other. It refuses the one member too while
+  `device_state.in_use_gate` is `true`; at a start whose file turned that key on the member's
+  instruction value is dropped, and at one whose file rests the device there that key's.
 - **Until the slice "order within one device"**, every group of several is refused at assembly
   (`device_group_config_invalid`, `config_key` `device_group`, `several_members_unsupported`;
   MAPP-1), after the rules above; a group of one is accepted
@@ -3542,6 +3580,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
 | `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
 | `instance.<instance id>.idle.standby_package` | daily | yes (Workflow #526 standby, since 0.12.192) | the package an idle instance rests by in place of the return-home package ("The standby package") |
+| `instance.<instance id>.idle.rest_device_here` | daily | yes (Workflow #526 rest here, since 0.12.193) | whether a device of several applications rests on this one ("The member a device rests on") |
 | `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |

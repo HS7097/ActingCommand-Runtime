@@ -163,7 +163,7 @@ pub use external_runners::{
 };
 pub use host::{HostFile, HostProcessConfig, ProcessPriorityLevel};
 pub use host_claims::{HostClaimsFile, RENEWAL_SLACK_MS, RUN_END_GRACE_MS};
-pub use idle::{AutoGaps, IdleAction, IdleConfig, IdleFile, InstanceIdleFile};
+pub use idle::{AutoGaps, IdleAction, IdleConfig, IdleFile, InstanceIdleFile, RestDeviceHere};
 pub use instance::{
     BackendKindRules, CAPTURE_BACKEND, CAPTURE_BACKEND_TOKENS, DEVICE_KIND, DEVICE_KIND_TOKENS,
     DEVICE_SYSTEM, DEVICE_SYSTEM_TOKENS, DeviceBackends, RECOGNITION_PACKAGE,
@@ -357,6 +357,10 @@ mod gate_526_a3a;
 // Workflow #526 standby: an instance's standby package, per instance only, none by default.
 #[cfg(test)]
 mod gate_526_standby;
+
+// Workflow #526 rest here: a device of several rests on one member at most.
+#[cfg(test)]
+mod gate_526_standby_here;
 
 // SS-4 (register §1.231, test 5): the no-progress switch, on by default and per instance.
 #[cfg(test)]

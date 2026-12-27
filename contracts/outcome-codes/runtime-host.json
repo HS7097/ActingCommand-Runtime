@@ -25040,9 +25040,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.181",
-      "description": "An instance whose idle action rests it has been free for at least idle.return_home_min_gap_ms and has still not rested; idle_hold names what held it. at_unix_ms is when that free stretch began. The record only explains: it changes nothing about whether the instance rests. It comes once in a stretch and again only when the word changes; work on the instance ends the stretch. A device shared by several applications is recorded once, under one of them, and idle_hold_alias names the application the word is about. A device on which the Runtime itself left nothing in front has nothing to rest and gives no record.",
-      "common_causes": "The usual one is next_work_close: the next task or reading (next_occurrence_unix_ms) is always closer than the threshold. Otherwise something holds the instance or its device (paused, player_held, person_wait, fenced, blackout, failed_stop_hold), the device cannot rest now (emulator_off, front_unknown, other_in_front, device_cannot_rest, handset_unready), the plan is missing or does not count the last work yet (no_plan, run_uncounted, plan_outdated), work is due and was not dispatched (task_due, reading_due), or a rest was decided and given up again just before it started (abandoned_on_key).",
-      "handling": "Read idle_hold first, and idle_hold_alias when present. For next_work_close compare next_occurrence_unix_ms with the time of the record; lower idle.return_home_min_gap_ms if a shorter gap should be enough. For task_due (task_id) and reading_due, gate_code is the code that work waits with: clear that first. Without gate_code the work was selected but never started, so look at what its dispatch was refused for. For a hold, end what holds it: resume the pause, end the player's hold or the person's wait, clear the fence's cause; a blackout and a failed stop's hold end by themselves. For front_unknown and other_in_front, running a task of the application that should rest puts it in front. device_cannot_rest needs idle.action return_home on that handset. The plan words normally clear with the next evaluation. If the instance is not meant to rest, set idle.action to none, which ends this record too."
+      "description": "An instance whose idle action rests it has been free for at least idle.return_home_min_gap_ms and has still not rested; idle_hold names what held it. at_unix_ms is when that free stretch began. The record only explains: it changes nothing about whether the instance rests. It comes once in a stretch and again only when the word changes; work on the instance ends the stretch. A device shared by several applications is recorded once, under one of them, and idle_hold_alias names the application the word is about. A device on which the Runtime itself left nothing in front has nothing to rest and gives no record. With operation run_idle_action it is another case: the device was to move to alias, the member it is told to rest on (idle.rest_device_here), or back to alias, which a failed move had stopped, and was left as it was, no application stopped or started; at_unix_ms is then since when nobody had used the device.",
+      "common_causes": "The usual one is next_work_close: the next task or reading (next_occurrence_unix_ms) is always closer than the threshold. Otherwise something holds the instance or its device (paused, player_held, person_wait, fenced, blackout, failed_stop_hold), the device cannot rest now (emulator_off, front_unknown, other_in_front, device_cannot_rest, handset_unready), the plan is missing or does not count the last work yet (no_plan, run_uncounted, plan_outdated), work is due and was not dispatched (task_due, reading_due), or a rest was decided and given up again just before it started (abandoned_on_key). With operation run_idle_action, somebody is using the device or put another application in front by hand (outside_in_front, other_in_front, front_unknown), or its screen is dark or locked (handset_unready).",
+      "handling": "With operation run_idle_action nothing needs repair: after handset_unready the move is tried again by itself after 10, 20, 40, 80 and then 120 minutes, with no further record until the device is used again, after every other word once its next work has put one of its applications in front. Otherwise read idle_hold first, and idle_hold_alias when present. For next_work_close compare next_occurrence_unix_ms with the time of the record; lower idle.return_home_min_gap_ms if a shorter gap should be enough. For task_due (task_id) and reading_due, gate_code is the code that work waits with: clear that first. Without gate_code the work was selected but never started, so look at what its dispatch was refused for. For a hold, end what holds it: resume the pause, end the player's hold or the person's wait, clear the fence's cause; a blackout and a failed stop's hold end by themselves. For front_unknown and other_in_front, running a task of the application that should rest puts it in front. device_cannot_rest needs idle.action return_home on that handset. The plan words normally clear with the next evaluation. If the instance is not meant to rest, set idle.action to none, which ends this record too."
     },
     "instance_idle_standby_set_aside": {
       "category": "warning",
@@ -25071,6 +25071,75 @@
       "description": "Workflow #526 standby (contracts/runtime-config.md \"The standby package\"): the result: a rest of the instance on its standby package (package_id, idle.standby_package) did not leave it on that package's screen. standby_problem says why: run_failed, its run did not complete (its own runtime.failed and task records say the rest); any other word, it was not run and nothing was sent, because it may not be a standby package now (page_id, pool_id and blocking_package_id where the rule has them). The package is set aside until next_eligible_unix_ms, 10 minutes from this failure, doubled for each failure in a row before it, at most two hours; attempts counts the failures in a row. The next idle check rests the instance at home, and so do all until then; a check after it tries the package again. A run of it that completes, another package named, the key cleared and a Runtime start end the row of failures. A run a person's pause stopped (contained_task_paused) is no failure of the package: it sets nothing aside, writes no such record and leaves the row as it was. Once per failure, a device_state_observed record under the instance and the same report line.",
       "common_causes": "A placement put another package at the same package_id, or the game root registers it as a standby package no longer; or the package lost its way (a dialog, a changed screen, a start on a page it does not know).",
       "handling": "Read standby_problem first. The operation: with run_failed, read the run's records and correct the package; with any other word, correct the package or its registration (bundle.json maintenance use standby), or name another package in instance.<id>.idle.standby_package; clearing that key rests the instance at home again. The corrected package is tried by itself at next_eligible_unix_ms. To try it sooner, clear the key, wait a few seconds until an idle check has read it cleared, and name the package again; naming the same package while the key still holds it changes nothing."
+    },
+    "instance_idle_rest_here_set_aside": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "attempts": "required",
+        "remaining_count": "required",
+        "next_eligible_unix_ms": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Workflow #526 rest here (contracts/device-group.md \"The member the device rests on\"): the result: an idle device shared by several applications was to move to alias, the member it is told to rest on (idle.rest_device_here), and the move failed. With operation run_idle_action the application_switch_failed recorded under the instance just before says at which step and why; the application in front may have been stopped by then, and alias may not have started; an application so stopped is started again right after, which an instance_idle_action with idle_action rest_here_back, instance_idle_rest_here_not_back or, when it was in front already, an instance_idle_rest_withheld says under it. With operation check_idle_instances its claim could not be queued and nothing was sent. remaining_count is how many more moves may fail before the device's next work, two after the first. While it is above 0 the move is set aside until next_eligible_unix_ms, 10 minutes from this failure, doubled for each failure in a row before it, at most two hours; attempts counts the failures in a row, tries a dark or locked screen ended among them. A check after it tries again when the application in front is still known, or when the device shows its home screen. With remaining_count 0, the third failure since the device was last used, and no next_eligible_unix_ms, the move is given up: the device stays where it is until its next work, which begins the count anew (a restored link or a self-check does not). The device's next task switches it at any time. The member in front, however it came there, the key cleared and a Runtime start end the row of failures. A move a person's pause stopped (contained_task_paused) is no such failure and writes no such record. Once per failure, a device_state_observed record under the instance and the same report line.",
+      "common_causes": "The startup package of alias did not reach its home in time (an update, a maintenance page, a slow cold start), the screen went dark during the move, or the application in front could not be stopped.",
+      "handling": "Read the application_switch_failed before it: application_switch_step and failure_code. The operation: correct what stopped the startup package or the stop; the move is tried again by itself at next_eligible_unix_ms, or, with remaining_count 0, once the device has worked again; run any task of the device to have it tried sooner. A remaining_count that keeps reaching 0 means alias does not start by its startup package at all. To rest the device where it is instead, set instance.<id>.idle.rest_device_here of alias to false or clear it."
+    },
+    "instance_idle_rest_here_not_back": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "idle_hold": "optional",
+        "idle_hold_alias": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Workflow #526 rest here (contracts/device-group.md \"The member the device rests on\"): the result: a move of an idle device shared by several applications had stopped alias, the one in front, and failed (its own instance_idle_rest_here_set_aside stands under the member it was to move to), and alias, which was to be started again once, is not in front. Something else may be: the member the device was to move to, for example on a page only a person can deal with, or another application. If nothing of the device's applications is, none of them keeps a phone's screen on, and it may turn dark and lock by its own settings. With idle_hold (and idle_hold_alias, the member it names) the start was not tried: a pause, also one that stopped the move itself once alias was stopped (no set-aside record then), a blackout, a person's wait (idle_hold_alias is the member that waits), a fence, a screen found dark or locked (handset_unready), work that put another member in front meanwhile (other_in_front), or a device that was acted on meanwhile, a restored link among it, and tells nothing in front (front_unknown). Without it the start was tried and failed, as the failure recorded under alias just before, or right after, says, or its claim could not be queued. It is tried again only when a later move fails; the device's next task switches it as always. Once per move, a device_state_observed record under alias and the same report line.",
+      "common_causes": "What ended the move ended this start too: the phone's screen had gone dark, it is too hot or its battery too low for a start, its connection was lost, or the member it was to move to met a page only a person can deal with; or somebody paused the application meanwhile.",
+      "handling": "With other_in_front nothing needs repair: the device is at work. Otherwise look at the phone first: whether its screen is still on and unlocked, since nothing the Runtime runs may be holding it. Then the operation: with idle_hold, end what it names, of idle_hold_alias when present; without it, correct what the failure recorded beside it says. Running any task of the device, or starting one of its applications, puts one in front again. To keep the device from being moved while idle, clear instance.<id>.idle.rest_device_here of the member it is told to rest on."
+    },
+    "instance_idle_rest_here_taken_meanwhile": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "application_id": "required",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "Workflow #526 rest here (contracts/device-group.md \"The member the device rests on\"): right before the Runtime started alias on an idle device shared by several applications (the member the device is told to rest on, or the one a failed move had stopped, coming back), another application showed in front: application_id, neither the home screen nor alias's own. alias was started over it; it was neither stopped nor pressed. This is no failure and holds nothing back: how the start then ended has its own record. A device_state_observed record under alias and the same report line. An iOS handset cannot name what is in front and never gives it.",
+      "common_causes": "Stopping the application in front uncovered one that had been left open below it. Rarely, somebody opened one in the second or two between the stop and the start.",
+      "handling": "Nothing needs repair. If somebody was using application_id at that moment, it is still running behind alias; to keep the Runtime from moving the device while it is used by hand, pause the application in front first. If the same application shows every time, close it on the device once."
     },
     "run_duration_key_reserved": {
       "category": "error",

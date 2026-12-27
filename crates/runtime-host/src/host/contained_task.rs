@@ -999,7 +999,9 @@ pub(super) struct ContainedRunControl {
     /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): set once, before it
     /// executes, on the idle check's rest (`HostPackageRun::IdleReturnHome`): on a handset its
     /// start gate and its checks before an input wake nothing, dismiss no keyguard and hold
-    /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`).
+    /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`). Workflow
+    /// #526 standby and rest here: so on a rest on the standby package and on the startup package of
+    /// the member an idle device is moved to.
     idle_rest: std::sync::OnceLock<()>,
     /// Workflow #526 standby: set once beside [`Self::idle_rest`], before it executes, on a rest that
     /// runs the instance's standby package (`HostPackageRun::IdleStandby`), which is no way home
@@ -11072,11 +11074,13 @@ impl HostShared {
             true,
         )?;
         // Workflow #526 A2: the idle check's rest, marked before it executes. Workflow #526 standby:
-        // one on the standby package too, and that it is one.
+        // one on the standby package too, and that it is one. Workflow #526 rest here: and the
+        // startup package of the member an idle device is moved to.
         if matches!(
             pending.run,
             startup_package::HostPackageRun::IdleReturnHome
                 | startup_package::HostPackageRun::IdleStandby
+                | startup_package::HostPackageRun::IdleStartup
         ) {
             active_run.control.note_idle_rest();
         }
@@ -11099,7 +11103,8 @@ impl HostShared {
             &self.instance_templates(instance_alias)?,
         )
         .map_err(|failure| match pending.run {
-            startup_package::HostPackageRun::StartupPackage => {
+            startup_package::HostPackageRun::StartupPackage
+            | startup_package::HostPackageRun::IdleStartup => {
                 startup_package_admission_failure(failure)
             }
             // IDLE-2: a rest's package keeps its own refusal, as the ladder's return-home does.
@@ -11432,17 +11437,19 @@ impl HostShared {
             ));
         }
         // Workflow #429 R-0b (register §1.238): the host's run shows while it executes, on its
-        // claim's key or on the ladder's; its guard drops however the run returns.
-        let _activity = self
-            .begin_instance_activity(
-                instance_id,
-                super::instance_activity::ActivityStart::HostRun {
-                    request_id: task_request_message.request_id(),
-                    package_id: prepared.package_label().to_owned(),
-                    key: activity_key,
-                },
-            )
-            .map_err(RequestFailure::poison_without_terminal)?;
+        // claim's key or on the ladder's; its guard drops however the run returns. Workflow #526
+        // rest here: the idle check's rest shows alike and counts as no work of the device.
+        let start = super::instance_activity::ActivityStart::HostRun {
+            request_id: task_request_message.request_id(),
+            package_id: prepared.package_label().to_owned(),
+            key: activity_key,
+        };
+        let begun = if active_run.control.is_idle_rest() {
+            self.begin_idle_rest_activity(instance_id, start)
+        } else {
+            self.begin_instance_activity(instance_id, start)
+        };
+        let _activity = begun.map_err(RequestFailure::poison_without_terminal)?;
         // RUN-SCOPE fix round 1 (U1), tests only: the window's last identifier, issued just before
         // the run executes.
         #[cfg(test)]

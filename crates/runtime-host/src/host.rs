@@ -208,6 +208,9 @@ mod idle;
 // #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
 #[cfg(test)]
 pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
+// Workflow #526 rest here: what a test has a move of a device meet on the way.
+#[cfg(test)]
+pub(crate) use idle::MoveMeetsForTest;
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;

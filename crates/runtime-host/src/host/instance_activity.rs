@@ -65,6 +65,19 @@ pub(super) enum ActivityStart {
 }
 
 impl ActivityStart {
+    /// Workflow #526 rest here, fix round 3: how the activity acts on its device ([`ActedBy`]): a
+    /// self-check and a resume's reconnect look after the connection and are no work of it.
+    const fn acted_by(&self) -> ActedBy {
+        match self {
+            Self::Reconnect { .. } | Self::Selfcheck { .. } => ActedBy::Upkeep,
+            Self::PolicyRun { .. }
+            | Self::DirectRun { .. }
+            | Self::HostRun { .. }
+            | Self::EmulatorControl { .. }
+            | Self::Ladder { .. } => ActedBy::Work,
+        }
+    }
+
     fn into_activity(self, since_unix_ms: u64) -> (InstanceActivity, KeyHold) {
         let (kind, request_id, package_id, key) = match self {
             Self::PolicyRun {
@@ -207,7 +220,29 @@ struct ActivityTable {
     /// Workflow #526 standby (`contracts/runtime-config.md`, "The standby package"): apart from
     /// `moves`, which is the resource book's and counts only while books are in use; this one
     /// counts always and nothing of the book reads it.
-    acts: BTreeMap<InstanceId, u64>,
+    acts: BTreeMap<InstanceId, Acts>,
+}
+
+/// Workflow #526 standby: how often one instance's device was acted on since this start; Workflow
+/// #526 rest here: and how many of those acts were the idle check's own rests, and (fix round 3) how
+/// many the device's upkeep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Acts {
+    all: u64,
+    rests: u64,
+    upkeep: u64,
+}
+
+/// Workflow #526 rest here, fix round 3: what an act on a device was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActedBy {
+    /// Work of the device, or somebody's hand on it.
+    Work,
+    /// No work by itself: the connection looked after (a link restored, a reconnect, a self-check),
+    /// and a switch's stop of another member, whose own run is counted as it begins.
+    Upkeep,
+    /// A rest of the idle check's own.
+    Rest,
 }
 
 /// The activities of every instance, each instance's in the order they began.
@@ -299,18 +334,45 @@ impl InstanceActivities {
     }
 
     /// Workflow #526 standby: the device whose members are `members` was acted on once more: one
-    /// more for each member, so that each member's own count tells whether its device was.
-    pub(super) fn note_acted(&self, members: &[InstanceId]) -> RuntimeHostResult<()> {
+    /// more for each member, so that each member's own count tells whether its device was. Workflow
+    /// #526 rest here: `by` what, a rest of the idle check's own and the upkeep counted beside in the
+    /// same hold of the table.
+    fn note_acted(&self, members: &[InstanceId], by: ActedBy) -> RuntimeHostResult<()> {
         let mut table = lock(&self.table, HostLocation::BeginInstanceActivity)?;
         for member in members {
             let acts = table.acts.entry(*member).or_default();
-            *acts = acts.saturating_add(1);
+            acts.all = acts.all.saturating_add(1);
+            match by {
+                ActedBy::Work => {}
+                ActedBy::Upkeep => acts.upkeep = acts.upkeep.saturating_add(1),
+                ActedBy::Rest => acts.rests = acts.rests.saturating_add(1),
+            }
         }
         Ok(())
     }
 
     /// Workflow #526 standby: how often the device of `instance_id` was acted on since this start.
     pub(super) fn acts(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        Ok(self.counted(instance_id)?.all)
+    }
+
+    /// Workflow #526 rest here: how often it was, the idle check's own rests left out.
+    pub(super) fn worked(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        let acts = self.counted(instance_id)?;
+        Ok(acts.all.saturating_sub(acts.rests))
+    }
+
+    /// Workflow #526 rest here, fix round 3: how often it was by work or a hand on it: the idle
+    /// check's own rests and the upkeep left out.
+    pub(super) fn used(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        let acts = self.counted(instance_id)?;
+        Ok(acts
+            .all
+            .saturating_sub(acts.rests)
+            .saturating_sub(acts.upkeep))
+    }
+
+    fn counted(&self, instance_id: InstanceId) -> RuntimeHostResult<Acts> {
         Ok(
             lock(&self.table, HostLocation::ProjectRuntimeControlPlaneStatus)?
                 .acts
@@ -415,7 +477,23 @@ impl super::HostShared {
     ) -> RuntimeHostResult<InstanceActivityGuard<'_>> {
         let since_unix_ms = self.clock.sample()?.unix_ms;
         // Workflow #526 standby: whatever an activity does, the screen may be another afterwards.
-        self.note_device_acted(instance_id)?;
+        self.instance_activities
+            .note_acted(&self.device_members(instance_id), start.acted_by())?;
+        self.instance_activities
+            .begin(instance_id, start, since_unix_ms)
+    }
+
+    /// Workflow #526 rest here: [`Self::begin_instance_activity`] of a run the idle check rests a
+    /// device by: an act on the device as any other, but no work of it
+    /// ([`Self::device_worked`]).
+    pub(super) fn begin_idle_rest_activity(
+        &self,
+        instance_id: InstanceId,
+        start: ActivityStart,
+    ) -> RuntimeHostResult<InstanceActivityGuard<'_>> {
+        let since_unix_ms = self.clock.sample()?.unix_ms;
+        self.instance_activities
+            .note_acted(&self.device_members(instance_id), ActedBy::Rest)?;
         self.instance_activities
             .begin(instance_id, start, since_unix_ms)
     }
@@ -428,13 +506,34 @@ impl super::HostShared {
     /// status read) is none of these.
     pub(super) fn note_device_acted(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
         self.instance_activities
-            .note_acted(&self.device_members(instance_id))
+            .note_acted(&self.device_members(instance_id), ActedBy::Work)
+    }
+
+    /// Workflow #526 rest here, fix round 3: [`Self::note_device_acted`] of an act that is no work of
+    /// the device by itself ([`ActedBy::Upkeep`]): its link restored, or another member of it stopped
+    /// by a switch.
+    pub(super) fn note_device_upkeep(&self, instance_id: InstanceId) -> RuntimeHostResult<()> {
+        self.instance_activities
+            .note_acted(&self.device_members(instance_id), ActedBy::Upkeep)
     }
 
     /// Workflow #526 standby: how often the device of `instance_id` was acted on since this start
     /// ([`Self::note_device_acted`]).
     pub(super) fn device_acts(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
         self.instance_activities.acts(instance_id)
+    }
+
+    /// Workflow #526 rest here: how often it was, the idle check's own rests left out, so that one of
+    /// them does not end the time the device has been in no one's use.
+    pub(super) fn device_worked(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        self.instance_activities.worked(instance_id)
+    }
+
+    /// Workflow #526 rest here, fix round 3: how often it was by work or a hand on it, the upkeep
+    /// ([`Self::note_device_upkeep`]) left out too: what tells one idle stretch from the next, so that
+    /// a link that keeps breaking begins none.
+    pub(super) fn device_used(&self, instance_id: InstanceId) -> RuntimeHostResult<u64> {
+        self.instance_activities.used(instance_id)
     }
 
     /// Workflow #526 standby: a resume handed `member` back, or with none every instance: whoever
@@ -453,7 +552,8 @@ impl super::HostShared {
         .keys()
         .copied()
         .collect::<Vec<_>>();
-        self.instance_activities.note_acted(&instances)
+        self.instance_activities
+            .note_acted(&instances, ActedBy::Work)
     }
 
     /// The activity each instance shows now (`RuntimeInstanceStatus.activity`), from memory only.
@@ -691,6 +791,52 @@ mod tests {
             table.shown().expect("the table").is_empty(),
             "after a shutdown"
         );
+    }
+
+    // Workflow #526 rest here, fix round 3: every act on a device counts for its members, the upkeep of
+    // its connection as no use of it: a reconnect and a self-check are upkeep, every other activity
+    // work; a rest counts as neither work nor use.
+    #[test]
+    fn rest_here_the_upkeep_of_a_device_is_an_act_and_no_use_of_it() {
+        let ids = Ids::new();
+        let table = InstanceActivities::default();
+        let members = [ids.instance(), ids.instance()];
+        let counts = |member: InstanceId| {
+            [
+                table.acts(member).expect("the acts"),
+                table.worked(member).expect("the acts but the rests"),
+                table.used(member).expect("the uses"),
+            ]
+        };
+        for (by, counted) in [
+            (ActedBy::Work, [1, 1, 1]),
+            (ActedBy::Upkeep, [2, 2, 1]),
+            (ActedBy::Rest, [3, 2, 1]),
+            (ActedBy::Work, [4, 3, 2]),
+        ] {
+            table.note_acted(&members, by).expect("the act");
+            assert_eq!(members.map(counts), [counted; 2], "{by:?}");
+        }
+        assert_eq!(counts(ids.instance()), [0; 3], "another device");
+
+        let request_id = ids.request();
+        for (start, by) in [
+            (ActivityStart::Reconnect { request_id }, ActedBy::Upkeep),
+            (
+                ActivityStart::Selfcheck { request_id: None },
+                ActedBy::Upkeep,
+            ),
+            (ActivityStart::Ladder { request_id }, ActedBy::Work),
+            (
+                ActivityStart::DirectRun {
+                    request_id,
+                    package_id: "package.example".to_owned(),
+                },
+                ActedBy::Work,
+            ),
+        ] {
+            assert_eq!(start.acted_by(), by, "{start:?}");
+        }
     }
 
     // Test 4 of the work order: building `activity` reads no ledger. The table is built and read

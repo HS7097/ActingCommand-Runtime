@@ -1017,6 +1017,17 @@ impl EffectiveConfig {
         idle::instance_standby_package(&|key: &str| self.value(key).cloned(), instance_id)
     }
 
+    /// Workflow #526 rest here: the gaps by which the idle check moves the device of several of the
+    /// instance whose registry id is `instance_id` to it, when its own
+    /// `instance.<instance_id>.idle.rest_device_here` in effect is `true`; none otherwise. The host
+    /// reads it at every idle check of a member of a group of several.
+    pub fn rest_device_here(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<idle::RestDeviceHere>, ConfigFailure> {
+        idle::instance_rest_here(&|key: &str| self.value_or_shipped(key), instance_id)
+    }
+
     /// Workflow #392 DA-4b-D: the `display_safe_area` section in effect, checked whole.
     pub fn display_safe_area_section(&self) -> Result<DisplaySafeAreaConfig, ConfigFailure> {
         display_safe_area::section(&|key: &str| self.value_or_shipped(key))
@@ -1127,7 +1138,10 @@ impl EffectiveConfig {
     /// Workflow #437 MAPP-1 (`contracts/device-group.md`, "The configuration form"): the
     /// whole-instance check of the device groups. A member of a group of several that turns on a
     /// device-level action with the values in effect is `config_value_invalid` (`section_check`)
-    /// on the key whose value turns it on ([`Self::device_action_in_effect`]).
+    /// on the key whose value turns it on ([`Self::device_action_in_effect`]). Workflow #526 rest
+    /// here: so is a second member a group is rested on (`idle.rest_device_here` `true`), on that
+    /// member's key, in the order of the file's `instances`; fix round 3: and one beside
+    /// `device_state.in_use_gate` `true` ([`Self::check_rest_beside_use_gate`]).
     fn check_device_groups(&self, context: &CheckContext) -> Result<(), ConfigFailure> {
         for members in self.device_groups_of_several().values() {
             for member in members {
@@ -1138,8 +1152,54 @@ impl EffectiveConfig {
                     ));
                 }
             }
+            if let [_, second, ..] = self.rested_on(members)?.as_slice() {
+                return Err(ConfigFailure::invalid_value(
+                    instance_key(second, idle::REST_DEVICE_HERE),
+                    ConfigValueProblem::SectionCheck,
+                ));
+            }
         }
-        Ok(())
+        self.check_rest_beside_use_gate()
+    }
+
+    /// Workflow #526 rest here, fix round 3 (`contracts/device-group.md`, "The member the device rests
+    /// on"): a device of several is not rested on a member while `device_state.in_use_gate` is `true`:
+    /// the application a move uncovers would hold the whole device as somebody's, and nobody is there
+    /// to close it. `config_value_invalid` (`section_check`) on that member's
+    /// `idle.rest_device_here`, whichever of the two keys was set last.
+    fn check_rest_beside_use_gate(&self) -> Result<(), ConfigFailure> {
+        match self.rested_on_beside_use_gate()?.first() {
+            Some(member) => Err(ConfigFailure::invalid_value(
+                instance_key(member, idle::REST_DEVICE_HERE),
+                ConfigValueProblem::SectionCheck,
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Workflow #526 rest here, fix round 3: every member a device group of several is rested on while
+    /// `device_state.in_use_gate` in effect is `true`; none while it is not.
+    fn rested_on_beside_use_gate(&self) -> Result<Vec<String>, ConfigFailure> {
+        let mut rested_on = Vec::new();
+        if self.value_or_shipped(device_state::IN_USE_GATE) == Some(FactScalar::Boolean(true)) {
+            for members in self.device_groups_of_several().values() {
+                rested_on.extend(self.rested_on(members)?.into_iter().cloned());
+            }
+        }
+        Ok(rested_on)
+    }
+
+    /// Workflow #526 rest here: the members of `members` whose `idle.rest_device_here` in effect is
+    /// `true`, in their order.
+    fn rested_on<'a>(&self, members: &'a [String]) -> Result<Vec<&'a String>, ConfigFailure> {
+        let read = |key: &str| self.value(key).cloned();
+        let mut rested_on = Vec::new();
+        for member in members {
+            if idle::instance_rests_device(&read, member)? {
+                rested_on.push(member);
+            }
+        }
+        Ok(rested_on)
     }
 
     /// The instruction value of `key`, when one is in effect.
@@ -1332,6 +1392,8 @@ impl EffectiveConfig {
         }
         if sections.contains(device_state::SECTION) {
             self.device_state()?;
+            // Workflow #526 rest here, fix round 3: `in_use_gate` may be what was set.
+            self.check_rest_beside_use_gate()?;
         }
         if sections.contains(startup_discovery::SECTION) {
             self.startup_discovery()?;
@@ -1565,8 +1627,12 @@ impl EffectiveConfig {
     /// start's file layer (§5.3); a section that fails it drops every value restored into it
     /// (`config_override_dropped`). Before it, #402 HS-1: an instance's restored backends its
     /// backend check refuses are dropped together; Workflow #429 R-3: a restored `start_emulator`
-    /// `true` of an instance `context` does not name as bound by discovery is dropped alone. A
-    /// record not of the shape this build writes is refused whole.
+    /// `true` of an instance `context` does not name as bound by discovery is dropped alone;
+    /// Workflow #526 rest here: restored values that rest one device of several on two members with
+    /// this start's file layer (its entries or its groups changed) are dropped, that group's
+    /// `idle.rest_device_here` alone; fix round 3: so are those that rest one on a member beside
+    /// `device_state.in_use_gate`, or, where the file itself rests it there, that key's. A record not
+    /// of the shape this build writes is refused whole.
     pub fn restore(
         &mut self,
         rows: &[BTreeMap<String, FactScalar>],
@@ -1706,6 +1772,32 @@ impl EffectiveConfig {
                 });
             }
         }
+        // Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"): a
+        // group whose members the restored values and this start's file layer rest it on twice keeps
+        // the file's word: its restored `idle.rest_device_here` values are dropped
+        // (`config_override_dropped`) and nothing else; the file layer alone passed its check.
+        let rested_twice = self
+            .device_groups_of_several()
+            .into_values()
+            .filter(|members| self.rested_on(members).is_ok_and(|on| on.len() > 1))
+            .flatten()
+            .map(|member| instance_key(&member, idle::REST_DEVICE_HERE))
+            .collect::<BTreeSet<_>>();
+        self.drop_restored(&rested_twice, &mut notes);
+        // Fix round 3: likewise a device rested on a member beside `device_state.in_use_gate` keeps the
+        // file's word: the restored `idle.rest_device_here` goes, and, where the file itself rests the
+        // device there, the restored gate.
+        let beside_gate = self
+            .rested_on_beside_use_gate()
+            .unwrap_or_default()
+            .iter()
+            .map(|member| instance_key(member, idle::REST_DEVICE_HERE))
+            .collect::<BTreeSet<_>>();
+        self.drop_restored(&beside_gate, &mut notes);
+        if self.check_rest_beside_use_gate().is_err() {
+            let gate = BTreeSet::from([device_state::IN_USE_GATE.to_owned()]);
+            self.drop_restored(&gate, &mut notes);
+        }
         for section in restored_sections {
             if self
                 .check_sections(&BTreeSet::from([section.clone()]), context)
@@ -1727,6 +1819,20 @@ impl EffectiveConfig {
         }
         self.drop_unset_unwritten();
         Ok(notes)
+    }
+
+    /// Workflow #526 rest here: the values a start restored for `keys` dropped, each with its one note
+    /// (`config_override_dropped`).
+    fn drop_restored(&mut self, keys: &BTreeSet<String>, notes: &mut Vec<RestoreNote>) {
+        for setting in &mut self.settings {
+            if keys.contains(&setting.key) && setting.instruction.take().is_some() {
+                notes.retain(|note| note.config_key != setting.key);
+                notes.push(RestoreNote {
+                    note: ConfigCode::ConfigOverrideDropped,
+                    config_key: setting.key.clone(),
+                });
+            }
+        }
     }
 
     /// Workflow #429 R-1 (A.6 rule 4): the position of `key`'s setting. A key whose default is
