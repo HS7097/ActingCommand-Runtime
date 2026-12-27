@@ -1306,8 +1306,8 @@ sentence fails that test.
     a client is registered with the second entry (G7).
 - **The answer budget is the caller's** (Workflow #434 LAB-5D, 0.12.52; register §1.287, "Slice
   LAB-5D"). The reads whose answer can outgrow a caller's budget (`status`, `diagnose`, `events`,
-  `schedule`, `runs`, `run evidence`, `codes`; `facts`, `packs`, `remedy`, `summary`) take, in
-  `crates/lab-ops`, the budget their caller passes (`lab_ops::budget::Budget`): whether an answer
+  `schedule`, `runs`, `run evidence`, `codes`; `facts`, `packs`, `remedy`, `summary` and, since
+  0.12.197, `frames`) take, in `crates/lab-ops`, the budget their caller passes (`lab_ops::budget::Budget`): whether an answer
   fits, and where one that does not is written whole, when the caller has such a place. An
   operation cuts its answer, in its own order and leaving a marker at every cut (never silently),
   or writes it whole and answers its header with the export reference and `answer_exported`, only
