@@ -514,7 +514,7 @@ impl InputBridgeStreamWatch {
                 }
                 let unconfirmed = self.end_child();
                 if unconfirmed.is_some() {
-                    self.is_over(unconfirmed);
+                    self.finish(unconfirmed);
                     return false;
                 }
                 *self
@@ -527,9 +527,9 @@ impl InputBridgeStreamWatch {
             state.output_closed && state.errors_closed
         };
         if closed {
-            self.is_over(None);
+            self.finish(None);
         } else if self.clock.now() >= until {
-            self.is_over(Some(Box::new(unconfirmed_readers())));
+            self.finish(Some(Box::new(unconfirmed_readers())));
         }
         !self.over
     }
@@ -561,7 +561,8 @@ impl InputBridgeStreamWatch {
         }
     }
 
-    fn is_over(&mut self, unconfirmed: Option<Box<DeviceError>>) {
+    /// Says that the stream is over, with what of it could not be confirmed ended.
+    fn finish(&mut self, unconfirmed: Option<Box<DeviceError>>) {
         self.over = true;
         self.slot
             .update(|state| state.over = Some(StreamOver { unconfirmed }));
@@ -575,7 +576,7 @@ impl Drop for InputBridgeStreamWatch {
         if !self.over {
             self.slot.end(InputBridgeStreamEnd::OutputEnded);
             let unconfirmed = self.end_child();
-            self.is_over(unconfirmed);
+            self.finish(unconfirmed);
         }
     }
 }
