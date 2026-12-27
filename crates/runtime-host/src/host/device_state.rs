@@ -1332,6 +1332,60 @@ impl HostShared {
             .read_awake(instance_id, now_ms, fresh_ms))
     }
 
+    /// Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"):
+    /// whether the screen of the bound handset `instance_alias` reads awake with no keyguard shown
+    /// now, asked before the idle check stops an application to move the device: two reads, nothing
+    /// sent. True for a handset taken as awake and unlocked by convention (Workflow #515 ACIPB-WIRE)
+    /// and for one whose screen is not read (an iOS handset). A failed read is
+    /// `device_state_unreadable`.
+    pub(super) fn screen_awake_now(&self, instance_alias: &str) -> RuntimeHostResult<bool> {
+        if self.screen_by_convention(instance_alias)? {
+            return Ok(true);
+        }
+        let location = DeviceStateLocation::Read;
+        let mut awake = None;
+        self.handset_state(
+            instance_alias,
+            location,
+            DeviceStateProbe::Power,
+            &mut |shell: &mut dyn DeviceStateShell, _: &str| {
+                awake =
+                    Some(read_screen(shell).and_then(|screen| {
+                        Ok(screen == ScreenState::Awake
+                            && read_keyguard(shell)? == KeyguardState::None)
+                    }));
+            },
+        )?;
+        awake
+            .unwrap_or(Ok(true))
+            .map_err(|outcome| *device_state_failure(outcome, location).error)
+    }
+
+    /// Workflow #526 rest here: whether `foreground`, the package a read found in front of the device
+    /// of the bound Android handset `instance_alias`, is its home screen's; one read, nothing sent. A
+    /// failed read is `device_state_unreadable`.
+    pub(super) fn home_screen_in_front(
+        &self,
+        instance_alias: &str,
+        foreground: &str,
+    ) -> RuntimeHostResult<bool> {
+        let location = DeviceStateLocation::Read;
+        let mut home = None;
+        self.handset_state(
+            instance_alias,
+            location,
+            DeviceStateProbe::Home,
+            &mut |shell: &mut dyn DeviceStateShell, _: &str| {
+                home = Some(read_home(shell));
+            },
+        )?;
+        match home {
+            Some(Ok(home)) => Ok(home == foreground),
+            Some(Err(outcome)) => Err(*device_state_failure(outcome, location).error),
+            None => Ok(false),
+        }
+    }
+
     /// One handset's part of a sample whose changes of its holds the machine made (`changes`): its
     /// facts, then the record of a read that failed for the first time since one passed
     /// (`failure`), then its holds' records and its availability. Workflow #515 ACIPB-WIRE: the

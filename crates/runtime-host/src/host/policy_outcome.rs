@@ -96,8 +96,13 @@ impl HostShared {
                     policy.completion_data(&decision_id)?;
                     let completion = self
                         .ledger
-                        .reconcile_scheduled_policy_settlement(execution)
-                        .map_err(|_| ledger_error(HostLocation::ReconcilePolicySettlements))?;
+                        .reconcile_scheduled_policy_settlement(
+                            execution,
+                            policy.dispatch_intent_sequence(&decision_id),
+                        )
+                        .map_err(|error| {
+                            ledger_error_caused_by(HostLocation::ReconcilePolicySettlements, &error)
+                        })?;
                     policy
                         .complete_dispatch(&decision_id, &completion)
                         .map_err(RuntimeHostError::into_fatal)?;
@@ -179,14 +184,16 @@ impl HostShared {
         let through = self
             .ledger
             .latest_sequence()
-            .map_err(|_| ledger_error(OPERATION))?;
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
         // #419 LN-WS-F (fix round 1): the start's reads stay fatal (`SettlementRead::Fatal`).
+        // Incident 12-27: each dispatch's intent is read from the sequence the dispatch journal
+        // holds, as the settlement and the online recovery read it; no read here walks a history.
         for decision_id in pending {
             let intent = policy_dispatch_intent(
                 &self.ledger,
                 SettlementRead::Fatal,
                 &decision_id,
-                None,
+                policy.dispatch_intent_sequence(&decision_id),
                 through,
                 OPERATION,
             )?;
@@ -251,7 +258,7 @@ impl HostShared {
                 through,
                 self.ledger.history_page_events(),
             )
-            .map_err(|_| ledger_error(OPERATION))?;
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
             // Only a run-linked release is the run's (#670 final review).
             if lease_events.iter().any(|event| {
                 run_lease_release_matches(
@@ -282,7 +289,7 @@ impl HostShared {
             lease_ends.extend(lease_transfers_from(
                 &self.ledger,
                 SettlementRead::Fatal,
-                through,
+                (grant.sequence(), through),
                 instance_id,
                 lease_id,
                 2,
@@ -303,7 +310,7 @@ impl HostShared {
                 through,
                 self.ledger.history_page_events(),
             )
-            .map_err(|_| ledger_error(OPERATION))?
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?
             .iter()
             .any(|event| {
                 matches!(
@@ -419,17 +426,23 @@ impl HostShared {
         let through = self
             .ledger
             .latest_sequence()
-            .map_err(|_| ledger_error(OPERATION))?;
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
         for decision_id in pending {
             if !scheduled_procedures.contains(&policy.dispatch_procedure_ref(&decision_id)?) {
                 continue;
             }
-            self.record_scheduled_dispatch_diagnostic(&decision_id, through, OPERATION, |_| {
-                Ok((
-                    EventSeverity::Warning,
-                    Outcome::new(HostCode::PolicySettlementDispatchLeftOpen),
-                ))
-            })?;
+            self.record_scheduled_dispatch_diagnostic(
+                &decision_id,
+                policy.dispatch_intent_sequence(&decision_id),
+                through,
+                OPERATION,
+                |_| {
+                    Ok((
+                        EventSeverity::Warning,
+                        Outcome::new(HostCode::PolicySettlementDispatchLeftOpen),
+                    ))
+                },
+            )?;
         }
         Ok(())
     }
@@ -459,10 +472,13 @@ impl HostShared {
         if unsettled.is_empty() {
             return Ok(());
         }
+        // Incident 12-27: as in the whole start, these reads wait for a busy writer, except the read
+        // of the run's earlier records below, whose failure is an answer of its own.
+        let mut waiver = Some(self.ledger.waive_reply_limit());
         let through = self
             .ledger
             .latest_sequence()
-            .map_err(|_| ledger_error(OPERATION))?;
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
         let reason = HostCode::PolicySettlementDispatchUnsettled.code();
         for dispatch in unsettled {
             // The refusal's code is the outcome's `failure_code`; a spelling the catalog does
@@ -474,24 +490,31 @@ impl HostShared {
             let mut hold = true;
             let instance_id = self.record_scheduled_dispatch_diagnostic(
                 &dispatch.decision_id,
+                dispatch.intent_sequence,
                 through,
                 OPERATION,
-                |links| match self.unsettled_dispatch_recorded_before(links, through) {
-                    Ok(true) => {
-                        hold = false;
-                        Ok((
-                            EventSeverity::Warning,
-                            refusal(Outcome::new(HostCode::PolicySettlementDispatchLeftOpen)),
-                        ))
+                |links| {
+                    drop(waiver.take());
+                    let recorded = self.unsettled_dispatch_recorded_before(links, through);
+                    waiver = Some(self.ledger.waive_reply_limit());
+                    match recorded {
+                        Ok(true) => {
+                            hold = false;
+                            Ok((
+                                EventSeverity::Warning,
+                                refusal(Outcome::new(HostCode::PolicySettlementDispatchLeftOpen)),
+                            ))
+                        }
+                        Ok(false) => Ok((EventSeverity::Error, refusal(Outcome::new(reason)))),
+                        // #419 LN-WS-F (R1): a read the writer did not answer in time, or stopped
+                        // at its budget, is a request error with the ledger's code; it holds as
+                        // before.
+                        Err(read) if !read.is_fatal() => Ok((
+                            EventSeverity::Error,
+                            refusal(Outcome::new(reason)).link(CauseRelation::Note, read.outcome()),
+                        )),
+                        Err(read) => Err(read),
                     }
-                    Ok(false) => Ok((EventSeverity::Error, refusal(Outcome::new(reason)))),
-                    // #419 LN-WS-F (R1): a read the writer did not answer in time, or stopped at
-                    // its budget, is a request error with the ledger's code; it holds as before.
-                    Err(read) if !read.is_fatal() => Ok((
-                        EventSeverity::Error,
-                        refusal(Outcome::new(reason)).link(CauseRelation::Note, read.outcome()),
-                    )),
-                    Err(read) => Err(read),
                 },
             )?;
             if !hold {
@@ -533,7 +556,7 @@ impl HostShared {
         let through = self
             .ledger
             .latest_sequence()
-            .map_err(|_| ledger_error(OPERATION))?;
+            .map_err(|error| ledger_error_caused_by(OPERATION, &error))?;
         for late in settled_late {
             let earlier = late
                 .refusal
@@ -543,6 +566,7 @@ impl HostShared {
                 .and_then(|code| code.registered());
             self.record_scheduled_dispatch_diagnostic(
                 &late.decision_id,
+                late.intent_sequence,
                 through,
                 OPERATION,
                 |_| {
@@ -564,10 +588,13 @@ impl HostShared {
     /// the dispatch `decision_id` (with its lease when it has one grant), adding the operation and
     /// the run's instance, task and lease (ledger revision 3); returns the run's instance.
     /// `decide` receives the links of the dispatch's intent (UNSET-1: the unsettled dispatch's
-    /// record depends on the run's earlier records).
+    /// record depends on the run's earlier records). Incident 12-27: the intent is read from
+    /// `intent_sequence`, the sequence the dispatch journal held for it when the start met the
+    /// dispatch.
     fn record_scheduled_dispatch_diagnostic(
         &self,
         decision_id: &str,
+        intent_sequence: Option<u64>,
         through: u64,
         operation: impl Into<Location>,
         decide: impl FnOnce(
@@ -581,7 +608,7 @@ impl HostShared {
             &self.ledger,
             SettlementRead::Fatal,
             decision_id,
-            None,
+            intent_sequence,
             through,
             operation,
         )?;
@@ -900,7 +927,7 @@ impl HostShared {
                 lease_ends.extend(lease_transfers_from(
                     &self.ledger,
                     SettlementRead::Tolerant,
-                    through,
+                    (grant.sequence(), through),
                     instance_id,
                     &lease_id,
                     2,
@@ -2640,12 +2667,17 @@ enum AbandonedRunEnd {
 /// `policy_settlement_dispatch_unsettled` record.
 pub(super) struct LateSettlement {
     pub(super) decision_id: String,
+    /// Incident 12-27: the sequence of its dispatch intent, as the dispatch journal held it when it
+    /// was settled (the journal may let a late settlement go).
+    pub(super) intent_sequence: Option<u64>,
     pub(super) refusal: Outcome,
 }
 
 /// Workflow #369 E3 (#670 safety net): a dispatch the start could not settle.
 pub(super) struct UnsettledDispatch {
     pub(super) decision_id: String,
+    /// Incident 12-27: the sequence of its dispatch intent, as the dispatch journal holds it.
+    pub(super) intent_sequence: Option<u64>,
     /// The code of the refusal, as the host or the ledger relays it.
     pub(super) cause: &'static str,
 }
@@ -2674,7 +2706,8 @@ fn per_run_settlement_refusal(error: &RuntimeHostError) -> bool {
 }
 
 /// A ledger refusal of one run's recovered settlement keeps its code (#670 safety net); any
-/// other ledger failure is `ledger_failure`.
+/// other ledger failure is `ledger_failure` with the ledger's own code, values and operation as its
+/// cause (incident 12-27: without it, two failed starts named no reason).
 fn settlement_refusal_or_ledger_error(
     error: &actingcommand_ledger::GlobalLedgerError,
     operation: impl Into<Location>,
@@ -2687,7 +2720,7 @@ fn settlement_refusal_or_ledger_error(
             RuntimeErrorCode::LedgerFailure,
         )
     } else {
-        ledger_error(operation)
+        ledger_error_caused_by(operation, error)
     }
 }
 
@@ -2743,19 +2776,26 @@ pub(super) fn reconcile_policy_dispatches(
     reconcile_scheduled_policy_outcomes(policy, ledger, ended_without_release, start, rule)?;
     for decision_id in policy.pending_dispatch_completions() {
         let execution = policy.execution_data(&decision_id)?;
-        let completion = match ledger.reconcile_scheduled_policy_settlement(execution.clone()) {
+        let intent_sequence = policy.dispatch_intent_sequence(&decision_id);
+        let completion = match ledger
+            .reconcile_scheduled_policy_settlement(execution.clone(), intent_sequence)
+        {
             Ok(completion) => completion,
             // #670 safety net: as for an outcome, a refused completion is recorded.
             Err(error) if error.is_scheduled_settlement_refusal() => {
                 policy.quarantine_dispatch(&decision_id);
                 start.unsettled.push(UnsettledDispatch {
                     decision_id,
+                    intent_sequence,
                     cause: error.code(),
                 });
                 continue;
             }
-            Err(_) => {
-                return Err(ledger_error(HostLocation::ReconcilePolicyDispatches));
+            Err(error) => {
+                return Err(ledger_error_caused_by(
+                    HostLocation::ReconcilePolicyDispatches,
+                    &error,
+                ));
             }
         };
         policy.complete_dispatch(&decision_id, &completion)?;
@@ -2779,6 +2819,7 @@ pub(super) fn reconcile_policy_dispatches(
         if let Some(refusal) = refusal {
             start.settled_late.push(LateSettlement {
                 decision_id,
+                intent_sequence,
                 refusal,
             });
         }
@@ -2797,14 +2838,14 @@ pub(super) fn reconcile_policy_dispatches(
     // rf2), never the whole ledger; the original predicates still select the events.
     let through = ledger
         .latest_sequence()
-        .map_err(|_| ledger_error(HostLocation::ReconcilePolicyDispatches))?;
+        .map_err(|error| ledger_error_caused_by(HostLocation::ReconcilePolicyDispatches, &error))?;
     // #419 LN-WS-F (fix round 1): the start's reads, after its settlements, stay fatal.
     for dispatch in pending {
         let intent = policy_dispatch_intent(
             ledger,
             SettlementRead::Fatal,
             &dispatch.data.decision_id,
-            None,
+            Some(dispatch.intent_sequence),
             through,
             HostLocation::ReconcilePolicyDispatches,
         )?;
@@ -2846,9 +2887,9 @@ pub(super) fn reconcile_policy_dispatches(
             PolicyPayloadDraft::dispatch_rejected(dispatch.data, effect, AuditInput::new()),
         )?;
         let draft = events.sanitize(draft)?;
-        ledger
-            .append(draft)
-            .map_err(|_| ledger_error(HostLocation::ReconcilePolicyDispatches))?;
+        ledger.append(draft).map_err(|error| {
+            ledger_error_caused_by(HostLocation::ReconcilePolicyDispatches, &error)
+        })?;
     }
     policy.refresh_dispatches(ledger)?;
     record_policy_values(
@@ -2893,6 +2934,9 @@ fn reconcile_scheduled_policy_outcomes(
 /// settlements after it stay pending and are read again at the next tick, and its failure is
 /// returned. Online the reads are tolerant (`SettlementRead::Tolerant`); at start they are fatal
 /// (`SettlementRead::Fatal`), as before #419 LN-WS-F, and every such failure fails the start.
+/// Incident 12-27: a busy writer is no such failure at start: the start waives the reply limit
+/// (`RuntimeHost::start_with_provider`), so its reads wait for the writer as the settlement's write
+/// does, and every open dispatch is settled in the one start.
 /// `rule`: the `scheduling.rerun` values a run settled from its terminal decides its
 /// `condition` by (Workflow #386 SR-2b-1).
 fn reconcile_scheduled_policy_outcomes_for(
@@ -2924,15 +2968,16 @@ fn reconcile_scheduled_policy_outcomes_for(
         }
     };
     for decision_id in pending {
+        // #419 LN-WS-F (R2): the intent from the sequence the dispatch journal holds.
+        let intent_sequence = policy.dispatch_intent_sequence(&decision_id);
         // UNSET-2 (register §1.296): a settled run's earlier refusal, when an earlier start refused
         // to settle it (`late_settlement_refusal`).
         let settled = (|| -> RuntimeHostResult<Option<Outcome>> {
-            // #419 LN-WS-F (R2): the intent from the sequence the dispatch journal holds.
             let intent = &policy_dispatch_intent(
                 ledger,
                 read,
                 &decision_id,
-                policy.dispatch_intent_sequence(&decision_id),
+                intent_sequence,
                 through,
                 HostLocation::ReconcilePolicyOutcomes,
             )?;
@@ -3232,7 +3277,7 @@ fn reconcile_scheduled_policy_outcomes_for(
                 _ => None,
             });
             let completion = ledger
-                .reconcile_scheduled_policy_settlement(data.clone())
+                .reconcile_scheduled_policy_settlement(data.clone(), Some(intent.sequence()))
                 .map_err(|error| {
                     settlement_refusal_or_ledger_error(
                         &error,
@@ -3268,6 +3313,7 @@ fn reconcile_scheduled_policy_outcomes_for(
                 if let Some(start) = start.as_deref_mut() {
                     start.settled_late.push(LateSettlement {
                         decision_id,
+                        intent_sequence,
                         refusal,
                     });
                 }
@@ -3277,6 +3323,7 @@ fn reconcile_scheduled_policy_outcomes_for(
                     policy.quarantine_dispatch(&decision_id);
                     start.unsettled.push(UnsettledDispatch {
                         decision_id,
+                        intent_sequence,
                         cause: error.code(),
                     });
                 }
@@ -3386,9 +3433,9 @@ pub(crate) fn policy_dispatch_intent(
 /// (`check_seen_intent`, `policy_decision_identity_conflict`). The journal's load does not see an
 /// earlier one (fix round 1, review I1: a start from the value records reads only the intents
 /// they name and the tail). A record at `intent_sequence` that is not an intent of the decision
-/// is none. Without it (a start's read, or a decision the journal no longer holds), the type's
-/// history is paged two records at a time (Workflow #317 rf2), as before. Every read fails in
-/// the form `read` names.
+/// is none. Without it (a decision the journal no longer holds), the type's history is paged two
+/// records at a time (Workflow #317 rf2), as before. Incident 12-27: the start's reads give it too;
+/// they paged that history once for each open dispatch. Every read fails in the form `read` names.
 pub(crate) fn policy_dispatch_intents(
     ledger: &GlobalLedger,
     read: SettlementRead,
@@ -3528,6 +3575,10 @@ thread_local! {
     /// whether an unsettled dispatch's run already holds its `policy_settlement_dispatch_unsettled`
     /// record (`unsettled_dispatch_recorded_before`); nothing is written while it lives.
     pub(crate) static AROUND_UNSETTLED_RECORD_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+    /// Incident 12-27, tests: the hook around the next start's settlement of the scheduled
+    /// dispatches on this thread (`RuntimeHost::start_with_provider`): its reads and its writes.
+    pub(crate) static AROUND_START_SETTLEMENT: super::AroundReadForTest =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -4040,11 +4091,13 @@ fn policy_recovery_outcome_matches(
 /// The `lease.transferred` events that handed `lease_id` on, on its instance, at most `cap`, read
 /// in the form `read` names: the start's read (`recover_unreleased_policy_runs`) stays fatal (#419
 /// LN-WS-F fix round 1); the reconciliation tick's (`recover_abandoned_policy_runs`, Workflow
-/// #427-A fix 1) is tolerant.
+/// #427-A fix 1) is tolerant. Incident 12-27: no link names the lease a transfer hands on, so the
+/// instance's transfers are read, from `granted`, the sequence of the lease's grant, on: a lease is
+/// handed on after it was granted.
 fn lease_transfers_from(
     ledger: &GlobalLedger,
     read: SettlementRead,
-    through: u64,
+    (granted, through): (u64, u64),
     instance_id: &InstanceId,
     lease_id: &LeaseId,
     cap: usize,
@@ -4053,6 +4106,7 @@ fn lease_transfers_from(
         ledger,
         read,
         EventQuery {
+            from_sequence: Some(granted),
             to_sequence: Some(through),
             event_type: Some(EventType::LeaseTransferred),
             instance_id: Some(*instance_id),

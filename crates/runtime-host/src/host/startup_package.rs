@@ -90,13 +90,19 @@ pub(super) enum HostPackageRun {
     /// its preparation first judges whether it may be a standby package
     /// (`HostShared::judge_standby_run`).
     IdleStandby,
+    /// Workflow #526 rest here (`contracts/device-group.md`, "The member the device rests on"): the
+    /// startup package of the member the idle check moves its device of several to, or (fix round 1) of
+    /// the one a failed move had stopped, run on the idle action's claim by the rules of any startup
+    /// package but one: like a rest, it wakes and unlocks no handset, and a screen it finds dark or
+    /// locked holds none.
+    IdleStartup,
 }
 
 impl HostPackageRun {
     pub(super) const fn adb_not_ready_code(self) -> HostCode {
         match self {
             // IDLE-2: a rest is a host package run outside the ladder, as a startup package is.
-            Self::StartupPackage | Self::IdleReturnHome | Self::IdleStandby => {
+            Self::StartupPackage | Self::IdleReturnHome | Self::IdleStandby | Self::IdleStartup => {
                 HostCode::StartupPackageAdbNotReady
             }
             Self::ReturnHome => HostCode::RecoveryLadderAdbNotReady,
@@ -105,7 +111,7 @@ impl HostPackageRun {
 
     const fn failure_category(self) -> &'static str {
         match self {
-            Self::StartupPackage => "startup_package",
+            Self::StartupPackage | Self::IdleStartup => "startup_package",
             Self::ReturnHome => "recovery_ladder",
             // The registered host operation of the idle action, which runs the rest.
             Self::IdleReturnHome | Self::IdleStandby => crate::codes::IdleLocation::Action.as_str(),
@@ -562,7 +568,10 @@ impl HostShared {
     /// validate: a key the startup run lost is the run's failure. Workflow #479 IOS-ENTRY
     /// (0.12.119): an iOS handset alone on its device runs its startup package so too, and
     /// (SWITCH-LONE, 0.12.146) any instance alone that declares one
-    /// (`HostShared::switches_before_run`); every other instance alone is refused.
+    /// (`HostShared::switches_before_run`); every other instance alone is refused. Workflow #526
+    /// rest here: `run` is [`HostPackageRun::IdleStartup`] when the idle check moves the device to
+    /// the member, [`HostPackageRun::StartupPackage`] before a run.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_startup_package_on_borrowed_key(
         &self,
         token: &LeaseToken,
@@ -571,6 +580,7 @@ impl HostShared {
         control_request_id: RequestId,
         causation_id: actingcommand_contract::IssuedCausationId,
         need: super::switch::RunNeed,
+        run: HostPackageRun,
     ) -> RuntimeHostResult<Result<OperationSuccess, RuntimeHostError>> {
         let member = token.instance_id();
         if !self.switches_before_run(member)? {
@@ -598,7 +608,7 @@ impl HostShared {
             control_request_id,
             causation_id,
         ) {
-            Ok(Some(pending)) => pending,
+            Ok(Some(pending)) => PendingStartupPackage { run, ..pending },
             Ok(None) => return Ok(Err(startup_package_not_configured())),
             Err(failure) => return Err(*failure.error),
         };

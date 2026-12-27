@@ -31,12 +31,15 @@ mod view;
 // Workflow #429 R-6b1: the frame retention's match of a stopped run's record with its terminal.
 #[cfg(test)]
 mod gate_429_r6b1;
-pub use material::{LedgerFrameRefsNote, LedgerOpenTiming, LedgerRunFactsReset, OwnerReadFull};
+pub use material::{
+    LedgerFrameRefsNote, LedgerOpenTiming, LedgerOwnerReadLine, LedgerRunFactsReset, OwnerReadFull,
+};
 // #422 W1-8 (P27): the persistent proof set the writer publishes its eviction proofs in.
 pub(super) use material::{PendingMaterial, elapsed_ms};
 #[cfg(test)]
 pub(super) use owner_read::{
-    OwnerState, read_every_owner_record_for_test, take_opened_owner_state_for_test,
+    OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
+    take_opened_owner_state_for_test,
 };
 pub(in crate::global) use proof_levels::ProofLevels;
 pub use resident::live_frame_ids;
@@ -95,7 +98,8 @@ pub(super) struct RetentionIndex {
     known_runs: BTreeSet<RunId>,
     through_sequence: u64,
     /// #422 LN-7c O: why the open read every owner record (`retention/owner_read.rs`): its
-    /// bounded read did not place a retained owner in a start's epoch, or a dump was present.
+    /// bounded read did not reach a retained owner's first record for certain, or a dump was
+    /// present.
     owner_read_full: Option<OwnerReadFull>,
     /// #422 QR-1: moves whenever an object's eviction proof is set, completed or taken in, so the
     /// writer publishes its proofs for the reader pool anew only when they changed
@@ -1910,11 +1914,7 @@ impl super::GlobalLedger {
             super::WriterCommand::RetentionCandidates { after, response },
             LedgerLocation::RetentionCandidates.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::RetentionCandidates.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::RetentionCandidates.location())?
     }
 
     /// #422 LN-7c Q (final-query §2): the frame cleaner, at each pass start, hands the writer its
@@ -1972,11 +1972,7 @@ impl super::GlobalLedger {
             },
             LedgerLocation::AdmitArtifactEviction.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::AdmitArtifactEviction.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::AdmitArtifactEviction.location())?
     }
 
     pub fn finish_artifact_eviction(
@@ -2000,11 +1996,7 @@ impl super::GlobalLedger {
             },
             LedgerLocation::FinishArtifactEviction.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::FinishArtifactEviction.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::FinishArtifactEviction.location())?
     }
 }
 

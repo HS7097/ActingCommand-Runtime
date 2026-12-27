@@ -14,8 +14,9 @@ use crate::ledger_observer::{
     FLUSH_BATCH_RECORDS_BUSY, FLUSH_LAG_WARN_MS, HEALTH_PROBE_INTERVAL_MS, OPEN_TIMEOUT_MS,
     OPEN_WARN_RATIO_MILLI, PROBE_INTERVAL_MS, PROBE_SAMPLE_KEYS, READ_BUDGET_MS,
     REQUEST_INDEX_RECORDS, SCRUB_CHUNK_ROWS, SCRUB_PASS_INTERVAL_MS, SCRUB_ROWS_PER_SECOND,
-    SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS, TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS,
-    WRITE_ATTEMPTS, WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
+    SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS, SPILL_BATCH_BYTES, STATUS_GAP_WINDOW_MS,
+    TAG_REOBSERVE_PREFIXES, TAG_WORKBENCH_PATTERNS, WAL_CHECKPOINT_INTERVAL_MS, WAL_LIMIT_BYTES,
+    WAL_OVER_LIMIT_MS, WRITE_ATTEMPTS, WRITE_RETRY_BACKOFF_MS, WRITER_REPLY_TIMEOUT_MS,
 };
 use actingcommand_contract::{
     ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
@@ -166,14 +167,16 @@ fn ao1_keys_every_ledger_observer_key_has_its_contract_default() {
     // The 21 keys of §15, #411 A51's `read_budget_ms` and `close_timeout_ms`, P0-LO's
     // `open_timeout_ms` and `open_warn_ratio_milli`, LN-5's `history_page_rows`, LN-TUNE's
     // `writer_reply_timeout_ms`, LN-8's `open_verify_tail_records`, LN-9's three scrub keys and
-    // LN-WS's `read_check_vm_steps` and `history_scan_rows`, and #422 LN-7c Q's
-    // `frame_query_steps_per_second` and `frame_query_chunk_frames`.
+    // LN-WS's `read_check_vm_steps` and `history_scan_rows`, #422 LN-7c Q's
+    // `frame_query_steps_per_second` and `frame_query_chunk_frames`, and 0.12.193's
+    // `scrub_whole_file_check_interval_ms`, `wal_checkpoint_interval_ms`, `wal_limit_bytes` and
+    // `wal_over_limit_ms`.
     assert_eq!(
         parameters
             .iter()
             .filter(|parameter| parameter.key.starts_with("ledger_observer."))
             .count(),
-        35
+        39
     );
 
     let config = from_file(json!({}));
@@ -660,5 +663,114 @@ fn ln9_the_scrub_keys_default_take_explicit_values_and_refuse_out_of_range_value
             Some(ConfigValueProblem::OutOfRange),
             "{case}"
         );
+    }
+}
+
+// Since 0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27): the interval of
+// the scrub's whole-file check, the write-ahead log's background copy, its limit and how long it may
+// stay over it are read from the defaults file and from explicit values, are read when the ledger
+// opens (an instruction is refused), and are refused outside their ranges.
+#[test]
+fn wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_values() {
+    let values = |section: &crate::LedgerObserverConfig| {
+        [
+            section.scrub_whole_file_check_interval_ms,
+            section.wal_checkpoint_interval_ms,
+            section.wal_limit_bytes,
+            section.wal_over_limit_ms,
+        ]
+    };
+    let defaulted = from_file(json!({}));
+    defaulted
+        .check(&context())
+        .expect("the defaults pass the check");
+    let section = defaulted.ledger_observer().expect("the section in effect");
+    assert_eq!(
+        values(&section),
+        [86_400_000, 1_000, 1_073_741_824, 300_000]
+    );
+    let parameters = render(json!({})).expect("the defaults resolve");
+    for (key, value) in [
+        (
+            SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
+            FactScalar::DurationMs(86_400_000),
+        ),
+        (WAL_CHECKPOINT_INTERVAL_MS, FactScalar::DurationMs(1_000)),
+        (WAL_LIMIT_BYTES, FactScalar::Integer(1_073_741_824)),
+        (WAL_OVER_LIMIT_MS, FactScalar::DurationMs(300_000)),
+    ] {
+        let parameter = parameters
+            .iter()
+            .find(|parameter| parameter.key == key)
+            .unwrap_or_else(|| panic!("no parameter {key}"));
+        assert_eq!(parameter.value, value, "{key}");
+        assert_eq!(parameter.source, ConfigParameterSource::Default, "{key}");
+        assert!(!parameter.settable, "{key}");
+    }
+
+    let configured = from_file(json!({
+        "scrub_whole_file_check_interval_ms": 3_600_000,
+        "wal_checkpoint_interval_ms": 100,
+        "wal_limit_bytes": 16_777_216,
+        "wal_over_limit_ms": 1_000
+    }));
+    configured
+        .check(&context())
+        .expect("the least values pass the check");
+    let section = configured.ledger_observer().expect("the section in effect");
+    assert_eq!(values(&section), [3_600_000, 100, 16_777_216, 1_000]);
+    let refused = configured
+        .apply(
+            &[ConfigSettingChange {
+                key: WAL_LIMIT_BYTES.to_owned(),
+                value: Some(json!(33_554_432)),
+            }],
+            &InstructionStamp {
+                set_unix_ms: 1,
+                set_in_owner_epoch: "epoch".to_owned(),
+                request_id: "request".to_owned(),
+                channel: None,
+            },
+            &context(),
+        )
+        .expect_err("the key is read when the ledger opens");
+    assert_eq!(refused.failure_code(), ConfigCode::ConfigKeyNotSettable);
+
+    for (key, member, least, most) in [
+        (
+            SCRUB_WHOLE_FILE_CHECK_INTERVAL_MS,
+            "scrub_whole_file_check_interval_ms",
+            3_600_000_u64,
+            2_592_000_000_u64,
+        ),
+        (
+            WAL_CHECKPOINT_INTERVAL_MS,
+            "wal_checkpoint_interval_ms",
+            100,
+            60_000,
+        ),
+        (
+            WAL_LIMIT_BYTES,
+            "wal_limit_bytes",
+            16_777_216,
+            17_179_869_184,
+        ),
+        (WAL_OVER_LIMIT_MS, "wal_over_limit_ms", 1_000, 86_400_000),
+    ] {
+        render(json!({ (member): most })).expect("the greatest value");
+        for value in [least - 1, most + 1] {
+            let refused = render(json!({ (member): value })).expect_err(key);
+            assert_eq!(
+                refused.failure_code(),
+                ConfigCode::ConfigValueInvalid,
+                "{key} {value}"
+            );
+            assert_eq!(refused.config_key(), key, "{key} {value}");
+            assert_eq!(
+                refused.problem(),
+                Some(ConfigValueProblem::OutOfRange),
+                "{key} {value}"
+            );
+        }
     }
 }

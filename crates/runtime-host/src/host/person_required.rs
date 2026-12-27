@@ -181,6 +181,19 @@ impl HostShared {
         Ok(members.iter().find_map(|member| waits.get(member).copied()))
     }
 
+    /// Workflow #526 rest here, fix round 3: the member whose wait [`Self::person_wait_holding`]
+    /// answers for `instance_id`; `None` when none waits.
+    pub(super) fn person_waiting_member(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<InstanceId>> {
+        let members = self.device_members(instance_id);
+        let waits = lock(&self.person_waits, HostLocation::ReadPersonWaits)?;
+        Ok(members
+            .into_iter()
+            .find(|member| waits.contains_key(member)))
+    }
+
     /// Fix round 1: whether a person's wait holds `instance_id` ([`Self::person_wait_holding`]).
     pub(super) fn person_wait_holds(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         Ok(self.person_wait_holding(instance_id)?.is_some())

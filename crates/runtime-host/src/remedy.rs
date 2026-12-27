@@ -33,6 +33,7 @@
 //! Nothing here pairs a need with a capability or orders capabilities.
 
 use crate::codes::{HostCode, HostLocation, RemedyHostCode, SchedulingRuleHostCode};
+use crate::resource_booking::KeyChange;
 use crate::{ProcedureBinding, ProcedureManifest, RuntimeHostError};
 use actingcommand_contract::outcome::{Code, Outcome, RemedyProblem};
 use actingcommand_contract::{
@@ -241,6 +242,11 @@ pub(crate) struct BuiltTable {
     /// Workflow #429 R-8: the `package_id` the bound package of each catalog task declares, by
     /// task id, read by the same scan; a task whose package the scan could not read has none.
     task_packages: BTreeMap<String, String>,
+    /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the bound package of each catalog
+    /// task books, each with the way it books it, by task id, read by the same scan, none for one that
+    /// books nothing; a task whose package the scan could not read, or whose procedure locates none,
+    /// has no entry.
+    booked_keys: BTreeMap<String, Vec<KeyChange>>,
     /// Workflow #442 REM-1: the digest of the procedure manifest the table was built from
     /// ([`ProcedureManifest::digest`]); `None` when it was built without one.
     manifest_digest: Option<String>,
@@ -373,6 +379,13 @@ impl BuiltTable {
         &self.task_packages
     }
 
+    /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the package of each catalog task books,
+    /// each with the way it books it, by task id: what a chain's head hands on to the steps after it is
+    /// read here at the end of its run.
+    pub(crate) fn booked_keys(&self) -> &BTreeMap<String, Vec<KeyChange>> {
+        &self.booked_keys
+    }
+
     /// The hash of the catalog this table was built for.
     pub(crate) fn catalog_hash(&self) -> &str {
         &self.catalog_hash
@@ -492,11 +505,13 @@ pub(crate) fn build_table(
     let mut providers = Vec::new();
     let mut packages = BTreeMap::<&str, &str>::new();
     let mut store_tasks = BTreeSet::new();
+    let mut booked_keys = BTreeMap::new();
     for task in tasks {
         let Some(declarations) = declared.get(task.id.as_str()) else {
             continue;
         };
         packages.insert(task.id.as_str(), declarations.package_id.as_str());
+        booked_keys.insert(task.id.clone(), declarations.booked_fact_keys.clone());
         if declarations.store_update {
             store_tasks.insert(task.id.clone());
         }
@@ -566,6 +581,7 @@ pub(crate) fn build_table(
         unreadable,
         store_tasks,
         task_packages,
+        booked_keys,
         manifest_digest: manifest.map(ProcedureManifest::digest),
         catalog_tasks: tasks.len(),
         located_tasks: tasks.len().saturating_sub(unbound_tasks.len()),

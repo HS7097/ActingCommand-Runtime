@@ -2069,6 +2069,13 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
     ),
     // U1: the links of a host package run's request that does not validate, issued for it only.
     ("run_held_package", "error", &[Kept::Identifier]),
+    // Workflow #526 rest here: the idle check's rest shows in the same table by a call of its own,
+    // which fails for the same causes as the other runs' (the table's lock, the clock's reading).
+    (
+        "run_held_package",
+        "begin_idle_rest_activity",
+        &[Kept::SharedState],
+    ),
     (
         "run_held_package",
         "begin_instance_activity",

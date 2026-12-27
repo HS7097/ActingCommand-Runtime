@@ -22,11 +22,12 @@ semantic core, query, projection and subscription behavior.
   a write failure is retried at once with the same batch and event ids, after reading the
   database head and the batch's event ids back (an id already present counts as written); the
   store stays usable after a failed write; exhausted retries or a stalled attempt
-  (`flush_attempt_stall_ms`) write every unflushed record to the dump file and stop the process
-  as `ledger_write_failed` (fatal); the next start imports the dump before any new record and
-  deletes it. A refused record (sanitizing, validation) is `ledger_record_rejected` with a gap
-  record and no retry. An integrity or format failure stays fatal without retry. See
-  [ledger-observer.md §9](ledger-observer.md#9-write-failure-retry-dump-fatal-ao-1). Built by
+  (`flush_attempt_stall_ms`) write every unflushed record to the dump file and stop the process as
+  `ledger_write_failed` (fatal), and so does, since 0.12.193, a writer stuck in anything else, as
+  `ledger_writer_stuck` (an error, after which the watchdog considers a start); the next start
+  imports the dump before any new record and deletes it. A refused record (sanitizing, validation)
+  is `ledger_record_rejected` with a gap record and no retry. An integrity or format failure stays
+  fatal without retry. See [ledger-observer.md §9](ledger-observer.md#9-write-failure-retry-dump-fatal-ao-1). Built by
   AO-1 for the running Runtime's writer (opened with a failure plan), except the refused
   record's gap (AO-2).
 - **One queue, categories, batch sync** (replaces "Durability classes"; AO-2): one capture queue
@@ -192,26 +193,44 @@ back from there, in chunks that are forward reads of the same index (the first o
 first record of that owner, and keeps the owner record right before it. A retained owner
 whose records precede that point (the owner it ended, when a start still closes its
 scopes, or when it is the owner before the latest) is read back the same way, from its
-last record to its first. Reading an owner back never passes the start before its own.
-Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
+last record to its first. So is an owner further back whose closes a failed start began and
+the start after it went on with. Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
 and their writer, its quiescences, scope sources and releases as the read of every owner
 record gives them. An owner change older than that read is not resident (#422 LN-7c Q:
 the open reads no frame record, which until then could bring an older one), so `owner_at`
 names no owner for an older sequence and never a wrong one. Only the
 eviction admission and candidates outside recovery read the owners the bounded read does
 not reach; today their one caller (`EvictionRecovery::round`) runs only at startup
-recovery, from the eviction proofs. When a retained owner's first block holds no start
-record (an owner in no start's epoch: a start that stopped before its start record) or
-reading it back reaches the start before its own, the open reads every owner record, as
-before, and actingd prints
+recovery, from the eviction proofs.
+The bounded read must have reached each retained owner's first record of the whole history.
+Two things show it: the owner's first block in the read holds its start record, or, since
+0.12.193, the owner's first record in the read is the first its writer captured (capture
+number 1, [ledger-observer.md §8.1](ledger-observer.md#81-order-and-sync)). The second is how
+the owner of a start that stopped before its start record is told: its first record is its
+capacity sample. Such an owner is retained by the opens after it until neither of the two
+latest owners is it or wrote its closes, as any owner is, and costs them nothing more; until
+0.12.192 each of those opens read every owner record. When neither shows it (records of an
+owner a later start imported from a dump after another start's, or a first record without a
+capture number), or no owner record follows the start before the latest one, the open reads
+every owner record, and actingd prints
 `actingd ledger_open owner_read=full reason=owner_in_no_start_epoch`
 (`LedgerOpenTiming::owner_read_full`). When a ledger dump an earlier run left is at the
 dump path or the fallback path, the open imports it after this read and its owner may
 precede the bounded read, so the open reads every owner record and actingd prints
 `actingd ledger_open owner_read=full reason=dump_present`. Dumps follow only a failed
-write, so this costs one full read on those starts. An open with fewer than two starts
-reads every owner record. Nothing is written: an older build opens the same root
-unchanged.
+write, so this costs one full read on those starts. The read of every owner record is not
+held to `ledger_observer.open_timeout_ms` (since 0.12.193): its work grows with the history,
+so a fixed deadline would in time refuse every start that needs it. It ends with the
+history, and the open's later reads have the time that was left before it; the open's phases
+and `ledger_open_slow` still report how long it took. The two lines above come once the
+ledger is open; the read itself says how it goes, so that a long one is told from a start
+that stands still. As it starts, and then when 30 s passed since the last line, looked at
+after each page, actingd prints
+`actingd ledger_open owner_read=full reason=<reason> state=started head_sequence=<head>` and
+`actingd ledger_open owner_read=full reason=<reason> state=reading through_sequence=<…> head_sequence=<head>`.
+An open with fewer than two starts
+reads every owner record, within the deadline. Nothing is written: an older build opens the
+same root unchanged.
 
 The runs of a range (Workflow #485 START-1, 0.12.75, register §1.489):
 `GlobalLedger::run_starts_between(after, through)` answers the runs that have a record with
@@ -371,9 +390,11 @@ refuses the later appends (Workflow #383 AO-1).
 
 Writer shutdown confirms deferred appends first, with the writer reply wait as its
 budget. A failed reply fails the close with that error; a reply still pending is the
-fatal `deferred_append_unconfirmed`, never a silent drop. The event id returned at
-acceptance exists before commit: nothing may link to it, or treat the fact as
-persisted, until a confirmation reports it committed. The device diagnostic close
+fatal `deferred_append_unconfirmed`, never a silent drop. A close that also leaves the
+writer or the dump behind ends with `ledger_close_timeout` first and names the other in
+its developer text ([ledger-observer.md §8.2](ledger-observer.md#82-shutdown)). The event
+id returned at acceptance exists before commit: nothing may link to it, or treat the fact
+as persisted, until a confirmation reports it committed. The device diagnostic close
 summary is the first deferred producer and is durable; a deferred append takes the
 same durability class as `append`. `append` and `append_transaction`,
 subscriptions, the critical path and the writer exit rules are unchanged.
@@ -429,9 +450,10 @@ live scheduler lease. Retention treats an unproven close exactly like a proven o
 
 The writer visits at most `RETENTION_ROUND_OBJECTS` original closure scopes per
 command, counting unknown and completed scopes, within the original maintenance
-deadline and command wait limit. It appends only missing typed scope closes,
-with fresh system identities, current writer epoch outside and exact old
-owner/instance/run/lease or request/correlation inside. A scope close references
+deadline; since 0.12.193 one command's wait has no shorter limit. It appends
+only missing typed scope closes, with fresh system identities, current writer
+epoch outside and exact old owner/instance/run/lease or request/correlation
+inside. A scope close references
 its exact import and original scope source. Replay checks each fact against only
 its preceding authenticated prefix. Errors or an exhausted deadline stop startup;
 uncertain commits are recovered from Ledger, never blindly resent.
@@ -552,6 +574,23 @@ and appends at most one execution and one completion. Repeated reconciliation
 returns the established completion and publishes only newly appended events.
 An interrupted multi-event continuation is recovered from facts; S0 does not
 claim an atomic multi-event transaction.
+
+The records of a settlement (0.12.193): the decision's intent, admission,
+execution and completion are selected by their payload's decision, which no
+column holds, so the statement parses every record of those four types it spans.
+The caller gives the sequence of the decision's dispatch intent, which its
+dispatch journal holds, and the selection begins there; before, it began at the
+ledger's first record and took longer than the reply limit on a long history. The
+records are the same: a decision has one intent and nothing of it is written
+before it. The lease transfers on the run's instance begin at the lease's grant
+for the same reason. A start settles every scheduled dispatch it finds open, one
+after another, in that one start, and waits for the writer however long it is busy
+(`ledger-observer.md` §9.1); a settlement the ledger refuses for the run's own
+records leaves that dispatch unsettled and the start goes on, and any other
+failure fails the start as `ledger_failure` with the ledger's own code as its
+cause. An open dispatch the starts cannot settle is read again by each later
+start, from its intent to the head. A root's second start (the one that seeds the
+tagged records) still reads the whole dispatch history once to build the journal.
 
 ## Recovery, artifacts and forensic consumers
 

@@ -10,6 +10,7 @@ use super::projection::{LabKeys, is_lab_anchor, query_matches_fields};
 use super::read_work::ReadWork;
 use super::retention::RetentionIndex;
 use super::storage::{DurableStorage, EventStore};
+use super::write_failure::WriteFailureState;
 use super::{GlobalLedgerResult, projection::EventIndexes};
 use crate::PersistedEvent;
 use crate::codes::LedgerLocation;
@@ -312,10 +313,36 @@ impl LabRelations {
     }
 }
 
+/// The clock the open's retention reads are timed by.
+#[cfg(not(test))]
+pub(super) fn read_clock() -> Instant {
+    Instant::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how far this thread's `read_clock` is ahead of the wall clock.
+    static CLOCK_AHEAD: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Tests: the wall clock and the time a test let pass on this thread.
+#[cfg(test)]
+pub(super) fn read_clock() -> Instant {
+    Instant::now() + CLOCK_AHEAD.with(std::cell::Cell::get)
+}
+
+/// Tests: sets this thread's `read_clock` `ahead` of the wall clock, so that time passes in a
+/// read without a wait.
+#[cfg(test)]
+pub(super) fn set_read_clock_ahead_for_test(ahead: std::time::Duration) {
+    CLOCK_AHEAD.with(|cell| cell.set(ahead));
+}
+
 /// LN-8d (#422): fails `ledger_read_budget_exceeded` when `deadline` is reached.
 pub(super) fn check_deadline(deadline: Option<Instant>) -> GlobalLedgerResult<()> {
     match deadline {
-        Some(deadline) if Instant::now() >= deadline => Err(super::GlobalLedgerError::request(
+        Some(deadline) if read_clock() >= deadline => Err(super::GlobalLedgerError::request(
             crate::codes::LedgerCode::LedgerReadBudgetExceeded.code(),
             crate::codes::LedgerLocation::OpenRuntimeLedger.location(),
         )
@@ -374,6 +401,8 @@ pub(super) struct WriterHistory<'a, B> {
     page_rows: usize,
     /// LN-8d (#422): the open's deadline, checked before each page a read of the open reads.
     deadline: Option<Instant>,
+    /// Incident 12-27: where a read of many pages says it moved; `None` for an offline writer.
+    progress: Option<&'a WriteFailureState>,
     /// #463 S1-10, tests: counts the reads of every Lab relation (`lab_relations`).
     #[cfg(test)]
     lab_relations_reads: Option<&'a std::sync::Arc<std::sync::atomic::AtomicU64>>,
@@ -385,15 +414,17 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
         &self,
         selection: &HistorySelection<'_>,
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
-        self.select_where(selection, |_| true)
+        self.select_where(selection, |_| true, |_| {})
     }
 
     /// LN-7 (#422): the records `selection` selects that `keep` keeps, committed or staged, in
-    /// ledger order; the others are held only while their page is read.
+    /// ledger order; the others are held only while their page is read. `going_on` hears the last
+    /// sequence of each full page once it is read (#422 LN-7c O).
     pub(super) fn select_where(
         &self,
         selection: &HistorySelection<'_>,
         keep: impl Fn(&PersistedEvent) -> bool,
+        mut going_on: impl FnMut(u64),
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
         let head = self.backend.head();
         let through = selection.query.to_sequence.map_or(head, |to| to.min(head));
@@ -421,6 +452,12 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
             );
             if !full {
                 break;
+            }
+            going_on(after);
+            // Incident 12-27: each page is a step of its own, for the probe that looks for a stuck
+            // writer: this read has no work budget, and a long history has many pages.
+            if let Some(progress) = self.progress {
+                progress.moved();
             }
         }
         events.extend(
@@ -524,14 +561,21 @@ impl<B: DurableStorage> EventStore<B> {
 
     /// LN-8d (#422): the writer's history read before `deadline`: a read that has a page left to
     /// read when the deadline is reached fails `ledger_read_budget_exceeded`, as the open's other
-    /// phases do (`ledger_observer.open_timeout_ms`).
+    /// phases do (`ledger_observer.open_timeout_ms`). Incident 12-27: each read of it is a step of
+    /// the command or flush the writer has in hand, for the probe that looks for a stuck writer
+    /// (`WriteFailureState::moved`), and so is each page of it (`select_where`).
     pub(super) fn history_until(&self, deadline: Option<Instant>) -> WriterHistory<'_, B> {
+        let progress = self.write_failure.as_deref();
+        if let Some(progress) = progress {
+            progress.moved();
+        }
         WriterHistory {
             backend: &self.backend,
             staged: &self.staged,
             retention: &self.retention,
             page_rows: self.history_page_rows,
             deadline,
+            progress,
             #[cfg(test)]
             lab_relations_reads: self.lab_relations_reads.as_ref(),
         }

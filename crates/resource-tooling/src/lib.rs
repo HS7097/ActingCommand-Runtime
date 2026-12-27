@@ -309,6 +309,9 @@ mod standard_pack_status;
 // its words once normalized and the targets it names in every feature package; and what the Lab's
 // offline trial of a saved frame reads of a game root (`unknown-screen probe`).
 mod standard_pack_unknown_screen;
+// Workflow #526 standby: the Lab's row `standby`, the registered standby packages of a game root,
+// each judged by the kernel's one judgement.
+mod standby_packages;
 
 pub use adopt::{
     AdoptClass, AdoptCoverage, AdoptDecision, AdoptSource, AdoptWorktree, DerivedDrift,
@@ -427,3 +430,7 @@ pub use standard_pack_status::ComposedBindings;
 pub use standard_pack_unknown_screen::{
     UnknownScreenFeatures, UnknownScreenRoot, read_unknown_screen_root,
 };
+// Workflow #526 standby: the listing of a game root's registered standby packages, and the words it
+// refuses one by, the kernel's.
+pub use actingcommand_execution_kernel::StandbyProblem;
+pub use standby_packages::{StandbyPackages, standby_packages};

@@ -89,6 +89,22 @@ impl HostShared {
         self.record_application_update(alias, false, source_snapshot_id)
     }
 
+    /// Workflow #526 rest here, fix round 1 (`contracts/device-group.md`, "The member the device rests
+    /// on"): whether the instance `alias` waits for its client's update now, its active record `true`:
+    /// position 4a then dispatches none of its tasks but a store update's. Read from memory, without
+    /// the fact write gate and with nothing synchronized, for the idle check.
+    pub(super) fn application_update_awaited(&self, alias: &str) -> RuntimeHostResult<bool> {
+        let scope = FactScope::Instance {
+            instance_id: alias.to_owned(),
+        };
+        let required = FactContent::Inline {
+            value: ContractFactValue::Boolean(true),
+        };
+        Ok(lock(&self.facts, crate::codes::IdleLocation::Check)?
+            .active_revision(&scope, APPLICATION_UPDATE_FACT_KEY)
+            .is_some_and(|(record, _, _)| record.content == required))
+    }
+
     /// Publishes one record of the instance `alias`'s `health.application.update_required`:
     /// `required`, from `source_snapshot_id`, observed at `observed_at_unix_ms`, through the key's
     /// only entry (`FactPublicationPurpose::ApplicationUpdate`).

@@ -433,6 +433,45 @@ ticket but is never written, and its barrier answers `writer_unavailable`; G16 (
 business before the close. Until G16, the close record is the shutdown request
 (`runtime.lifecycle_observed`, `shutdown_requested`).
 
+A stop does not hang on a stuck writer (0.12.193): its records wait for the writer as every write
+does, and T8 judges the writer (§9.1), so the first of them ends within `flush_attempt_stall_ms` and
+one probe period of the writer getting stuck, and the later ones are refused at once. actingd ends
+right there, by T8's stop (§9.2). How it ends, stopping or running, depends on what the writer is
+stuck in; the watchdog ([runtime-watchdog.md](runtime-watchdog.md), rows 5 and 5′) goes by the
+category of the last `OUTCOME` line:
+
+| The writer is stuck in | Last `OUTCOME` line | Exit | The watchdog |
+|---|---|---|---|
+| a write attempt (`stage` `commit_sqlite_event`): the ledger cannot be written | `ledger_write_failed`, fatal | 2 | holds (`watchdog_fatal_hold`); a person repairs the disk or file and starts again |
+| anything else: a read, a wait for the shared connection or for a spill | `ledger_writer_stuck`, error | 1 | considers a start at its next tick, as after any halt that is an error; its budget bounds how often |
+
+A dump that cannot be written is `ledger_dump_failed` in both, fatal, 2, held.
+
+Where T8's stop does not come, because what holds the writer holds the dump too, the Runtime's own
+stop goes on to the ledger's close, and actingd ends with the ledger failure it met
+(`ledger_failure`, error, 1: a start is considered), whatever the writer is stuck in. The close
+waits at most `close_timeout_ms` for the probe and at most that again for the writer. A writer the
+seal wakes (it waited for a spill), or one that went on after all, ends by itself and leaves the rest
+of its wait to a dump that is not done. The run index's fill (§11.9) and then the write-ahead log's
+background copy (§15) are waited for last, within what is left of that second wait, so they never
+make the close longer. The replies of the deferred appends are awaited before the writer's, at most
+`writer_reply_timeout_ms`; for all of these together a close therefore waits at most twice
+`close_timeout_ms` and once `writer_reply_timeout_ms`, 130 s at the defaults. A copy of the log left
+behind is no failure of the close (§15). The close leaves behind what else has not ended, the spill
+thread included, and ends with `ledger_close_timeout`: `stage` is the writer's command or, when only
+the probe is left, `write_ledger_dump`, `elapsed_ms` how long the close last waited for it. That code
+goes before every other failure of the same close, which its developer text names: the sealed
+writer's own end, or the deferred appends still without a reply (`deferred_append_unconfirmed`),
+whose replies come only once the dump is done.
+
+A dump slower than both waits is cut short by the end of the process. The next start imports the
+records of it that verify and records a gap for the rest (§9.4, §10): `dump_incomplete`, from the
+latest capture time among those records (the dump's start when there are none) to the file's last
+change, the count unknown. When the writer was left behind, its owner record is still open, and
+`tail_unconfirmed` up to that start is recorded too; it is the only gap when the dump file was not
+there yet. (A writer that ended closed its owner record: a dump file that was not there yet then
+leaves no gap.) Every caller that waited for a missing record had an error, never a success.
+
 ### 8.3 Revisioned sources and continuity
 
 - Registered sources: the instance store (`instance_facts`), the workbench (`runtime_facts`), the
@@ -488,11 +527,38 @@ its own.
   of the current attempt; beyond `flush_attempt_stall_ms` it treats the attempt as exhausted and
   runs §9.2 itself; the batch in flight is still in memory and goes into the dump (if it was
   committed after all, the import skips it by event id).
+- **A commit copies nothing back** (0.12.193): the write-ahead log is copied into the database file
+  by a thread of its own, never by the commit that finds it long, so an attempt does not take
+  longer because a reader held a snapshot (§15). That thread copies on a connection of its own and
+  never takes the shared one for it, so a copy that hangs holds up no commit and no read of the
+  writer, and T8, which judges the writer alone, finds nothing. A disk that does not answer the
+  writer's commit either is a stalled attempt, as above.
+- **A writer stuck elsewhere** (0.12.193): a writer that hangs in a read, in the wait for the shared
+  connection or in the wait for the spill thread writes nothing either, and no attempt is there to
+  watch. With no attempt in progress T8 judges, by the same limit, what the writer has in hand, and
+  seals and dumps as for an attempt; but no write failed, so the stop is `ledger_writer_stuck`, after
+  which the watchdog considers a start (§8.2). The writer says itself what it has in hand and when
+  that began: a command, a flush's wait for its next batch, a batch; and it says when that moved: an
+  attempt ended, a read of its history begins or goes on to its next page, a retry's wait is over.
+  (A read with a work budget says nothing between its pages: it stops at `read_budget_ms`.) How long
+  a caller has waited counts for nothing. So a long drain, a settlement of many reads or a read of
+  many pages is stuck only when one step of it is; a commit is one step, judged from its own start:
+  one of 21 s is slow, one past the limit is stuck.
 - **Waits for a read** keep the writer reply limit and end in the registered error
-  `writer_response_timeout` (no longer fatal).
+  `writer_response_timeout` (no longer fatal). A start waives the limit for its reads from the
+  ledger's open until it returns (0.12.193): nearly every failed read there fails the start, so a
+  busy writer makes it late, not failed. One read keeps it, whose failure the start takes for an
+  answer: whether an unsettled dispatch was recorded before (`policy_settlement_dispatch_unsettled`).
+- **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
+  no limit of their own with the Runtime's writer: the caller waits until the record is written,
+  or until the writer is sealed (§9.2; T8 judges a stuck writer), which is `ledger_write_failed`,
+  or its thread ended, `writer_unavailable`; both fatal. Nothing is sent again for a slow writer. A
+  writer without a failure plan has no T8; its callers keep the reply limit.
 - Reports: `ledger_write_retried` (warning, merged per segment, `attempts`);
-  `ledger_write_failed` (fatal, `attempts`, `io_kind` of the last failure; `timeout_ms` when the
-  attempt stalled).
+  `ledger_write_failed` (fatal, `attempts`, `io_kind` of the last failure; when T8 judged an
+  attempt, `timeout_ms` the limit, `stage` `commit_sqlite_event` and `elapsed_ms` how long it had
+  run); `ledger_writer_stuck` (error, `timeout_ms`, `stage` what the writer was in and `elapsed_ms`
+  how long that had not moved).
 - **As built by AO-1** (before AO-2's capture queue):
   - The rules hold for the running Runtime's writer, opened with a *failure plan*: the write
     policy of §15, the two dump places and the sink that reports and stops
@@ -517,20 +583,29 @@ its own.
 1. **Seal**: take the queue lock and mark "dumping"; capture keeps accepting and the seal takes
    those records too.
 2. **Fatal record**: the ledger (flush or probe thread) enqueues `runtime.failed` with outcome
-   `ledger_write_failed`, `caused_by` the last failure. It is the ledger's own record.
+   `ledger_write_failed` (`ledger_writer_stuck` for a writer stuck outside a write attempt),
+   `caused_by` the last failure. It is the ledger's own record.
 3. **Write the dump**: append the batch in flight and the memory segment in capture order (the
    spilled segment is already there), write the trailer line, `sync_all`.
 4. **Stop**: write the OUTCOME line through actingd's start-refusal writer (stderr and the
    fallback log) and exit fatally. The watchdog does not restart after a fatal; a person repairs
-   the disk or file and starts again; the next start imports (§9.4).
+   the disk or file and starts again; the next start imports (§9.4). A writer stuck outside a write
+   attempt exits as an error instead, and the watchdog considers a start (§8.2).
 
 As built by AO-1: the writer seals itself when a write gives up; the probe seals it when an
 attempt stalls (T8). Every queued command is answered with `ledger_write_failed`. The plan's
 sink receives `ledger_write_failed` with the dump's `path`, or `ledger_dump_failed`; actingd's
 sink writes `FATAL actingd: <code>` and the `OUTCOME actingd:` line in one write to stderr and
 exits with code 2 (A6a brings the start-refusal writer's fallback log and the watchdog's
-reading of the exit). A dump that would pass `dump_max_bytes` keeps the records that fit and no
+reading of the exit); after `ledger_writer_stuck` (0.12.193) the line is `ERROR` and the code 1,
+by its category. A dump that would pass `dump_max_bytes` keeps the records that fit and no
 trailer, so its import writes a `dump_incomplete` gap for the rest.
+
+Since 0.12.193 T8's verdict is in the daemon's log before the dump: the sink receives
+`ledger_write_failed` or `ledger_writer_stuck` at once, without a `path` (its developer line and its
+`OUTCOME actingd:` line, `stage` naming what the writer is stuck in), and again with the stop. A
+dump waits for a spill in progress, so a spill that does not end keeps both the dump and the stop
+from coming; the first line and §8.2 are what is left then.
 
 The v1.1 degraded mode, `ledger_write_unconfirmed` and the 10-minute halt do not exist.
 
@@ -602,7 +677,7 @@ After the ledger is opened and verified, before any new record (§12 step 2):
 
 | Today | After |
 |---|---|
-| writer reply 10 s → fatal `writer_response_timeout` (`global.rs:68`, `:2481-2491`) | a reader's wait ends in error; a flush attempt is watched by T8 (`flush_attempt_stall_ms`) |
+| writer reply 10 s → fatal `writer_response_timeout` (`global.rs:68`, `:2481-2491`) | a reader's wait ends in error; a flush attempt is watched by T8 (`flush_attempt_stall_ms`), and a write's caller waits until it is written or T8 judged it (done: the read AO-1, the write 0.12.193) |
 | I/O error terminal, writer thread exits (`global.rs:541-548`, `:2111-2119`) | roll back, store stays usable, read back, retry; exhausted → §9.2 |
 | ingress full → fatal `ingress_full` (`global.rs:2472-2474`) | three tiers and spilling; only the hard limit or a failing spill → §9.2 |
 | one failed append latches `lifecycle_append_failed`, every later request refused (`host/facts.rs:592-594`, `:621-624`, `:633-636`, `:650-652`; `host.rs:3029-3038`) | latch removed; business never sees a ledger error; the process stops by §9.2 |
@@ -614,12 +689,17 @@ After the ledger is opened and verified, before any new record (§12 step 2):
 | background threads mark fatal on a ledger error (`performance.rs:428-443`, `host.rs:3933-3951`, `monitor_control.rs:719-738`) | ledger write errors no longer reach them (AO-4) |
 
 Still fatal: integrity or format failure; `ledger_write_failed`; `ledger_dump_failed`;
-`ledger_dump_unsupported`; `ledger_tag_index_mismatch` (§11.5).
+`ledger_dump_unsupported`; `ledger_tag_index_mismatch` (§11.5). `ledger_writer_stuck` stops the
+Runtime too, as an error (§8.2).
 
-AO-1 built the writer reply row (a read's wait ends in `writer_response_timeout`, an error), the
-I/O error row (for the running Runtime's writer), the latch row (`lifecycle_append_failed` is
-gone) and the read half of the frame retention row (a read the writer did not answer in time is
-an error of the cleaner's round, recorded, and the next round reads again). The `ingress_full`
+AO-1 built the read half of the writer reply row (a read's wait ends in
+`writer_response_timeout`, an error); 0.12.193 built the write half: until then an append kept the
+reply limit, and the host took its timeout for a fatal failure though the record was written
+behind it. A host read whose failure is fatal by its own rule (a live settlement's after its
+commit) still keeps the limit and stays fatal. AO-1 also built the I/O error row (for the running
+Runtime's writer), the latch row (`lifecycle_append_failed` is gone) and the read half of the
+frame retention row (a read the writer did not answer in time is an error of the cleaner's round,
+recorded, and the next round reads again). The `ingress_full`
 and close-drain rows need AO-2's capture queue, the poison row AO-3's gates, the workbench and
 background-thread rows AO-4; the policy monitor row was AO-7's.
 
@@ -1332,18 +1412,21 @@ gate and probe counters.
 | T4 | flush lag | age of the oldest unflushed record | with T3 |
 | T5 | retries | flush thread counters | with T3 |
 | T7 | silent gate | store revisions against captured revisions | with T1 |
-| T8 | writer alive, attempt stalled | writer health; current attempt's start time; beyond `flush_attempt_stall_ms` → §9.1 | with T3 |
+| T8 | writer alive, attempt stalled, writer stuck | writer health; current attempt's start time, or what the writer has in hand and when it last moved; beyond `flush_attempt_stall_ms` → §9.1 | with T3 |
 
 T8 as built by AO-1: a probe thread starts with every writer that has a failure plan and looks
 at the attempt in progress every `health_probe_interval_ms`; the attempt's start is read from
 the plan's monotonic clock. It holds the writer's queue weakly, so once the writer has ended
-every later command fails at once as `writer_unavailable`.
+every later command fails at once as `writer_unavailable`. Since 0.12.193 it also looks at what
+the writer has in hand when no attempt is in progress (§9.1); it runs until the ledger's close
+begins, which has a bound of its own (`close_timeout_ms`).
 
 - A finding is the record `ledger.health_observed` (the ledger's own record) with the finding's
   code: `ledger_store_mismatch` (error, needs a person; key, both revisions, both value hashes;
   neither side is changed, once per source and stretch), `ledger_store_revision_skipped`,
   `ledger_capture_buffer_busy`, `ledger_capture_spilled`, `ledger_capture_buffer_overloaded`,
-  `ledger_flush_delayed`. Watermark, spill and lag findings are reported per segment: start when
+  `ledger_flush_delayed`; since 0.12.193 `ledger_wal_checkpoint_failed` and `ledger_wal_over_limit`,
+  per segment too (§15). Watermark, spill and lag findings are reported per segment: start when
   the activation line is crossed, end when the release line is crossed (with duration, count and
   bytes).
 - No finding writes nothing; status only shows "latest probe: `ledger_probe_done`".
@@ -1391,7 +1474,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `flush_batch_records_busy` | 2 048 | integer | records per batch at tier 1 and above | AO-2, v0.12.0 |
 | `write_attempts` | 5 | integer | attempts including the first | AO-1, v0.12.0 |
 | `write_retry_backoff_ms` | [0, 100, 250, 500, 1000] | list of ms | wait before each attempt | AO-1, v0.12.0 |
-| `flush_attempt_stall_ms` | 120 000 | ms | one attempt's stall limit (§9.1) | AO-1, v0.12.0 |
+| `flush_attempt_stall_ms` | 120 000 | ms | one attempt's stall limit, and since 0.12.193 that of anything else the writer has in hand and does not move (§9.1) | AO-1, v0.12.0 |
 | `flush_lag_warn_ms` | 5 000 | ms | T4 threshold; validated below #375's settle age at load | AO-8, 0.12.x |
 | `health_probe_interval_ms` | 1 000 | ms | T3, T4, T5, T8 period | AO-1 (T8), v0.12.0 |
 | `probe_interval_ms` | 60 000 | ms | T1, T2, T7 period | AO-8, 0.12.x |
@@ -1399,11 +1482,11 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `request_index_records` | 4 096 | integer | ring size of `request` rows (X3) | AO-2 (rows), AO-6 (read), v0.12.0 |
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
 | `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`; below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
-| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end; then `ledger_close_timeout` (#411 A51) | A51, 0.12.9 |
-| `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
+| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, and since 0.12.193, within the same wait, for the end of the log's background copy (§15); then `ledger_close_timeout` (#411 A51); since 0.12.193 also how long it waits, before the writer, for a probe at its dump (§8.2) | A51, 0.12.9 |
+| `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
-| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for one reply of the ledger writer (was a fixed 10 s); one that runs out is `writer_response_timeout`; `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
+| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for the ledger writer's reply to a read (was a fixed 10 s); one that runs out is `writer_response_timeout`; a write is waited for until it is written (§9.1, 0.12.193); `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
 | `open_verify_tail_records` | 4 096 | integer | how many of the newest records the start's ledger open and `ledger-maintenance verify` without flags read and authenticate; older records are authenticated when they are read, by `ledger-maintenance verify --full` and by the background re-check; `1..=1000000` (#422 LN-8, LEAN-L §3.7) | LN-8, 0.12.14 |
 | `scrub_rows_per_second` | 625 | integer | rows a second the background scrub reads and authenticates: a chunk starts no earlier than the one before plus its rows at this rate, about 40 minutes a pass at 1.5 million records (Alice's ruling 57); `1..=100000`, settable, read after each chunk (#422 LN-9) | LN-9, 0.12.14 |
 | `scrub_chunk_rows` | 256 | integer | rows of one scrub chunk, each chunk in a read transaction of its own; `1..=4096` (#422 LN-9) | LN-9, 0.12.14 |
@@ -1412,6 +1495,10 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `history_scan_rows` | 65 536 | integer | sequences one history statement of a view page (its selection and its runs' recovery context) spans at most, so a page its budget stops has always gone on; `1024..=1048576` (#422 LN-WS) | LN-WS, 0.12.15 |
 | `frame_query_steps_per_second` | 500 000 | integer | SQLite virtual-machine steps a second the frame cleaner's statements take: a statement starts no earlier than the one before plus its steps at this rate; `1000..=100000000`, settable, read after each statement (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
 | `frame_query_chunk_frames` | 256 | integer | frames of one statement L or K of the frame cleaner; `1..=4096`, read at start (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
+| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks, and from the writer's open to the first; a due check runs at the end of a pass, and one on a busy Runtime does not end (0.12.193 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
+| `wal_checkpoint_interval_ms` | 1 000 | ms | the time from one background copy of the write-ahead log into the database file to the next; no commit copies it; `100..=60000` | WAL-1227, 0.12.193 |
+| `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log above which the whole-file check gives its read snapshot back, and which `wal_over_limit_ms` watches; `16777216..=17179869184` | WAL-1227, 0.12.193 |
+| `wal_over_limit_ms` | 300 000 | ms | how long the log may stay longer than `wal_limit_bytes` before `ledger_wal_over_limit`; `1000..=86400000` | WAL-1227, 0.12.193 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1434,8 +1521,14 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   clock every `read_check_vm_steps` SQLite steps, so it ends within `read_budget_ms` and one check
   interval even when one SQLite step scans many rows, and an append behind it waits at most that
   plus its own flush. A close that passes its bound leaves the writer behind and
-  ends with `ledger_close_timeout` (`stage` the writer's command, `elapsed_ms`, `timeout_ms`), so
-  actingd ends and its watchdog starts it again.
+  ends with `ledger_close_timeout` (`stage` the writer's command, `elapsed_ms`, `timeout_ms`),
+  before any other failure of that close (§8.2), so
+  actingd ends (`ledger_failure`, exit 1) and its watchdog starts it again, within its budget. Since
+  0.12.193 T8 judges a stuck writer before that (§8.2), and the same holds for one stuck in a read,
+  in the wait for the shared connection or in the wait for a spill: actingd ends with
+  `ledger_writer_stuck`, exit 1, and its watchdog starts it again, within its budget. It does not
+  hold for one stuck in a write attempt: `ledger_write_failed`, exit 2, and the watchdog holds until
+  a person has seen to the disk or the file.
 - P0-LO (0.12.11, `actingd-config` revision 10): the start's ledger open (§12 step 1) runs under
   `open_timeout_ms`, in whole seconds rounded up, instead of a fixed 120 s; the frame retention
   recovery right after the open takes the same deadline afresh, and the offline
@@ -1462,7 +1555,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   decoded rows. The checks an append makes look up the store's indexes and the records its batch
   has staged: the event id (`event_id` unique index), a task fact's run (`run_id` link), the
   scheduled-settlement continuation's chain (the decision's dispatch and execution records by
-  their payload's decision, then `run_id`, `lease_id` and `instance_id` links), retention's sources
+  their payload's decision, from its dispatch intent on since 0.12.193, then `run_id`, `lease_id`
+  and `instance_id` links), retention's sources
   by position and its Lab relation from the view and link indexes. A refused batch drops its
   staged records with nothing to rebuild; every refusal of a batch write ends the writer (§9.2).
   The open still read every record until LN-8 and kept only the retention state.
@@ -1484,7 +1578,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   No key is added.
 - #422 LN-TUNE (the release after v0.12.12, `actingd-config` revision 12):
   `writer_reply_timeout_ms` is the wait of every caller of the writer, its replay pages and the
-  confirmations of deferred appends included; it was the ledger's fixed 10 s. It is read when the
+  confirmations of deferred appends included; it was the ledger's fixed 10 s. Since 0.12.193 it is
+  not the wait for a write, nor for a read of a start (§9.1). It is read when the
   ledger opens (`false`); the section's check refuses a `read_budget_ms` not below it, as A51's
   check did against the fixed 10 s. A paged history read with a limit asks the store for no more
   rows than it can still return (at most `history_page_rows`), so each row is read and
@@ -1516,6 +1611,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   `history_page_rows` is the rows of their pages too. A link-set page picks its rows in each link
   dimension's own index, ordered and limited there, so its work does not grow with the linked
   records after it (ledger-store.md, "Open, ownership and append durability"). No key is added.
+  Since 0.12.193 one read is not held to it: the read of every owner record, which an open makes
+  only when it cannot bound its owner read (`ledger_open owner_read=full`, same section); the time
+  it takes is not counted, so such an open can take longer than `open_timeout_ms`.
 - #422 P32 A-1 (since 0.12.26): a history page with an equality on a per-run link (every link
   but the instance, whose index drives the statement since #419 DIAG-RUN) is ordered by the link
   row's sequence, which that index gives, so the statement stops at the page's limit; ordered by
@@ -1532,8 +1630,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   then reads the rows `1..=head` in chunks of `scrub_chunk_rows`, each chunk in a read transaction
   of its own, authenticates every row on its own as a history read does (decode, stored sequence,
   hash, keyed tag, predecessor link chained across chunks, link and artifact rows; event ids unique
-  within a chunk, across chunks by the `event_id` unique index), checks that the last row's hash is
-  the head hash, and ends with the whole-file `PRAGMA quick_check(1)` on its connection. A chunk
+  within a chunk, across chunks by the `event_id` unique index), and checks that the last row's
+  hash is the head hash. (Until 0.12.193 every pass then ended with the whole-file
+  `PRAGMA quick_check(1)`; the 0.12.193 bullet below says when it runs now.) A chunk
   starts no earlier than the one before plus its rows at `scrub_rows_per_second`, whose value in
   effect it reads after each chunk (an instruction changes it); a pass starts at most once every
   `scrub_pass_interval_ms`, the first when the writer opens. A finding is the failure the full
@@ -1550,9 +1649,74 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   and the host's health check (`GlobalLedger::scrub_finding`) latches it as a Global failure
   ([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"), so the Runtime stops with the code
   a start gave for the same damage before LN-8. The scrub keeps nothing that grows with the
-  ledger, and writes no record and no daemon line; the pass-end line `ledger_scrub_pass` of the
-  LEAN-L model §3.8 is not added. At 1.5 million records a pass reads for about 2 400 s at the
-  default rate, then runs `quick_check` once over the file.
+  ledger, and writes no record and no daemon line but the one of a whole-file check it stopped
+  (below); the pass-end line `ledger_scrub_pass` of the LEAN-L model §3.8 is not added. At 1.5
+  million records a pass reads for about 2 400 s at the default rate.
+- 0.12.193 (the production stop of 2026-12-27, register §1.574; `actingd-config` revision 69): no
+  commit pays for a long read. SQLite copies the write-ahead log into the database file after a
+  commit, on the connection that committed, as far as no reader's snapshot holds it. The whole-file
+  check held one snapshot for 41 minutes at the end of a scrub pass, the log grew to about 16 GiB,
+  and the first commit after it copied all of that: 21 s, with the appends behind it waiting.
+  - **The whole-file check has its own pace.** The scrub runs `PRAGMA quick_check(1)` on the pass's
+    connection at the end of the first pass that ends at least `scrub_whole_file_check_interval_ms`
+    after the writer opened, and then after the last one that ran to its end began. The interval is
+    the process's: a Runtime that never runs that long never runs the check. While it runs it looks
+    at the log's length, every 1 000 pages or SQLite steps; a log longer than `wal_limit_bytes` ends
+    it, which gives its snapshot back. That is no finding and no error:
+    `ledger_whole_file_check_stopped` (info; `limit_bytes`, `elapsed_ms`, and `actual_bytes`, the
+    log's length, left out when it could not be read) goes to the daemon's log, and the check starts
+    anew at the end of the next pass. A file that does not check is `state_database_corrupt` and
+    stops the Runtime, as before. The rows are read and checked as before.
+  - **A busy Runtime does not finish that check**, whatever the interval says. On the ledger of
+    2026-12-27 a pass takes more than nine hours, so the first check is due only after some 29 hours
+    without a restart; it needs about 41 minutes, and at that day's rate of writing the log passes
+    1 GiB in under three. Each attempt then ends in `ledger_whole_file_check_stopped`, and nothing
+    says how long no check has ended. The scrub's own reads still find damage in the records; what
+    only this check reads (the structure of the tables and indexes, the State store's tables) is
+    checked by `ledger-maintenance verify --full` on a stopped Runtime, and by nothing else, until
+    the check's schedule and limit are reworked.
+  - **The log is copied in the background.** The Runtime's writer has a thread and a read-write
+    connection of its own for it (`wal_checkpoint.rs`). Before the writer's store opens, and so
+    before the open's first commit, the commits on the shared connection, the ledger's and the State
+    store's, stop copying (`RuntimeDatabase::set_commit_checkpoint`), and every
+    `wal_checkpoint_interval_ms` the thread runs SQLite's passive checkpoint, which waits for no
+    reader and no writer and makes neither wait. A round repeats it until nothing was added since
+    the copy before, at most eight times, so that the next commit starts the log again from its
+    beginning. A log a reader holds is copied up to that reader's snapshot, and the rest in the
+    first round after it, however long that takes.
+  - **A start over a log that was left** (the process before it did not close). SQLite recovers the
+    log when the first connection reads the database: it reads the whole log once to index it, copies
+    none of it, and counts all of it as waiting. That is one sequential read of the log's file (by
+    estimate a second or two for each GiB; not measured), once for the format check and once for the
+    start's own open; both come before the ledger's open and its `open_timeout_ms`, inside the
+    watchdog's `watchdog.start_window_ms`. The copy itself is the first round's, beside the start: no
+    commit of the start makes it.
+  - **What a commit guarantees does not change.** It returns once its pages are in the log, synced
+    by its durability class (§8.1); the copy was never part of that. The background copy syncs the
+    log before it copies and the database file after it, as a commit's own copy did.
+  - **Nothing stays uncopied unsaid.** A round that fails starts a stretch of
+    `ledger_wal_checkpoint_failed` (error, its cause linked; `segment_edge` `started`), and the first
+    copy that goes through ends it (`ended`, `elapsed_ms`); each round tries again, on a new
+    connection. A log longer than `wal_limit_bytes` for `wal_over_limit_ms`, unless it is copied
+    whole and no commit touches it, starts a stretch of `ledger_wal_over_limit` (error;
+    `limit_bytes`, `actual_bytes`, `elapsed_ms`), which ends when it no longer is. In between it is
+    said again, without `segment_edge`, each time the log is at least twice as long as when it was
+    last said. Each is a record `ledger.health_observed` (§14.1) and a line of the daemon's log
+    (`GlobalLedger::take_storage_reports`); nothing is latched. A thread that does not start leaves
+    the commits copying as SQLite does by default, and one that ends in a panic gives the copying
+    back to them; both are said as `ledger_wal_checkpoint_failed`.
+  - **The close.** The thread ends after the writer, so the close's own commits copy nothing; it is
+    interrupted at its next page, and the shared connection copies at its commits again. The last
+    connection to close copies what is left and removes the log, as before. The interrupt does not
+    end a read, a write or a sync the disk does not answer, so the close waits for the thread at most
+    what the writer, and a dump not done before it, left of their wait of `close_timeout_ms` (§8.2);
+    then it leaves the thread behind, says so with one line of
+    the daemon's log (`ledger_close_timeout`, its `stage` `ledger_wal_checkpoint`) and goes on. That
+    fails no close: every record is in the log, which stays for the next start to copy. An open that
+    fails ends the thread within the same bound.
+  - The log's file is not cut back while the Runtime runs: it is written again from its beginning,
+    and its length on disk is its largest use so far. An offline writer, and a writer without a
+    scrub, copy at their commits as before.
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -1726,7 +1890,8 @@ unchanged). Nothing emits them before the slice named.
 | Code | Category | Needs a person | Values (required; optional) | Slice |
 |---|---|---|---|---|
 | `ledger_write_retried` | warning | no | `attempts`; `io_kind`, `elapsed_ms` | AO-1 |
-| `ledger_write_failed` | fatal | yes | `attempts`; `io_kind`, `io_op`, `timeout_ms`, `path` (the dump file) | AO-1 |
+| `ledger_write_failed` | fatal | yes | `attempts`; `io_kind`, `io_op`, `timeout_ms`, `stage`, `elapsed_ms`, `path` (the dump file) | AO-1 |
+| `ledger_writer_stuck` | error | no | `timeout_ms`, `stage`, `elapsed_ms`; `path` (the dump file) | incident 12-27, 0.12.193 |
 | `ledger_dump_imported` | info | no | `count`, `duplicate_count`, `dump_sealed`; `dump_sha256` | AO-1 |
 | `ledger_dump_incomplete` | warning | no | `gap_start_unix_ms`, `gap_end_unix_ms`; `count` | AO-1 |
 | `ledger_dump_invalid` | error | yes | `gap_start_unix_ms`, `gap_end_unix_ms`, `kept_path`; `count` | AO-1 |
@@ -1746,12 +1911,17 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_tagged_state_loaded` | info | no | `count`, `elapsed_ms`; `event_count`, `source_counts` | AO-6 |
 | `ledger_tagged_entries_dropped` | info | no | `count` | AO-6 |
 | `ledger_tag_index_mismatch` | fatal | yes | `fact_key`; `event_id`, `expected_sha256`, `actual_sha256` | AO-6 |
+| `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
+| `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
+| `ledger_whole_file_check_stopped` | info (daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes` | 0.12.193 (§15) |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the
   other (§14.1).
-- `ledger_write_failed` sets `timeout_ms` (the configured `flush_attempt_stall_ms`) when an
-  attempt stalled; `io_kind` is the last I/O failure's kind when there was one.
+- `ledger_write_failed` sets `timeout_ms` (the configured `flush_attempt_stall_ms`), `stage` and
+  `elapsed_ms` when T8 found a write attempt stuck (the last two since 0.12.193); `io_kind` is the
+  last I/O failure's kind when there was one. A writer T8 found stuck in anything else is
+  `ledger_writer_stuck`, with the same three.
 - New keys (catalog `keys`, mirrored in `outcome/keys.rs`): `duplicate_count`, `dump_sealed`,
   `dump_sha256`, `dump_version`, `gap_start_unix_ms`, `gap_end_unix_ms`, `ledger_source`
   (vocabulary `ledger_source`), `source_lineage`, `source_revision`, `expected_revision`,

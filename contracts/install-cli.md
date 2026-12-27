@@ -3040,6 +3040,10 @@ evaluated at `rollback plan`, again at apply under the writer lock, by `status
    `ledger_opened` daemon line reports (`sql_read_ms`, `verify_ms`, `material_ms`, `restore_ms`,
    `meta_ms`, `tail_ms`, `index_ms`, `import_ms`; a phase a build before LN-8 does not report
    counts 0), unscaled. It must be at most the deadline minus `install.rollback.open_margin_ms`.
+   Since 0.12.193 an open that reads every owner record of the history is not stopped at the
+   deadline ([ledger-store.md](ledger-store.md), "Open, ownership and append durability"), and
+   its phases report the whole time: a last open past that limit fails the part, although the
+   target would open the root again.
    The start logs (`actingd-<ms>.log` in the root, `<root>\watchdog\` and the console's log
    folder; `<ms>` the start, else the log's modified time, read from the file itself and not
    from its directory entry, which NTFS can leave stale while another process holds the log

@@ -3171,7 +3171,7 @@
     },
     "idle_hold": {
       "type": "vocab:idle_hold",
-      "description": "What held an instance whose idle action rests it (return_home, or auto that can only rest) from a rest it had been free long enough for, on instance_idle_rest_withheld: one word for each way the idle check decides no rest (Workflow #526 rest withheld, contracts/runtime-config.md \"The idle section\", since 0.12.181)."
+      "description": "What held an instance whose idle action rests it (return_home, or auto that can only rest) from a rest it had been free long enough for, on instance_idle_rest_withheld: one word for each way the idle check decides no rest (Workflow #526 rest withheld, contracts/runtime-config.md \"The idle section\", since 0.12.181); and what left a device as it was that was to move to the member it is told to rest on, or kept the member a failed move had stopped from being started again, on instance_idle_rest_here_not_back too (Workflow #526 rest here, contracts/device-group.md \"The member the device rests on\", since 0.12.193)."
     },
     "idle_hold_alias": {
       "type": "name",
@@ -12692,7 +12692,7 @@
       }
     },
     "idle_hold": {
-      "description": "The idle_hold on instance_idle_rest_withheld names the first thing the idle check found keeping an instance from its rest at home, once it had been free for at least idle.return_home_min_gap_ms. It covers only an idle action that can do no more than rest there (return_home, or auto without a startup package); a withheld close or stop has its own codes. idle_hold_alias, when present, names the member of a device group of several that the word is about.",
+      "description": "The idle_hold on instance_idle_rest_withheld names the first thing the idle check found keeping an instance from its rest at home, once it had been free for at least idle.return_home_min_gap_ms. It covers only an idle action that can do no more than rest there (return_home, or auto without a startup package); a withheld close or stop has its own codes. idle_hold_alias, when present, names the member of a device group of several that the word is about. With operation run_idle_action it names what left a device as it was that was to move to the member it is told to rest on (idle.rest_device_here), whatever that member's idle action: outside_in_front, other_in_front, front_unknown or handset_unready; other_in_front also of the member a failed move had stopped, which was to be started again and was in front already. On instance_idle_rest_here_not_back it names what kept that start from being tried: paused, player_held, person_wait, fenced or blackout with the member it is about, handset_unready, other_in_front (the member work put in front meanwhile) or front_unknown (the device was acted on meanwhile and tells nothing in front).",
       "review": "settled",
       "source": {
         "file": "crates/runtime-host/src/codes.rs",
@@ -12706,7 +12706,7 @@
           "description": "Meant for a player's hold of the instance or of a member of its device group (idle_hold_alias). This version has no way to take a player hold, both of its requests being refused as not implemented, so the word does not appear."
         },
         "person_wait": {
-          "description": "An application page that only a person can deal with holds the instance or another member of its device, and no scheduling pause does. The record does not say which member waits; a resume of that member with person_dealt_with ends the wait."
+          "description": "An application page that only a person can deal with holds the instance or another member of its device, and no scheduling pause does. The record does not say which member waits, but on instance_idle_rest_here_not_back idle_hold_alias is that member; a resume of it with person_dealt_with ends the wait."
         },
         "fenced": {
           "description": "A resource fence that no recovery ladder is working on holds the instance itself (no idle_hold_alias), or, for the member in front of a device group of several, a member of the device is fenced in any stage (idle_hold_alias names the first, possibly this one). A preparation of the fenced member that passes its self-check lifts the fence."
@@ -12721,7 +12721,7 @@
           "description": "Device group of several only: the Runtime does not know which member's application is in front, for example since its start, since a switch read the front and failed before its stops were done, since a stop, launch or restart command on the member in front failed, or since a pause ended on a front that was down. A front the Runtime itself left down has nothing to rest and gives no record."
         },
         "other_in_front": {
-          "description": "Device group of several only: another member (idle_hold_alias) is known to be in front and its own idle action rests nothing. The device rests only through its member in front, so the record stands under the first member in id order whose action is return_home."
+          "description": "Device group of several only: another member (idle_hold_alias) is known to be in front and its own idle action rests nothing. The device rests only through its member in front, so the record stands under the first member in id order whose action is return_home. With operation run_idle_action the device showed another member (idle_hold_alias) than the one the Runtime held in front, so somebody opened it; it may be the member the device was to move to itself."
         },
         "no_plan": {
           "description": "No policy evaluation has completed since the Runtime started, so no plan says when work is due. On a device group of several idle_hold_alias is only the first member read, not one at fault."
@@ -12745,13 +12745,16 @@
           "description": "The instance is a handset whose idle action is auto and which has no startup package. Only return_home rests a handset, so auto takes no step on it. This is found before every other hold, so the record says nothing about pauses, plans or due work."
         },
         "handset_unready": {
-          "description": "A handset under return_home gave up this idle stretch because it could not rest when the rest was decided or on the rest's key: unbound, a device-link or device-state hold, a stored self-check not passed, a fence, or an Android screen not known to be awake. It still applies after the handset recovers, until work starts a new stretch."
+          "description": "A handset under return_home gave up this idle stretch because it could not rest when the rest was decided or on the rest's key: unbound, a device-link or device-state hold, a stored self-check not passed, a fence, or an Android screen not known to be awake. It still applies after the handset recovers, until work starts a new stretch. With operation run_idle_action the screen read dark or locked right before a device was to move to the member it is told to rest on; recorded once until the device is used again, however often the move is tried."
         },
         "failed_stop_hold": {
           "description": "The backoff after a failed idle stop of the instance's emulator still runs, and it holds back a rest too. That stop was made under earlier settings that allowed stops, since the present idle action never stops an emulator; instance_idle_held_after_failed_stop carries the end of the hold."
         },
         "abandoned_on_key": {
           "description": "Unlike with every other word, this check did decide a rest. An earlier rest of the same idle stretch had been given up when its claim got the key, for example because a pause, a blackout or a queued request had come, the plan no longer left the gap, or the device's member in front had changed. The record does not say how the new rest ended."
+        },
+        "outside_in_front": {
+          "description": "Only with operation run_idle_action, of the member a device is told to rest on (idle.rest_device_here): the device showed an application of none of its members, or its home screen, so somebody may be using it. No application was stopped or started, and the device stays as it is until its next work."
         }
       }
     },

@@ -12,38 +12,72 @@
 //! begins with. The read is then a suffix of the history that begins where an owner took over,
 //! with the owner record right before it (the owner that ended there). When a start still closes
 //! the scopes of that ended owner, or it is the owner before the latest one, it is read back the
-//! same way, from its last record to its first, and so on. Reading an owner back never passes the
-//! second start before the place it starts from: an owner's records begin only once its own
-//! start opened the ledger.
+//! same way, from its last record to its first, and so on. So is it when an owner further back is
+//! retained and the block just read holds an import or a scope close of it: starts that failed one
+//! after the other each went on with the closes of the same owner.
 //!
 //! Applied in ledger order, the suffix gives each owner whose records all lie in it the state the
 //! whole history gives it: its epochs, end and reopening, its import, the closes of its scopes and
 //! their writer, its quiescences, and through its epochs its scope sources and releases. Each
-//! retained owner (`retained_owners`) is such an owner when its first block in the suffix holds a
-//! start record: no record of it precedes that start's own records. A retained owner the read
-//! cannot place so (an owner in no start's epoch, as a start that stopped before it wrote its
-//! start record leaves) makes the open read every owner record, as before, and say so
+//! retained owner (`retained_owners`) is such an owner when its first record in the suffix is its
+//! first in the history, which one of two things shows (`placed`):
+//! - its first block in the suffix holds a start record: no record of it precedes that start's own
+//!   records;
+//! - that record is the first its writer captured (capture number 1; the numbers count from 1 for
+//!   each writer that opens). Every owner record of a start passes the capture queue but its
+//!   prior-epoch facts, which follow one that did, so the owner has no earlier record. This places
+//!   the owner of a start that failed before it wrote its start record: its first record is its
+//!   capacity sample.
+//!
+//! A retained owner the read cannot place so (records of it a later start imported from a dump,
+//! after another start's, without either) makes the open read every owner record and say so
 //! (`LedgerOpenTiming::owner_read_full`, which actingd prints as one stdout line).
 //!
 //! A ledger dump an earlier run left (at the dump path or the fallback path) makes the open read
 //! every owner record too, and say so: the open imports the dump after this read, and the owner
 //! the dump names may precede the bounded read (review F2). Dumps follow only a failed write, so
 //! this costs one full read on those starts.
+//!
+//! The read of every owner record is not held to the open's deadline: its work grows with the
+//! history, so a deadline of fixed length would in time refuse every start that needs it. It ends
+//! with the history, a page at a time, and the time it took is given back to the open's reads
+//! after it ([`OwnerRead::beyond_deadline`]). It says so as it starts and again as it goes on
+//! ([`LedgerOwnerReadLine`]), so that a long one is told from an open that stands still.
 
 use super::open::OWNER_TYPES;
 use super::*;
-use crate::global::history::HistorySelection;
+use crate::global::LedgerOwnerReadReport;
+use crate::global::history::{HistorySelection, read_clock};
 use crate::global::storage::{DurableStorage, EventStore};
-use actingcommand_contract::EventQuery;
-use std::time::Instant;
+use actingcommand_contract::{EventQuery, PriorEpochCloseFact};
+use std::time::{Duration, Instant};
+
+/// The capture number of the first record a writer captures (`contracts/ledger-observer.md` §8.1).
+const FIRST_CAPTURE: u64 = 1;
+
+/// The least time between two lines of the read of every owner record; it is looked at after each
+/// page, so a read that says nothing for much longer waits for one page.
+const OWNER_READ_LINE_EVERY: Duration = Duration::from_secs(30);
 
 /// The owner records the open reads, in ledger order, and why they are every owner record of the
-/// history: the bounded read could not place an owner (a retained owner whose first block holds
-/// no start record, an owner block that reaches past the start before its own, or no owner record
-/// after the start before the latest one), or a dump was present.
+/// history: the bounded read could not place an owner (`RetentionIndex::placed`), found no owner
+/// record after the start before the latest one, or a dump was present.
 pub(super) struct OwnerRead {
     pub(super) records: Vec<PersistedEvent>,
     pub(super) full: Option<OwnerReadFull>,
+    /// How long the read of every owner record took, which the open's deadline does not count.
+    pub(super) beyond_deadline: Duration,
+}
+
+impl OwnerRead {
+    /// A read the open's deadline held.
+    fn within_deadline(records: Vec<PersistedEvent>) -> Self {
+        Self {
+            records,
+            full: None,
+            beyond_deadline: Duration::ZERO,
+        }
+    }
 }
 
 /// One owner's block read back from a sequence: its owner records before that sequence, in
@@ -54,8 +88,8 @@ struct Block {
 }
 
 impl RetentionIndex {
-    /// #422 LN-7c O: why the open read every owner record (it could not place a retained owner
-    /// in a start's epoch, or a dump was present), `None` when it did not.
+    /// #422 LN-7c O: why the open read every owner record (it could not place a retained owner,
+    /// or a dump was present), `None` when it did not.
     pub(in crate::global) fn owner_read_full(&self) -> Option<OwnerReadFull> {
         self.owner_read_full
     }
@@ -69,137 +103,195 @@ impl RetentionIndex {
         index
     }
 
-    /// Whether the first block of `owner` (from its first change to the next change) holds one
-    /// of `starts`.
-    fn first_block_holds_start(&self, owner: OwnerEpoch, starts: &[u64]) -> bool {
+    /// Whether one of the records this index was built of names `owner`.
+    fn names(&self, owner: OwnerEpoch) -> bool {
+        self.owner_epochs.values().any(|epoch| *epoch == owner)
+    }
+
+    /// Whether the first of `records` (owner records this index was built of, in ledger order)
+    /// that names `owner` is its first in the whole history: its first block here (from its first
+    /// change to the next change) holds one of `starts`, or that record is the first its writer
+    /// captured (the module comment).
+    fn placed(&self, owner: OwnerEpoch, records: &[PersistedEvent], starts: &[u64]) -> bool {
         let mut changes = self.owner_epochs.iter();
         let Some((first, _)) = changes.find(|(_, epoch)| **epoch == owner) else {
             return false;
         };
         let end = changes.next().map_or(u64::MAX, |(next, _)| *next);
         starts.iter().any(|start| first < start && *start < end)
+            || records
+                .binary_search_by_key(first, PersistedEvent::sequence)
+                .ok()
+                .and_then(|at| records[at].capture())
+                .is_some_and(|capture| capture.capture_seq == FIRST_CAPTURE)
     }
+}
+
+/// The prior owners of which the first block of `records` (owner records in ledger order), the
+/// one of `owner`, holds an import or a scope close.
+fn closed_in_first_block(records: &[PersistedEvent], owner: OwnerEpoch) -> BTreeSet<OwnerEpoch> {
+    records
+        .iter()
+        .take_while(|event| recorded_owner(*event) == Some(owner))
+        .filter_map(super::prior_epoch::fact)
+        .map(|fact| match fact {
+            PriorEpochCloseFact::OwnerImported(import) => import.evidence.subject,
+            PriorEpochCloseFact::ScopeClosed(close) => close.subject.owner,
+        })
+        .collect()
 }
 
 impl<B: DurableStorage> EventStore<B> {
     /// #422 LN-7c O: the owner records of the open (the module comment): those of the two latest
-    /// owner epochs and of each older owner a start may still close, or, when a retained owner is
-    /// in no start's epoch or `dump_present` (a dump this open imports), every owner record.
+    /// owner epochs and of each older owner a start may still close, or, when a retained owner
+    /// cannot be placed or `dump_present` (a dump this open imports), every owner record.
     /// `starts` are the sequences of the starts (`runtime.started`, `runtime.takeover`) in ledger
-    /// order. Every read stops at `deadline`.
+    /// order. The bounded read stops at `deadline`; the read of every owner record does not, and
+    /// says to `report` how it goes.
     pub(super) fn owner_records(
         &self,
         starts: &[u64],
         dump_present: bool,
         deadline: Option<Instant>,
+        report: Option<&LedgerOwnerReadReport>,
     ) -> GlobalLedgerResult<OwnerRead> {
         let head = self.backend.head();
         #[cfg(test)]
         if FULL_OWNER_READ.with(std::cell::Cell::get) {
-            return Ok(OwnerRead {
-                records: self.owner_range(1, head, deadline)?,
-                full: None,
-            });
+            return Ok(OwnerRead::within_deadline(
+                self.owner_range(1, head, deadline)?,
+            ));
         }
         // Without a start before the latest one, the window is the whole history.
         let Some(after) = starts.len().checked_sub(2).map(|index| starts[index]) else {
-            return Ok(OwnerRead {
-                records: self.owner_range(1, head, deadline)?,
-                full: None,
-            });
+            return Ok(OwnerRead::within_deadline(
+                self.owner_range(1, head, deadline)?,
+            ));
         };
         // Review F2: the dump's owner may precede the bounded read.
         if dump_present {
-            return Ok(OwnerRead {
-                records: self.owner_range(1, head, deadline)?,
-                full: Some(OwnerReadFull::DumpPresent),
-            });
+            return self.every_owner_record(OwnerReadFull::DumpPresent, report);
         }
         let mut from = after.saturating_add(1);
         let mut records = self.owner_range(from, head, deadline)?;
         let mut owner = records.first().and_then(recorded_owner);
         while let Some(current) = owner {
-            let Some(block) = self.owner_block(current, from, starts, deadline)? else {
-                break;
-            };
-            from = block.records.first().map_or(from, PersistedEvent::sequence);
+            let block = self.owner_block(current, from, deadline)?;
             let mut suffix = block.records;
             suffix.append(&mut records);
             records = suffix;
-            let index = RetentionIndex::owners_of(block.before.iter().chain(&records));
+            let Some(before) = block.before else {
+                // The history begins with this block: these are its owner records, every one.
+                return Ok(OwnerRead::within_deadline(records));
+            };
+            let index = RetentionIndex::owners_of(std::iter::once(&before).chain(&records));
             let retained = index.retained_owners();
-            let ended = block.before.as_ref().and_then(recorded_owner);
-            if let Some(ended) = ended.filter(|ended| retained.contains(ended)) {
+            let ended = recorded_owner(&before);
+            // The retained owners further back than `before`: a start went on with the closes of
+            // each, which the failed start before it had begun.
+            let further = retained
+                .iter()
+                .filter(|kept| !index.names(**kept))
+                .copied()
+                .collect::<BTreeSet<_>>();
+            if ended.is_some_and(|ended| retained.contains(&ended))
+                || !further.is_empty()
+                    && further.is_subset(&closed_in_first_block(&records, current))
+            {
                 // A start may still close the scopes of the owner the suffix's first one ended,
-                // or it is the owner before the latest: its block is read back too.
-                from = block
-                    .before
-                    .as_ref()
-                    .map_or(from, |before| before.sequence().saturating_add(1));
-                owner = Some(ended);
+                // or it is the owner before the latest, or it stands between the suffix and a
+                // retained owner: its block is read back too.
+                from = before.sequence().saturating_add(1);
+                owner = ended;
                 continue;
             }
             if retained
                 .iter()
-                .all(|kept| index.first_block_holds_start(*kept, starts))
+                .all(|kept| index.placed(*kept, &records, starts))
             {
-                if let Some(before) = block.before {
-                    records.insert(0, before);
-                }
-                return Ok(OwnerRead {
-                    records,
-                    full: None,
+                records.insert(0, before);
+                return Ok(OwnerRead::within_deadline(records));
+            }
+            break;
+        }
+        self.every_owner_record(OwnerReadFull::OwnerInNoStartEpoch, report)
+    }
+
+    /// Every owner record of the history, read for `reason`: to the history's end however long
+    /// it takes, and how long it took (the module comment). `report` hears that it starts, then
+    /// how far it is, a line each [`OWNER_READ_LINE_EVERY`] at most.
+    fn every_owner_record(
+        &self,
+        reason: OwnerReadFull,
+        report: Option<&LedgerOwnerReadReport>,
+    ) -> GlobalLedgerResult<OwnerRead> {
+        let head = self.backend.head();
+        let say = |through: Option<u64>| {
+            if let Some(report) = report {
+                report(&LedgerOwnerReadLine {
+                    reason,
+                    through,
+                    head,
                 });
             }
-            owner = None;
-        }
+        };
+        let started = read_clock();
+        say(None);
+        #[cfg(test)]
+        crate::global::history::set_read_clock_ahead_for_test(
+            FULL_READ_TAKES.with(std::cell::Cell::get),
+        );
+        let mut said = started;
+        let records = self.owner_pages(1, head, None, |through| {
+            let now = read_clock();
+            if now.saturating_duration_since(said) >= OWNER_READ_LINE_EVERY {
+                said = now;
+                say(Some(through));
+            }
+        })?;
         Ok(OwnerRead {
-            records: self.owner_range(1, head, deadline)?,
-            full: Some(OwnerReadFull::OwnerInNoStartEpoch),
+            records,
+            full: Some(reason),
+            beyond_deadline: read_clock().saturating_duration_since(started),
         })
     }
 
     /// The block of `owner` that ends right before `from`, read back a chunk at a time, each a
     /// forward read of the type index: the first chunk the `ledger_observer.history_page_rows`
     /// sequences before `from`, each next chunk twice as many. The block ends at the first owner
-    /// record of another owner; it reads back no further than the second start before `from` (the
-    /// start before the owner's own one), and reaching it is `None`: the owner is in no start's
-    /// epoch. Without a second start before `from` it may reach the history's start.
+    /// record of another owner, or at the history's start.
     fn owner_block(
         &self,
         owner: OwnerEpoch,
         from: u64,
-        starts: &[u64],
         deadline: Option<Instant>,
-    ) -> GlobalLedgerResult<Option<Block>> {
-        let under = starts.partition_point(|start| *start < from);
-        let floor = under.checked_sub(2).map_or(1, |index| starts[index]);
+    ) -> GlobalLedgerResult<Block> {
         let mut span = u64::try_from(self.history_page_rows)
             .unwrap_or(u64::MAX)
             .max(1);
         let mut chunks = Vec::new();
         let mut through = from;
-        while through > floor {
-            let lo = through.saturating_sub(span).max(floor);
+        while through > 1 {
+            let lo = through.saturating_sub(span).max(1);
             let mut chunk = self.owner_range(lo, through - 1, deadline)?;
             if let Some(position) = chunk
                 .iter()
                 .rposition(|event| recorded_owner(event) != Some(owner))
             {
                 chunks.push(chunk.split_off(position + 1));
-                return Ok(Some(Block {
+                return Ok(Block {
                     records: chunks.into_iter().rev().flatten().collect(),
                     before: chunk.pop(),
-                }));
+                });
             }
             chunks.push(chunk);
             through = lo;
             span = span.saturating_mul(2);
         }
-        Ok((floor == 1).then(|| Block {
+        Ok(Block {
             records: chunks.into_iter().rev().flatten().collect(),
             before: None,
-        }))
+        })
     }
 
     /// The owner records (`OWNER_TYPES` records that name an owner) from `from` through
@@ -210,16 +302,29 @@ impl<B: DurableStorage> EventStore<B> {
         through: u64,
         deadline: Option<Instant>,
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
+        self.owner_pages(from, through, deadline, |_| {})
+    }
+
+    /// [`Self::owner_range`], telling `going_on` the last sequence of each full page once it is
+    /// read.
+    fn owner_pages(
+        &self,
+        from: u64,
+        through: u64,
+        deadline: Option<Instant>,
+        going_on: impl FnMut(u64),
+    ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
         let query = EventQuery {
             event_types: OWNER_TYPES.to_vec(),
             from_sequence: Some(from),
             to_sequence: Some(through),
             ..EventQuery::default()
         };
-        self.history_until(deadline)
-            .select_where(&HistorySelection::of(&query), |event| {
-                recorded_owner(event).is_some()
-            })
+        self.history_until(deadline).select_where(
+            &HistorySelection::of(&query),
+            |event| recorded_owner(event).is_some(),
+            going_on,
+        )
     }
 }
 
@@ -227,6 +332,10 @@ impl<B: DurableStorage> EventStore<B> {
 thread_local! {
     /// Tests: the opens on this thread read every owner record, as before LN-7c O.
     static FULL_OWNER_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: how much time passes on this thread's `read_clock` while an open reads every owner
+    /// record because it cannot bound its read.
+    static FULL_READ_TAKES: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::ZERO) };
     /// Tests: the owner state of the latest open on this thread, and whether it read every owner
     /// record.
     static OPENED: std::cell::RefCell<Option<(OwnerState, bool)>> =
@@ -238,6 +347,14 @@ thread_local! {
 #[cfg(test)]
 pub(in crate::global) fn read_every_owner_record_for_test(every: bool) {
     FULL_OWNER_READ.with(|cell| cell.set(every));
+}
+
+/// Tests: from now on the read of every owner record of an open on this thread that cannot bound
+/// its read takes `takes` longer, without a wait; `Duration::ZERO` restores the wall clock.
+#[cfg(test)]
+pub(in crate::global) fn full_owner_read_takes_for_test(takes: Duration) {
+    crate::global::history::set_read_clock_ahead_for_test(Duration::ZERO);
+    FULL_READ_TAKES.with(|cell| cell.set(takes));
 }
 
 /// Tests: the owner state of the latest open on this thread, and whether it read every owner

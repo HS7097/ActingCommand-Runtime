@@ -1919,7 +1919,10 @@ impl HostShared {
         }
         // Workflow #383 AO-1: no latch refuses the later appends; a write the ledger gave up on
         // stops the Runtime by its dump (`contracts/ledger-observer.md` §9.2). #422 LN-WS (R4):
-        // the failure keeps the ledger's code as its cause (`writer_response_timeout`, ...).
+        // the failure keeps the ledger's code as its cause. Incident 12-27 (§9.5): a slow writer is
+        // no failure: the append waited until the record was written, under this gate, and what
+        // fails here is a writer that gave up, was found stalled or ended (`ledger_write_failed`,
+        // `writer_unavailable`), or a record it refused.
         let event = appended
             .map_err(|error| ledger_error_caused_by(HostLocation::AppendRuntimeEvent, &error))?;
         // Workflow #383 AO-7: the record is committed; its wake, if any, reaches the driver

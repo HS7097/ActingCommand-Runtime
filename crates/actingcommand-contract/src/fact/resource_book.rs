@@ -224,7 +224,8 @@ pub struct ResourceBookRow {
     /// When that reading was observed.
     pub base_observed_at_unix_ms: u64,
     /// Workflow #522 BOOK-B4b-1: what the key regenerated since that reading, as far as it was
-    /// booked, 0 or more. No writer books any yet.
+    /// booked, 0 or more: the whole periods between two bookings (BOOK-B4b-2), 0 for a key that does
+    /// not regenerate by one rule of the instance's own.
     pub regenerated: i64,
     /// The sum of the gains booked on the base, 0 or more.
     pub gains: i64,
@@ -403,15 +404,19 @@ impl ResourceBook {
 pub enum ResourceBookWrite {
     /// A run booked on it.
     Booked,
+    /// Workflow #522 BOOK-B4b, the chain's head: a run that only hands a key on to the steps after it
+    /// opened its row, and booked nothing on it.
+    Opened,
     /// A row stopped or holds booking back, for this reason.
     Stopped(ResourceBookEndReason),
 }
 
 impl ResourceBookWrite {
-    /// The write's word: `booked`, or the reason's word.
+    /// The write's word: `booked`, `opened`, or the reason's word.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Booked => "booked",
+            Self::Opened => "opened",
             Self::Stopped(reason) => reason.as_str(),
         }
     }

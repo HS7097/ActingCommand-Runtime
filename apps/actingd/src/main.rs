@@ -253,10 +253,18 @@ fn main() -> ExitCode {
 /// and the process exits by that condition's category: 2, as `ledger_write_failed` and
 /// `ledger_dump_failed` are fatal (model section 7.6). The watchdog does not restart a fatal
 /// stop; a person repairs the disk or file, and the next start imports the dump.
+/// Incident 12-27: a ledger writer found stuck is said at once, as its daemon lines with what it
+/// was stuck in (`stage`) and for how long, before the dump that the stop waits for. One stuck in
+/// anything but a write is `ledger_writer_stuck`, an error: the process exits with 1 and the
+/// watchdog considers a restart within its budget (`contracts/ledger-observer.md` §8.2).
 struct DaemonLedgerFailure;
 
 impl LedgerFailureSink for DaemonLedgerFailure {
     fn write_retried(&self, outcome: &Outcome) {
+        write_stderr(&daemon_lines(outcome, None));
+    }
+
+    fn stalled(&self, outcome: &Outcome) {
         write_stderr(&daemon_lines(outcome, None));
     }
 
@@ -298,6 +306,16 @@ impl RuntimeDaemonReporter for DaemonReporter {
     /// <what and where>; phase=scrub; extent=untrusted`. Nothing is latched.
     fn ledger_index_finding(&self, outcome: &Outcome, developer: &str) {
         write_stderr(&developer_line(outcome, Some(developer)));
+    }
+
+    /// Since 0.12.193: what a storage thread of the ledger said is its daemon lines, with the
+    /// lengths, limits and causes in the developer line: `INFO actingd:
+    /// ledger_whole_file_check_stopped wal_bytes=…`, `ERROR actingd: ledger_wal_checkpoint_failed
+    /// segment_edge=…`, `ERROR actingd: ledger_wal_over_limit segment_edge=…` (without the edge
+    /// each time the log doubled meanwhile), and at the close `ERROR actingd: ledger_close_timeout
+    /// timeout_ms=… stage=ledger_wal_checkpoint`.
+    fn ledger_storage(&self, outcome: &Outcome, developer: &str) {
+        write_stderr(&daemon_lines(outcome, Some(developer)));
     }
 
     /// The console's live view, S2: at each open and end of a view one developer line, `INFO

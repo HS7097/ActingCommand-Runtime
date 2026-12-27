@@ -67,6 +67,8 @@ impl LedgerFailureSink for Reports {
             .push(outcome.clone());
     }
 
+    fn stalled(&self, _outcome: &Outcome) {}
+
     fn stop(&self, outcome: &Outcome) {
         let _ = self
             .stops

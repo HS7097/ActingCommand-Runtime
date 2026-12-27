@@ -21,6 +21,12 @@ use super::powershell::CREATE_NO_WINDOW;
 pub const INTERVAL: &str = "PT1M";
 pub const LOGON_TYPE: &str = "InteractiveToken";
 pub const RUN_LEVEL: &str = "LeastPrivilege";
+/// How long Task Scheduler lets one tick run before it ends the process (`ExecutionTimeLimit`), so
+/// that a tick that hangs keeps the next ones away for this long at most (`IgnoreNew`).
+pub const TIME_LIMIT: &str = "PT5M";
+/// [`TIME_LIMIT`] in milliseconds; a tick stops waiting for a start before it
+/// (`decide::TICK_WAIT_MS`).
+pub const TIME_LIMIT_MS: u64 = 5 * 60 * 1000;
 pub const TASK_XML: &str = "task.xml";
 
 /// `ActingCommand Runtime watchdog <fp12>` in the root folder `\`: the first 12 hex digits of
@@ -191,7 +197,7 @@ pub fn definition_xml(root_plain: &Path, user_sid: &str, start_boundary: &str) -
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
     <WakeToRun>false</WakeToRun>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <ExecutionTimeLimit>{TIME_LIMIT}</ExecutionTimeLimit>
     <Priority>7</Priority>
   </Settings>
   <Actions Context="Author">
@@ -429,6 +435,8 @@ mod tests {
         ] {
             assert!(xml.contains(setting), "missing {setting}");
         }
+        // The limit a tick's wait for a start is counted from is the one registered.
+        assert_eq!(TIME_LIMIT, format!("PT{}M", TIME_LIMIT_MS / 60_000));
         assert!(!xml.contains("<Duration>"));
         assert!(!xml.contains("RestartOnFailure"));
         assert!(!xml.contains("<Arguments>"));

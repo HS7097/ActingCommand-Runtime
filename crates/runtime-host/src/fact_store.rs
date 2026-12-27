@@ -430,6 +430,9 @@ struct StoredFact {
     scope_instances: Vec<actingcommand_contract::InstanceId>,
     /// The actor of the `fact.published` event that carried the record.
     publisher: EventActor,
+    /// Workflow #522 BOOK-B4b-2: since when the key has held this content, as far back as this store
+    /// followed it: the observation of the first record of an unbroken run of equal ones up to this.
+    content_since_unix_ms: u64,
 }
 
 #[derive(Clone)]
@@ -1065,6 +1068,7 @@ impl InstanceFactStore {
                 Ok((
                     identity,
                     StoredFact {
+                        content_since_unix_ms: record.observed_at_unix_ms,
                         record,
                         sequence,
                         event_id,
@@ -1384,9 +1388,17 @@ impl InstanceFactStore {
             }
             return self.advance(sequence, HostLocation::CommitFact);
         }
+        let content_since_unix_ms = self
+            .active
+            .get(&identity)
+            .filter(|existing| existing.record.content == record.content)
+            .map_or(record.observed_at_unix_ms, |existing| {
+                existing.content_since_unix_ms
+            });
         self.active.insert(
             identity.clone(),
             StoredFact {
+                content_since_unix_ms,
                 record,
                 sequence,
                 event_id,
@@ -2000,6 +2012,19 @@ impl InstanceFactStore {
         self.active
             .get(&(scope.clone(), key.to_owned()))
             .map(|stored| &stored.record)
+    }
+
+    /// Workflow #522 BOOK-B4b-2: [`Self::active_record`], with since when the key has held what that
+    /// record holds ([`StoredFact::content_since_unix_ms`]): a record that reads the same again does
+    /// not move it.
+    pub(crate) fn active_record_since(
+        &self,
+        scope: &FactScope,
+        key: &str,
+    ) -> Option<(&FactRecord, u64)> {
+        self.active
+            .get(&(scope.clone(), key.to_owned()))
+            .map(|stored| (&stored.record, stored.content_since_unix_ms))
     }
 
     /// Workflow #522 BOOK-B2 (the coordinator's rulings of 12-20, ruling 6): whether the active

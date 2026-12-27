@@ -53,6 +53,11 @@ mod gate_522_book_b5;
 #[path = "gate_522_book_b4b.rs"]
 mod gate_522_book_b4b;
 
+// Workflow #522 BOOK-B4b, the chain's head: which task only hands a key on to the steps after it, over
+// this module's catalog.
+#[path = "gate_522_book_chain.rs"]
+mod gate_522_book_chain;
+
 const A: &str = "instance-a";
 const B: &str = "instance-b";
 const GAME: &str = "game-a";

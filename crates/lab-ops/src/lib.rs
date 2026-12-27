@@ -171,6 +171,11 @@ pub mod task_lift;
 // the view closed, answered in numbers and words only, which `core_ops` serves.
 pub mod live_view_probe;
 
+// Workflow #526 standby (since 0.12.193): `standby`, `standby set` and `standby clear`, the package
+// an idle application rests by, which `core_ops` serves; the packages it may name are listed by the
+// program's package reader.
+pub mod standby;
+
 // Test-only: Workflow #434 LAB-1, the slice's named tests (`lab_ops_table_complete`,
 // `lab_ops_locate_defaults`).
 #[cfg(test)]

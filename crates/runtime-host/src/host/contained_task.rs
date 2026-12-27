@@ -999,7 +999,9 @@ pub(super) struct ContainedRunControl {
     /// Workflow #526 A2 (`contracts/runtime-config.md`, "The `idle` section"): set once, before it
     /// executes, on the idle check's rest (`HostPackageRun::IdleReturnHome`): on a handset its
     /// start gate and its checks before an input wake nothing, dismiss no keyguard and hold
-    /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`).
+    /// nothing (`HostShared::device_state_gate`, `HostShared::device_state_keepalive`). Workflow
+    /// #526 standby and rest here: so on a rest on the standby package and on the startup package of
+    /// the member an idle device is moved to.
     idle_rest: std::sync::OnceLock<()>,
     /// Workflow #526 standby: set once beside [`Self::idle_rest`], before it executes, on a rest that
     /// runs the instance's standby package (`HostPackageRun::IdleStandby`), which is no way home
@@ -9513,6 +9515,42 @@ fn startup_package_admission_failure(mut failure: RequestFailure) -> RequestFail
     failure
 }
 
+/// Since 0.12.193: the effects the run's own package completed, in ledger order: the step index and
+/// the operation of each `EffectCompleted` recorded while no layer of the run was open. Every
+/// package that runs as a layer (a prerequisite, return-home, navigation, entry recovery or
+/// interrupt package) has its `EntryRecoveryPackageAdmitted` recorded before its first step and its
+/// `EntryRecoveryCompleted` or `EntryRecoveryFailed` after its last, an interrupt layer's inside the
+/// step or the layer it interrupts, so a step is the innermost open layer's, and the run's own
+/// package's when none is open (`contracts/linear-steps.md`, "Ledger"). An operation's name says
+/// nothing of whose step it is: two packages may name their steps alike. `None` when the records of
+/// the layers do not pair up, so that whose the steps are is not known; a run that succeeded closed
+/// each layer it opened.
+fn own_completed_effects(events: &[PersistedEvent]) -> Option<Vec<(u32, &str)>> {
+    let mut open_layers = 0_u32;
+    let mut effects = Vec::new();
+    for event in events {
+        let EventPayload::Task(TaskPayload::Semantic(payload)) = event.payload() else {
+            continue;
+        };
+        match payload.fact() {
+            TaskSemanticFact::EntryRecoveryPackageAdmitted { .. } => {
+                open_layers = open_layers.checked_add(1)?;
+            }
+            TaskSemanticFact::EntryRecoveryCompleted { .. }
+            | TaskSemanticFact::EntryRecoveryFailed { .. } => {
+                open_layers = open_layers.checked_sub(1)?;
+            }
+            TaskSemanticFact::EffectCompleted {
+                step_index,
+                operation_label,
+                ..
+            } if open_layers == 0 => effects.push((*step_index, operation_label.as_str())),
+            _ => {}
+        }
+    }
+    (open_layers == 0).then_some(effects)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn select_scheduling_disposition(
     events: &[PersistedEvent],
@@ -9543,24 +9581,22 @@ fn select_scheduling_disposition(
         scheduling_outcome_failure(HostCode::ContainedTaskOutcomeTerminalPageMissing)
     })?;
     // The completed effects of every designated operation (Workflow #390 OUT-2: of each member
-    // of a designated effect set), in ledger order.
+    // of a designated effect set), in ledger order. Since 0.12.193: of the steps of the run's own
+    // package, which declares them, alone. A layer's step of the same name completes none of them,
+    // so all that is read below (the count, its bounds, the condition the mapping is taken by, the
+    // evidence recorded) is of the own package's steps.
+    let own_effects = if declaration.has_designated_effect() {
+        own_completed_effects(events).ok_or_else(|| {
+            scheduling_outcome_failure(HostCode::ContainedTaskOutcomeProgressMissing)
+        })?
+    } else {
+        Vec::new()
+    };
     let effects_of = |designated: &str| {
-        events
+        own_effects
             .iter()
-            .filter_map(|event| {
-                let EventPayload::Task(TaskPayload::Semantic(payload)) = event.payload() else {
-                    return None;
-                };
-                let TaskSemanticFact::EffectCompleted {
-                    step_index,
-                    operation_label,
-                    ..
-                } = payload.fact()
-                else {
-                    return None;
-                };
-                (operation_label == designated).then_some((*step_index, operation_label.clone()))
-            })
+            .filter(|(_, operation_label)| *operation_label == designated)
+            .map(|(step_index, operation_label)| (*step_index, (*operation_label).to_owned()))
             .collect::<Vec<_>>()
     };
     let member_effects = declaration
@@ -11038,11 +11074,13 @@ impl HostShared {
             true,
         )?;
         // Workflow #526 A2: the idle check's rest, marked before it executes. Workflow #526 standby:
-        // one on the standby package too, and that it is one.
+        // one on the standby package too, and that it is one. Workflow #526 rest here: and the
+        // startup package of the member an idle device is moved to.
         if matches!(
             pending.run,
             startup_package::HostPackageRun::IdleReturnHome
                 | startup_package::HostPackageRun::IdleStandby
+                | startup_package::HostPackageRun::IdleStartup
         ) {
             active_run.control.note_idle_rest();
         }
@@ -11065,7 +11103,8 @@ impl HostShared {
             &self.instance_templates(instance_alias)?,
         )
         .map_err(|failure| match pending.run {
-            startup_package::HostPackageRun::StartupPackage => {
+            startup_package::HostPackageRun::StartupPackage
+            | startup_package::HostPackageRun::IdleStartup => {
                 startup_package_admission_failure(failure)
             }
             // IDLE-2: a rest's package keeps its own refusal, as the ladder's return-home does.
@@ -11398,17 +11437,20 @@ impl HostShared {
             ));
         }
         // Workflow #429 R-0b (register §1.238): the host's run shows while it executes, on its
-        // claim's key or on the ladder's; its guard drops however the run returns.
-        let _activity = self
-            .begin_instance_activity(
-                instance_id,
-                super::instance_activity::ActivityStart::HostRun {
-                    request_id: task_request_message.request_id(),
-                    package_id: prepared.package_label().to_owned(),
-                    key: activity_key,
-                },
-            )
-            .map_err(RequestFailure::poison_without_terminal)?;
+        // claim's key or on the ladder's; its guard drops however the run returns. Workflow #526
+        // rest here: the idle check's rest shows alike and counts as no work of the device.
+        let start = super::instance_activity::ActivityStart::HostRun {
+            request_id: task_request_message.request_id(),
+            package_id: prepared.package_label().to_owned(),
+            key: activity_key,
+        };
+        let _activity = if active_run.control.is_idle_rest() {
+            self.begin_idle_rest_activity(instance_id, start)
+                .map_err(RequestFailure::poison_without_terminal)?
+        } else {
+            self.begin_instance_activity(instance_id, start)
+                .map_err(RequestFailure::poison_without_terminal)?
+        };
         // RUN-SCOPE fix round 1 (U1), tests only: the window's last identifier, issued just before
         // the run executes.
         #[cfg(test)]
@@ -15655,8 +15697,20 @@ impl HostShared {
                 .as_ref()
                 .filter(|_| draft.outcome == TaskOutcome::Success)
                 .map(|disposition| disposition.outcome_key().to_owned());
+            // BOOK-B4b, the chain's head: a run that completed a designated effect did what its
+            // package is for, so it did more than go to the page.
+            let only_went = draft.outcome == TaskOutcome::Success
+                && scheduling_disposition.as_ref().is_none_or(|disposition| {
+                    disposition.effect().condition()
+                        == actingcommand_contract::SchedulingEffectCondition::NoDesignatedEffect
+                });
             let book_notes = self
-                .book_run_under_gate(run_book, draft.run_id.transport(), succeeded_on.as_deref())
+                .book_run_under_gate(
+                    run_book,
+                    draft.run_id.transport(),
+                    only_went,
+                    succeeded_on.as_deref(),
+                )
                 .map(|notes| notes.on_run(&links));
             let mut appended = Vec::with_capacity(3);
             if !summary_committed && let Some(summary) = requested_summary {

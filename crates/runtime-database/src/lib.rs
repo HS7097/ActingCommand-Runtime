@@ -11,10 +11,12 @@ mod error;
 #[path = "tests/gate_l1.rs"]
 mod gate_l1;
 mod maintenance;
+mod wal;
 pub use maintenance::*;
 
 pub use codes::{DatabaseCode, DatabaseLocation};
 pub use error::{RuntimeDatabaseError, RuntimeDatabaseResult};
+pub use wal::{CommitCheckpoint, WalCheckpointer, WalCopy};
 
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Code, Location};

@@ -367,7 +367,8 @@ fn ln9_c_the_writer_does_not_wait_for_the_scrub() {
     let head = ledger.latest_sequence().expect("head");
     assert!(clock.wait_idle(GATE_WAIT), "the first pass is due");
 
-    // A whole pass, its whole-file check included, while the test holds the writer's connection:
+    // A whole pass while the test holds the writer's connection (since 0.12.193 without the
+    // whole-file check, which has an interval of its own, `gate_wal_1227.rs`):
     // the scrub never takes it.
     let held = root
         .database

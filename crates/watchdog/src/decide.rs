@@ -8,6 +8,7 @@ use super::state::{StartRecord, WatchdogState};
 use crate::codes::ActingctlCode;
 use actingcommand_contract::codes::{ContractCode, SharedCode};
 use actingcommand_contract::outcome::{Category, CauseRelation, Code, Outcome};
+use std::time::Duration;
 
 /// A start record counts against the budget for this long.
 pub const BUDGET_WINDOW_MS: u64 = 30 * 60 * 1000;
@@ -32,6 +33,11 @@ pub const PROCESS_WITHOUT_OWNER_MS: u64 = 10 * 60 * 1000;
 /// A waiter for the watchdog's run lock waits the start window and this much more, for the
 /// tick's probes.
 pub const RUN_LOCK_MARGIN_MS: u64 = 20 * 1000;
+/// Since 0.12.193: a task tick waits for the start it made until this long after the tick began,
+/// one minute before Task Scheduler ends it (`task::TIME_LIMIT_MS`), and leaves a start that is
+/// still going on to the next ticks ([`open_start_end`]). A start may take the whole start window,
+/// which is longer than a tick may run.
+pub const TICK_WAIT_MS: u64 = super::task::TIME_LIMIT_MS - 60 * 1000;
 /// Clock slack between a spawn and the started owner's recorded start.
 pub const CLOCK_SLACK_MS: u64 = 2 * 1000;
 
@@ -183,6 +189,9 @@ pub enum Decision {
         owner: LiveOwner,
         log: String,
     },
+    /// Row 7f's start was still going on when the tick's wait ended ([`TICK_WAIT_MS`]): its record
+    /// stays open, and a later tick records how it ended ([`open_start_end`]).
+    StartPending,
     /// Row 7f's start failed: the start's failure.
     StartFailed(Outcome),
 }
@@ -219,6 +228,7 @@ impl Decision {
             Self::Grace { .. } => ActingctlCode::WatchdogGrace,
             Self::Start => ActingctlCode::WatchdogStartDue,
             Self::Started { .. } => ActingctlCode::WatchdogStartedRuntime,
+            Self::StartPending => ActingctlCode::WatchdogStartPending,
             Self::StartFailed(_) => ActingctlCode::WatchdogStartFailed,
         };
         code.code()
@@ -235,6 +245,7 @@ impl Decision {
             | Self::InstallerBusy
             | Self::SelectionChanged
             | Self::Start
+            | Self::StartPending
             | Self::OwnerLockHeld { failure: None } => outcome,
             Self::Misconfigured(failure) | Self::StartFailed(failure) => {
                 let outcome = match registered_code(failure) {
@@ -503,6 +514,70 @@ pub fn grace_after_gap(
                 || boot_unix_ms.is_some_and(|boot| *end < boot)
         })
         .map(|_| now_unix_ms.saturating_add(GRACE_MS))
+}
+
+/// The gap grace a task tick opens on `state` ([`grace_after_gap`]). Since 0.12.193 the gap after a
+/// tick that was ended in the middle of a start ([`WatchdogState::interrupted_start`]) opens none:
+/// that tick never recorded its own end, so the gap is the length of its start and says nothing of
+/// a logon. A boot after that start still opens the grace.
+pub fn grace_of_tick(
+    state: &WatchdogState,
+    now_unix_ms: u64,
+    boot_unix_ms: Option<u64>,
+) -> Option<u64> {
+    match state.interrupted_start() {
+        Some(start) => boot_unix_ms
+            .filter(|boot| *boot > start.at_unix_ms)
+            .map(|_| now_unix_ms.saturating_add(GRACE_MS)),
+        None => grace_after_gap(state.last_task_tick_end_unix_ms, now_unix_ms, boot_unix_ms),
+    }
+}
+
+/// Since 0.12.193: how the start that an earlier tick left open ([`WatchdogState::open_start`])
+/// ended, as this tick's `decision` tells it: the owner it brought up, or its failure. `None` while
+/// it may still be starting, or when the decision does not tell.
+///
+/// - The live owner is the one it spawned: it started.
+/// - The start rows went past row 7b, so P was read and holds no Runtime process, or the fatal
+///   terminal outcome that holds the Runtime down is the one in its log: its process is gone,
+///   `exited_during_startup`.
+/// - The owner lock is held without an answer, or a Runtime process is there without the lock, for
+///   the whole start window since it was made: `start_timeout`, as when its own tick had waited.
+pub fn open_start_end(
+    decision: &Decision,
+    state: &WatchdogState,
+    now_unix_ms: u64,
+    start_window_ms: u64,
+) -> Option<Result<LiveOwner, Outcome>> {
+    let start = state.open_start()?;
+    match decision {
+        Decision::Alive {
+            owner,
+            started_by_watchdog: true,
+        } if started_by_watchdog(owner, std::slice::from_ref(start), start_window_ms) => {
+            Some(Ok(owner.clone()))
+        }
+        Decision::Start
+        | Decision::Grace { .. }
+        | Decision::BudgetExhausted { .. }
+        | Decision::PanicUnrecovered { .. } => Some(Err(exited(start))),
+        Decision::FatalHold(terminal) if terminal.log == start.log => Some(Err(exited(start))),
+        Decision::OwnerLockHeld { .. }
+        | Decision::RuntimeProcessPresent { .. }
+        | Decision::RuntimeProcessWithoutOwner { .. }
+            if now_unix_ms.saturating_sub(start.at_unix_ms) >= start_window_ms =>
+        {
+            Some(Err(Outcome::new(ActingctlCode::StartTimeout)
+                .log(&start.log)
+                .timeout_ms(Duration::from_millis(start_window_ms))))
+        }
+        _ => None,
+    }
+}
+
+/// The failure of a start whose process is gone, seen by a later tick: no exit code is known.
+fn exited(start: &StartRecord) -> Outcome {
+    Outcome::new(ActingctlCode::ExitedDuringStartup).log(&start.log)
 }
 
 #[cfg(test)]
@@ -905,7 +980,7 @@ mod tests {
             started_at_unix_ms: NOW,
         };
         let processes = vec![RuntimeProcess { pid: 9, path: None }];
-        let rows: [(Decision, &str, Category, u8); 17] = [
+        let rows: [(Decision, &str, Category, u8); 18] = [
             (
                 Decision::RunInProgress,
                 "watchdog_run_in_progress",
@@ -1016,6 +1091,12 @@ mod tests {
                     log: r"C:\Install\watchdog\actingd-1.log".to_owned(),
                 },
                 "watchdog_started_runtime",
+                Category::Info,
+                0,
+            ),
+            (
+                Decision::StartPending,
+                "watchdog_start_pending",
                 Category::Info,
                 0,
             ),

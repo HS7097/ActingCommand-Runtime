@@ -620,6 +620,64 @@
       "status": "planned"
     },
     {
+      "name": "standby",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": false, "note": "absent: every application; on the command line also --instance <x>, in place of the positional"},
+        {"name": "all", "form": "switch", "type": "boolean", "required": false, "note": "also the registered packages that may not be one, each with the rule it breaks"}
+      ],
+      "help": "Reads which package an idle application rests by and whether it ever rests, and lists the packages it may name.",
+      "output": "config_version (absent: the Runtime fills none) and instances[], each {instance_alias, instance_id, standby_package (null: none, it rests at home), idle_action, rests (whether it ever rests under that action), game_id and server_id (absent: the selected configuration binds it to none), packages[{package_id, title (as pack-catalog.json writes it, by language; absent: none), timeout_ms}], unfit_total, packages_problem (only when none could be listed: game_unknown or root_unreadable)}, with all also unfit[], the members of packages (timeout_ms absent for one that does not read) and standby_problem, page_id, pool_id and blocking_package_id where the rule names them; warnings: the files and packages that did not read",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["RuntimeFactSnapshot", "Status"],
+      "new": "#526 (the standby page a person can name)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.193 (contracts/lab-two-entries.md section 9.3, The standby package; contracts/runtime-config.md, The standby package): the packages are those the application's game root registers with the maintenance use standby for its server, read from the disk below the standard-pack root of the selected configuration and judged by the function the Runtime refuses one by, without a request for it; whether a model a package needs is installed is not judged. It is answered by a program that reads packages, actinglab: the MCP server gives it to a serve child"
+    },
+    {
+      "name": "standby set",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "package", "form": "option", "type": "string", "required": true, "note": "a package_id standby lists, never a path"},
+        {"name": "expected_version", "form": "option", "type": "integer", "required": false, "note": "the config_version standby answered; absent: the version the settings were read at just before the change"}
+      ],
+      "help": "Names the package an idle application rests by, and lets it rest where its idle action never would; answers each key's change.",
+      "output": "instance_alias, instance_id, standby_package, idle_action and rests as in effect afterwards, changes[{key, from, to}] (null: no value) and config_version (absent: the Runtime fills none)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["ConfigureSettings", "RuntimeFactSnapshot", "Status"],
+      "new": "#526 (the standby page a person can name)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.193: one ConfigureSettings, all of it or none: instance.<id>.idle.standby_package and, only where idle.action in effect is none, close_app or stop_emulator, instance.<id>.idle.action return_home; auto and return_home stay (a handset under auto never rests: rests is false). A package that may not be one is refused by the Runtime, config_value_invalid with config_value_problem standby_package_unfit and standby_problem, and changes nothing"
+    },
+    {
+      "name": "standby clear",
+      "module": "core",
+      "params": [
+        {"name": "instance", "form": "positional", "type": "instance", "required": true, "note": "on the command line also --instance <x>, in place of the positional"},
+        {"name": "expected_version", "form": "option", "type": "integer", "required": false, "note": "the config_version standby answered; absent: the version the settings were read at just before the change"}
+      ],
+      "help": "Clears the package an idle application rests by, so that it rests at home again; its idle action stays.",
+      "output": "as standby set",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "required",
+      "entries": ["lab", "ui"],
+      "requests": ["ConfigureSettings", "RuntimeFactSnapshot", "Status"],
+      "new": "#526 (the standby page a person can name)",
+      "slice": "526-STANDBY",
+      "status": "planned",
+      "notes": "0.12.193: the key returns to the configuration file's value: a package the file names is in effect again, and the answer says so (standby_package, changes)"
+    },
+    {
       "name": "monitor set",
       "module": "core",
       "params": [

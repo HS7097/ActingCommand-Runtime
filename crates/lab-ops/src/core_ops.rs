@@ -54,8 +54,8 @@ use crate::{
     capability_gap, code_lookup, configure, devices, diagnose, emulators, events, evidence_read,
     fact_publish, facts, frames, ladder_drill, live_view_probe, material, material_export,
     observe_export, overview, packs, perf_preset, pools, remedy, report, routine_summary,
-    run_evidence, run_list, run_show, schedule, scheduling, shutdown, takeover, targets, task_lift,
-    unresolved_readings, wait, wake_test,
+    run_evidence, run_list, run_show, schedule, scheduling, shutdown, standby, takeover, targets,
+    task_lift, unresolved_readings, wait, wake_test,
 };
 use actingcommand_contract::codes::{ContractLocation, ReceiptCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
@@ -176,6 +176,14 @@ pub fn serves(operation: &Operation) -> bool {
         )
 }
 
+/// Workflow #526 standby (since 0.12.193): whether `operation`, a row [`serves`] names, is served
+/// only by a program that handed over its package reader (`standby::set_package_reader`): the row
+/// `standby`, which lists packages by the Runtime's own judgement of them. The Lab's MCP server,
+/// which reads no packages, gives the row to a `serve` child of actinglab, which does.
+pub fn reads_packages(operation: &Operation) -> bool {
+    operation.name == standby::ROW
+}
+
 /// The operation `operation` with `params`, as its line, for `caller`.
 pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Caller<'_>) -> Exit {
     let name = operation.name.as_str();
@@ -259,6 +267,12 @@ pub fn answer(operation: &Operation, params: &Map<String, Value>, caller: &Calle
     // its edge before it connects (the coordinator's rulings of 12-20 on the probe, item 11).
     if name == live_view_probe::ROW {
         return match live_view_probe_line(params, &state_root, caller.connection) {
+            Ok(exit) | Err(exit) => exit,
+        };
+    }
+    // Workflow #526 standby: `standby` reads the packages of the install root beside the Runtime.
+    if name == standby::ROW {
+        return match standby_line(params, &located, &state_root, caller.connection) {
             Ok(exit) | Err(exit) => exit,
         };
     }
@@ -494,6 +508,58 @@ fn task_lift_line(
         members,
         &Outcome::new(ReceiptCode::LiftTaskPauseCompleted),
     ))
+}
+
+/// Workflow #526 standby (since 0.12.193; [`standby`]): `standby [<inst>] [--all]`: the settings in
+/// effect from the Runtime, then the packages each application may name, listed by the program's
+/// package reader below the standard-pack root of the configuration the install root selects. A
+/// configuration that does not read refuses the row; a game root or a package that does not is a
+/// warning beside the answer.
+fn standby_line(
+    params: Params<'_>,
+    place: &Place,
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<Exit, Exit> {
+    let client = connect(state_root, connection)?;
+    let read = standby::read(&client, text(params, "instance")).map_err(standby_failed)?;
+    let reader = standby::package_reader().ok_or_else(|| {
+        cli_line::failure(
+            &cli_line::usage_invalid(Some(standby::ROW), ArgumentProblem::Unknown),
+            Some(standby::NO_READER_TEXT),
+        )
+    })?;
+    let sources = packs::standard_pack_sources(place.root.as_deref())
+        .map_err(|error| cli_line::refused(&error.outcome(), None))?;
+    Ok(cli_line::success(
+        standby::answer(&read, &sources, reader, switch(params, "all")),
+        &Outcome::new(ReceiptCode::RuntimeFactSnapshotCompleted),
+    ))
+}
+
+/// Workflow #526 standby: the line of `standby set` and `standby clear`: what is in effect
+/// afterwards and each key's change beside the request's success code; a refused request its receipt
+/// beside the receipt's outcome, which names the rule a package breaks (`standby_problem`).
+fn standby_changed(changed: Result<Map<String, Value>, standby::Failure>) -> Result<Exit, Exit> {
+    match changed {
+        Ok(answer) => Ok(cli_line::success(
+            answer,
+            &Outcome::new(ReceiptCode::ConfigureSettingsCompleted),
+        )),
+        Err(standby::Failure::Runtime(error)) => receipt_refused(error),
+        Err(failure) => Err(standby_failed(failure)),
+    }
+}
+
+/// Workflow #526 standby: a read of the settings that answered nothing.
+fn standby_failed(failure: standby::Failure) -> Exit {
+    match failure {
+        standby::Failure::Selector { miss, selector } => selector_missed(miss, &selector),
+        standby::Failure::Runtime(error) => client_failed(&error),
+        standby::Failure::Missing | standby::Failure::Unreadable => {
+            cli_line::refused(&failure.outcome(), None)
+        }
+    }
 }
 
 /// #517 TAKEOVER fix round 1: the takeover id of `handback` and (Realtime S4) `takeover mode`:
@@ -1256,6 +1322,18 @@ fn served(
         "pools" => pools_view(params, client, budget)?,
         // Workflow #515 FOCUS-READ: what is in front of an instance's device now, whole.
         "foreground" => foreground_view(params, client)?,
+        // Workflow #526 standby: the package an idle application rests by, named and cleared.
+        "standby set" => standby_changed(standby::set(
+            client,
+            required_text(params, "instance")?,
+            required_text(params, "package")?,
+            unsigned(params, "expected_version")?,
+        ))?,
+        "standby clear" => standby_changed(standby::clear(
+            client,
+            required_text(params, "instance")?,
+            unsigned(params, "expected_version")?,
+        ))?,
         "run start" => run_start(params, client)?,
         "run stop" => run_stop(params, client)?,
         "reset" => {

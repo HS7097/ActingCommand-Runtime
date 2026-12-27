@@ -130,6 +130,8 @@ struct Stops(Mutex<mpsc::Sender<Outcome>>);
 impl LedgerFailureSink for Stops {
     fn write_retried(&self, _outcome: &Outcome) {}
 
+    fn stalled(&self, _outcome: &Outcome) {}
+
     fn stop(&self, outcome: &Outcome) {
         let _ = self.0.lock().expect("stop reports").send(outcome.clone());
     }

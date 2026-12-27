@@ -168,6 +168,8 @@ fn b15p_provides_with_parameters_is_admitted_and_read_without_preparing() {
             maximum_press: None,
             // Workflow #482 P: it names no prerequisite package.
             prerequisite_package_id: None,
+            // Workflow #522 BOOK-B4b, the chain's head: it books nothing.
+            booked_fact_keys: Vec::new(),
         }
     );
     let (reversible, irreversible) = (&read.provides[0], &read.provides[1]);

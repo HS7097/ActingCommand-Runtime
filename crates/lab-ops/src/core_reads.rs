@@ -136,7 +136,7 @@ const fn reads(row: &'static str, names: &'static [&'static str]) -> Reads {
 }
 
 /// The rows whose parameters `core_ops` reads in this process.
-pub static READ_HERE: [Reads; 42] = [
+pub static READ_HERE: [Reads; 45] = [
     reads("facts", &["instance", "program", "config", "prefix"]),
     reads("schedule", &["instance"]),
     reads("run show", &["id"]),
@@ -201,6 +201,10 @@ pub static READ_HERE: [Reads; 42] = [
     reads("pools", &["instance"]),
     // Workflow #515 FOCUS-READ: what is in front of an instance's device now.
     reads("foreground", &["instance"]),
+    // Workflow #526 standby: the package an idle application rests by, read, named and cleared.
+    reads("standby", &["instance", "all"]),
+    reads("standby set", &["instance", "package", "expected_version"]),
+    reads("standby clear", &["instance", "expected_version"]),
     // #517 TAKEOVER: an application taken over until a deadline, and handed back by its takeover
     // id (fix round 1). Realtime S4: the takeover's mode, declared at the takeover and switched by
     // its takeover id.

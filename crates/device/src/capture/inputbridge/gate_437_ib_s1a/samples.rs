@@ -236,6 +236,14 @@ pub(super) fn closing(code: &str) -> String {
     }
 }
 
+/// Workflow #515 S2b: one instant for the gates that keep a clock of their own to count its times
+/// from: an `Instant` has no other source than the system's, so it is taken here once; nothing is
+/// measured against it.
+pub(super) fn counted_from() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
+}
+
 /// Workflow #515 ACIPB-WIRE fix round 1: a deadline an hour from now, for a call whose signature
 /// takes one (`CaptureBackend::observe_geometry`). This deadline is never reached: it only meets
 /// the signature, and no result of a test changes with the time. It is read here, outside the gate

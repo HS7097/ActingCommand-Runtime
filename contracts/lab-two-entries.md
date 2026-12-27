@@ -1029,7 +1029,7 @@ sentence fails that test.
       process; since LAB-6S0 (0.12.58) so are the rows whose `detach` the front gives true
       (`tools::SUPPLIED`: `deploy` and `rollback`, section 5). Since LAB-5G4b every other offered
       row (the three `app` rows, `standard-pack check`, `standard-pack ready` and `package
-      variables`, the debugging
+      variables`, since Workflow #526 standby `standby`, which reads packages, the debugging
       and authoring rows
       actinglab's own commands serve, `record draft` among them: actinglab's own command since
       LAB-5G4c, 0.12.57, MCP's `ac_binding_draft` ported; register §1.287, "Slice LAB-5G4c") is
@@ -1637,6 +1637,34 @@ hand"):
   `policy_task_pause_decision_mismatch`, `policy_task_pause_unidentified`), nothing written.
 - The lift is not a run: the task runs at its next due evaluation, and the same failure afterwards
   pauses it again.
+
+#### The standby package
+
+Workflow #526 standby (since 0.12.193): three core rows, entries `lab` and `ui`, by which a person
+names the package an idle application rests by ([runtime-config.md](runtime-config.md), "The standby
+package"). They send no request of their own kind.
+
+- `standby [<instance>] [--all]` (`ac_standby`) reads: of each application the `standby_package` in
+  effect, its `idle_action`, whether it ever `rests` under it (`return_home`, or `auto` but on a
+  handset) and `packages`, those it may name, each with its `package_id`, its `title` where
+  `pack-catalog.json` writes one and `timeout_ms`, the time its own control gives one run. Of the
+  registered packages that may not be one it says how many (`unfit_total`), with `--all` which and why
+  (`unfit`, each with its `standby_problem`). The Lab reads the packages from the disk, below the
+  standard-pack root of the selected configuration, only those the game root registers for the
+  application's server, and asks the one function the Runtime refuses a package by; whether a model a
+  package needs is installed is not judged. A file or package that does not read is a warning.
+- `standby set <instance> --package <package_id> [--expected-version <n>]` (`ac_standby_set`) sends one
+  `ConfigureSettings`, all of it or none: `idle.standby_package` and, where `idle.action` in effect is
+  `none`, `close_app` or `stop_emulator`, `idle.action` `return_home`; `auto` and `return_home` stay. A
+  package that may not be one is refused by the Runtime (`standby_package_unfit`, with
+  `standby_problem`) and nothing changes.
+- `standby clear <instance> [--expected-version <n>]` (`ac_standby_clear`) returns
+  `idle.standby_package` to the configuration file's value, none as a rule, and leaves `idle.action`.
+- Both answer the settings in effect afterwards, `changes` (each key written, `from` and `to`) and the
+  new `config_version`. Without `--expected-version` they send the version the settings were read at.
+- `standby` reads packages, which `lab-ops` does not: actinglab hands it its reader
+  (`lab_ops::standby::set_package_reader`), and the MCP server, which has none, gives the row to a
+  `serve` child.
 
 #### A live view probe (the console's live view)
 

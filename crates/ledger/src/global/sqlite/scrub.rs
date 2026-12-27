@@ -16,8 +16,15 @@
 //!   authenticated on its own as a history read authenticates it (`RowReader`: decode, stored
 //!   sequence, hash, keyed tag, predecessor link, link and artifact rows; event ids unique within
 //!   a chunk, across chunks by the `event_id` unique index), chained to the row before it across
-//!   chunks by its computed hash; the last row's hash is the meta row's head hash. The pass ends
-//!   with the whole-file `PRAGMA quick_check(1)` on its connection.
+//!   chunks by its computed hash; the last row's hash is the meta row's head hash.
+//! - **The whole-file check** (since 0.12.193; the production stop of 2026-12-27). The whole-file
+//!   `PRAGMA quick_check(1)` is one statement that holds one read snapshot to its end, 41 minutes
+//!   on the production file, and the write-ahead log grows while it runs. It has a pace of its own:
+//!   it runs on the pass's connection at the end of the first pass that ends at least
+//!   `ledger_observer.scrub_whole_file_check_interval_ms` after the writer opened, and after the
+//!   one before it started. It gives its snapshot back once the log is longer than
+//!   `ledger_observer.wal_limit_bytes`: it found nothing then, which is said as
+//!   `ledger_whole_file_check_stopped` (info), and it starts anew at the end of the next pass.
 //! - **The pace.** A chunk starts no earlier than the previous chunk's start plus that chunk's rows
 //!   at `ledger_observer.scrub_rows_per_second`. The rate in effect is read after each chunk (the
 //!   key is settable), so the rows read since a pass began never exceed the rate by more than one
@@ -60,6 +67,7 @@
 //! row's hash.
 
 use super::run_facts::{self, DerivedFact, RunFactsShared};
+use super::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy, WalOverLimit, WalShared};
 use super::{
     RowReader, append_detail, authenticated_head, decode, failure, frame_refs, read_rows,
     refuse_unsupported_format, sql_error, views,
@@ -67,8 +75,10 @@ use super::{
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
-use actingcommand_runtime_database::RuntimeDatabase;
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_runtime_database::{DatabaseCode, RuntimeDatabase};
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
+use std::ffi::c_int;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -79,14 +89,24 @@ use std::time::{Duration, Instant};
 const MAX_ROWS_PER_SECOND: u64 = 100_000;
 /// The largest `ledger_observer.scrub_chunk_rows`.
 const MAX_CHUNK_ROWS: usize = 4_096;
+/// The whole-file check's interval of a policy that names none, the default of
+/// `ledger_observer.scrub_whole_file_check_interval_ms`: a day.
+const DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS: u64 = 86_400_000;
+/// The whole-file check looks at its stop and at the log's length every this many pages of the file
+/// (while it walks the trees) or SQLite steps (while it reads their rows).
+const WHOLE_FILE_CHECK_STEPS: c_int = 1_000;
 
 /// LN-9: the scrub of the Runtime's writer (`ledger_observer.scrub_rows_per_second`,
-/// `scrub_chunk_rows`, `scrub_pass_interval_ms`) and the clock it is paced on.
+/// `scrub_chunk_rows`, `scrub_pass_interval_ms`) and the clock it is paced on. Since 0.12.193 also
+/// the whole-file check's own interval, and the background copy of the write-ahead log of the same
+/// writer (`wal_checkpoint.rs`), whose limit the whole-file check keeps.
 #[derive(Clone)]
 pub struct LedgerScrubPolicy {
     rows_per_second: u64,
     chunk_rows: usize,
     pass_interval_ms: u64,
+    whole_file_check_interval_ms: u64,
+    wal: Option<LedgerWalPolicy>,
     clock: Arc<dyn LedgerScrubClock>,
 }
 
@@ -97,6 +117,11 @@ impl fmt::Debug for LedgerScrubPolicy {
             .field("rows_per_second", &self.rows_per_second)
             .field("chunk_rows", &self.chunk_rows)
             .field("pass_interval_ms", &self.pass_interval_ms)
+            .field(
+                "whole_file_check_interval_ms",
+                &self.whole_file_check_interval_ms,
+            )
+            .field("wal", &self.wal)
             .finish()
     }
 }
@@ -120,10 +145,38 @@ impl LedgerScrubPolicy {
             rows_per_second,
             chunk_rows,
             pass_interval_ms,
+            whole_file_check_interval_ms: DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS,
+            wal: None,
             clock: Arc::new(ProcessScrubClock {
                 origin: Instant::now(),
             }),
         })
+    }
+
+    /// The least time between the starts of two whole-file checks, and before the first
+    /// (`ledger_observer.scrub_whole_file_check_interval_ms`; a day unless set), at least 1; a 0 is
+    /// `invalid_ledger_config`.
+    pub fn with_whole_file_check_interval_ms(
+        mut self,
+        interval_ms: u64,
+    ) -> GlobalLedgerResult<Self> {
+        if interval_ms == 0 {
+            return Err(invalid_config());
+        }
+        self.whole_file_check_interval_ms = interval_ms;
+        Ok(self)
+    }
+
+    /// The writer copies its write-ahead log back in the background (`wal_checkpoint.rs`); without
+    /// it its commits copy the log, as SQLite does by default, and the whole-file check runs to its
+    /// end.
+    pub fn with_wal_checkpoint(mut self, wal: LedgerWalPolicy) -> Self {
+        self.wal = Some(wal);
+        self
+    }
+
+    pub(in crate::global) fn wal_checkpoint(&self) -> Option<&LedgerWalPolicy> {
+        self.wal.as_ref()
     }
 
     /// The clock the scrub is paced on (a test drives its own).
@@ -164,6 +217,9 @@ pub trait LedgerScrubClock: Send + Sync {
     fn wake(&self) {}
     /// Called inside each chunk's read transaction, after its rows were read.
     fn chunk_read(&self) {}
+    /// Called inside the whole-file check's statement, before each of its looks at its stop and at
+    /// the log's length.
+    fn whole_file_check_step(&self) {}
     /// Called once, when the scrub's thread ends.
     fn ended(&self) {}
     /// Workflow #468 S2a: the run index's fill is about to take the writer's shared connection,
@@ -237,6 +293,13 @@ struct ScrubShared {
     /// Workflow #468 S2b: the run index's fill, which takes the scrub's findings about the run
     /// index and resets it.
     run_facts: Option<Arc<RunFactsShared>>,
+    /// `ledger_observer.scrub_whole_file_check_interval_ms`.
+    whole_file_check_interval_ms: u64,
+    /// The write-ahead log's length and limit, which the whole-file check watches; `None` for a
+    /// writer that copies its log at its commits.
+    wal: Option<Arc<WalShared>>,
+    /// The whole-file checks that gave their snapshot back, for actingd.
+    reports: Mutex<Vec<LedgerStorageReport>>,
     /// The interrupt of the pass's connection while a pass runs.
     interrupt: Mutex<Option<InterruptHandle>>,
     clock: Arc<dyn LedgerScrubClock>,
@@ -250,11 +313,12 @@ pub(in crate::global) struct ScrubThread {
 
 impl ScrubThread {
     /// Workflow #468 S2b: `run_facts` is the writer's run index fill, which takes what the scrub
-    /// finds wrong with the run index.
+    /// finds wrong with the run index. `wal` is what the writer's background copy of its log shares.
     pub(in crate::global) fn start(
         database: Arc<RuntimeDatabase>,
         policy: LedgerScrubPolicy,
         run_facts: Option<Arc<RunFactsShared>>,
+        wal: Option<Arc<WalShared>>,
     ) -> GlobalLedgerResult<Self> {
         let shared = Arc::new(ScrubShared {
             stop: LedgerScrubStop::new(),
@@ -262,6 +326,9 @@ impl ScrubThread {
             finding: Mutex::new(None),
             frame_refs_finding: Mutex::new(None),
             run_facts,
+            whole_file_check_interval_ms: policy.whole_file_check_interval_ms,
+            wal,
+            reports: Mutex::new(Vec::new()),
             interrupt: Mutex::new(None),
             clock: policy.clock,
         });
@@ -289,6 +356,11 @@ impl ScrubThread {
     /// found it: non-fatal, the extent marked untrusted.
     pub(in crate::global) fn frame_refs_finding(&self) -> Option<GlobalLedgerError> {
         lock(&self.shared.frame_refs_finding).clone()
+    }
+
+    /// The whole-file checks that gave their snapshot back since the previous call, oldest first.
+    pub(in crate::global) fn take_reports(&self) -> Vec<LedgerStorageReport> {
+        std::mem::take(&mut lock(&self.shared.reports))
     }
 
     /// The rate from the next chunk on.
@@ -328,7 +400,7 @@ pub(in crate::global) fn invalid_config() -> GlobalLedgerError {
 
 /// The thread: passes until the stop or a finding. A failure met after the stop was raised is
 /// the stop's (its statement was interrupted) and is not a finding.
-fn run(shared: &ScrubShared, database: &RuntimeDatabase, chunk_rows: usize, interval_ms: u64) {
+fn run(shared: &Arc<ScrubShared>, database: &RuntimeDatabase, chunk_rows: usize, interval_ms: u64) {
     let end = ScrubEnd(shared);
     if let Err(failure) = passes(shared, database, chunk_rows, interval_ms) {
         end.found(failure);
@@ -361,13 +433,14 @@ impl Drop for ScrubEnd<'_> {
 }
 
 fn passes(
-    shared: &ScrubShared,
+    shared: &Arc<ScrubShared>,
     database: &RuntimeDatabase,
     chunk_rows: usize,
     interval_ms: u64,
 ) -> GlobalLedgerResult<()> {
     let clock = &*shared.clock;
     let mut due = clock.now_ms();
+    let mut whole_file_due = due.saturating_add(shared.whole_file_check_interval_ms);
     loop {
         clock.wait_until(due, &shared.stop);
         if shared.stop.is_raised() {
@@ -378,7 +451,8 @@ fn passes(
             .read_snapshot_connection(LedgerLocation::LedgerScrub.location())
             .map_err(|error| in_scrub(error.into()))?;
         *lock(&shared.interrupt) = Some(connection.get_interrupt_handle());
-        let walked = walk(shared, database, &mut connection, chunk_rows);
+        let walked = walk(shared, database, &mut connection, chunk_rows)
+            .and_then(|()| whole_file_check(shared, &connection, &mut whole_file_due));
         *lock(&shared.interrupt) = None;
         walked?;
         due = started.saturating_add(interval_ms);
@@ -431,7 +505,7 @@ fn walk(
     if shared.stop.is_raised() {
         return Ok(());
     }
-    end(connection, &cursor).map_err(in_scrub)
+    end(&cursor).map_err(in_scrub)
 }
 
 /// `read` in one read transaction of `connection`.
@@ -599,17 +673,86 @@ fn frame_refs_found(
     lock(&shared.frame_refs_finding).get_or_insert(finding);
 }
 
-/// The pass's end: the last row read is the head with the meta row's head hash; then the
-/// whole-file check on the pass's connection.
-fn end(connection: &Connection, cursor: &ScrubCursor) -> GlobalLedgerResult<()> {
+/// The pass's end: the last row read is the head with the meta row's head hash.
+fn end(cursor: &ScrubCursor) -> GlobalLedgerResult<()> {
     if cursor.last.as_ref().map(|(_, hash)| hash) != cursor.head_hash.as_ref() {
         return Err(failure(
             LedgerCode::LedgerMetaMismatch.code(),
             LedgerLocation::VerifySqliteHead.location(),
         ));
     }
-    RuntimeDatabase::quick_check(connection, LedgerLocation::LedgerScrub.location())?;
     Ok(())
+}
+
+/// The whole-file check on the pass's connection, when it is `due`. Its statement holds one read
+/// snapshot to its end, so it looks at the write-ahead log's length while it runs: a log over its
+/// limit ends the statement, which is said and is no finding, and the check stays due, so the next
+/// pass's end starts it anew. A file that does not check, or a statement that fails for any other
+/// cause, is the scrub's finding, as every failure of it is; one that ended because the stop was
+/// raised is the stop's. A check that found the file sound is due again an interval after it began.
+fn whole_file_check(
+    shared: &Arc<ScrubShared>,
+    connection: &Connection,
+    due: &mut u64,
+) -> GlobalLedgerResult<()> {
+    let started = shared.clock.now_ms();
+    if shared.stop.is_raised() || started < *due {
+        return Ok(());
+    }
+    let over_limit: Arc<Mutex<Option<WalOverLimit>>> = Arc::default();
+    let watch = {
+        let shared = Arc::clone(shared);
+        let over_limit = Arc::clone(&over_limit);
+        move || {
+            shared.clock.whole_file_check_step();
+            if shared.stop.is_raised() {
+                return true;
+            }
+            // What ended the statement stays, whatever a later look on its way out would find.
+            let mut over = lock(&over_limit);
+            if over.is_none() {
+                *over = shared.wal.as_ref().and_then(|wal| wal.over_limit());
+            }
+            over.is_some()
+        }
+    };
+    let location = LedgerLocation::LedgerScrub.location();
+    connection
+        .progress_handler(WHOLE_FILE_CHECK_STEPS, Some(watch))
+        .map_err(|error| in_scrub(sql_error(error, location)))?;
+    let checked = RuntimeDatabase::quick_check(connection, location);
+    connection
+        .progress_handler(0, None::<fn() -> bool>)
+        .map_err(|error| in_scrub(sql_error(error, location)))?;
+    let over = *lock(&over_limit);
+    match (checked, over) {
+        (Ok(()), _) => *due = started.saturating_add(shared.whole_file_check_interval_ms),
+        (Err(error), Some(over)) if error.code() != DatabaseCode::StateDatabaseCorrupt.code() => {
+            whole_file_check_stopped(shared, over, started);
+        }
+        (Err(error), _) => return Err(in_scrub(error.into())),
+    }
+    Ok(())
+}
+
+/// `ledger_whole_file_check_stopped`: how long the log was when the check gave its snapshot back
+/// (left out when its length could not be read), its limit, and how long the check had run.
+fn whole_file_check_stopped(shared: &ScrubShared, over: WalOverLimit, started: u64) {
+    let elapsed_ms = shared.clock.now_ms().saturating_sub(started);
+    let mut outcome = Outcome::new(LedgerCode::LedgerWholeFileCheckStopped)
+        .operation(LedgerLocation::LedgerScrub)
+        .limit_bytes(over.limit)
+        .elapsed_ms(elapsed_ms);
+    if let Some(bytes) = over.bytes {
+        outcome = outcome.actual_bytes(bytes);
+    }
+    let developer = format!(
+        "wal_bytes={} limit_bytes={} elapsed_ms={elapsed_ms}",
+        over.bytes
+            .map_or_else(|| "unknown".to_owned(), |bytes| bytes.to_string()),
+        over.limit
+    );
+    lock(&shared.reports).push(LedgerStorageReport { outcome, developer });
 }
 
 fn in_scrub(mut error: GlobalLedgerError) -> GlobalLedgerError {
@@ -644,6 +787,11 @@ struct Stepping {
     hold_chunks: bool,
     /// The scrub is held inside a chunk's read transaction.
     held: bool,
+    /// Since 0.12.193: the whole-file check is to be held inside its statement, and is.
+    hold_whole_file_check: bool,
+    whole_file_check_held: bool,
+    /// The looks the whole-file checks have taken.
+    whole_file_check_steps: u64,
     woken: bool,
     ended: bool,
     /// Every due time the scrub waited for, in order.
@@ -693,6 +841,29 @@ impl SteppingScrubClock {
             .wait_timeout_while(state, wait, |state| !state.held)
             .unwrap_or_else(PoisonError::into_inner);
         state.held
+    }
+
+    /// Holds the whole-file check inside its statement, with its read snapshot, at its next look
+    /// from now on, or lets it go on.
+    pub fn hold_whole_file_check(&self, hold: bool) {
+        lock(&self.state).hold_whole_file_check = hold;
+        self.changed.notify_all();
+    }
+
+    /// Waits at most `wait` until the whole-file check is held inside its statement; whether it
+    /// is.
+    pub fn wait_whole_file_check_held(&self, wait: Duration) -> bool {
+        let state = lock(&self.state);
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, wait, |state| !state.whole_file_check_held)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.whole_file_check_held
+    }
+
+    /// How many looks the whole-file checks have taken: more than before once another check ran.
+    pub fn whole_file_check_steps(&self) -> u64 {
+        lock(&self.state).whole_file_check_steps
     }
 
     /// The clock's time.
@@ -775,6 +946,23 @@ impl LedgerScrubClock for SteppingScrubClock {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         state.held = false;
+    }
+
+    fn whole_file_check_step(&self) {
+        let mut state = lock(&self.state);
+        state.whole_file_check_steps += 1;
+        if !state.hold_whole_file_check {
+            return;
+        }
+        state.whole_file_check_held = true;
+        self.changed.notify_all();
+        while state.hold_whole_file_check && !state.woken {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.whole_file_check_held = false;
     }
 
     fn ended(&self) {

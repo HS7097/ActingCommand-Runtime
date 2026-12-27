@@ -23,8 +23,8 @@ use super::answer::{
 use super::class::{InputBridgeExit, InputBridgeTouchClass, InputBridgeTouchWord};
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::{
-    INPUTBRIDGE_FRAME_MAGIC, InputBridgeFrameHeader, InputBridgeFrameProblem,
-    read_inputbridge_frame,
+    INPUTBRIDGE_FRAME_MAGIC, InputBridgeFrameFormat, InputBridgeFrameHeader,
+    InputBridgeFrameProblem, read_inputbridge_frame,
 };
 use super::run::{InputBridgeChildProblem, InputBridgeProblem, InputBridgeSessionEnd};
 use super::{
@@ -49,6 +49,10 @@ const STDERR: &[u8] = b"NEUTRAL-STDERR-437";
 const WAIT: Duration = Duration::from_millis(100);
 /// The picture cap of the frame tests.
 const LIMIT: usize = 64;
+/// Workflow #515 S2c: the stream of frames, in its one format.
+const STREAM: InputBridgeCommand = InputBridgeCommand::Stream {
+    format: InputBridgeFrameFormat::Png,
+};
 
 // ---- the guide's answers ----
 
@@ -473,8 +477,9 @@ impl Header {
 /// The coordinator's rulings of 12-06, 2: each command of the set is one adb command line, the
 /// serial after `-s` and nowhere else; a shell command runs without a terminal and ends with its
 /// exit marker; the frame goes through `exec-out` with its arguments fixed, Workflow #515 ACIPB-T4:
-/// in one string that ends with the redirection of its standard error. The runner starts adb with
-/// exactly those arguments, a pipe for the input of the session alone, and the invocation's
+/// in one string that ends with the redirection of its standard error; Workflow #515 S2c: a stream
+/// of frames goes the same way, its count and its frames a second fixed too. The runner starts adb
+/// with exactly those arguments, a pipe for the input of the session alone, and the invocation's
 /// `Debug` shows the serial's label, never the serial.
 #[test]
 fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on_the_phone() {
@@ -520,6 +525,17 @@ fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on
             .map(str::to_owned)
             .to_vec(),
         ),
+        (
+            STREAM,
+            [
+                "-s",
+                SERIAL,
+                "exec-out",
+                "/system/bin/inputbridge-ctl display-stream --stream --frames 3000 --fps 5 --format png 2>/dev/null",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ),
     ];
     for (command, line) in &expected {
         assert_eq!(&command.adb_arguments(&serial), line, "{command:?}");
@@ -549,12 +565,13 @@ fn ib_s0_1_each_command_is_its_one_adb_command_line_the_frames_errors_dropped_on
     }
 }
 
-/// The coordinator's rulings of 12-06, 2: the set is the ruling's six commands and no other. The
-/// list below matches every command without a wildcard, so a seventh fails to build here until it
-/// is listed; the session is the one command that takes requests and the frame the one through
-/// `exec-out`; and no command line holds a word of what is never sent.
+/// The coordinator's rulings of 12-06, 2: the set is the ruling's six commands and, by his rulings of
+/// 12-20 on the kept session, 4 (Workflow #515 S2c), the stream of frames, and no other. The list
+/// below matches every command without a wildcard, so an eighth fails to build here until it is
+/// listed; the session is the one command that takes requests, and the frame and the stream the two
+/// through `exec-out`; and no command line holds a word of what is never sent.
 #[test]
-fn ib_s0_2_the_closed_set_is_six_commands_and_holds_no_forbidden_word() {
+fn ib_s0_2_the_closed_set_is_seven_commands_and_holds_no_forbidden_word() {
     fn listed(command: InputBridgeCommand) -> usize {
         match command {
             InputBridgeCommand::Session => 0,
@@ -563,9 +580,12 @@ fn ib_s0_2_the_closed_set_is_six_commands_and_holds_no_forbidden_word() {
             InputBridgeCommand::TouchStatus => 3,
             InputBridgeCommand::DisplayStatus => 4,
             InputBridgeCommand::OneFrame => 5,
+            InputBridgeCommand::Stream {
+                format: InputBridgeFrameFormat::Png,
+            } => 6,
         }
     }
-    assert_eq!(InputBridgeCommand::ALL.map(listed), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(InputBridgeCommand::ALL.map(listed), [0, 1, 2, 3, 4, 5, 6]);
     for command in InputBridgeCommand::ALL {
         assert_eq!(
             command.takes_requests(),
@@ -573,7 +593,7 @@ fn ib_s0_2_the_closed_set_is_six_commands_and_holds_no_forbidden_word() {
         );
         assert_eq!(
             command.way() == InputBridgeWay::ExecOut,
-            command == InputBridgeCommand::OneFrame
+            [InputBridgeCommand::OneFrame, STREAM].contains(&command)
         );
     }
     const FORBIDDEN: &[&str] = &[

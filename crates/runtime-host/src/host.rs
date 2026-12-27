@@ -208,6 +208,9 @@ mod idle;
 // #479 APP-SYS: the one read of the application a game's table declares for an instance's system.
 #[cfg(test)]
 pub(crate) use idle::{DeclaredApplicationMiss, declared_application_id};
+// Workflow #526 rest here: what a test has a move of a device meet on the way.
+#[cfg(test)]
+pub(crate) use idle::MoveMeetsForTest;
 // ISO-M (#419): the failure scope core, the closed Global list and `contain_failure`.
 pub(crate) mod failure_scope;
 mod failure_settlement;
@@ -466,13 +469,14 @@ use policy_outcome::{PolicyOutcomeCacheUpdate, validate_policy_run_admission_req
 pub(crate) use planning::{AROUND_VERIFIED_READ, verified_reference_sequences};
 #[cfg(test)]
 pub(crate) use policy_outcome::{
-    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_UNSETTLED_RECORD_READ, SettlementRead,
-    policy_dispatch_intent, policy_dispatch_intents,
+    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_START_SETTLEMENT,
+    AROUND_UNSETTLED_RECORD_READ, SettlementRead, policy_dispatch_intent, policy_dispatch_intents,
 };
 use policy_outcome::{
     completed_run_matches_outcome, reconcile_policy_dispatches,
     recover_authoritative_policy_outcomes, validate_completed_run_admission_request,
 };
+use read_events::close_ledger;
 // #419 SUB-LAG-1, tests: the hook right after an event subscription registered.
 #[cfg(test)]
 pub(crate) use read_events::AFTER_SUBSCRIBE_FOR_TEST;
@@ -778,6 +782,10 @@ pub struct RuntimeHostConfig {
     /// monotonic clock.
     #[cfg(test)]
     ledger_scrub_clock_for_test: Option<Arc<dyn actingcommand_ledger::LedgerScrubClock>>,
+    /// Test only: the clock the background copy of the ledger's write-ahead log is paced on in
+    /// place of the process's monotonic clock.
+    #[cfg(test)]
+    ledger_wal_clock_for_test: Option<Arc<dyn actingcommand_ledger::LedgerScrubClock>>,
     /// #411 A65, test only: the start fails right after it appended its start event and the
     /// `runtime.instance_bound` events.
     #[cfg(test)]
@@ -918,6 +926,8 @@ impl RuntimeHostConfig {
             #[cfg(test)]
             ledger_scrub_clock_for_test: None,
             #[cfg(test)]
+            ledger_wal_clock_for_test: None,
+            #[cfg(test)]
             fail_after_start_event_for_test: false,
             #[cfg(test)]
             contained_settlement_unrecorded_for_test: false,
@@ -1034,6 +1044,16 @@ impl RuntimeHostConfig {
         clock: Arc<dyn actingcommand_ledger::LedgerScrubClock>,
     ) -> Self {
         self.ledger_scrub_clock_for_test = Some(clock);
+        self
+    }
+
+    /// Test only: the background copy of the ledger's write-ahead log is paced on `clock`.
+    #[cfg(test)]
+    pub(crate) fn with_ledger_wal_clock_for_test(
+        mut self,
+        clock: Arc<dyn actingcommand_ledger::LedgerScrubClock>,
+    ) -> Self {
+        self.ledger_wal_clock_for_test = Some(clock);
         self
     }
 
@@ -1474,8 +1494,8 @@ impl RuntimeHostConfig {
     }
 
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1, §9.2 step 4): where the ledger
-    /// reports a retried write (`ledger_write_retried`) and the fatal stop after its dump
-    /// (`ledger_write_failed`, `ledger_dump_failed`).
+    /// reports a retried write (`ledger_write_retried`) and the stop after its dump
+    /// (`ledger_write_failed`, `ledger_dump_failed`; `ledger_writer_stuck`, no fatal one, §8.2).
     pub fn with_ledger_failure_sink(
         mut self,
         sink: Arc<dyn actingcommand_ledger::LedgerFailureSink>,
@@ -2130,10 +2150,17 @@ impl RuntimeHost {
             ))
         })?;
         stages.end(StartStage::LedgerOpen);
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from the open until this start
+        // returns, every read of the ledger's writer waits for a busy writer, however long, as the
+        // start's writes do: nearly every read that fails here fails the start, and the start after
+        // it reads more. The probe still ends a writer that is stuck, and with it the start. One
+        // read keeps the limit, whose failure the start takes for an answer
+        // (`hold_unsettled_dispatches`).
+        let start_waiver = ledger.waive_reply_limit();
         // #422 LN-7c O: the open read every owner record of the history, not those of the two
-        // latest owner epochs: it could not place a retained owner in a start's epoch
-        // (`owner_in_no_start_epoch`), or a dump an earlier run left was present
-        // (`dump_present`).
+        // latest owner epochs: it could not tell that it had reached a retained owner's first
+        // record (`owner_in_no_start_epoch`), or a dump an earlier run left was present
+        // (`dump_present`). The lines the read said as it went (`ledger_failure_plan`) came first.
         if let Some(full) = timing.owner_read_full {
             println!(
                 "actingd ledger_open owner_read=full reason={}",
@@ -2149,6 +2176,8 @@ impl RuntimeHost {
         let ledger_opened = ledger_open_outcome(HostCode::LedgerOpened, &timing, timeout_ms);
         let ledger_open_slow =
             ledger_open_slow_outcome(&timing, timeout_ms, observer.open_warn_ratio_milli);
+        // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
+        let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         let recovery = limits
             .deadline()
             .map_err(|error| {
@@ -2163,7 +2192,7 @@ impl RuntimeHost {
                 frame_retention::FrameRetention::recover(&ledger, &artifacts, deadline)
             });
         if let Err(mut original) = recovery {
-            let ledger_closed = ledger.close().map_err(|error| {
+            let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                 RuntimeHostError::relayed_fatal(
                     error.code(),
                     error.operation(),
@@ -2208,7 +2237,7 @@ impl RuntimeHost {
         let performance = match performance {
             Ok(performance) => performance,
             Err(mut original) => {
-                let ledger_closed = ledger.close().map_err(|error| {
+                let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                     RuntimeHostError::relayed_fatal(
                         error.code(),
                         error.operation(),
@@ -2253,7 +2282,7 @@ impl RuntimeHost {
                     })
             });
         if let Err(mut original) = prior_epoch_recovery {
-            let ledger_closed = ledger.close().map_err(|error| {
+            let ledger_closed = close_ledger(ledger, &fatal).map_err(|error| {
                 RuntimeHostError::relayed_fatal(
                     error.code(),
                     error.operation(),
@@ -2383,8 +2412,6 @@ impl RuntimeHost {
             ledger.history_page_events(),
         )?;
         stages.end(StartStage::Facts);
-        // #411 A51 (R4): the first latched fatal goes to the daemon's log at once.
-        let fatal = FatalState::reporting_to(config.daemon_reporter.clone());
         // Workflow #384 D2-S4 (D2 model §3.1, §3.2): L, the instant the instance facts finished
         // loading, and the marks of the recognition maintenance packages the start kept.
         let instance_facts_loaded_at_unix_ms = config.clock.sample()?.unix_ms;
@@ -3042,6 +3069,8 @@ impl RuntimeHost {
                 };
                 let unsettled_dispatches =
                     timed(&mut startup_recovery.policy_dispatches_ms, || {
+                        #[cfg(test)]
+                        let _around = around_read_for_test(&AROUND_START_SETTLEMENT);
                         // Workflow #369 E3 (#670 review H-1): a cut run gets its missing release
                         // before the reconciliation settles it; a run whose lease already ended
                         // gets none and is settled from that end.
@@ -3161,6 +3190,8 @@ impl RuntimeHost {
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
             stages.end(StartStage::StartEvent);
+            #[cfg(test)]
+            let _around = around_read_for_test(&AROUND_START_CONFIGURE);
             if tagged_start == TaggedStart::Seed {
                 seed_tagged_state(&shared, &mut policy, &mut monitor_registry, earlier_start)?;
             }
@@ -3304,8 +3335,12 @@ impl RuntimeHost {
             shared.restore_agent_wake()?;
             // Workflow #369 E3 (coordinator ruling on #670, safety net): each dispatch the start
             // could not settle is recorded and its instance paused, after the persisted pauses
-            // are restored and before any instance is prepared.
+            // are restored and before any instance is prepared. Incident 12-27: it waives the reply
+            // limit itself, but for one read: a run's earlier record not read in time holds the
+            // instance and says why (UNSET-1), which is no failed start.
+            drop(start_waiver);
             shared.hold_unsettled_dispatches(&unsettled_dispatches)?;
+            let _start_waiver = shared.ledger.waive_reply_limit();
             // ISO-START-1 (#419; register §1.301): each instance whose pair's settlement facts the
             // start refused for another reason than a stale record is held as those are.
             shared.hold_skipped_settlement_fact_instances(&skipped_settlement_facts)?;
@@ -3715,6 +3750,9 @@ impl RuntimeHost {
         // Workflow #468 S2a (ledger-observer.md §11.9): the run index's background fill and the
         // writer's stalled batches: lines of their own and non-fatal findings; nothing is latched.
         shared.report_ledger_run_facts();
+        // Since 0.12.193 (ledger-observer.md §15): the whole-file checks that gave their snapshot
+        // back and the edges of the write-ahead log's background copy; nothing is latched.
+        shared.report_ledger_storage();
         // #422 QR-1 fix 1 (review L-6): a reader of the ledger's pool that ended, and the writer
         // reading the pages once no reader is left, are warnings, said once; nothing is latched.
         shared.report_ledger_reader_pool_findings();
@@ -9306,8 +9344,13 @@ impl HostShared {
                 HostLocation::ConfirmDeferredAppends,
             ),
         );
-        let HostShared { owner, ledger, .. } = self;
-        if let Err(error) = ledger.close() {
+        let HostShared {
+            owner,
+            ledger,
+            fatal,
+            ..
+        } = self;
+        if let Err(error) = close_ledger(ledger, &fatal) {
             // #411 A51 (R4): a close that waited its bound for the writer names what the writer
             // was doing (`ledger_close_timeout`, its `stage` and `elapsed_ms`).
             let closed = match error.outcome_values() {
@@ -9798,7 +9841,11 @@ fn seed_tagged_state(
 
 /// #411 A65 (R2): [`ledger_error`] of `operation` with the ledger's own failure as its outcome's
 /// `caused_by` link: the ledger's code with the values the ledger attached and its operation
-/// (`ledger_read_budget_exceeded` of `query_event_page`, for example).
+/// (`ledger_read_budget_exceeded` of `query_event_page`, for example). Incident 12-27
+/// (`contracts/ledger-observer.md` §9.5): no append of the Runtime reaches it with
+/// `writer_response_timeout` any more: an append waits until it is written, and fails only when the
+/// writer gave up, was found stalled or ended, which stops the Runtime as before. A read may: one
+/// whose failure is fatal here (`SettlementRead::Fatal` online, after a commit) keeps its limit.
 fn ledger_error_caused_by(
     operation: impl Into<Location>,
     error: &actingcommand_ledger::GlobalLedgerError,
@@ -9925,6 +9972,14 @@ pub(crate) fn around_read_for_test(
 ) -> Option<Box<dyn std::any::Any>> {
     hook.with(|around| around.borrow_mut().take())
         .map(|around| around())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook in the next start on this thread right after its recovery and
+    /// its start records, before it configures itself (`RuntimeHost::start_with_provider`).
+    pub(crate) static AROUND_START_CONFIGURE: AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Workflow #378 A6a (model section 7.4, N1): `code` (`ledger_opened` or, as a note link of a
@@ -10167,6 +10222,13 @@ fn ledger_failure_plan(
     if let Some(sink) = &config.ledger_failure_sink {
         plan = plan.with_sink(Arc::clone(sink));
     }
+    // #422 LN-7c O: an open that reads every owner record of the history, which no deadline
+    // holds, says so in the daemon's log as it starts and again as it goes on.
+    plan = plan.with_owner_read_report(Arc::new(
+        |read: &actingcommand_ledger::LedgerOwnerReadLine| {
+            println!("actingd ledger_open {}", read.line());
+        },
+    ));
     // #411 A51: a read on the writer stops at its budget, and the close waits at most its bound
     // (`ledger_observer.read_budget_ms`, `close_timeout_ms`); both on the plan's clock.
     plan = plan
@@ -10190,18 +10252,36 @@ fn ledger_failure_plan(
     }
     // LN-9 (#422, LEAN-L §6, Alice's ruling 57): the paced background scrub of the whole chain;
     // a value the ledger does not take is refused when it opens (`invalid_ledger_config`).
-    let scrub = actingcommand_ledger::LedgerScrubPolicy::new(
-        section.scrub_rows_per_second,
-        usize::try_from(section.scrub_chunk_rows).unwrap_or(usize::MAX),
-        section.scrub_pass_interval_ms,
-    )
-    .map_err(|error| {
+    // Since 0.12.193 (the production stop of 2026-12-27): its whole-file check has an interval of
+    // its own, and the writer's log is copied back in the background, never by a commit.
+    let refused = |error: actingcommand_ledger::GlobalLedgerError| {
         RuntimeHostError::relayed_fatal(
             error.code(),
             error.operation(),
             RuntimeErrorCode::LedgerFailure,
         )
-    })?;
+    };
+    let wal = actingcommand_ledger::LedgerWalPolicy::new(
+        section.wal_checkpoint_interval_ms,
+        section.wal_limit_bytes,
+        section.wal_over_limit_ms,
+    )
+    .map_err(refused)?;
+    #[cfg(test)]
+    let wal = match &config.ledger_wal_clock_for_test {
+        Some(clock) => wal.with_clock(Arc::clone(clock)),
+        None => wal,
+    };
+    let scrub = actingcommand_ledger::LedgerScrubPolicy::new(
+        section.scrub_rows_per_second,
+        usize::try_from(section.scrub_chunk_rows).unwrap_or(usize::MAX),
+        section.scrub_pass_interval_ms,
+    )
+    .and_then(|scrub| {
+        scrub.with_whole_file_check_interval_ms(section.scrub_whole_file_check_interval_ms)
+    })
+    .map_err(refused)?
+    .with_wal_checkpoint(wal);
     #[cfg(test)]
     let scrub = match &config.ledger_scrub_clock_for_test {
         Some(clock) => scrub.with_clock(Arc::clone(clock)),

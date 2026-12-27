@@ -158,6 +158,6 @@ impl GlobalLedger {
             },
             operation,
         )?;
-        super::receive_response(receiver, operation, self.reply_timeout)?
+        self.receive_reply(receiver, operation)?
     }
 }

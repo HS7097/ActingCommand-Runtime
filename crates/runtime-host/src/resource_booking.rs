@@ -22,6 +22,14 @@
 //!   kept as its base value. A run counts once even with no change. Past the fewest `max_runs` of
 //!   the key's bookings the row ends (`max_runs`); a step out of range (below 0, or past the
 //!   largest integer) books nothing and ends the row (`underflow`).
+//! - **Regenerated** (Workflow #522 BOOK-B4b-2; the coordinator's rulings of 12-26 on B4b, question 6).
+//!   Of a key one rule of regeneration of exactly the instance's scope reads ([`RunBooking::rules`]),
+//!   what came back since the row was last set (on a row no run booked on yet, the run's own new one or
+//!   one the head of its chain opened, since its reading) is booked
+//!   before each change and up to the run's end ([`booked`]): the whole periods of each stretch, up to
+//!   the capacity and no further, what is left of a period dropped, and none from before the capacity's
+//!   fact held that capacity. So a row never holds more than the key does while the catalog's rule
+//!   stands. A key of any other rule books its changes alone.
 //! - **Opened** (rulings 2 and 6). With no such row, a run that books the key opens a new row only
 //!   on a real reading (a reading mark's record, never an adjustment's write or a client's
 //!   publication) that has not expired: the run's own reading of the key (only the changes
@@ -44,6 +52,17 @@
 //!   it is a run of no catalog task), gets an ended row (`run_unbooked`) on the run's last record
 //!   of the key, so no other run opens a row on that reading. A recognition maintenance package's
 //!   reading is none of these and opens rows as before.
+//! - **Handed on** (Workflow #522 BOOK-B4b, the chain's head; the coordinator's rulings of 12-26 on B4b,
+//!   supplement F). A key the run's catalog task changes, that its package does not book and that the
+//!   run, the head of a chain, only hands on to the steps after it ([`RunBooking::hands_on`]), took
+//!   nothing yet: its row is neither booked on nor stopped, and the run's own reading of it is not
+//!   blocked. With no row on the key's record the run opens one, of no run yet, on the reading a run
+//!   that books the key could open one on, since the step after it no longer can: the head's own begin
+//!   came after that reading. That its package books nothing does not say that it took nothing, so a
+//!   run hands nothing on that did not succeed or completed a designated effect, nor one whose package
+//!   is not of one turn ([`always_one_turn`]), nor where a step after it does not book what the
+//!   catalog says it changes ([`chain_step`]). What the proofs of a row do not hold of such a head yet
+//!   is in `crate::book_proof`.
 //!
 //! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
@@ -71,7 +90,9 @@
 //!   frame ([`expected_changes`]; one confirmed after it is booked on the row the reading opens, as
 //!   above). A key no pool that regenerates reads must read exactly that; a key one rule of
 //!   regeneration of exactly the instance's scope reads lies in a range walked forward change by
-//!   change ([`expected_range`], the coordinator's rulings of 12-20 on B3, ruling 28); a key of any
+//!   change ([`expected_range`], the coordinator's rulings of 12-20 on B3, ruling 28; Workflow #522
+//!   BOOK-B4b-2: what the row booked of regeneration counted once in it), and how wide it is says
+//!   which packages a match proves ([`match_width`], `crate::book_proof`); a key of any
 //!   other rule ([`key_regeneration`]) is not compared: its row is replaced as by any reading. Nor
 //!   is a key a timeline reset cleared between the row's base and the reading (Workflow #522
 //!   BOOK-B4a-1, the coordinator's rulings of 12-26, ruling 6; [`RunBooking::resets`]): the row's
@@ -89,8 +110,8 @@ use actingcommand_contract::{
 };
 use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
-    CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact, PoolProjection,
-    PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
+    ChainStep, CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact,
+    PoolProjection, PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -170,15 +191,38 @@ pub(crate) fn catalog_book_keys(
     task_id: &str,
     alias: &str,
 ) -> BTreeSet<String> {
+    catalog_book_changes(catalog, task_id, alias)
+        .into_iter()
+        .map(|(fact_key, _)| fact_key)
+        .collect()
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: a fact key and a way it changes.
+pub(crate) type KeyChange = (String, ResourceAdjustmentDirection);
+
+/// Workflow #522 BOOK-B4b, the chain's head: the keys [`catalog_book_keys`] names, each with the way the
+/// task changes it by the catalog: `Consume` for a pool it consumes, `Gain` for one it produces.
+pub(crate) fn catalog_book_changes(
+    catalog: &CompiledCatalog,
+    task_id: &str,
+    alias: &str,
+) -> Vec<KeyChange> {
     let Some(task) = catalog.dispatch_task(task_id) else {
-        return BTreeSet::new();
+        return Vec::new();
     };
     let pools = &catalog.catalog().pools.pools;
-    task.consumes
+    let consumed = task
+        .consumes
         .iter()
-        .chain(&task.produces)
-        .filter_map(|effect| pools.iter().find(|pool| pool.id == effect.pool_id))
-        .filter_map(|pool| {
+        .map(|effect| (effect, ResourceAdjustmentDirection::Consume));
+    let produced = task
+        .produces
+        .iter()
+        .map(|effect| (effect, ResourceAdjustmentDirection::Gain));
+    consumed
+        .chain(produced)
+        .filter_map(|(effect, direction)| {
+            let pool = pools.iter().find(|pool| pool.id == effect.pool_id)?;
             let ScopeSelector::Instance { instance_id } = &pool.scope else {
                 return None;
             };
@@ -187,9 +231,53 @@ pub(crate) fn catalog_book_keys(
             };
             (instance_id == alias
                 && matches!(pool.value_source, PoolValueSource::LedgerFact { .. }))
-            .then(|| fact_key.clone())
+            .then(|| (fact_key.clone(), direction))
         })
         .collect()
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: whether every run of a package that makes its turns as
+/// `package` says is one turn, whatever its dispatch or a fact says, with no operation it may do
+/// again (row 1 of the table under *Counting*). Only such a package may be a head that hands a key on.
+/// Of any other, that it books nothing does not say that it takes nothing: a package that chooses how
+/// many at once may declare no booking at all.
+pub(crate) fn always_one_turn(package: &PackageTurns) -> bool {
+    package.turns == TurnUse::OneRun && !package.told_elsewhere && !package.repeats
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: what the task `task_id` of `catalog`, a step after the head
+/// of a chain, does to the key `fact_key` of the instance `alias`, which the head's catalog entry
+/// changes the way `direction`; `booked` is what its package books (`None` when it could not be
+/// read). A step whose own catalog entry changes the key must book it each way the entry says, or it
+/// may change it unbooked, as a step nothing is known of may. Any other books it when it books it the
+/// head's way; one that books it the other way alone, a claim after a head that consumes, does not
+/// stand for what the head declares, and one that says nothing of the key changes nothing by all that
+/// is known of it.
+pub(crate) fn chain_step(
+    catalog: &CompiledCatalog,
+    task_id: &str,
+    alias: &str,
+    (fact_key, direction): (&str, ResourceAdjustmentDirection),
+    booked: Option<&[KeyChange]>,
+) -> ChainStep {
+    let Some(booked) = booked else {
+        return ChainStep::Unbooked;
+    };
+    let books = |way: ResourceAdjustmentDirection| {
+        booked
+            .iter()
+            .any(|(booked_key, booked_way)| booked_key == fact_key && *booked_way == way)
+    };
+    let unbooked = catalog_book_changes(catalog, task_id, alias)
+        .iter()
+        .any(|(changed, way)| changed == fact_key && !books(*way));
+    if unbooked {
+        ChainStep::Unbooked
+    } else if books(direction) {
+        ChainStep::Books
+    } else {
+        ChainStep::Untouched
+    }
 }
 
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): what the pools of a
@@ -273,6 +361,7 @@ pub(crate) fn fact_capacity(
 }
 
 /// Workflow #522 BOOK-B3 (ruling 22): how a reading of a key is compared with its expected value.
+/// Workflow #522 BOOK-B4b-2: and what of the key comes back while its row stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BookRule {
     /// The reading must be the expected value.
@@ -283,7 +372,66 @@ pub(crate) enum BookRule {
         amount: u64,
         per_ms: NonZeroU64,
         capacity: u64,
+        /// Since when the capacity's fact has held it, as far as the store followed it; 0 for one
+        /// the catalog writes. Before that a smaller one may have held the key back.
+        capacity_since_unix_ms: u64,
     },
+}
+
+impl BookRule {
+    /// `value` once `periods` periods ended: up to the capacity and no further; a value at or above it
+    /// stays.
+    fn after(self, value: i128, periods: u64) -> i128 {
+        let Self::Regenerating {
+            amount, capacity, ..
+        } = self
+        else {
+            return value;
+        };
+        let capacity = i128::from(capacity);
+        if value >= capacity {
+            return value;
+        }
+        value
+            .saturating_add(i128::from(periods).saturating_mul(i128::from(amount)))
+            .min(capacity)
+    }
+
+    /// Workflow #522 BOOK-B4b-2: what a key that held `value` at `from` holds at `to`, no change
+    /// counted between the two: the least it can hold (whole periods), or with `most` the most (periods
+    /// rounded up). When in its run a change happened is not known, only that it was after the run
+    /// began (`began`) and by the frame that confirmed it, and a key at its capacity regenerates
+    /// nothing. So from `began` on it regenerates as if the run's changes still to be counted that take
+    /// the bound further out (`owed`: for the least its gains, for the most its losses, negative) had
+    /// happened already. The least counts nothing before the capacity's fact held this capacity: under
+    /// a smaller one the key may have been full, and what that held back never comes.
+    fn over(self, value: i128, from: u64, to: u64, began: u64, owed: i128, most: bool) -> i128 {
+        let Self::Regenerating {
+            per_ms,
+            capacity_since_unix_ms,
+            ..
+        } = self
+        else {
+            return value;
+        };
+        let from = if most {
+            from
+        } else {
+            from.max(capacity_since_unix_ms)
+        };
+        let to = to.max(from);
+        let split = began.clamp(from, to);
+        let (before, during) = if most {
+            let all = (to - from).div_ceil(per_ms.get());
+            let during = (to - split).div_ceil(per_ms.get()).min(all);
+            (all - during, during)
+        } else {
+            let before = (split - from) / per_ms;
+            (before, (to - from) / per_ms - before)
+        };
+        self.after(self.after(value, before).saturating_add(owed), during)
+            .saturating_sub(owed)
+    }
 }
 
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): the run's first
@@ -526,6 +674,11 @@ pub(crate) struct RunBooking {
     /// produces (a scheduled run on an instance that holds a book), by the catalog its dispatch was
     /// judged by and by the one in force at its end (Workflow #522 BOOK-B4b-1).
     pub(crate) catalog: BTreeSet<String>,
+    /// Workflow #522 BOOK-B4b, the chain's head: the keys of `catalog` the run neither books nor
+    /// adjusts and only hands on to the steps after it, which book them
+    /// (`actingcommand_policy::chain_head_hands_on`); none for a run that did not succeed, for one that
+    /// completed a designated effect and for a package not of one turn ([`always_one_turn`]).
+    pub(crate) hands_on: BTreeSet<String>,
     /// Ruling 3: the run is no dispatch of a catalog task (a client's or the Lab's run submitted
     /// from outside; the second fix round's ruling 12: never the host's own, which books nothing),
     /// so it may have changed any key.
@@ -540,8 +693,12 @@ pub(crate) struct RunBooking {
     /// first record the run published at its end is a real reading of a key whose row was in force.
     pub(crate) readings: BTreeMap<String, BookReading>,
     /// Workflow #522 BOOK-B3 (ruling 22): how each key of `readings` is compared, as the catalog in
-    /// force says; a key not here is not compared.
+    /// force says; a key not here is not compared. Workflow #522 BOOK-B4b-2: and how each key the run
+    /// books or adjusts regenerates on its row; one not here books its changes alone.
     pub(crate) rules: BTreeMap<String, BookRule>,
+    /// Workflow #522 BOOK-B4b-2: when the run began, on the Runtime clock: no change of it happened
+    /// before. 0 where that is not known.
+    pub(crate) began_unix_ms: u64,
     /// Workflow #522 BOOK-B4a-1 (the coordinator's rulings of 12-26, ruling 6): when a timeline reset
     /// of the catalog in force last cleared each key of `readings`, at or before its reading's
     /// frame; a key not here was cleared by none. A row whose base was observed at or before that
@@ -581,8 +738,9 @@ impl RunBooking {
 /// What one run's end writes on its book, and what the host records beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookWrite {
-    /// The write's word in its snapshot id: `booked` when a run booked a key, else the reason of
-    /// the first row it stopped, else (Workflow #522 BOOK-B4a-1) of the first row stopped before it
+    /// The write's word in its snapshot id: `booked` when a run booked a key, else what it did to the
+    /// first other row it changed (the reason it stopped it, or, Workflow #522 BOOK-B4b, the chain's
+    /// head, `opened`), else (Workflow #522 BOOK-B4a-1) the reason of the first row stopped before it
     /// that it moved to its own write of the key; `None` when no row changed (only `unwritten` is to
     /// be told).
     pub(crate) write: Option<ResourceBookWrite>,
@@ -637,8 +795,11 @@ pub(crate) struct ComparedRow {
 /// What a comparison found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Compared {
-    /// The reading matched; `own`: what was expected of it held a change of the reading's own run.
-    Matched { own: bool },
+    /// The reading matched; `own`: the smallest change of the reading's own run in what was expected
+    /// of it, `None` when it held none. Workflow #522 BOOK-B4b-2: `width` how far from what the row
+    /// holds the key could have been and the reading still have matched ([`match_width`]): what a
+    /// package booked is shown right only where it booked nothing that small.
+    Matched { width: u64, own: Option<u64> },
     /// It did not (`drift`).
     Drifted,
 }
@@ -647,10 +808,10 @@ pub(crate) enum Compared {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookedRun {
     pub(crate) first_run: Option<String>,
-    /// The run opened the row.
+    /// The run is the first that booked on the row: it opened it, or the head of its chain did.
     pub(crate) opened: bool,
-    /// It booked a change; `false` for a run that counted and changed nothing.
-    pub(crate) changed: bool,
+    /// The smallest change it booked; `None` for a run that counted and changed nothing.
+    pub(crate) least: Option<u64>,
 }
 
 /// What one run's end does ([`book_run`]).
@@ -722,71 +883,112 @@ fn signed(change: &BookChange) -> i128 {
 
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, rulings 22 and 28): the range,
 /// lower and upper bound, a reading of a key observed at `read_at_unix_ms` must lie in, for `row`'s
-/// value `V` and the run's `changes` before the reading ([`expected_changes`]), by `rule`. Wide
-/// rather than a false drift.
+/// value `V` and the run's `changes` before the reading ([`expected_changes`]), by `rule`, the run
+/// begun at `began_unix_ms`. Wide rather than a false drift.
 ///
 /// - **Exact:** `V` with every change, both bounds.
 /// - **Regenerating** (`amount` every `per_ms` up to the capacity `C`): each bound walks forward
 ///   from the row's `as_of` through each change at its frame's instant to the reading's frame. On
 ///   each stretch, a value below `C` regenerates up to `C` and no further (a value at or above it
-///   does not), then the change is added: a change is never held to `C`. The lower bound starts at
-///   `V` (nothing regenerated before `as_of`) and counts whole periods of each stretch; the upper
-///   bound starts at `V` with the most that could have regenerated between the row's base and
-///   `as_of` (whole periods rounded up) and one more period, not held to `C` (the row holds only
-///   sums, so a gain may have taken the value past `C` after it regenerated), and counts each
-///   stretch's periods rounded up.
+///   does not), then the change is added: a change is never held to `C` ([`BookRule::over`]). The
+///   lower bound starts at `V`, never above what the key held then ([`booked`]), and counts whole
+///   periods of each stretch, none before the capacity's fact held `C`; the upper bound starts at `V`
+///   without what the row booked of regeneration, with the most that could have regenerated between
+///   the row's base and `as_of` (whole periods rounded up) and one more period, not held to `C` (the
+///   row holds only sums, so a gain may have taken the value past `C` after it regenerated), and
+///   counts each stretch's periods rounded up. Workflow #522 BOOK-B4b-2: what the row booked is so
+///   counted once, and what it dropped of its stretches is what the two starts lie apart. It starts
+///   at `V` at least: a catalog whose rule became a slower one since may have it booked more than the
+///   rule now gives.
 pub(crate) fn expected_range(
     row: &ResourceBookRow,
     changes: &[BookChange],
     rule: BookRule,
+    began_unix_ms: u64,
     read_at_unix_ms: u64,
 ) -> (i128, i128) {
     let value = i128::from(row.value);
-    let BookRule::Regenerating {
-        amount,
-        per_ms,
-        capacity,
-    } = rule
-    else {
-        let expected = changes
-            .iter()
-            .fold(value, |value, change| value.saturating_add(signed(change)));
+    let BookRule::Regenerating { amount, per_ms, .. } = rule else {
+        let expected = with_changes(value, changes);
         return (expected, expected);
     };
-    let capacity = i128::from(capacity);
-    // What a value regenerates over `span` milliseconds, whole periods or (`up`) rounded up, held
-    // to the capacity; a value at or above it stays.
-    let regenerate = |value: i128, span: u64, up: bool| {
-        if value >= capacity {
-            return value;
-        }
-        let periods = if up {
-            span.div_ceil(per_ms.get())
-        } else {
-            span / per_ms
-        };
-        value
-            .saturating_add(i128::from(periods).saturating_mul(i128::from(amount)))
-            .min(capacity)
-    };
-    let walk = |start: i128, up: bool| {
+    let walk = |start: i128, most: bool| {
+        // The changes still to come that take the bound further out: the losses for the most, the
+        // gains for the least.
+        let mut owed = changes
+            .iter()
+            .map(signed)
+            .filter(|change| (*change < 0) == most)
+            .sum::<i128>();
         let mut value = start;
         let mut at = row.as_of_unix_ms;
         for change in changes {
-            value = regenerate(value, change.at_unix_ms.saturating_sub(at), up);
-            at = at.max(change.at_unix_ms);
-            value = value.saturating_add(signed(change));
+            let to = change.at_unix_ms.max(at);
+            value = rule.over(value, at, to, began_unix_ms, owed, most);
+            at = to;
+            let change = signed(change);
+            if (change < 0) == most {
+                owed -= change;
+            }
+            value = value.saturating_add(change);
         }
-        regenerate(value, read_at_unix_ms.saturating_sub(at), up)
+        rule.over(value, at, read_at_unix_ms, began_unix_ms, owed, most)
     };
     let before_as_of = row
         .as_of_unix_ms
         .saturating_sub(row.base_observed_at_unix_ms)
         .div_ceil(per_ms.get());
     let upper_start = value
+        .saturating_sub(i128::from(row.regenerated))
         .saturating_add(i128::from(before_as_of).saturating_mul(i128::from(amount)))
-        .saturating_add(i128::from(amount));
+        .saturating_add(i128::from(amount))
+        .max(value);
     (walk(value, false), walk(upper_start, true))
+}
+
+/// `value` with each of `changes`, nothing regenerated.
+fn with_changes(value: i128, changes: &[BookChange]) -> i128 {
+    changes
+        .iter()
+        .fold(value, |value, change| value.saturating_add(signed(change)))
+}
+
+/// Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G;
+/// `contracts/resource-readings.md`, "Reconciliation", *Proved*): by how much what `row` holds could be
+/// wrong and a reading that matches [`expected_range`] (of the same arguments) not show it: the range's
+/// width, 0 of a key that does not regenerate. Where the capacity held a regeneration back, the range is
+/// narrow because the key is full, whatever was spent before: then the width is everything that may
+/// have regenerated on top of the row's value, as without a capacity.
+pub(crate) fn match_width(
+    row: &ResourceBookRow,
+    changes: &[BookChange],
+    rule: BookRule,
+    began_unix_ms: u64,
+    read_at_unix_ms: u64,
+) -> u64 {
+    let BookRule::Regenerating {
+        amount,
+        per_ms,
+        capacity,
+        capacity_since_unix_ms,
+    } = rule
+    else {
+        return 0;
+    };
+    let range = |rule: BookRule| expected_range(row, changes, rule, began_unix_ms, read_at_unix_ms);
+    let (lower, upper) = range(rule);
+    let (_, unheld) = range(BookRule::Regenerating {
+        amount,
+        per_ms,
+        capacity: u64::MAX,
+        capacity_since_unix_ms,
+    });
+    let width = if unheld == upper && upper < i128::from(capacity) {
+        upper.saturating_sub(lower)
+    } else {
+        unheld.saturating_sub(with_changes(i128::from(row.value), changes))
+    };
+    u64::try_from(width).unwrap_or(u64::MAX)
 }
 
 /// Workflow #522 BOOK-B3 (ruling 23): how far `reading` lies outside `range`: above its upper bound
@@ -806,9 +1008,10 @@ pub(crate) fn drift_of(reading: i64, (lower, upper): (i128, i128)) -> Option<i64
 /// Workflow #522 BOOK-B4b-1: what comparing a run's reading with its key's row found
 /// ([`reconciled`]).
 enum Reconciled {
-    /// It matched; `own`: what was expected of it held a change of the run itself.
+    /// It matched ([`Compared::Matched`]).
     Matched {
-        own: bool,
+        width: u64,
+        own: Option<u64>,
     },
     Drifted(Box<DriftedRow>),
 }
@@ -851,12 +1054,11 @@ fn reconciled(
     let rule = *run.rules.get(fact_key)?;
     let value = reading.value?;
     let changes = expected_changes(run, declared, reading.observed_at_unix_ms)?;
-    let Some(by) = drift_of(
-        value,
-        expected_range(row, &changes, rule, reading.observed_at_unix_ms),
-    ) else {
+    let (began, read_at) = (run.began_unix_ms, reading.observed_at_unix_ms);
+    let Some(by) = drift_of(value, expected_range(row, &changes, rule, began, read_at)) else {
         return Some(Reconciled::Matched {
-            own: change_anything(&changes),
+            width: match_width(row, &changes, rule, began, read_at),
+            own: least_change(&changes),
         });
     };
     let drifted = ended(
@@ -883,9 +1085,14 @@ fn reconciled(
     })))
 }
 
-/// Workflow #522 BOOK-B4b-1: whether `changes` change anything: a run may count and book none.
-fn change_anything(changes: &[BookChange]) -> bool {
-    changes.iter().any(|change| change.amount > 0)
+/// Workflow #522 BOOK-B4b-2: the smallest of `changes` that changes anything; `None` without one: a
+/// run may count and book none.
+fn least_change(changes: &[BookChange]) -> Option<u64> {
+    changes
+        .iter()
+        .map(|change| change.amount)
+        .filter(|amount| *amount > 0)
+        .min()
 }
 
 /// A row ended by `reason` (by `by`): as it was, its state `ended`.
@@ -1020,34 +1227,94 @@ fn changes(
     changes
 }
 
-/// `changes` booked step by step on a value of `value`, gains and losses apart: the new value
+/// What a row holds once a run is booked on it: its value and its sums.
+struct Booked {
+    value: i64,
+    regenerated: i64,
+    gains: i64,
+    losses: i64,
+}
+
+impl Booked {
+    /// Workflow #522 BOOK-B4b-2: books what brings the value to `value`, no less than it is.
+    fn regenerate_to(&mut self, value: i128) -> Option<()> {
+        let value = i64::try_from(value).ok()?;
+        self.regenerated = self
+            .regenerated
+            .checked_add(value.checked_sub(self.value)?)?;
+        self.value = value;
+        Some(())
+    }
+}
+
+/// `run`'s `changes` booked step by step on what `row` holds, gains and losses apart: the new value
 /// and the sums, or `None` when a step leaves the range (below 0, or past the largest integer).
-fn booked(value: i64, gains: i64, losses: i64, changes: &[BookChange]) -> Option<(i64, i64, i64)> {
-    let (mut value, mut gains, mut losses) = (value, gains, losses);
+///
+/// Workflow #522 BOOK-B4b-2 (`contracts/resource-readings.md`, "Bookings", *Booking*): of a key
+/// that regenerates by `rule`, what it did since `from_unix_ms` (when the row was last set, or its
+/// reading was observed for a row no run booked on yet) is booked before each change and up to
+/// `now_unix_ms`, the least of it ([`BookRule::over`]): each stretch's whole periods, none before the
+/// capacity's fact held the capacity of `rule`, so that what the row holds is never more than the key
+/// does while the catalog's rule is what it was over the stretch. A change is counted at its frame's
+/// instant, never after `now_unix_ms`.
+fn booked(
+    row: &ResourceBookRow,
+    run: &RunBooking,
+    changes: &[BookChange],
+    rule: BookRule,
+    from_unix_ms: u64,
+    now_unix_ms: u64,
+) -> Option<Booked> {
+    let mut booked = Booked {
+        value: row.value,
+        regenerated: row.regenerated,
+        gains: row.gains,
+        losses: row.losses,
+    };
+    let began = run.began_unix_ms;
+    // The run's gains still to be booked: any of them may have come since the run began.
+    let mut owed = changes
+        .iter()
+        .map(signed)
+        .filter(|change| *change > 0)
+        .sum::<i128>();
+    let mut at = from_unix_ms;
     for change in changes {
+        let to = change.at_unix_ms.min(now_unix_ms).max(at);
+        booked.regenerate_to(rule.over(booked.value.into(), at, to, began, owed, false))?;
+        at = to;
         let amount = i64::try_from(change.amount).ok()?;
         match change.direction {
             ResourceAdjustmentDirection::Gain => {
-                value = value.checked_add(amount)?;
-                gains = gains.checked_add(amount)?;
+                owed -= i128::from(amount);
+                booked.value = booked.value.checked_add(amount)?;
+                booked.gains = booked.gains.checked_add(amount)?;
             }
             ResourceAdjustmentDirection::Consume => {
-                value = value.checked_sub(amount).filter(|value| *value >= 0)?;
-                losses = losses.checked_add(amount)?;
+                booked.value = booked
+                    .value
+                    .checked_sub(amount)
+                    .filter(|value| *value >= 0)?;
+                booked.losses = booked.losses.checked_add(amount)?;
             }
         }
     }
-    Some((value, gains, losses))
+    booked.regenerate_to(rule.over(booked.value.into(), at, now_unix_ms, began, owed, false))?;
+    Some(booked)
 }
 
 /// One key's new row after the run.
 enum KeyOutcome {
-    /// Workflow #522 BOOK-B4b-1: with whether the run opened the row and booked a change on it.
+    /// Workflow #522 BOOK-B4b-1: with whether the run is the first on the row, and the smallest change it
+    /// booked on it.
     Booked {
         row: ResourceBookRow,
         opened: bool,
-        changed: bool,
+        least: Option<u64>,
     },
+    /// Workflow #522 BOOK-B4b, the chain's head: a row of no run yet, opened for the steps after the
+    /// run.
+    Opened(ResourceBookRow),
     Stopped(ResourceBookRow, ResourceBookEndReason),
     Underflow(ResourceBookRow, u32),
     /// Workflow #522 BOOK-B4a-1: a row stopped before the run, for the reason it names, moved to the
@@ -1098,18 +1365,15 @@ pub(crate) fn book_run(
             continue;
         };
         let (row, word, booked) = match outcome {
-            KeyOutcome::Booked {
-                row,
-                opened,
-                changed,
-            } => {
+            KeyOutcome::Booked { row, opened, least } => {
                 let booked = BookedRun {
                     first_run: row.first_run.clone(),
                     opened,
-                    changed,
+                    least,
                 };
                 (row, ResourceBookWrite::Booked, Some(booked))
             }
+            KeyOutcome::Opened(row) => (row, ResourceBookWrite::Opened, None),
             KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason), None),
             KeyOutcome::Underflow(row, runs) => {
                 underflows.push((fact_key.clone(), runs));
@@ -1189,10 +1453,10 @@ fn plan_key(
             drift: None,
             compared: None,
         },
-        Some(Reconciled::Matched { own }) => KeyPlan {
+        Some(Reconciled::Matched { width, own }) => KeyPlan {
             outcome: book_on(stored),
             drift: None,
-            compared: compared(stored, Compared::Matched { own }),
+            compared: compared(stored, Compared::Matched { width, own }),
         },
         Some(Reconciled::Drifted(drifted)) => {
             let DriftedRow {
@@ -1340,7 +1604,22 @@ fn book_key(
                     ResourceBookEndReason::MaxRuns,
                 ));
             }
-            let Some((value, gains, losses)) = booked(row.value, row.gains, row.losses, &changes)
+            // Workflow #522 BOOK-B4b-2: since when what the key regenerated is not on the row yet. One no
+            // run booked on, new or opened by the head of a chain before this run, says when it was
+            // opened, not when its reading was observed: nothing of the time between is on it, and
+            // nothing changed the key in it, or no row would have opened on that reading.
+            let from_unix_ms = if row.runs == 0 {
+                row.base_observed_at_unix_ms
+            } else {
+                row.as_of_unix_ms
+            };
+            let rule = run.rules.get(fact_key).copied().unwrap_or(BookRule::Exact);
+            let Some(Booked {
+                value,
+                regenerated,
+                gains,
+                losses,
+            }) = booked(&row, run, &changes, rule, from_unix_ms, now_unix_ms)
             else {
                 let runs = row.runs;
                 return Some(KeyOutcome::Underflow(
@@ -1348,13 +1627,13 @@ fn book_key(
                     runs,
                 ));
             };
-            let changed = change_anything(&changes);
             let row = ResourceBookRow {
                 state: ResourceBookState::InForce,
                 // The row rests on the key's record now: its write of the run, or its base.
                 base_event: trail
                     .map_or_else(|| row.base_event.clone(), |trail| trail.last_event.clone()),
                 value,
+                regenerated,
                 gains,
                 losses,
                 runs,
@@ -1366,10 +1645,41 @@ fn book_key(
             };
             return Some(KeyOutcome::Booked {
                 row,
-                opened: new,
-                changed,
+                opened: runs == 1,
+                least: least_change(&changes),
             });
         }
+    }
+    // Workflow #522 BOOK-B4b, the chain's head: the run took nothing of the key, a step after it does.
+    // The row stays as it is, and with none on the key's record one opens there for that step, by the
+    // rules a run that books the key opens one.
+    if run.hands_on.contains(fact_key) && !run.any_key {
+        let quiet_since_unix_ms = if trail.is_some() {
+            run.own_quiet_since_unix_ms
+        } else {
+            run.quiet_since_unix_ms
+        };
+        let base = base.filter(|base| {
+            !unreadable
+                && current
+                && base.reading
+                && !cleared(base.observed_at_unix_ms)
+                && row.is_none_or(|row| row.base_event != base.event)
+                && opens(
+                    Some(base),
+                    base.observed_at_unix_ms,
+                    quiet_since_unix_ms,
+                    now_unix_ms,
+                )
+        })?;
+        return base.value.map(|value| {
+            KeyOutcome::Opened(opened(
+                &base.event,
+                value,
+                base.observed_at_unix_ms,
+                now_unix_ms,
+            ))
+        });
     }
     // The second fix round's ruling 11: not booked, the key's trail starts on the run's own
     // reading, still the key's last record, and the run may have changed the key after it: an
@@ -1430,8 +1740,8 @@ fn book_key(
 /// an evaluation of an instance whose books are in use. `None` reads the record as without a book:
 ///
 /// - the row rests on another record: a newer reading, or a write it does not follow;
-/// - no run booked on it (it only keeps other runs from opening a row on the record), or it is
-///   `held`: the record is good as it is;
+/// - no run booked on it (it only keeps other runs from opening a row on the record, or a chain's head
+///   opened it for the step after it), or it is `held`: the record is good as it is;
 /// - it ended `drift`: it rests on the real reading that did not match it.
 ///
 /// A row in force gives its booked value; one that ended for any other reason, and one whose numbers
@@ -1448,9 +1758,13 @@ pub(crate) fn row_state(row: &ResourceBookRow, record: &BookBase) -> Option<Give
         return Some(stopped);
     }
     let amount = |value: i64| u64::try_from(value).ok();
+    // Workflow #522 BOOK-B4b-2: what the row booked of regeneration came back whatever the record says,
+    // an adjustment's write of it included, which holds none of it: a spending gate may count on it as
+    // on the reading, so it is on both.
+    let with_regenerated = |value: i64| amount(value)?.checked_add(amount(row.regenerated)?);
     let numbers = (
-        record.value.and_then(amount),
-        amount(row.base_value),
+        record.value.and_then(with_regenerated),
+        with_regenerated(row.base_value),
         amount(row.losses),
         amount(row.value),
     );

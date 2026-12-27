@@ -104,16 +104,18 @@ fn gate_382_a4_g12_a_start_whose_process_exits_first_is_start_failed_exited_duri
     assert_start_bookkeeping(&machine, &state, "exited_during_startup");
 }
 
-// Row 7f, a start that never answers: after the start window, 900 s by default (polled every
-// 500 ms), the tick ends `watchdog_start_failed` caused by `start_timeout` with that window, kept
-// as the start's result; no owner is recorded for it.
+// Row 7f, a start that never answers, run by hand: after the start window, 900 s by default (polled
+// every 500 ms), the run ends `watchdog_start_failed` caused by `start_timeout` with that window,
+// kept as the start's result; no owner is recorded for it. Since 0.12.193 a task tick, which Task
+// Scheduler ends after five minutes, stops waiting before that and leaves the timeout to a later
+// tick (`gate_open_start`).
 #[test]
 fn gate_382_a4_g12_a_start_that_never_answers_is_start_timeout_after_its_window() {
     let base = TempDir::new().expect("tempdir");
     let root = install_root(base.path());
     let machine = FakeMachine::new(Behaviour::Silent);
 
-    let (report, state) = tick(&root, &machine);
+    let (report, state) = tick_as(&root, &machine, false);
 
     assert_eq!(
         report.outcome.code().as_str(),
@@ -137,7 +139,19 @@ fn gate_382_a4_g12_a_start_that_never_answers_is_start_timeout_after_its_window(
         "the readiness wait ended after {:?}",
         machine.elapsed.get()
     );
-    assert_start_bookkeeping(&machine, &state, "start_timeout");
+    assert_eq!(
+        *machine.spawns.borrow(),
+        [Spawn {
+            from_task: false,
+            saved_result: Some("watchdog_start_pending".to_owned()),
+            writer_exclusive_refused: true,
+        }]
+    );
+    assert_eq!(
+        state["starts"][0]["start_result"]["code"],
+        json!("start_timeout"),
+        "{state}"
+    );
     assert!(state["starts"][0].get("actingd_pid").is_none(), "{state}");
 }
 
@@ -196,7 +210,12 @@ fn gate_382_a4_g12_a_held_writer_lock_is_installer_busy_and_nothing_starts() {
 
 // Runs one task tick on `machine` and reads the state it saved.
 fn tick(root: &Path, machine: &FakeMachine) -> (Report, Value) {
-    let report = run_once_with(machine, root, true);
+    tick_as(root, machine, true)
+}
+
+// The same, or a run by hand (`from_task` false).
+fn tick_as(root: &Path, machine: &FakeMachine, from_task: bool) -> (Report, Value) {
+    let report = run_once_with(machine, root, from_task);
     let state = fs::read(root.join("watchdog").join("state.json")).unwrap_or_else(|error| {
         panic!("state.json after the tick: {error}; {}", describe(&report))
     });

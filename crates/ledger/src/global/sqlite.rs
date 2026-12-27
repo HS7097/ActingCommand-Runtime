@@ -50,6 +50,9 @@ mod release_source;
 pub(super) mod synthetic;
 // LN-9 (#422, LEAN-L §6): the paced background scrub of the whole chain.
 pub(super) mod scrub;
+// The write-ahead log's background copy into the database file, off the commits (the production
+// stop of 2026-12-27).
+pub(super) mod wal_checkpoint;
 // #422 LN-7c R (final-query.md §3): the frame index links of payload-only pointers.
 pub(super) mod frame_refs;
 // Workflow #468 S1 (ledger-observer.md §11.9): the run index, written with each batch.
@@ -642,6 +645,14 @@ pub(super) fn initialize_formal_empty(database: &RuntimeDatabase) -> GlobalLedge
     }
 }
 
+/// #422 LN-7c O: where a writer open of `config` says that it reads every owner record.
+fn owner_read_report(config: &GlobalLedgerConfig) -> Option<&super::LedgerOwnerReadReport> {
+    config
+        .write_failure
+        .as_deref()
+        .and_then(|state| state.plan().owner_read_report())
+}
+
 /// LN-8 (#422, LEAN-L §3.7): how many of the newest records the writer open authenticates
 /// unless `ledger_observer.open_verify_tail_records` says otherwise, and the most it may name.
 pub(super) const DEFAULT_OPEN_VERIFY_TAIL_RECORDS: usize = 4_096;
@@ -724,6 +735,7 @@ pub(super) fn open_formal(
                 Some(deadline),
                 config.history_page_rows,
                 dump_present,
+                owner_read_report(&config),
             )?,
             stale,
         ))
@@ -1145,8 +1157,14 @@ impl SqliteLedgerStore {
         // LN-5 (#422): the records are dropped; LN-7: the retention state is read by type and by
         // index, not from them.
         drop(events);
-        let mut store =
-            Self::recovered(backend, next, None, config.history_page_rows, dump_present)?;
+        let mut store = Self::recovered(
+            backend,
+            next,
+            None,
+            config.history_page_rows,
+            dump_present,
+            owner_read_report(&config),
+        )?;
         // Workflow #383 AO-1: a candidate opened with a failure plan writes and imports as the
         // running Runtime's writer does (`contracts/ledger-observer.md` §9); AO-2: and records
         // the previous epoch's unconfirmed tail (§10).

@@ -1821,6 +1821,19 @@ tests = [
 ]
 incident = ["#411 A23"]
 
+# gate_designated_own_steps (since 0.12.193; contracts/resource-declarations.md, "Whose effects count"; no persisted shape, no code): a run's designated effect is completed by the steps of the package that declares it alone, told by the run's own layer records, never by an operation's name. A declared prerequisite's or the return-home package's step of the same name before the own package's is no second completion: the run succeeds, its effect completed once, by its own step (1); a prerequisite's step alone, the own package's not made, ends on the key without a designated effect (2); the own package's step made twice is a duplicate as before (3); a set member's count and cap are of the own steps, two of two after a prerequisite's third and 0 where none was made (4); an interrupt handler's step of the same name between the own package's steps counts for neither the tally nor the cap, and for no effect where the own package made none (5); a booking per confirmation on the outcome with the effect books one run and one loss for the own step and nothing for the prerequisite's alone (6). Before, 1, 5 and the first halves of 4 and 6 failed the run, and 2 and the second halves of 4 and 6 took the prerequisite's step for the run's own
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_1_a_layers_step_of_the_same_name_is_no_second_completion",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_2_a_layers_step_never_stands_for_the_one_the_package_did_not_make",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_3_the_packages_own_second_completion_is_still_a_duplicate",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_4_a_members_count_and_cap_are_of_the_packages_own_steps",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_5_an_interrupt_layers_step_between_the_packages_own_counts_for_none",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_6_a_layers_step_books_no_run_of_the_package",
+]
+incident = ["designated effect of a same-named layer step"]
+
 # Workflow #411 B15 R1 (v0.12.3; register §1.111 R1-5; no persisted ledger shape; contracts/remedies.md sections 2.2, 2.4; key assigned by the coordinator; the kernel's own provides tests stay exec 95): a source package directory whose control.json provides two capabilities, one irreversible with two parameters, and whose mapping declares a remedy is admitted by kernel admission by path (describe_path answers its package id), and the metadata reader read_remedy_declarations reads it by path without preparing it: its package id, its remedy with the mapping's outcome key, and every provided capability with its irreversible marker and its parameters' names, options and defaults, as declared
 [[gate]]
 key = "119"
@@ -2658,6 +2671,16 @@ tests = [
 ]
 incident = ["#422 LN-9"]
 
+# The production stop of 2026-12-27 (register §1.574; since 0.12.193; actingd-config 69; contracts/ledger-observer.md §15): `ledger_observer.scrub_whole_file_check_interval_ms` (86 400 000, 3600000..=2592000000), `wal_checkpoint_interval_ms` (1 000, 100..=60000), `wal_limit_bytes` (1 GiB, 16777216..=17179869184) and `wal_over_limit_ms` (300 000, 1000..=86400000) are read from the defaults file and from explicit values, refuse an instruction (read when the ledger opens) and a value out of range (c1); a host whose manifest sets the log's three keys copies its log at that interval, and a log over the configured limit for the configured time is one daemon line ledger_wal_over_limit with its values, nothing latched, the Runtime running on (h1); a host whose close leaves the copy's thread behind at the close bound closes without a failure and writes one daemon line ledger_close_timeout with its stage ledger_wal_checkpoint (h2)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::ledger_observer_tests::wal_c1_the_log_keys_default_take_explicit_values_and_refuse_out_of_range_values",
+    "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h1_a_log_over_the_configured_limit_is_one_daemon_line_and_the_runtime_keeps_running",
+    "actingcommand-runtime-host::lib::tests::gate_wal_1227::wal_h2_a_copy_the_close_leaves_behind_is_a_daemon_line_and_the_runtime_closes_as_usual",
+]
+incident = ["12-27 stop"]
+
 # LN-VERIFY (#422; brief rd-1031/brief-ln-verify.md tests 2 to 5; register §1.241; since 0.12.36): on a real closed root whose tail (ledger_observer.open_verify_tail_records from the manifest) is shorter than its history, through RuntimeHost::maintain_ledger: ledger-maintenance verify without flags refuses a damaged keyed meta row, head record, head row and tail record with the code, operation and category --full gives, and a gap in the sequences older than the tail as sequence_discontinuity, a failure of the read with its ledger_open_measured note link; it passes a damaged old record, which --full and --frame-query refuse (ledger_record_mismatch), and a damaged page no statement of it reads, which --full refuses (state_database_corrupt); on a sound root it answers verified-sqlite-bounded, changes no file but the owner journal and reports the ledger --full reports (verified-sqlite); --full with another operation is maintenance_arguments_invalid before the root is touched
 [[gate]]
 coverage = "Y"
@@ -3238,6 +3261,158 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-1"]
 
+# Workflow #522 BOOK-B4b, the chain's head (since 0.12.193; the coordinator's rulings of 12-26 on B4b, supplement F; contracts/resource-readings.md, "Bookings", In a chain), the plan of a run's end: a run that only hands a key on leaves its row in force as it is, where the same run that does not ends it run_unbooked; with no row on the key's reading it opens one of no run (the write opened, nothing booked), on which the step after it is the first to book though the head moved since the reading, and that step alone opens none; it opens none on a reading that expired, that something moved after or a reset cleared, on a record that is no reading, or where a row stopped; its own reading of the key opens a row and is not blocked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task on a manual Runtime clock: one real reading of 100, then two rounds of a chain whose head declares the consumption of 30 and books nothing and whose step books it: the head's end leaves the row in force with nothing booked, each step's end books 30 on it (70, 40, base the one reading), the next head leaves it as it is; the key's record is the one reading; no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e1_one_reading_serves_a_chain_whose_step_spends",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, with the evaluator's own judgement (BOOK-B4b-3; contracts/scheduling/README.md, "Pool lines", A run its row covers): on the row the host's scheduled runs of a chain leave, marked as covering, the head told a gap on the pool is covered once its step has gone and the pool holds what was booked; after the head alone it is unread
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e2_the_row_a_step_leaves_covers_its_head",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task, the head reading the key on its way: a reading that matches what the step booked proves the step's package and opens the row again; one 15 below, as after a head that took some unsaid, is one resource_book_drift (drift_by -15), ends the row on that reading by that run and takes back what was proved; the step books nothing on that reading and the next reading opens a row again
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force, a head whose step declares the key again and books it, by its catalog entry and its bound package, leaves the row as it is, and so it does where a later step books what it gives; with a step that books none, or only a gain of the key the head declares a consumption of, one of two that books none, or a step before or after the one that books that declares the key again and books none or books it the other way alone, the row ends run_unbooked by the head, its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head (contracts/resource-readings.md, "Bookings", In a chain): only a package each of whose runs is one turn, with no operation it may do again (row 1 of the table under Counting), may be a head that hands a key on; one that repeats an operation up to a constant cap, makes its turns one after another, sets them on one page or goes by another value may not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_p2_only_a_package_of_one_turn_may_hand_a_key_on",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force and a step that books what the head declares, a head that completed its package's designated effect, one that failed (its guard refused its tap) and one whose package declares a loop, though the run made no round, each end the row run_unbooked by the head, its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e5_a_head_that_did_more_than_go_to_the_page_stops_the_row",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: on an instance that holds no book, a head that reads the key on its way and then completes its designated effect leaves an ended row (run_unbooked, by the head, no run booked) on its own reading, and the step after it opens none there
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e6_what_a_head_read_before_it_did_more_opens_no_row",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b-2 (0.12.193; the coordinator's rulings of 12-26 on B4b, question 6; contracts/resource-readings.md, "Bookings", What regenerated), the plan of a run's end on a key one rule regenerates: the whole periods since the row was last set, or since its reading on a row the run opens, are booked before each change and up to the run's end, the rest of each dropped; up to the capacity, nothing at or above it; before a spending, which stays in range; a frame stamped after the run's end counts to it; a gain past the capacity leaves what came back before the run began; an adjustment's row alike, and it is in the spendable value where an unread gain is not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p1_what_regenerated_is_booked_whole_steps_up_to_the_capacity",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, the property it merges by: in 96 worlds (12 phases of a period of 12, its periods on one beat or from each spending of a full key, one or seven a period, the key full or not at first), over a day that spends each hour what comes back in it and one of 60 uneven runs with gains past the capacity, that came or never did: at every instant between two runs what the book lets a run spend is never above what the key really holds, nor its booked value where the gains came; no row ends, underflow among the ends; each entry of the hourly day leaves out one period at most
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p2_no_day_of_runs_reads_above_the_truth",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Reconciliation"), in the same worlds and days: every true reading, at a run's end, up to sixty periods later and on the frame of each confirmation of a run that reads the key itself, lies in its range; with one spend of the run not counted the reading drifts below it wherever the range is narrower than that spend, which happens in every world where one is regenerated a period
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p3_the_range_holds_every_true_reading_and_not_one_turn_less",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2: a key no one rule of the instance's own regenerates, and one that does not regenerate, books its changes alone as before: nothing regenerated, and the hourly day's row ends underflow at its seventh run from 60 and its fourteenth from 130
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p4_a_key_of_no_one_rule_books_as_before",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (the coordinator's rulings of 12-26 on B4b, 21:12, G; contracts/resource-readings.md, "Reconciliation", Proved): a match proves a package content only where the range is narrower than the smallest change it booked on the row, the reading's own run's too; in a wider one it proves nothing and takes nothing back, and so where the capacity held the key at full since; a spending booked at a third of what it was drifts in a narrow range and takes its content's proof back, no other's
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p5_a_match_in_a_range_wider_than_a_change_does_not_prove_it",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Bookings", What regenerated): a capacity raised since the row was last set, nothing refilled with it, books nothing of the time before its fact held it: one period where the whole gap up to the raised capacity would be twenty; and in the 96 worlds, the capacity raised right after a run, between two or within one, read before its spending is confirmed or after: the booked value is never above what the key really holds at a run's end or in the three periods after it, and a true reading as a run begins lies in its range
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p6_a_raised_capacity_lets_nothing_back_that_the_smaller_one_held",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2 (contracts/resource-readings.md, "Reconciliation", A regenerating key): the range of a reading of a row that booked 8 of regeneration counts them once, 51 to 55 and 4 wide; a reading that holds one gain of 10 more than was booked, or one spending of 10, drifts by how far, and the gain would lie in a range that counted the 8 again
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p7_what_the_row_booked_of_regeneration_is_counted_once_in_the_range",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: direct runs of a package that gains a key without reading it book what its pool regenerated by the catalog in force (two periods, one, the four up to the capacity with the gain on top of them, as they ended before the run began, and none above it); with a second pool of another rule on the key the gains alone; no underflow, no unwritten book; and what the evaluator then reads of the row, through the view of the pools asked for the book: what it holds right after a run, and as the next begins the whole periods since it was last set on top, what the row booked before not counted again; no amount past the constant capacity
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e1_a_run_books_what_its_pool_regenerated",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock: a package's bookings of a regenerating key are proved by a reading that matches in a narrow range; four runs that each leave out most of a period widen it past what they gain, and the reading that matches then drifts nothing and proves nothing; the next, booked and read at once, proves theirs
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e2_a_reading_proves_a_package_only_in_a_narrow_range",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b-2, end to end on a manual Runtime clock, the pool's capacity read from a fact: a run after the fact read a larger capacity books the one period since that reading and not the three since the run before; read again at the same value, the capacity holds nothing back, and the next run books the period since the last run
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_e3_a_read_capacity_counts_since_its_fact_has_held_it",
+]
+incident = ["#522 BOOK-B4b-2"]
+
+# Workflow #522 BOOK-B4b and BOOK-B4b-2 together (contracts/resource-readings.md, "Bookings", What regenerated and In a chain), the plan of a run's end: on a row the head of a chain opened, on which nothing is booked, the step after it books what the key regenerated since the reading, once: the very row the step would have opened itself, a spending the reading alone could not pay for no underflow; and in the 96 worlds, the head ending a moment, three periods or ninety after the reading, the capacity raised then or not: a true reading before the step and at its end lies in its range, what the book holds is never above what the key really holds from the step's end on, and at most two periods are left out where the capacity stood
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b4b2::book_b4b2_p8_a_row_a_chain_s_head_opened_regenerates_since_its_reading",
+]
+incident = ["#522 BOOK-B4b-2"]
+
 # Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"): PoolView without with_book, ResourceTargetView and GoalView answer the same, member for member, with the switch on and a row in force as with it off, the pools' view with the members of before and the record's amount, and read no book; with with_book the same view is answered with book_in_use and the row's book beside
 [[gate]]
 coverage = "Y"
@@ -3637,12 +3812,20 @@ tests = [
 ]
 incident = ["#422 LN-7c R"]
 
-# LN-WS (#422; brief rd-1026/brief-ln-ws.md; root cause rd-1026/writer-stall/root-cause.md §5; the production stop of 2026-10-26 19:12:43): on a host over a production-shaped synthetic ledger with the shipped `ledger_observer.read_check_vm_steps` and `history_scan_rows`, a fake writer clock and a 600 s reply limit, each read of the incident's table (the 19:12:24, 19:11:30 and 19:12:38 calls, a run listing page, a run evidence read) sent as QueryEvents while an append through append_runtime_event is in flight behind it answers a page, complete or incomplete at its budget, the append commits and the Runtime keeps running; an append the writer does not answer within its reply limit fails with ledger_failure whose cause names writer_response_timeout
+# The first owner record of a start (0.12.193; the production starts of 2026-12-27; contracts/ledger-store.md, "Open, ownership and append durability", #422 LN-7c O): through the host's real start, whole or failed at its listener before its start record, the first record that names the start's owner epoch is its capacity sample and the first record its writer captured (capture number 1), which is how the ledger open tells the owner of a failed start; the open of the start after the failed one reads no every-owner history (`owner_read_full` absent from its start report)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_ln7c_o::ln7c_o_every_starts_first_owner_record_is_its_capacity_sample_the_first_it_captured",
+]
+incident = ["The production starts of 2026-12-27"]
+
+# LN-WS (#422; brief rd-1026/brief-ln-ws.md; root cause rd-1026/writer-stall/root-cause.md §5; the production stop of 2026-10-26 19:12:43): on a host over a production-shaped synthetic ledger with the shipped `ledger_observer.read_check_vm_steps` and `history_scan_rows`, a fake writer clock and a 600 s reply limit, each read of the incident's table (the 19:12:24, 19:11:30 and 19:12:38 calls, a run listing page, a run evidence read) sent as QueryEvents while an append through append_runtime_event is in flight behind it answers a page, complete or incomplete at its budget, the append commits and the Runtime keeps running; an append behind a writer held in a read past the reply limit waits for it and commits once, nothing latched and no stop requested, while a read sent beside it ends at the limit (incident 12-27, contracts/ledger-observer.md §9.5; before, such an append failed fatal)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_ln_ws::ln_ws_t6_the_incident_reads_answer_while_an_append_commits_and_the_runtime_runs",
-    "actingcommand-runtime-host::lib::tests::gate_ln_ws::ln_ws_t7_an_append_not_answered_in_time_fails_naming_writer_response_timeout",
+    "actingcommand-runtime-host::lib::tests::gate_ln_ws::ln_ws_t7_an_append_behind_a_writer_held_past_the_reply_limit_waits_and_commits",
 ]
 incident = ["#422 LN-WS"]
 
@@ -8084,6 +8267,48 @@ tests = [
 ]
 incident = ["#526 standby"]
 
+# gate_526_standby_here (Workflow #526 rest here, since 0.12.193; actingd-config 70; contracts/device-group.md, "The member the device rests on"), a manual clock and no sleep. Configuration: the entry takes idle.rest_device_here, a boolean, the section's type refuses it, nothing is rendered without it, and on an instance alone on its device it is taken (here_c1); a second true member of a group is refused on its own key, in the file and with an instruction, and one request moves it (here_d8); a start whose file rests the device on another member drops this key's instruction values of the group and no other (here_c2). The planner: neither gap alone moves the device, both do at exactly each; a rest of its own and a look leave the quiet time running, a claim, one queued and an act between two checks begin it anew; nothing moves a held, dark, paused or uncounted one (here_p1); a failed move holds the next back 10, 20, 40, 80, 120, 120 minutes, a front left down is moved from only after one, and the member in front and the key cleared end the row (here_p2). The host, three handset members on one device: A in front is stopped and B started on one claim of B, whatever A's idle action, and B's next check rests it by its own standby package, no cooldown and no failed switch counted (here_d1); either gap unmet, nothing moves (here_d2); B in front while the host holds A there, opened by somebody: nothing is stopped, started or pressed, one record, and B rests by nothing of its own until work; B held in front is never moved to (here_d3); A paused, B paused or B not dispatchable, nothing moves and in the last two A rests; C paused holds nothing (here_d4); an application of no member, the home screen, another member or nothing told in front: no application stopped or started, nothing sent, the application read not recorded, one record, and nothing more until work (here_d5); a failed move is set aside once, A, which it had stopped, is started again once, and a run of C meanwhile switches as always (here_d6); a dark or locked handset is left alone, and one that goes dark later ends the startup run device_asleep with no wake, no unlock and no hold, where a person's run of the same package wakes it (here_d7); A's work waits behind the move's claim (here_d9); a front changed on the key gives the move up (here_k1); an iOS handset is moved only from a member that answers in front itself (here_i1); without the key nothing is claimed, read or recorded for another member (here_n1). Fix round 1 (the independent review), each asserting what reached the device: a dark or locked screen met on the key is held back by the holds of a failed move and to be told once until work (here_p3), and through the host tried after 10, 20, 40, 80 and 120 minutes with nothing sent and one record (here_d12); after the stop an application of nobody, another member's or A's again in front: B is started over it, that application neither stopped nor pressed, and one record names it; the home screen, B's own or nothing told: B is started and nothing recorded of it (here_d10), and so is A, coming back after B failed, over another application (here_d15); B waiting for its client's update or deferred by a maintenance is not moved to (here_d11); A or B paused between the check and the key or right before the stop: nothing sent or recorded (here_k2); work between the check and the key gives the move up (here_k3); A not started again for a pause or a dark screen, nothing sent (here_d13), and A's own start failed, told apart from the failed move, B tried again from the home screen (here_d14); a handset unlocked by convention is moved with no read of its power or keyguard and no wake or unlock (here_a1). Fix round 3 (the second review): the key beside device_state.in_use_gate is refused in the file and by an instruction of either, and a start drops the restored one of the two (here_c3); the third failed move since the device was last used gives the stretch up, upkeep and a dark screen counting for nothing, and a move from a front left down names the member the last one stopped (here_p4); the upkeep of a device is an act and no use of it (rest_here_the_upkeep). Through the host, each asserting the commands: A not started again, one record saying why and naming the member it is of, for a pause, a dark screen, B waiting for a person, B or A fenced, C put in front by work, and a link restored with nothing told in front (here_d13); a link restored or work meanwhile keeps A from nothing, and a front that cannot be read is recorded and tried from again after the hold (here_d16); the close of A's session, A's stop or the switch's own records failed: A is started again once and the device moved from it after the hold, and A still in front is left there and told (here_d17); B never starting, over a day idle at most 6 stops and 6 starts reach the device, the third record saying it is given up, and work begins the count anew (here_d18); a move tried again from the home screen brings A back too when it fails, and leaves another application there alone (here_d19); a person's pause of B's start brings nothing back and says so under A (here_d20); while a member waits for a person or is fenced nothing moves (here_d21)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_526_standby_here::here_c1_an_instance_names_it_and_the_section_does_not",
+    "actingcommand-runtime-config::lib::gate_526_standby_here::here_c2_a_start_keeps_the_files_word_over_a_second_member",
+    "actingcommand-runtime-config::lib::gate_526_standby_here::here_c3_a_device_is_rested_on_no_member_beside_the_use_gate",
+    "actingcommand-runtime-config::lib::gate_526_standby_here::here_d8_a_group_rests_on_one_member_and_one_request_moves_it",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_p1_both_gaps_move_the_device_and_only_work_begins_the_quiet_time_anew",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_p2_a_failed_move_holds_the_next_back_by_doubling",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_p3_a_dark_or_locked_screen_is_held_back_alike_and_told_once_until_work",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_p4_the_third_failed_move_gives_the_stretch_up_until_work",
+    "actingcommand-runtime-host::lib::host::instance_activity::tests::rest_here_the_upkeep_of_a_device_is_an_act_and_no_use_of_it",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d1_a_quiet_device_is_moved_to_the_member_and_rests_by_its_package",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d2_neither_gap_alone_moves_it_and_work_begins_the_quiet_time_anew",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d3_the_member_already_in_front_is_neither_stopped_nor_started",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d4_what_holds_the_front_or_the_member_keeps_the_device_where_it_is",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d5_a_device_somebody_uses_is_left_alone",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d7_the_move_wakes_and_unlocks_no_handset",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d9_work_that_comes_during_the_move_waits_for_it",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d10_what_shows_after_the_stop_is_started_over_and_told",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d11_a_member_that_waits_for_its_client_is_not_moved_to",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d12_a_locked_screen_is_tried_again_by_the_same_holds_and_recorded_once",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_sent",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d14_a_stopped_member_that_fails_to_come_back_is_told_apart_from_the_failed_move",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d15_the_stopped_member_comes_back_over_another_application",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d16_what_acts_on_the_device_meanwhile_keeps_the_stopped_member_from_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d17_a_stop_that_went_wrong_leaves_no_member_stopped_and_unsaid",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d18_three_failed_moves_bound_what_an_idle_stretch_sends",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d19_a_move_tried_again_from_the_home_screen_brings_the_stopped_member_back_too",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d20_a_move_a_persons_pause_stopped_says_what_it_left_stopped",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_d21_a_member_that_waits_for_a_person_or_is_fenced_keeps_the_device",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_k2_a_pause_up_to_the_stop_keeps_the_member_in_front",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_k3_work_between_the_check_and_the_key_gives_the_move_up",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_a1_a_handset_unlocked_by_convention_is_moved_with_no_read_of_its_screen",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_k1_a_front_that_changed_on_the_key_gives_the_move_up",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_i1_an_ios_handset_is_moved_only_from_a_member_that_answers_in_front",
+    "actingcommand-runtime-host::lib::tests::gate_526_standby_here::here_n1_a_device_told_nothing_rests_as_before",
+]
+incident = ["#526 rest here"]
+
 # External runners E4 (since 0.12.192; contracts/policy-suspension.md, "A pair whose runs keep failing", Released by its external runner; contracts/runtime-interface.md, "The external runners"), a manual clock and no sleep. On #501 E1's bench with the policy fixture's one instance, each run evaluated, admitted and settled with the outcome the kernel gives a run that ended for want of its runner: a runner registered releases the pair that waited over external_runner_unknown naming it, its failures in a row kept, and the next evaluation dispatches it before its old wait's end; a pair that waits over another runner, one that waits over another failure and one another failure paused stay exactly as they were; a task its own rule paused over the runner stays paused, the one the answer names, and a restart of the applied file holds it too (e4_8). Over external_runner_hash_mismatch: a label releases nothing, a removal releases nothing, another entry releases the pair over that runner alone, the removed one registered again the other; the evaluation after it and the first one after a restart dispatch the same task (e4_9). The memory alone: of a pair set aside and one that waits over the runner both are released, their failures in a row and against them kept, and four others (a first failure over it, which waits for nothing; another runner; another failure; a latest failure that is another) and a change that registers none leave everything as it was (pace_e4)
 [[gate]]
 coverage = "Y"
@@ -8093,3 +8318,25 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_503_pace::pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone",
 ]
 incident = ["External runners E4"]
+
+# gate_526_standby, the Lab's list (Workflow #526 standby, since 0.12.193; contracts/lab-two-entries.md section 9.3, "The standby package"): of one game root on the disk the host takes a package an instruction names exactly where the judgement the Lab's row standby lists by, asked offline, has it as one a person may name, and refuses it with the word that judgement gives: two that qualify, one not installed, one not registered, one that came to do something and one that no longer reads (l5)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_526_standby::sb_l5_the_labs_list_and_the_refusal_of_an_instruction_are_one_judgement",
+]
+incident = ["#526 standby"]
+
+# The production stop of 2026-12-27 (since 0.12.193; contracts/ledger-observer.md §9.1, §9.5; contracts/ledger-store.md, "The records of a settlement"), every hold released by the test and a real reply limit of 3 s: a ledger commit held 30 s by the writer's clock, below the probe's limit, holds the append in it past the reply limit and the append commits once, nothing latched and no stop requested, while a read beside it ends at the limit (h1); on three instances with one open scheduled dispatch each, one start settles all three, one execution and one completion each, and every statement of its settlement that selects by event type and by no link of one run begins no earlier than where the first of those dispatches was written (h2); with the ledger's writer held past the reply limit when that settlement begins, in a commit and then in a read, and in a read once the start configures itself, the start waits, completes and settles all three (h3); a settlement whose write the ledger refuses for a damaged meta row fails the start with ledger_failure at reconcile_policy_outcomes whose cause names ledger_meta_mismatch (h4); with the writer held in a read past flush_attempt_stall_ms by its clock, a stop of the Runtime ends while the writer is still held, the ledger's close at its bound (h5), and an append of the running Runtime fails with ledger_failure at append_runtime_event whose cause names ledger_write_failed, the verdict and the stop told to the daemon's sink as ledger_writer_stuck, an error whose exit is 1, with what the writer was in (h7); an append whose write the ledger refuses for a damaged meta row fails there too, its cause naming ledger_meta_mismatch, and the Runtime is stopped (h6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h1_a_commit_held_30_s_holds_its_append_and_the_runtime_keeps_running",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h2_one_start_settles_three_open_dispatches_and_reads_no_history_before_them",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h3_a_start_whose_settlement_meets_a_held_writer_waits_and_settles_every_run",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h4_a_failed_settlement_write_fails_the_start_naming_the_ledgers_code",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h5_a_stop_whose_writer_is_stuck_in_a_read_ends",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h6_an_append_the_ledger_gave_up_on_fails_naming_the_ledgers_code",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h7_an_append_behind_a_writer_stuck_in_a_read_stops_the_runtime",
+]
+incident = ["12-27 production stop"]

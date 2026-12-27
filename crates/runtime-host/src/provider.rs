@@ -502,6 +502,10 @@ struct ExecutionBackendEntry {
     /// gesture's press is not known to have ended. Every entry has one; only an iOS handset's is
     /// ever read.
     ios_touch: Arc<actingcommand_device::AcibTouchState>,
+    /// Workflow #515 S2b: what the ACIPB touch's answers tell of an Android handset's clock, in
+    /// memory only; nothing reads it yet. Every entry has one, and a handset's entry keeps the
+    /// binding it was registered with, so it is always of one phone.
+    acipb_clock: Arc<actingcommand_device::InputBridgePhoneClock>,
     /// Workflow #515 T3: an Android handset's application (its Android user and launch
     /// component), the registration's; read only while the endpoint is an Android handset's.
     handset_application: HandsetApplication,
@@ -804,6 +808,7 @@ impl ExecutionBackendEntry {
             endpoint: Mutex::new(endpoint),
             ios_capture: registration.ios_capture,
             ios_touch: Arc::new(actingcommand_device::AcibTouchState::new()),
+            acipb_clock: Arc::new(actingcommand_device::InputBridgePhoneClock::new()),
             handset_application: registration.handset_application,
         })
     }
@@ -966,7 +971,8 @@ impl ExecutionBackendEntry {
             .clone()
             .unwrap_or_else(|| DeviceSerial::new(input.target.adb_arg(), input.target.label()));
         let source =
-            actingcommand_device::InputBridgeSource::new(input.adb_config.adb_path.clone(), serial);
+            actingcommand_device::InputBridgeSource::new(input.adb_config.adb_path.clone(), serial)
+                .with_clock(Arc::clone(&self.acipb_clock));
         let touch = actingcommand_device::open_acipb_touch(source, input.adb_config)?;
         self.endpoint().acipb_idle_timeout = Some(touch.idle_timeout);
         let mut opened = touch.opened;

@@ -930,6 +930,11 @@ mod gate_526_rest_quiet;
 // its last screen: judged as it is named and before each run, run again only once the device was
 // acted on, set aside when it does not complete.
 mod gate_526_standby;
+// Workflow #526 rest here (0.12.193): an idle device of several is moved to the member it is told to
+// rest on, the member in front stopped and this one's startup package run without waking the
+// handset; an application of none of its members in front, or one somebody opened, is left alone; a
+// failed move is set aside, and the member it had stopped is started again once.
+mod gate_526_standby_here;
 // The line of the requests' times (0.12.189): by request kind, how many a minute, how long, and of
 // the reads that wait behind a policy cycle how much was waiting for a lock.
 mod gate_request_timing;
@@ -1034,6 +1039,9 @@ mod gate_405_cf2;
 // #411 A23 (host key 118), register §1.125: a run whose own package dispatched no step after its
 // prerequisite layer is judged on its own recognition.
 mod gate_411_a23;
+// Since 0.12.193: a run's designated effect is completed by the steps of the package that declares
+// it alone; a same-named step of a prerequisite, return-home or interrupt layer counts for nothing.
+mod gate_designated_own_steps;
 // #411 A24 (host key 125), register §1.139: `actingd suspended` judges clock slots against the
 // ledger's latest time, the maximum timestamp.
 mod gate_411_a24;
@@ -1168,12 +1176,21 @@ mod gate_427a_m1;
 mod gate_ln_tune;
 // #422 LN-9: a finding of the ledger's scrub stops the Runtime as a Global failure.
 mod gate_ln9;
+// #422 LN-7c O: a start's first owner record is its capacity sample, the first record it captured,
+// so the open after a start that failed before its start record is bounded.
+mod gate_ln7c_o;
+// The production stop of 2026-12-27 (register §1.574): the host's ledger copies its write-ahead log
+// in the background by `ledger_observer.wal_*`, and what the copy says is a daemon line.
+mod gate_wal_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;
-// #422 LN-WS: the incident's reads answer while an append commits behind them, and an append the
-// writer does not answer in time fails naming the ledger's code.
+// #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
+// a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;
+// The production stop of 2026-12-27: a commit held 30 s stops nothing, and one start settles every
+// open scheduled dispatch, however long the ledger's writer is busy and the policy history is.
+mod gate_incident_1227;
 // #419 DIAG-RUN: a task diagnostic's read the writer does not answer in time fails only its run;
 // a fatal ledger failure of that read still stops the Runtime.
 mod gate_diag_run;
@@ -1255,6 +1272,9 @@ mod gate_522_book_b4a3;
 // Workflow #522 BOOK-B4b-1: turns a booking does not count are never booked as one, a catalog changed
 // under a run hides none of its task's keys, and which packages a real reading has proved.
 mod gate_522_book_b4b1;
+// Workflow #522 BOOK-B4b-2: a key that regenerates is booked with what came back, never above what it
+// holds, and a match in a range wider than a change does not prove it.
+mod gate_522_book_b4b2;
 // RR-1 (register §1.221): an immediate rerun is offered only by the admission's own predicate,
 // and one the admission refuses with `policy_retry_round_ended` ends its round at once.
 mod gate_rr1;

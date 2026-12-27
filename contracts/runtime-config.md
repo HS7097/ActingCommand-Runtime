@@ -946,6 +946,10 @@ with AO-2 (the capture queue, its batches and the request ring), AO-5 (the tag r
 | `ledger_observer.history_scan_rows` (#422 LN-WS) | integer `1024..=1048576` | `65536` | no |
 | `ledger_observer.frame_query_steps_per_second` (#422 LN-7c Q) | integer `1000..=100000000` | `500000` | yes |
 | `ledger_observer.frame_query_chunk_frames` (#422 LN-7c Q) | integer `1..=4096` | `256` | no |
+| `ledger_observer.scrub_whole_file_check_interval_ms` (0.12.193) | milliseconds `3600000..=2592000000` | `86400000` | no |
+| `ledger_observer.wal_checkpoint_interval_ms` (0.12.193) | milliseconds `100..=60000` | `1000` | no |
+| `ledger_observer.wal_limit_bytes` (0.12.193) | integer `16777216..=17179869184` (bytes) | `1073741824` | no |
+| `ledger_observer.wal_over_limit_ms` (0.12.193) | milliseconds `1000..=86400000` | `300000` | no |
 | `ledger_observer.tag.workbench_patterns` | list of key patterns | ledger-observer.md §15 | no |
 | `ledger_observer.tag.reobserve_prefixes` | list of key prefixes | ledger-observer.md §15 | no |
 
@@ -964,7 +968,11 @@ without spaces or control characters; `read_budget_ms` lies below the writer's r
 P0-LO (Runtime v0.12.11, `actingd-config` revision 10): `open_timeout_ms` is the deadline of the
 start's ledger open (it was a fixed 120 s): the host's own open takes it as its maintenance
 deadline, in whole seconds rounded up, and so does the frame retention recovery right after the
-open; the offline `ledger-maintenance` and `unlock-owner` keep their own 120 s.
+open; the offline `ledger-maintenance` and `unlock-owner` keep their own 120 s. Since 0.12.193
+one read of the open is not held to it: the read of every owner record, made only when the open
+cannot bound its owner read, has no fixed limit, ends with the history and says how far it is in
+the daemon's log ([ledger-store.md](ledger-store.md), "Open, ownership and append durability");
+the time it takes still counts in the measured time below.
 `ledger_opened` and `ledger_open_measured` report it as `timeout_ms`. When the open's measured
 time (the sum of the phases `ledger_opened` reports) exceeds `open_timeout_ms` ×
 `open_warn_ratio_milli` / 1000, actingd writes one warning `ledger_open_slow` (`elapsed_ms`,
@@ -984,7 +992,9 @@ when the ledger opens (not settable); a value outside `1..=4096` is `config_valu
 for one reply of the ledger writer (until LN-TUNE the ledger's fixed 10 s): every writer command,
 a subscription's replay page, the close's confirmation of deferred appends and the host's
 boundaries that confirm them wait it; one that runs out is `writer_response_timeout`
-([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)). It is read
+([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)). Since
+0.12.193 an append, a scheduled settlement and the reads of a start do not: they wait until the
+writer answers or is judged stuck, in a write or in anything else (`flush_attempt_stall_ms`). It is read
 when the ledger opens (not settable); a value outside `1000..=600000` is `config_value_invalid`
 (`out_of_range`), and a `read_budget_ms` not below it is `config_value_invalid`
 (`section_check`) for `read_budget_ms`.
@@ -1022,6 +1032,20 @@ read when the ledger opens (not settable); a value outside its range is `config_
 cleaner's statements take; it is settable, and the cleaner reads the value in effect after
 each statement. `frame_query_chunk_frames` is the frames of one statement L or K, read at
 start (not settable). A value outside its range is `config_value_invalid` (`out_of_range`).
+
+0.12.193 (`actingd-config` revision 69; the production stop of 2026-12-27,
+[ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)):
+`scrub_whole_file_check_interval_ms` is the least time between two of the scrub's whole-file
+checks, and from the ledger's open to the first; a due check runs at the end of a pass, so a
+Runtime that never runs that long never runs one, and on a busy one the check does not end
+(`wal_limit_bytes`): `ledger-maintenance verify --full` on a stopped Runtime is the check that does.
+`wal_checkpoint_interval_ms` is how often the database's write-ahead log is copied back into the
+database file in the background; no commit copies it. `wal_limit_bytes` is the length above which
+the whole-file check gives its read snapshot back, and `wal_over_limit_ms` how long the log may
+stay longer than that before `ledger_wal_over_limit` says so (again each time it doubled). All four
+are read when the ledger opens (not settable); a value outside its range is `config_value_invalid`
+(`out_of_range`).
+
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,
 which Workflow #513 A1 retired) is the age, by a frame's
@@ -1127,7 +1151,10 @@ model-398 §16 item 2).
 
 The section is checked whole at start, in `check-config` and after every instruction; a broken
 rule is `config_value_invalid` (`section_check`) for the key it concerns: `fact_ttl_ms` is at
-least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`.
+least `sample_interval_ms` and `thermal_resume_below` is below `thermal_hold_at`. Since 0.12.193
+`in_use_gate` is not `true` while a device group of several rests on one of its members
+(`instance.<id>.idle.rest_device_here`, "The member a device rests on"), whatever the device; the
+refusal names that member's key.
 
 ## The `startup_discovery` section (Workflow #390 DISC-1)
 
@@ -1724,7 +1751,12 @@ check that found the instance in use), `task_due`, `reading_due`, `next_work_clo
 or reading closer than the threshold), `device_cannot_rest` (a handset under `auto`),
 `handset_unready` (a handset that may not rest gave the stretch up), `failed_stop_hold` (the hold of
 a failed idle stop) and `abandoned_on_key` (a rest decided, given up on its key and decided again).
-The record changes nothing of whether or when the instance rests. No key is added.
+The record changes nothing of whether or when the instance rests. No key is added. Since 0.12.193
+(Workflow #526 rest here, "The member a device rests on" below) the same code with `operation`
+`run_idle_action` is another case: a device that was to move to the member it is told to rest on was
+left as it was, for `outside_in_front` (an application of none of its members, or its home screen;
+this word comes only here), `other_in_front` (that member itself too, when somebody opened it),
+`front_unknown` or `handset_unready`.
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle
@@ -2293,7 +2325,9 @@ over the word, and with it every package of the game.
 The rule is asked twice. An instruction that names a package it refuses is `config_value_invalid`
 (`standby_package_unfit`) and changes nothing; the file's value and one a start restores are kept
 unasked. And before each run of it, on the package about to run: one that may not be a standby
-package any more is not run, and nothing is sent.
+package any more is not run, and nothing is sent. The Lab's `standby`, `standby set` and `standby
+clear` (since 0.12.193) list the packages an instance may name, by the same rule, and name and clear
+one ([lab-two-entries.md](lab-two-entries.md) section 9.3, "The standby package").
 
 **Not again.** The instance counts as rested for as long as its device was not acted on since. An act
 is the begin of any run, reconnect, self-check, emulator control or ladder on the device, the
@@ -2309,6 +2343,29 @@ again after 10 minutes, doubled for each failure in a row, at most two hours; it
 package named, the key cleared and a start end the row. The same package named again while the key
 still holds it does not. A run a person's pause stopped is no failure of the package: nothing is set
 aside, the row stays as it was, and once the pause is lifted the instance rests by the package again.
+
+### The member a device rests on
+
+Workflow #526 rest here, since 0.12.193 (`actingd-config` revision 70). A device shared by several
+applications rests on the one in front; it may be told to rest on a given one instead:
+
+| Key | Type | Default | Settable |
+|---|---|---|---|
+| `instance.<instance id>.idle.rest_device_here` | boolean; in the file the entry's `idle.rest_device_here`; the section `idle` has no such member and refuses it | none: `false` | yes; read at every idle check |
+
+`true` on one member of a device group at most, in the file and with instructions together
+(`config_value_invalid`, `section_check`); one request that sets one member `false` (or clears it) and
+another `true` moves it. Not beside `device_state.in_use_gate` `true`, refused in the same way on the
+member's key whichever of the two was set last: the application a move uncovers would hold the whole
+device as somebody's, its work too, until somebody closes it. On an instance alone on its device it has
+no effect. The device is moved to
+that member once nobody has used it for the member's `idle.return_home_min_gap_ms` and no work of the
+device is closer than its `idle.min_gap_ms`: the application in front is stopped and the member's
+startup package run; then the member rests by its own `idle.action`. Somebody who plays on the device
+itself without a pause is not seen, and the application is stopped under them: pause it, or take it
+over, first. The conditions, what is never touched and what a failure does are
+[device-group.md](device-group.md)'s, "The member the device rests on". Clear the key before going
+back to a Runtime before 0.12.193.
 
 ## The `display_safe_area` section (Workflow #392 DA-4b-D)
 
@@ -2748,7 +2805,14 @@ switch cooldown is MAPP-2's, not built yet):
   turns the action on: `instance.<id>.start_emulator`, `instance.<id>.idle.action`, the section's
   `idle.action` while a member takes it, `instance.<id>.recovery_ladder_profile` (also when a
   change of `recovery_ladder.profiles` puts `emulator_restart` into the profile it names), and
-  `recovery_ladder.kind_profiles` or `recovery_ladder.rungs` where a member climbs by them.
+  `recovery_ladder.kind_profiles` or `recovery_ladder.rungs` where a member climbs by them. The same
+  check, in the file and with an instruction alike, refuses a second member whose
+  `instance.<id>.idle.rest_device_here` is `true` (Workflow #526 rest here, "The member a device rests
+  on"), on that member's key in the order of `instances`. At a start whose file rests the device on
+  another member, the instruction values of this key of the group are dropped
+  (`config_override_dropped`) and no other. It refuses the one member too while
+  `device_state.in_use_gate` is `true`; at a start whose file turned that key on the member's
+  instruction value is dropped, and at one whose file rests the device there that key's.
 - **Until the slice "order within one device"**, every group of several is refused at assembly
   (`device_group_config_invalid`, `config_key` `device_group`, `several_members_unsupported`;
   MAPP-1), after the rules above; a group of one is accepted
@@ -3516,6 +3580,7 @@ changes nothing ([lab-two-entries.md](lab-two-entries.md) §2.3 step 5).
 | `instance.<instance id>.idle.action` | daily | yes | what an idle instance does |
 | `instance.<instance id>.idle.return_home_min_gap_ms` | daily | yes (Workflow #526 A1) | how long an instance has no task before it rests at home (`auto`'s rest, `return_home`'s only step); the section's key stays `hidden` |
 | `instance.<instance id>.idle.standby_package` | daily | yes (Workflow #526 standby, since 0.12.192) | the package an idle instance rests by in place of the return-home package ("The standby package") |
+| `instance.<instance id>.idle.rest_device_here` | daily | yes (Workflow #526 rest here, since 0.12.193) | whether a device of several applications rests on this one ("The member a device rests on") |
 | `emulator_host.next_start` | daily | yes (FGBG-1) | the desktop the emulator host program's next start belongs on, `foreground` or `background`; it moves nothing at once ("The `emulator_host` section") |
 | `mumu_root` | advanced | no | the MuMu root; the file changes it |
 | `frame_retention_evidence_max_age_days` | advanced | yes | the age of unconfirmed evidence frames |
