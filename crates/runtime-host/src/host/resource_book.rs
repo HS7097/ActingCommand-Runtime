@@ -177,6 +177,10 @@ use std::sync::atomic::AtomicUsize;
 /// The record's `schema_version`; the book's own version is in its header row.
 const RESOURCE_BOOK_RECORD_SCHEMA: &str = "fact.v1";
 
+/// Workflow #522 BOOK-B4b-4a: what the subject of the write that ends the rows of a run without a
+/// terminal says after the run (`resource_book:run_unbooked:<run>/no_terminal`).
+const NO_TERMINAL: &str = "no_terminal";
+
 /// Workflow #522 BOOK-B2: since when books are in use on this host: the instant the start found a
 /// book in the store, a package that books was first prepared, or a book was first written; never
 /// before. Until then nothing of a book is noted, read or written, and nothing that moves an
@@ -2024,12 +2028,15 @@ impl HostShared {
             Ok(read)
         });
         match (read, run) {
+            // The run's end may have written the book already, by the same reason, before its terminal
+            // was refused: the store takes one snapshot id for one record alone, so this write names
+            // its own.
             (Ok(true), Some(run)) => {
                 self.stop_resource_book(
                     &alias,
                     ResourceBookEndReason::RunUnbooked,
                     Some(&run),
-                    &run,
+                    &format!("{run}/{NO_TERMINAL}"),
                 );
             }
             (Ok(true), None) => self.record_book_notes(BookNotes::failed(
@@ -2909,6 +2916,42 @@ impl RuntimeHost {
             .lock()
             .expect("the proofs of the books")
             .proved(alias, fact_key))
+    }
+
+    /// Workflow #522 BOOK-B4b-4a, test only: what the proofs keep of the latest row of `fact_key` on the
+    /// instance `alias`.
+    pub(crate) fn book_row_contents_for_test(
+        &self,
+        alias: &str,
+        fact_key: &str,
+    ) -> RuntimeHostResult<Option<crate::book_proof::RowContents>> {
+        Ok(self
+            .shared_ref(ResourceBookLocation::BookRun)?
+            .book_use
+            .proofs
+            .lock()
+            .expect("the proofs of the books")
+            .row(alias, fact_key)
+            .cloned())
+    }
+
+    /// Workflow #522 BOOK-B4b-4a, test only: the guard of the book of the run of the request
+    /// `request_id`, which goes on, is dropped by a panic, as when the run's execution is left by one.
+    pub(crate) fn unwind_book_guard_for_test(
+        &self,
+        request_id: RequestId,
+    ) -> RuntimeHostResult<()> {
+        let shared = self.shared_ref(ResourceBookLocation::Stop)?;
+        let control = lock(&shared.contained_runs, ResourceBookLocation::Stop)?
+            .get(&request_id)
+            .cloned()
+            .expect("a run that goes on");
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _book = BookUntilTerminal::of(shared, control);
+            panic!("the run's execution is left by a panic");
+        }));
+        assert!(unwound.is_err(), "the panic went through the guard");
+        Ok(())
     }
 
     /// Workflow #522 BOOK-B5-1, test only: what is noted of the instance `alias`'s book beside it, as

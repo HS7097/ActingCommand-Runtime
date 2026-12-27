@@ -36,6 +36,10 @@ use std::cell::Cell;
 // Workflow #522 BOOK-RB: a run that leaves a key to its own later reading, on this module's bench.
 #[path = "gate_522_book_read_back.rs"]
 mod gate_522_book_read_back;
+// Workflow #522 BOOK-B4b-4a: ends that left a row standing though its key may have changed, and what the
+// proofs keep of a row, on this module's bench.
+#[path = "gate_522_book_b4b4a.rs"]
+mod gate_522_book_b4b4a;
 
 const HEAD: &str = "fixture.observe";
 const STEP: &str = "fixture.step";
@@ -473,7 +477,7 @@ struct ChainBench {
     shown: Arc<AtomicU64>,
     packages: BTreeMap<&'static str, PathBuf>,
     approved: Cell<bool>,
-    host: RuntimeHost,
+    host: Arc<RuntimeHost>,
 }
 
 /// One run of a chain's task: its identifier's text, when it was dispatched and when it had settled.
@@ -573,7 +577,7 @@ impl ChainBench {
             shown,
             packages,
             approved: Cell::new(false),
-            host,
+            host: Arc::new(host),
         }
     }
 
@@ -832,7 +836,15 @@ impl ChainBench {
     fn close(self) {
         assert!(warnings_of(&self.host, UNWRITTEN).is_empty());
         assert!(self.host.fatal_error().expect("runtime health").is_none());
-        self.host.close().expect("close the host");
+        self.closed().expect("close the host");
+    }
+
+    // How the host closes, once nothing a test armed on it holds it any more.
+    fn closed(self) -> Result<(), RuntimeHostError> {
+        let Ok(host) = Arc::try_unwrap(self.host) else {
+            panic!("the host is still shared");
+        };
+        host.close()
     }
 }
 

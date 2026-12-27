@@ -936,6 +936,14 @@ fn book_b4b1_e3_a_run_that_chooses_by_a_variable_is_never_booked_as_one() {
                 (ResourceBookState::InForce, 40, 60, 2),
                 "{case}"
             );
+            // Workflow #522 BOOK-B4b-4a: booked, and that its package chooses is kept with the row.
+            let kept = host
+                .book_row_contents_for_test(POLICY_INSTANCE_ALIAS, KEY_A)
+                .expect("the proofs");
+            assert!(
+                kept.as_ref().is_some_and(|row| row.chooses),
+                "{case}: {kept:?}"
+            );
         } else {
             let by = after.end.as_ref().and_then(|end| end.by.clone());
             assert!(

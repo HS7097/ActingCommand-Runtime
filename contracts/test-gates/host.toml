@@ -3418,6 +3418,60 @@ tests = [
 ]
 incident = ["#522 BOOK-RB"]
 
+# Workflow #522 BOOK-B4b-4a (0.12.198; contracts/resource-readings.md, "Bookings", Stopping), a scheduled run that ends without a terminal, through the host's own path on a manual Runtime clock, with the instance's switch on and off: its lease gone when its end begins (e1), a failure that writes none, whose rows had ended when its lease did (e2), and a terminal the ledger refused after the run's book was written (e3) each end every row in force of the instance by the run (run_unbooked), one of a key the run never touches too; a panic writes nothing (e4); with the switch off, and after a panic, the stored book is as it was and what it holds is doubted in memory
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e1_a_run_whose_lease_is_gone_ends_every_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e2_a_failure_without_a_terminal_ends_every_row_before_its_lease",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e3_a_refused_terminal_ends_the_rows_the_run_had_just_booked",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e4_a_panic_leaves_the_rows_doubted",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a, what such an end does not reach: a run without a terminal whose package never began ends no row and doubts none (e5), and one that failed with its terminal ends the row of its own key alone, as before (e6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e5_a_run_whose_package_never_began_ends_no_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e6_a_failed_run_with_its_terminal_ends_its_own_keys_alone",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a (contracts/resource-readings.md, "Bookings", Not confirmed), the plan: which presses a run went on from with no page confirming them, and which keys they may have changed (p1); the row such a run would have booked on ends turns_uncounted, a new one or one a chain's head opened as the run's own so that its key is not known, while a failed run, an end not listed, another key's press and a run that failed at its entry are as before (p2); its reading of the key is compared with the row before only where its frame came before the first such press (p3)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p1_a_press_no_page_confirmed_is_told_from_one_that_was",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p2_a_run_that_went_on_from_one_ends_the_row_uncounted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_p3_only_a_reading_before_that_press_is_compared",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a, the same through the host's own path of a scheduled run: a tap made twice for one confirmation, as linear steps and as a page graph, booked per confirmation or per run (e7), and a round of again that did not take (e8) end the row turns_uncounted, where the same package whose tap took at once is booked; with the switch off the book is written as before and what it holds is doubted; a press that lands on an ending page is booked where the booking's on_outcomes lists that end and ends the row run_unbooked where it does not, as before (e9)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e7_a_tap_made_twice_for_one_confirmation_is_not_counted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e8_a_round_that_did_not_take_is_not_counted",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e9_a_press_that_lands_on_an_ending_page_counts_as_its_package_says",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
+# Workflow #522 BOOK-B4b-4a (contracts/resource-readings.md, "Reconciliation", Proved), what the memory of the proofs keeps of a row: the content of each chain's head on it, a changed head not covered by the proofs before it (k1) and measured by the smallest change on the row (k2); a row read back told apart from the same row of a run that confirmed nothing (k3); the last run and whether it changed anything (k4); a package with a select step and the one catalog in force at every end on it (k5); through the host, a chain's head and its step (e10) and the two ways to the same row (e11)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k1_a_changed_head_is_not_covered_by_the_proofs_before_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k2_a_head_is_measured_by_the_smallest_change_on_its_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k3_a_row_read_back_is_told_from_one_that_confirmed_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k4_a_last_run_that_changed_nothing_is_remembered",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_k5_a_select_step_and_the_catalog_are_kept_with_the_row",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e10_a_chains_head_is_kept_with_the_row_its_step_books_on",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::book_b4b4a_e11_the_host_tells_a_row_read_back_from_one_that_confirmed_nothing",
+]
+incident = ["#522 BOOK-B4b-4a"]
+
 # Workflow #522 BOOK-B4b-2 (0.12.193; the coordinator's rulings of 12-26 on B4b, question 6; contracts/resource-readings.md, "Bookings", What regenerated), the plan of a run's end on a key one rule regenerates: the whole periods since the row was last set, or since its reading on a row the run opens, are booked before each change and up to the run's end, the rest of each dropped; up to the capacity, nothing at or above it; before a spending, which stays in range; a frame stamped after the run's end counts to it; a gain past the capacity leaves what came back before the run began; an adjustment's row alike, and it is in the spendable value where an unread gain is not
 [[gate]]
 coverage = "Y"

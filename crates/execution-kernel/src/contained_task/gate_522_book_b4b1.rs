@@ -221,3 +221,19 @@ fn book_b4b1_k1_how_a_package_takes_its_turns() {
         assert_eq!(external(argument), on_one_page(true), "{argument}");
     }
 }
+
+// Workflow #522 BOOK-B4b-4a (`contracts/resource-readings.md`, "Reconciliation", *Proved*): a package has
+// a select step whether it goes round or not, and though its turns say one a run; presses and rounds alone
+// are none.
+#[test]
+fn book_b4b4a_k1_a_package_with_a_select_step_says_that_it_chooses() {
+    for (case, task, chooses) in [
+        ("taps", task("done", click_path(), None), false),
+        ("presses", maximum_task(json!(3), None), false),
+        ("a loop of taps", click_task(3, ROUND_MS, MARK), false),
+        ("a select, one turn", choosing(false), true),
+        ("a loop of selects", choosing(true), true),
+    ] {
+        assert_eq!(admitted(case, &task).chooses(), chooses, "{case}");
+    }
+}
