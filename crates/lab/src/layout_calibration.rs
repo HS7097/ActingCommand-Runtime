@@ -13,7 +13,7 @@ use actingcommand_contract::{
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation};
 use actingcommand_execution_kernel::{
     CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationDecision, CalibrationImage,
-    CalibrationPlan, CalibrationProbe, PreparedContainedTask,
+    CalibrationPlan, CalibrationProbe, CalibrationRefinedPage, PreparedContainedTask,
 };
 use actingcommand_resource_tooling::read_probe_calibration;
 use serde::Serialize;
@@ -46,6 +46,11 @@ pub struct LayoutCalibrationCandidate {
     pub score: f32,
     pub misplaced_px: u32,
     pub tolerance_px: u32,
+    /// Since 0.12.198: what became of each factor the marks' places gave, in the order the pages
+    /// were tried, as a run records it (`display_calibration_refined`,
+    /// `display_calibration_refinement_refused`); absent where they gave none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refinements: Vec<Outcome>,
 }
 
 impl<P: LabPorts> Lab<P> {
@@ -124,8 +129,11 @@ impl<P: LabPorts> Lab<P> {
         })?;
         // The final page check also consumes the shared budget. No partial answer.
         active()?;
-        // Its factor is a run's, the one the marks' places gave included; the answer keeps its
-        // members, and only a run records what the sweep had placed.
+        let refinements = first
+            .refinements
+            .iter()
+            .map(CalibrationRefinedPage::outcome)
+            .collect::<Vec<_>>();
         let (page, point, widened) = match first.decision {
             CalibrationDecision::Candidate {
                 page,
@@ -143,6 +151,10 @@ impl<P: LabPorts> Lab<P> {
                         .base_width(base.0)
                         .base_height(base.1),
                 );
+                let mut details = json!({"outcome": outcome.envelope(Detail::Full)});
+                if !refinements.is_empty() {
+                    details["refinements"] = json!(refinements);
+                }
                 return Err(LabError::new(
                     LabErrorClass::UsageValidation,
                     outcome.code().as_str(),
@@ -152,7 +164,7 @@ impl<P: LabPorts> Lab<P> {
                     ),
                     &[],
                 )
-                .with_details(json!({"outcome": outcome.envelope(Detail::Full)})));
+                .with_details(details));
             }
         };
         Ok(LayoutCalibrationCandidate {
@@ -182,6 +194,7 @@ impl<P: LabPorts> Lab<P> {
                 LabError::device("the placed calibration candidate has no position residual")
             })?,
             tolerance_px: CALIBRATION_TOLERANCE_PX,
+            refinements,
         })
     }
 }

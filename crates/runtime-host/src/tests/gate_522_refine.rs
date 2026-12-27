@@ -19,7 +19,7 @@ use super::gate_522_c3::Fixture;
 use super::*;
 use crate::display_calibration::Calibrations;
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{FactScalar, RuntimePayload};
+use actingcommand_contract::{FactScalar, RuntimeLifecyclePhase, RuntimePayload};
 use serde_json::{Value, json};
 
 const FEATURES: &str = "neutral.test.features";
@@ -160,25 +160,46 @@ fn run(fixture: &Fixture, layout: Layout, page: [u8; 3]) -> InputRun {
     })
 }
 
-/// The one record of a factor the marks' places gave: an Info record of the run.
+/// Whether `outcome` says what became of a factor the marks' places gave.
+fn of_the_places(outcome: &Outcome) -> bool {
+    [
+        "display_calibration_refined",
+        "display_calibration_refinement_refused",
+    ]
+    .contains(&outcome.code().as_str())
+}
+
+/// The one record of a factor the marks' places gave: what was observed, an Info record of the run,
+/// and none of the three record types a list of failures is made of (`actinglab diagnose`).
 #[track_caller]
 fn recorded(fixture: &Fixture) -> Outcome {
-    let records = fixture
+    let events = fixture
         .host
-        .query_persisted_events_for_test(EventQuery {
-            event_type: Some(EventType::RuntimeFailed),
-            ..EventQuery::default()
-        })
-        .expect("the runtime's records")
-        .into_iter()
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger");
+    let failures = [
+        EventType::RuntimeFailed,
+        EventType::CommandRejected,
+        EventType::PolicyExecutionRecorded,
+    ];
+    assert!(
+        !events.iter().any(|event| {
+            failures.contains(&event.event_type())
+                && event.payload().outcome().is_some_and(of_the_places)
+        }),
+        "neither is a failure"
+    );
+    let records = events
+        .iter()
         .filter_map(|event| {
-            let EventPayload::Runtime(RuntimePayload::Failed(payload)) = event.payload() else {
+            let EventPayload::Runtime(RuntimePayload::LifecycleObserved(payload)) = event.payload()
+            else {
                 return None;
             };
-            let outcome = payload.outcome().clone();
-            let told = outcome.code().as_str() == "display_calibration_refined"
-                || outcome.code().as_str() == "display_calibration_refinement_refused";
-            if !told {
+            let RuntimeLifecyclePhase::DeviceStateObserved { outcome } = payload.phase() else {
+                return None;
+            };
+            if !of_the_places(&outcome) {
                 return None;
             }
             assert_eq!(event.severity(), EventSeverity::Info);

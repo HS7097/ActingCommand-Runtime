@@ -1271,6 +1271,25 @@
       "common_causes": "The admitted package lists at least one recognition model dependency.",
       "handling": "Check package_id and server at json_pointer. Verify model availability and timing separately before relying on realtime recognition."
     },
+    "package_bundle_calibration_marks_near": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "resource-tooling",
+      "layer": "process",
+      "uncertain": false,
+      "values": {
+        "package_id": "required",
+        "page_id": "required",
+        "json_pointer": "required",
+        "factor_limit_milli": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.198",
+      "description": "The marks of page_id lie too near their anchors for their places to tell the scale of a display above factor_limit_milli. On such a display a first-run calibration keeps the factor the templates' scores placed and does not refine it by the marks' places. Nothing is refused; the hint is given where the limit lies below a factor of 2.",
+      "common_causes": "Every mark lies close by the anchor it declares, or, without one, by the edge or the middle its third of the base belongs to. Or a mark's search box is not the one the Lab's recording grows around its crop, so its base place is not known and it tells nothing.",
+      "handling": "Name marks that lie farther from their anchors at json_pointer, best two that share one anchor and lie on either side of it, each with its display_anchor and the box the recording gave it. A mark alone tells a factor up to its offset from its anchor, in base pixels, divided by 200. Leave it when the displays in use are scaled by less than factor_limit_milli."
+    },
     "adopt_refused": {
       "category": "error",
       "ladder_class": "none",

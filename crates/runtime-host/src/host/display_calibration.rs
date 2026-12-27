@@ -37,7 +37,6 @@ pub(super) const VERIFY_GAP: Duration = Duration::from_millis(500);
 const DETECTOR: &str = "runtime.display-calibration";
 // Diagnostic detail tokens cannot contain the dot of the persisted detector name.
 const DIAGNOSTIC_CATEGORY: &str = "calibration_record";
-const REFINEMENT_CATEGORY: &str = "calibration_refinement";
 const ALGORITHM: &str = "first-run-v1";
 
 pub(super) struct Declaration {
@@ -740,17 +739,21 @@ impl RuntimeContainedTask<'_> {
         features.decided(frame, first.decision)
     }
 
-    /// Since 0.12.198: one factor the marks' places gave, taken or not, as an Info `runtime.failed`
-    /// record under the run's links (`display_calibration_refined`,
-    /// `display_calibration_refinement_refused`), handed to the daemon's log too. The stored row
-    /// holds the factor alone. The arrival wait measures the same picture again and again, so what
-    /// a run recorded once it does not record again.
+    /// Since 0.12.198: one factor the marks' places gave, taken or not
+    /// (`display_calibration_refined`, `display_calibration_refinement_refused`), as one
+    /// `runtime.lifecycle_observed` record under the run's links, in the phase
+    /// `device_state_observed`, which takes any outcome, its severity the code's category; a line
+    /// of the daemon's log too, where its numbers stand whole. Neither is a failure, so it is no
+    /// `runtime.failed`, which a list of failures counts. The stored row holds the factor alone.
+    /// The arrival wait measures the same picture again and again, so what a run recorded once it
+    /// does not record again.
     fn record_refinement(
         &mut self,
         refined: &CalibrationRefinedPage<'_>,
     ) -> Result<(), RequestFailure> {
-        let operation = HostLocation::ObserveTaskGeometry;
-        let outcome = refined.outcome().operation(operation);
+        let outcome = refined
+            .outcome()
+            .operation(HostLocation::ObserveTaskGeometry);
         if let Some(state) = &mut self.display_calibration {
             if state.refinements.contains(&outcome) {
                 return Ok(());
@@ -763,16 +766,11 @@ impl RuntimeContainedTask<'_> {
             OriginModule::Runtime,
             EventActor::Runtime,
             self.links(),
-            RuntimePayloadDraft::failed(
-                DiagnosticCode::RuntimeDiagnostic,
-                EffectDisposition::NotPerformed,
-                outcome.clone(),
-                DiagnosticDetailDraft::new(
-                    REFINEMENT_CATEGORY,
-                    operation,
-                    "runtime_host",
-                    DisplayLocation::Calibration.as_str(),
-                ),
+            RuntimePayloadDraft::lifecycle_observed(
+                self.host.owner_epoch,
+                RuntimeLifecyclePhase::DeviceStateObserved {
+                    outcome: outcome.clone(),
+                },
                 AuditInput::new(),
             ),
         )?;

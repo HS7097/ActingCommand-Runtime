@@ -179,7 +179,9 @@ pub struct StandardPackCheckResponse {
     /// `package_bundle_realtime_model` per entry whose package recognises slowly. Workflow #522
     /// C2a: then, with
     /// `display-calibration.json`, one `standard_pack_root_invalid` per problem of a refused file,
-    /// in file order. Workflow #477 PC-1: last, with `pack-catalog.json`, one
+    /// in file order, or (since 0.12.198) for an accepted one a
+    /// `package_bundle_calibration_marks_near` per page and feature package whose marks lie too near
+    /// their anchors. Workflow #477 PC-1: last, with `pack-catalog.json`, one
     /// `standard_pack_catalog_display_invalid` per display defect and one
     /// `standard_pack_catalog_schedule_differs` per difference between its business part and the
     /// rules of `schedule.json`; then one `standard_pack_ui_retired` when the root still holds
@@ -447,7 +449,8 @@ pub struct PackageBundleResponse {
     /// the file gives, then (PROFILE-LINT) one `standard_pack_activity_profile_missing` per server
     /// of the rules without an activity profile, then (Workflow #522 BOOK-B6) one
     /// `standard_pack_booking_key_unread` and one `standard_pack_booking_amount_differs` as the game
-    /// root's check gives them. Absent when there is none.
+    /// root's check gives them; with `--display-calibration`, since 0.12.198, its
+    /// `package_bundle_calibration_marks_near` hints. Absent when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<actingcommand_contract::outcome::Outcome>,
     /// SS-2b (register §1.225): with `--schedule`, how many of the game's judged rules have

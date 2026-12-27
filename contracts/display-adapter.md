@@ -1896,11 +1896,10 @@ The kernel uses the run's first-frame plan: the frame range above, lowering its 
 the safe area's ratios when anchored there; steps 100, 10 and 1 in thousandths, with the same
 early stop, fallback to 1000–8000 and finest step following the marks' positions, and since
 0.12.198 the factor the marks' places give (section 15), so that the candidate is the one a run
-finds on that frame; the answer does not tell which of the two it is. It tries pages in
-declaration order. A placement must qualify and have a worst position residual at most two
-scale-frame pixels. At its factor the full package page rules must match the declared page and
-no other whole page on this same frame; overlays may coexist. An unsuccessful measurement fails
-`display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
+finds on that frame. It tries pages in declaration order. A placement must qualify and have a
+worst position residual at most two scale-frame pixels. At its factor the full package page rules
+must match the declared page and no other whole page on this same frame; overlays may coexist. An
+unsuccessful measurement fails `display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
 `calibration_misplaced` or `calibration_unverified`); gate and recognition failures keep their
 own code. Since 0.12.197 that refusal's `details.outcome.values` name what was measured, by the
 keys and the rules of a run's failure (section 15, "What a failure measured"). Expiry is
@@ -1910,7 +1909,10 @@ The first such page answers `status: first_frame_candidate`, `second_frame_requi
 `page`, `marks`, `frame`, `base`, `rule` as above (its `factor_milli` the candidate),
 `from_milli` and `to_milli` (initial range), `steps_milli`, `widened` (this page used the
 fallback), `limit_s`, `score` (lowest mark score), `misplaced_px` (worst residual) and
-`tolerance_px`. The probe reads one saved image. It does not contact the Runtime, take a second
+`tolerance_px`; since 0.12.198 also `refinements`, one outcome per factor the marks' places gave,
+in the order the pages were tried, with the code and the values of a run's record of it (section
+15), absent where they gave none; a refusal has the same member beside `outcome` in its `details`.
+The probe reads one saved image. It does not contact the Runtime, take a second
 frame, send input, select an instance rule or write a fact. Only a run verifies a second frame.
 
 ### The boxes of a page (Workflow #522 C)
@@ -2024,14 +2026,20 @@ more:
   under the placed candidate, and the page's rules hold under it as below. Otherwise the placed
   candidate is judged as if there had been none, also one beyond the tolerance. It is tried once.
 
-What became of it is one record of the run, an Info `runtime.failed` with `page_id`, the placed
-candidate's `factor_milli` and `misplaced_px`, and `refined_factor_milli` and
-`refined_misplaced_px`: `display_calibration_refined` where it was taken,
-`display_calibration_refinement_refused` where it was not, whose `display_problem` says why
-(`calibration_unmatched`, with no `refined_misplaced_px`; `calibration_misplaced`;
-`calibration_unverified`). A run records the same one once. The stored row keeps its members, its
-`factor_milli` the factor taken. The algorithm version in the key is as it was: a row stored
-before 0.12.198 is used as it is, and an instance measures anew when its generation is raised.
+A candidate as far out of place as the placed one is taken: where the places tie, they decide and
+not the score.
+
+What became of it is one record of the run, a `runtime.lifecycle_observed` of the existing phase
+`device_state_observed`, info by its code and no failure, with `page_id`, the placed candidate's
+`factor_milli` and `misplaced_px`, and `refined_factor_milli` and `refined_misplaced_px`:
+`display_calibration_refined` where it was taken, `display_calibration_refinement_refused` where it
+was not, whose `display_problem` says why (`calibration_unmatched`, with no `refined_misplaced_px`;
+`calibration_misplaced`; `calibration_unverified`). A run records the same one once. Of such a
+record a page shows the numbers in its `forensic` profile alone, every other one the code and
+`display_problem`; the line of it in the daemon's log has them all. The stored row keeps its
+members, its `factor_milli` the factor taken. The algorithm version in the key is as it was: a row
+stored before 0.12.198 is used as it is, and an instance measures anew when its generation is
+raised.
 
 Under the candidate's ordinary `factor` rule, the feature package must recognise the
 declared page and no other whole page (overlays may coexist), on this frame and on a

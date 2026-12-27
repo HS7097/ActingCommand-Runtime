@@ -45,8 +45,8 @@ pub use display_calibration::{
     CALIBRATION_TOLERANCE_PX, CalibrationFrame, CalibrationMark, CalibrationMatching,
     CalibrationMeasurement, CalibrationPlacement, CalibrationPlan, CalibrationPlanError,
     CalibrationPoint, CalibrationRefinement, CalibrationScoreError, CalibrationSweep,
-    calibration_best, calibration_frame_range, calibration_layout, calibration_steps,
-    calibration_window, sweep_calibration,
+    calibration_best, calibration_factor_limit, calibration_frame_range, calibration_layout,
+    calibration_steps, calibration_window, sweep_calibration,
 };
 pub use display_stream::DisplayStreamFailure;
 pub use drive::*;

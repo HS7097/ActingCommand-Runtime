@@ -153,7 +153,8 @@ fn c4_the_first_frame_uses_the_runs_placement_and_checks_every_page() {
     assert!((1749..=1751).contains(&answer["rule"]["factor_milli"].as_u64().unwrap()));
     assert_eq!(answer["from_milli"], 1555);
     assert_eq!(answer["to_milli"], 2188);
-    // What a refusal names since 0.12.197 adds nothing to a candidate's answer.
+    // What a refusal names since 0.12.197 adds nothing to a candidate's answer, and marks this near
+    // their anchors give no factor by their places (since 0.12.198), of which nothing is told.
     let mut members = answer
         .as_object()
         .unwrap()
@@ -278,7 +279,7 @@ fn c4_a_refused_measurement_answers_its_page_its_candidate_and_the_farthest_mark
 
 // The marks of the runtime host's `gate_522_refine`: each one's picture of 3x3 cells of 5x5 and its
 // base place in 176x72. `apart_scene` shows them on a 288x82 frame, each drawn from its device pixel
-// on at 6/5, the first corner in the colour of `home`.
+// on at 6/5, the first corner in the colour of a page.
 const APART: [(&str, [&str; 3], (usize, usize)); 3] = [
     ("first", ["#.#", ".##", "#.."], (143, 8)),
     ("second", ["##.", "..#", ".#."], (18, 49)),
@@ -293,7 +294,11 @@ fn apart_cell(picture: [&str; 3], x: usize, y: usize) -> u8 {
     }
 }
 
-fn apart_scene(from: [(usize, usize); 3]) -> Vec<u8> {
+/// The colours of the first pixel by which NAV-T's feature package tells its two pages.
+const HOME_COLOUR: [u8; 3] = [0, 0, 255];
+const SHOP_COLOUR: [u8; 3] = [255, 0, 0];
+
+fn apart_scene(from: [(usize, usize); 3], page: [u8; 3]) -> Vec<u8> {
     let of = |from: usize, at: usize| {
         at.checked_sub(from)
             .map(|off| (2 * off + 1) * 5 / 12)
@@ -303,7 +308,7 @@ fn apart_scene(from: [(usize, usize); 3]) -> Vec<u8> {
         .flat_map(|i| {
             let (x, y) = (i % 288, i / 288);
             if x < 4 && y < 4 {
-                return [0, 0, 255];
+                return page;
             }
             let gray = APART
                 .into_iter()
@@ -379,11 +384,24 @@ fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
     let _runtime = use_runtime_state_root(files.path());
     let root = game_root(&files, HOME_TO_SHOP);
     draw_apart(&root);
-    for (from, factors, off) in [
-        ([(175, 10), (95, 54), (175, 54)], 1220..=1224, 0..=1),
-        ([(173, 10), (97, 54), (178, 54)], 1224..=1226, 2..=2),
+    let laid_out = [(175, 10), (95, 54), (175, 54)];
+    for (from, factors, off, code, own) in [
+        (
+            laid_out,
+            1220..=1224,
+            0..=1,
+            "display_calibration_refined",
+            "refined_factor_milli",
+        ),
+        (
+            [(173, 10), (97, 54), (178, 54)],
+            1224..=1226,
+            2..=2,
+            "display_calibration_refinement_refused",
+            "factor_milli",
+        ),
     ] {
-        fs::write(root.join("frame.png"), apart_scene(from)).unwrap();
+        fs::write(root.join("frame.png"), apart_scene(from, HOME_COLOUR)).unwrap();
         let result = probe(&root, &[]);
         assert_eq!(result.exit_code(), 0, "{}", result.envelope_json());
         let answer = result.envelope.data.as_ref().unwrap();
@@ -394,6 +412,31 @@ fn c4_the_candidate_is_the_factor_of_the_marks_places_where_a_run_takes_it() {
             off.contains(&answer["misplaced_px"].as_u64().unwrap()),
             "{answer}"
         );
+        // What became of the places' factor, as a run records it, the answer's one member more.
+        let told = one_refinement(&answer["refinements"]);
+        assert_eq!(told["code"], code, "{told}");
+        assert_eq!(told["values"]["page_id"], "home", "{told}");
+        assert_eq!(told["values"][own], factor, "{told}");
+        assert_eq!(answer.as_object().unwrap().len(), 16, "{answer}");
+    }
+
+    // The other page shows: the refusal is the one before 0.12.198, and beside it stands what was
+    // tried and why it was refused.
+    fs::write(root.join("frame.png"), apart_scene(laid_out, SHOP_COLOUR)).unwrap();
+    let error = refused(probe(&root, &[]), "display_map_unresolved");
+    let values = &error["outcome"]["values"];
+    assert_eq!(values["display_problem"], "calibration_misplaced");
+    let told = one_refinement(&error["refinements"]);
+    assert_eq!(told["code"], "display_calibration_refinement_refused");
+    assert_eq!(told["values"]["display_problem"], "calibration_unverified");
+    assert_eq!(told["values"]["factor_milli"], values["factor_milli"]);
+}
+
+#[track_caller]
+fn one_refinement(refinements: &Value) -> &Value {
+    match refinements.as_array().map(Vec::as_slice) {
+        Some([told]) => told,
+        other => panic!("one factor of the places: {other:?}"),
     }
 }
 

@@ -171,7 +171,7 @@ fn factor_by_places(
         .enumerate()
         .flat_map(|(mark, (declared, place))| mark_offsets(mark, declared, &placed.map, *place))
         .collect::<Vec<_>>();
-    if !levered(&offsets, scored.factor_milli) {
+    if scored.factor_milli > factor_limit(&offsets) {
         return None;
     }
     let solved = sweep
@@ -207,6 +207,19 @@ struct MarkOffset {
     axis: Axis,
     zone: Zone,
     doubled: i64,
+}
+
+impl MarkOffset {
+    /// The offset of the mark `mark`, whose template of `side` starts at `at` of a base `base` long
+    /// along `axis`, from the anchor of `zone`.
+    fn of(mark: usize, axis: Axis, zone: Zone, (at, side): (i64, u32), base: i64) -> Self {
+        Self {
+            mark,
+            axis,
+            zone,
+            doubled: 2 * at + i64::from(side) - halves(zone) * base,
+        }
+    }
 }
 
 /// One axis of a map: where the anchor area starts on the scale frame and how long it is, the
@@ -269,12 +282,7 @@ fn mark_offsets(
         let zone = zone.unwrap_or_else(|| {
             nearest_zone(i64::from(found) - at, span.start, span.length - span.base)
         });
-        MarkOffset {
-            mark,
-            axis,
-            zone,
-            doubled: 2 * at + i64::from(side) - halves(zone) * span.base,
-        }
+        MarkOffset::of(mark, axis, zone, (at, side), span.base)
     };
     let across = declared.base_place.0.map(|at| {
         let zone = zones.map(|(zone, _)| zone);
@@ -287,24 +295,56 @@ fn mark_offsets(
     across.into_iter().chain(down)
 }
 
-/// Whether the marks lie far enough from their anchors. By least squares the factor `f` is the sum
-/// of place times offset over the sum of the offsets' squares, so one place a scale-frame pixel
+/// The largest factor, in thousandths, the marks lie far enough from their anchors to tell; 0 where
+/// every one lies on its anchor or none has a base place. By least squares the factor `f` is the
+/// sum of place times offset over the sum of the offsets' squares, so one place a scale-frame pixel
 /// off (`f` device pixels) moves it by `f` times its offset over that sum: by no more than
 /// [`CALIBRATION_LEVER_MILLI`] thousandths for the largest offset, or the marks give no factor.
-fn levered(offsets: &[MarkOffset], factor_milli: u32) -> bool {
+fn factor_limit(offsets: &[MarkOffset]) -> u32 {
     let doubled = |offset: &MarkOffset| i128::from(offset.doubled);
     let largest = offsets
         .iter()
         .map(|offset| doubled(offset).abs())
         .max()
         .unwrap_or(0);
+    if largest == 0 {
+        return 0;
+    }
     let squares = offsets
         .iter()
         .map(|offset| doubled(offset) * doubled(offset))
         .sum::<i128>();
-    // Both sides four times the real one: the offsets are doubled, and so their squares fourfold.
-    largest > 0
-        && 2 * i128::from(factor_milli) * largest <= i128::from(CALIBRATION_LEVER_MILLI) * squares
+    // `f * offset <= lever * squares`, both sides fourfold: the offsets are doubled.
+    let limit = i128::from(CALIBRATION_LEVER_MILLI) * squares / (2 * largest);
+    u32::try_from(limit).unwrap_or(u32::MAX)
+}
+
+/// The largest factor, in thousandths, at which `marks` on a base of `base` (width, height) tell
+/// the factor by their places, for the tools that see no display: each mark by its declared anchor,
+/// else by the thirds the middle of its template lies in, as the display adapter places a box
+/// without one. 0: at none, as where no mark has a base place.
+pub fn calibration_factor_limit(marks: &[CalibrationMark<'_>], base: (u32, u32)) -> u32 {
+    let offsets = marks
+        .iter()
+        .enumerate()
+        .flat_map(|(mark, declared)| {
+            let zones = declared.anchor.map(|anchor| Anchor::from(anchor).zones());
+            let offset = |axis: Axis, at: i64, side: u32, base: u32, zone: Option<Zone>| {
+                let zone = zone.unwrap_or_else(|| Zone::of_centre(at, i64::from(side), base));
+                MarkOffset::of(mark, axis, zone, (at, side), i64::from(base))
+            };
+            let across = declared.base_place.0.map(|at| {
+                let zone = zones.map(|(zone, _)| zone);
+                offset(Axis::Across, at, declared.template.0, base.0, zone)
+            });
+            let down = declared.base_place.1.map(|at| {
+                let zone = zones.map(|(_, zone)| zone);
+                offset(Axis::Down, at, declared.template.1, base.1, zone)
+            });
+            across.into_iter().chain(down)
+        })
+        .collect::<Vec<_>>();
+    factor_limit(&offsets)
 }
 
 /// The factor, in millionths, by which the marks of one candidate lie nearest to where they were
@@ -384,11 +424,8 @@ mod tests {
             (2_000, &[], false),
         ];
         for (factor, offsets, enough) in cases {
-            assert_eq!(
-                levered(&at(offsets), factor),
-                enough,
-                "{factor} {offsets:?}"
-            );
+            let limit = factor_limit(&at(offsets));
+            assert_eq!(factor <= limit, enough, "{factor} {offsets:?}: {limit}");
         }
     }
 }

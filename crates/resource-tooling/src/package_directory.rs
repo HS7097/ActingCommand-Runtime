@@ -43,7 +43,7 @@ use crate::standard_pack_check::{
     rule_outcome_undeclared, rule_stop_uncertain, schedule_time_warnings, store_update_cooldowns,
     uncertain_rule_stops, undeclared_rule_outcomes,
 };
-use crate::standard_pack_display_calibration::display_calibration_issues;
+use crate::standard_pack_display_calibration::display_calibration_findings;
 use crate::standard_pack_goals::{GoalFiles, goal_issues, refuse_goals, root_irreversibility};
 use crate::standard_pack_realtime::realtime_findings;
 use crate::standard_pack_schedule::{ScheduleReport, report_schedule, switched_catalog};
@@ -553,15 +553,17 @@ fn write_bundle(
             warnings.extend(found.warnings);
         }
         // Workflow #522 C2a: `--display-calibration`, held to the bundle's page list and feature
-        // packages; a refused file refuses the bundle as a refused `goals.json` does.
+        // packages; a refused file refuses the bundle as a refused `goals.json` does. Since 0.12.198
+        // an accepted one adds one hint per page whose marks lie too near their anchors.
         if let Some(calibration) = root_files.display_calibration() {
-            let issues = display_calibration_issues(
+            let found = display_calibration_findings(
                 &applications.game,
                 &root,
                 &calibration.bytes,
                 &|directory: &str| packs_dir.join(directory),
             )?;
-            refuse_goals(&applications.game, &calibration.path, &issues)?;
+            refuse_goals(&applications.game, &calibration.path, &found.issues)?;
+            warnings.extend(found.hints);
         }
     }
     write_new(&staging.join("applications.json"), applications_bytes)?;

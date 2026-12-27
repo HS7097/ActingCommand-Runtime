@@ -2740,6 +2740,14 @@ tests = [
 ]
 incident = ["#522 C2a"]
 
+# Workflow #522, since 0.12.198 (the coordinator's rulings of 12-28; contracts/package-reference.md, "Standard package root", display-calibration.json; no interface revision; new code package_bundle_calibration_marks_near, info, new key factor_limit_milli): package bundle --display-calibration and standard-pack check tell of each page of an accepted file whose marks lie too near their anchors for their places to tell a factor of 2, with the largest they tell, and refuse nothing; marks across the base from their anchors have no such hint, nor has a refused file
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-resource-tooling::lib::gate_522_c2a::refine_marks_too_near_their_anchors_are_told_of_and_nothing_is_refused",
+]
+incident = ["#522"]
+
 # The member unknown_screen of a game root's interrupts.json (0.12.185; the coordinator's rulings of 12-25 on the unknown screen, items 1, 10, 14, 19, 20 and 21; contracts/package-reference.md, "Standard package root", unknown_screen; contracts/component-interfaces.md, the package row 57), the tools. package bundle and standard-pack check over the feature packages of two servers: a member that keeps every rule is laid byte for byte and checked with nothing said of it, the targets it names standing in no page rule, and package check's admission takes the packages (1); words equal once normalized (full width, capitals, white space inside) are duplicates in one list and a conflict across both, white space alone unknown_screen_word_blank, refused by both tools at the word (2); a target the second server's package lacks or none has, and one of another kind than needed, a text target that merges boxes of a line within a gap_factor of 3 (the coordinator's rulings of 12-26 on the unknown screen, item 22), one whose read may take longer than 10000 ms, a max_ms no press fits in (those of 12-26 on the review of the unknown screen's loop) and a limit past its bound, each refused by both tools at its pointer, no --out written (3). The Lab: the revision table counts the member of interrupts.json itself as 57 whatever it holds, a file without it and the same name elsewhere as before, and this build declares [3, 57] (4); resource validate reads the member in the file's family and refuses one past a bound (5). The rescue module's place, on the fake host of fixture.rs: an installer of [3, 56] refuses a bundle that declares [57, 57] interface_edge in the plan, nothing paused, journalled or written, and this build's places it, interrupts.json byte for byte (6); a member past a bound is pack_invalid in the plan, nothing written (7). Adapted, the requirement moving the shipped package range to [3, 57]: the gates the comment of #522 C2a lists as adapted, and gate_522_c2a's and gate_522_s4e's own
 [[gate]]
 coverage = "Y"

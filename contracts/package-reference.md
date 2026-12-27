@@ -1361,6 +1361,15 @@ data files beside its package directories, one directory per game below the conf
   ([display-adapter.md](display-adapter.md#15-first-run-calibration), "The factor the marks' places
   give"): name at least one mark 200 times the factor or more from it, in base pixels (400 at a
   factor of 2), and declare each mark's `display_anchor`, the one the game really lays it out by.
+  Best are two far marks that share one anchor and lie on either side of it: an anchor area measured
+  a pixel or two wrong then hardly moves the factor. A mark's box must be the one the recording
+  grows for its places to count, with a `display_anchor` too: from any other box its base place
+  cannot be read on that axis, and there it takes no part in the factor nor in the check of it.
+  `standard-pack check` and `package bundle --display-calibration` answer one
+  `package_bundle_calibration_marks_near` (info) per page and feature package whose marks tell no
+  factor of 2, with the largest they do tell (`factor_limit_milli`), a mark without an anchor taken
+  by the third of the base it lies in; they refuse nothing for it. On a display above that factor
+  the calibration keeps the factor its scores placed.
   The problems: `display_calibration_out_of_limits`,
   `display_calibration_duplicate`, `display_calibration_page_unknown`,
   `display_calibration_mark_unknown`, `display_calibration_mark_not_template`,

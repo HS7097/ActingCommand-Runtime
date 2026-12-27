@@ -983,7 +983,10 @@ naming this file.
   `tolerance_px`, `factor_milli`, `sweep` and the other sweep options. The run's three-step
   search and full page checks give only a `first_frame_candidate` with the rule, marks, range,
   lowest score and worst residual; since 0.12.198 its factor is, as in a run, the one the marks'
-  places give where that one holds. A timeout or no match fails. Since 0.12.197 a refusal
+  places give where that one holds, and `refinements` (in a refusal's `details` too) says what
+  became of it: `display_calibration_refined`, or `display_calibration_refinement_refused` with
+  `display_problem`, both with the placed factor and the places'; without it they gave none. A
+  timeout or no match fails. Since 0.12.197 a refusal
   `display_map_unresolved` at `display_calibration` names in `details.outcome.values` what it
   measured: `page_id`, `factor_milli`, `score_milli`, `misplaced_px`, `target_id` (the mark that
   far off) and, when the pages did not verify, `page_ids`. No input or fact is written;

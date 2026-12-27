@@ -31,13 +31,20 @@
 //   at 1493, 0.140 from the candidate placed: none. On a 1200x60 frame, the base at 3/2, a mark
 //   drawn 4 pixels out of its place would give 1.490: none, since nothing there is moved by an
 //   anchor. In (4) and (5) the sweep and the placement are the plain sweep's.
+// - `refine_a_tie_between_unequal_insets_goes_to_the_factor_of_the_places` (6): on a 1440x60 frame
+//   with insets of 60 left and 30 right and the anchors on the safe area, a mark anchored at the
+//   middle, 380 base pixels left of it and laid out by 1.4947, and `near`. Every factor from 1490
+//   to 1500 lies one pixel out of place, and the score picks 1500 of them; the marks give a factor
+//   within a thousandth of 1.4947, one pixel out of place too and of a lower score, which stands.
 
 use crate::{
     CALIBRATION_STEPS_MILLI, CALIBRATION_TOLERANCE_PX, CalibrationMark, CalibrationMatching,
     CalibrationMeasurement, CalibrationPlacement, CalibrationPlan, CalibrationPoint, LabBaseScene,
     calibration_layout, lab_display_map_under, lab_scene_under, sweep_calibration,
 };
-use actingcommand_contract::{DisplayAnchor, StandardPackDisplayLayout, TemplateAllowance};
+use actingcommand_contract::{
+    CaptureInsets, DisplayAnchor, DisplayArea, StandardPackDisplayLayout, TemplateAllowance,
+};
 use actingcommand_device::{CaptureBackendName, Frame, PixelFormat};
 use actingcommand_display_adapter::{Anchor, DisplayProblem, Point};
 use actingcommand_recognition::{MatchMetric, Scene, SearchClock};
@@ -174,7 +181,20 @@ fn on_frame<T>(
     marks: &[Mark],
     take: impl FnOnce(&CalibrationMatching<'_>, &dyn Fn(u32) -> LabBaseScene) -> T,
 ) -> T {
-    let (scene, rule, clock) = (drawn(size, marks), rule(), SearchClock::system());
+    on_display(size, None, marks, take)
+}
+
+/// [`on_frame`] with the anchors on the safe area `insets` leave, where they are given.
+fn on_display<T>(
+    size: (u32, u32),
+    insets: Option<CaptureInsets>,
+    marks: &[Mark],
+    take: impl FnOnce(&CalibrationMatching<'_>, &dyn Fn(u32) -> LabBaseScene) -> T,
+) -> T {
+    let (scene, mut rule, clock) = (drawn(size, marks), rule(), SearchClock::system());
+    if insets.is_some() {
+        rule.anchor_area = DisplayArea::SafeArea;
+    }
     let templates = marks
         .iter()
         .map(|mark| template(mark.picture))
@@ -200,7 +220,8 @@ fn on_frame<T>(
         clock: &clock,
     };
     take(&matching, &|factor| {
-        lab_scene_under(BASE, &scene, Some(&calibration_layout(&rule, factor)), None)
+        let layout = calibration_layout(&rule, factor);
+        lab_scene_under(BASE, &scene, Some(&layout), insets)
             .expect("the gate takes the frame")
             .expect("its scale frame")
     })
@@ -208,7 +229,17 @@ fn on_frame<T>(
 
 /// The calibration by `plan` of the frame of `size` that shows `marks`.
 fn measured(size: (u32, u32), plan: &CalibrationPlan, marks: &[Mark]) -> CalibrationMeasurement {
-    on_frame(size, marks, |matching, scale| {
+    measured_on(size, None, plan, marks)
+}
+
+/// [`measured`] with the anchors on the safe area `insets` leave, where they are given.
+fn measured_on(
+    size: (u32, u32),
+    insets: Option<CaptureInsets>,
+    plan: &CalibrationPlan,
+    marks: &[Mark],
+) -> CalibrationMeasurement {
+    on_display(size, insets, marks, |matching, scale| {
         matching
             .calibrate(
                 plan,
@@ -290,6 +321,47 @@ fn refine_a_peak_a_little_off_is_mended_by_where_the_marks_lie() {
     let off = |factor: u32| (lands(factor) * 540 - 740 * 807).abs();
     assert!(off(refined.factor_milli) <= 806, "{refinement:?}");
     assert!(off(scored.factor_milli) > 2 * 810, "{refinement:?}");
+}
+
+#[test]
+fn refine_a_tie_between_unequal_insets_goes_to_the_factor_of_the_places() {
+    // The anchors lie on 60 to 1410 of the 1440 pixels: the middle at 735, the end at 1410.
+    let insets = CaptureInsets {
+        left: 60,
+        top: 0,
+        right: 30,
+        bottom: 0,
+    };
+    // Its middle 380 left of the base's, drawn 568 left of the anchor: 568 / 380 = 1.49474. The
+    // other's 225 / 150 = 1.5, within a device pixel of 1.49474, and a scale-frame pixel low.
+    let middle = Mark {
+        picture: 0,
+        base: (BASE.0 / 2 - 380 - SIDE / 2, 8),
+        anchor: DisplayAnchor::Center,
+        drawn: (149, 12),
+    };
+    let measured = measured_on(
+        (1440, 60),
+        Some(insets),
+        &plan((1490, 1510)),
+        &[middle, near(1167, 13)],
+    );
+    let refinement = measured.refinement.expect("the marks give a factor");
+    let (scored, refined) = (refinement.scored, refinement.refined);
+    assert_eq!(measured.placement, CalibrationPlacement::Placed(scored));
+    assert_eq!(
+        (scored.factor_milli, scored.misplaced_px),
+        (1500, Some(1)),
+        "{measured:?}"
+    );
+    assert!(
+        (1494..=1495).contains(&refined.factor_milli),
+        "{refinement:?}"
+    );
+    // As far out of place as the placed candidate and of the lower score: it is taken all the same.
+    assert_eq!(refined.misplaced_px, Some(1), "{refinement:?}");
+    assert!(refined.score < scored.score, "{refinement:?}");
+    assert_eq!(refinement.refused(), None, "{refinement:?}");
 }
 
 #[test]

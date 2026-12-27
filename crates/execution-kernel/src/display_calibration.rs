@@ -50,7 +50,7 @@ mod refine;
 
 pub use refine::{
     CALIBRATION_LEVER_MILLI, CALIBRATION_REFINE_REACH_MILLI, CalibrationMeasurement,
-    CalibrationRefinement,
+    CalibrationRefinement, calibration_factor_limit,
 };
 
 use crate::{ContainedTaskError, lab_scene_under};

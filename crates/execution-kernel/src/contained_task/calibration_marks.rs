@@ -15,7 +15,8 @@ use crate::codes::ExecutionKernelCode;
 use crate::{
     CalibrationMark, CalibrationMatching, CalibrationMeasurement, CalibrationPlacement,
     CalibrationPlan, CalibrationPoint, CalibrationRefinement, ExternallyVerifiedBundle,
-    LabBaseScene, calibration_layout, canonical_page_anchor, lab_scene_under,
+    LabBaseScene, calibration_factor_limit, calibration_layout, canonical_page_anchor,
+    lab_scene_under,
 };
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
@@ -27,23 +28,26 @@ use actingcommand_contract::{
 use actingcommand_device::Frame;
 use actingcommand_display_adapter::{DisplayCode, DisplayProblem};
 use actingcommand_recognition::{Scene, SearchClock, score_milli};
-use actingcommand_recognition_pack::{PackRegion, RecognitionTarget, searched_factors};
+use actingcommand_recognition_pack::{
+    PackRegion, RecognitionTarget, TemplateTarget, searched_factors,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl PreparedContainedTask {
-    /// Workflow #522 C2a: [`Self::describe_path`]'s admission of the package `locator` names,
-    /// returning what the tools' check of a `display-calibration.json` reads of it
-    /// ([`Self::display_calibration_package`]).
-    pub fn describe_display_calibration_path(
+    /// Workflow #522 C2a: [`Self::describe_path`]'s admission of the package `locator` names, for
+    /// what the tools' check of a `display-calibration.json` reads of it: its targets
+    /// ([`Self::display_calibration_package`]) and, since 0.12.198, how large a factor the places
+    /// of a page's marks tell ([`Self::calibration_factor_limit`]).
+    pub fn load_display_calibration_path(
         instance_label: &str,
         locator: &std::path::Path,
         deadline: std::time::Instant,
-    ) -> Result<DisplayCalibrationPackage, ContainedTaskError> {
+    ) -> Result<Self, ContainedTaskError> {
         let bundle =
             ExternallyVerifiedBundle::load_metadata_path(instance_label, locator, deadline)
                 .map_err(contained_task_admission_error)?;
-        Self::from_bundle(bundle)?.display_calibration_package()
+        Self::from_bundle(bundle)
     }
 
     /// Workflow #522 C2a: this package's base and each recognition target of its recognition pack
@@ -154,52 +158,8 @@ impl PreparedContainedTask {
         mut active: impl FnMut() -> Result<(), E>,
         failure: impl Fn(ContainedTaskError) -> E,
     ) -> Result<CalibrationMeasurement, E> {
-        let pack = self.evaluator.pack();
-        let invalid = |detail: String| {
-            failure(ContainedTaskError::with_detail(
-                ExecutionKernelCode::ContainedTaskRecognitionInvalid.code(),
-                detail,
-            ))
-        };
-        let mut images = Vec::with_capacity(ids.len());
-        for id in ids {
-            let Some(RecognitionTarget::Template(target)) = pack
-                .targets
-                .iter()
-                .find(|target| recognition_target_id(target) == id)
-            else {
-                return Err(invalid(format!("not a calibration template: {id}")));
-            };
-            let PackRegion::Rect(region) = &target.region else {
-                return Err(invalid(format!("not a calibration rectangle: {id}")));
-            };
-            let (png, size) = self
-                .evaluator
-                .template_image(target)
-                .map_err(|error| invalid(error.message().to_owned()))?;
-            let (width, height) = self.resolution();
-            let base = (
-                display_calibration_axis_place(
-                    i64::from(region.x),
-                    i64::from(region.width),
-                    i64::from(size.0),
-                    i64::from(width),
-                ),
-                display_calibration_axis_place(
-                    i64::from(region.y),
-                    i64::from(region.height),
-                    i64::from(size.1),
-                    i64::from(height),
-                ),
-            );
-            images.push((target, png, size, base));
-        }
-        let marks = images
-            .iter()
-            .map(|(target, bytes, size, base)| {
-                CalibrationMark::of(pack, target, bytes, *size, *base)
-            })
-            .collect::<Vec<_>>();
+        let images = self.mark_images(ids).map_err(&failure)?;
+        let marks = self.calibration_marks(&images);
         let clock = SearchClock::system();
         let matching = CalibrationMatching {
             marks: &marks,
@@ -214,9 +174,91 @@ impl PreparedContainedTask {
                 let layout = calibration_layout(rule, factor);
                 image.under(self, &layout).map_err(&failure)
             },
-            |error| invalid(format!("calibration search: {error:?}")),
+            |error| failure(marks_invalid(format!("calibration search: {error:?}"))),
         )
     }
+
+    /// The template marks `ids` of this package's recognition pack, in that order, each with its
+    /// template's image and its base place as its search box tells it.
+    fn mark_images(&self, ids: &[String]) -> Result<Vec<MarkImage<'_>>, ContainedTaskError> {
+        let (width, height) = self.resolution();
+        ids.iter()
+            .map(|id| {
+                let Some(RecognitionTarget::Template(target)) = self
+                    .evaluator
+                    .pack()
+                    .targets
+                    .iter()
+                    .find(|target| recognition_target_id(target) == id)
+                else {
+                    return Err(marks_invalid(format!("not a calibration template: {id}")));
+                };
+                let PackRegion::Rect(region) = &target.region else {
+                    return Err(marks_invalid(format!("not a calibration rectangle: {id}")));
+                };
+                let (png, size) = self
+                    .evaluator
+                    .template_image(target)
+                    .map_err(|error| marks_invalid(error.message().to_owned()))?;
+                let base_place = (
+                    display_calibration_axis_place(
+                        i64::from(region.x),
+                        i64::from(region.width),
+                        i64::from(size.0),
+                        i64::from(width),
+                    ),
+                    display_calibration_axis_place(
+                        i64::from(region.y),
+                        i64::from(region.height),
+                        i64::from(size.1),
+                        i64::from(height),
+                    ),
+                );
+                Ok(MarkImage {
+                    target,
+                    png,
+                    size,
+                    base_place,
+                })
+            })
+            .collect()
+    }
+
+    /// `images` as a calibration compares them.
+    fn calibration_marks<'a>(&self, images: &'a [MarkImage<'a>]) -> Vec<CalibrationMark<'a>> {
+        let pack = self.evaluator.pack();
+        images
+            .iter()
+            .map(|image| {
+                CalibrationMark::of(pack, image.target, &image.png, image.size, image.base_place)
+            })
+            .collect()
+    }
+
+    /// Since 0.12.198: the largest factor, in thousandths, at which the places of the template
+    /// marks `ids` tell the factor ([`calibration_factor_limit`]); 0 at none.
+    pub fn calibration_factor_limit(&self, ids: &[String]) -> Result<u32, ContainedTaskError> {
+        let images = self.mark_images(ids)?;
+        Ok(calibration_factor_limit(
+            &self.calibration_marks(&images),
+            self.resolution(),
+        ))
+    }
+}
+
+/// One template mark of a package as a calibration reads it.
+struct MarkImage<'a> {
+    target: &'a TemplateTarget,
+    png: Vec<u8>,
+    size: (u32, u32),
+    base_place: (Option<i64>, Option<i64>),
+}
+
+fn marks_invalid(detail: String) -> ContainedTaskError {
+    ContainedTaskError::with_detail(
+        ExecutionKernelCode::ContainedTaskRecognitionInvalid.code(),
+        detail,
+    )
 }
 
 /// A saved frame has no producer geometry. Both paths use the kernel's frame gate
