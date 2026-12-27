@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Since 0.12.195 (`contracts/runtime-config.md`, "The adb gate"): what a request to the machine's
+//! one adb server is. Two programs judge such requests, the adb guard on the command line an
+//! external program writes (`apps/adb-guard`) and the adb gate on the connection any program opens
+//! (`apps/adb-gate`), and both ask this one classification, so that what one of them takes for a
+//! request to the whole server the other does too. Who may ask what is each program's own.
+//!
+//! A request is the text a client of adb's protocol sends after its length. One for the server
+//! begins with `host:`, or with `host-serial:`, `host-transport-id:`, `host-usb:` or `host-local:`
+//! where it names a device; any other is a service of the device the connection chose before.
+//!
+//! Pure: the text in, the class out. Not re-exported at the crate root.
+
+/// What one request asks of adb, whoever asks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AdbRequestClass {
+    /// Asks the server about itself: its version, its features, its status.
+    Server,
+    /// Looks at the devices, at one device's state or at the port forwards.
+    Devices,
+    /// Chooses the device of the next request on the same connection.
+    Choice,
+    /// A service of the chosen device: a shell, a file transfer, a port of the device.
+    DeviceService,
+    /// Restarts the chosen device or its adb in another mode: `root`, `tcpip`, `reboot`.
+    DeviceMode,
+    /// Makes, ends or renews the connection of one device.
+    Connection,
+    /// Makes or removes one port forward.
+    Forward,
+    /// Touches the server every device is reached through: ends it, clears every device's port
+    /// forwards or connections at once, or names the server's own port as an end of a forward.
+    WholeServer,
+    /// An emulator says that it started.
+    EmulatorReport,
+    /// A request to the server that is none of these.
+    Unrecognised,
+}
+
+impl AdbRequestClass {
+    /// The word the class is written by.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "asks_the_server",
+            Self::Devices => "looks_at_devices",
+            Self::Choice => "chooses_a_device",
+            Self::DeviceService => "device_service",
+            Self::DeviceMode => "device_mode",
+            Self::Connection => "device_connection",
+            Self::Forward => "port_forward",
+            Self::WholeServer => "whole_server",
+            Self::EmulatorReport => "emulator_report",
+            Self::Unrecognised => "unrecognised",
+        }
+    }
+}
+
+/// What a request to the server begins with when the request itself follows at once.
+const DIRECT: [&str; 3] = ["host:", "host-usb:", "host-local:"];
+
+/// What it begins with when a device's name or number stands before the request itself.
+const BEHIND_A_NAME: [&str; 2] = ["host-serial:", "host-transport-id:"];
+
+/// The class of `request`, a request of adb's protocol without its length. `server_ports` are the
+/// ports of this machine by which the server is reached.
+pub fn request_class(request: &[u8], server_ports: &[u16]) -> AdbRequestClass {
+    let text = String::from_utf8_lossy(request);
+    // adb reads some of its requests as C strings: what follows a NUL is lost on it.
+    if let Some((read, _)) = text.split_once('\0')
+        && class_of(read, server_ports) == AdbRequestClass::WholeServer
+    {
+        return AdbRequestClass::WholeServer;
+    }
+    class_of(&text, server_ports)
+}
+
+/// Whether the server answers `request`, one that chooses a device, with eight bytes behind its
+/// `OKAY`: the number of the transport it chose.
+pub fn transport_id_follows(request: &[u8]) -> bool {
+    DIRECT.iter().any(|prefix| {
+        request
+            .strip_prefix(prefix.as_bytes())
+            .is_some_and(|asked| asked.starts_with(b"tport:"))
+    })
+}
+
+fn class_of(text: &str, server_ports: &[u16]) -> AdbRequestClass {
+    if let Some(asked) = DIRECT.iter().find_map(|prefix| text.strip_prefix(prefix)) {
+        return host_class(asked, server_ports).unwrap_or(AdbRequestClass::Unrecognised);
+    }
+    if let Some(named) = BEHIND_A_NAME
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+    {
+        let mut first = None;
+        for asked in behind_a_name(named) {
+            match host_class(asked, server_ports) {
+                Some(AdbRequestClass::WholeServer) => return AdbRequestClass::WholeServer,
+                class => first = first.or(class),
+            }
+        }
+        return first.unwrap_or(AdbRequestClass::Unrecognised);
+    }
+    device_class(text, server_ports)
+}
+
+/// Every text that may be the request behind a device's name in `named`. A name has colons of its
+/// own (`127.0.0.1:16384`), so each colon may be the one that ends it, up to the first `;`, which
+/// stands only between the two ends of a port forward.
+fn behind_a_name(named: &str) -> impl Iterator<Item = &str> {
+    let names = named.find(';').unwrap_or(named.len());
+    named
+        .match_indices(':')
+        .take_while(move |(at, _)| *at < names)
+        .map(|(at, _)| &named[at + 1..])
+}
+
+/// The class of a request to the server itself; `None` for one that is not known.
+fn host_class(asked: &str, server_ports: &[u16]) -> Option<AdbRequestClass> {
+    let begins = |words: &[&str]| words.iter().any(|word| asked.starts_with(word));
+    if let Some(ends) = forward_ends(asked) {
+        return Some(if name_server_port(ends, server_ports) {
+            AdbRequestClass::WholeServer
+        } else {
+            AdbRequestClass::Forward
+        });
+    }
+    match asked {
+        "kill" | "killforward-all" | "disconnect:" | "reconnect-offline" => {
+            Some(AdbRequestClass::WholeServer)
+        }
+        "version" | "features" | "host-features" | "server-status" => Some(AdbRequestClass::Server),
+        "devices" | "devices-l" | "list-forward" | "get-state" | "get-serialno" | "get-devpath" => {
+            Some(AdbRequestClass::Devices)
+        }
+        "reconnect" | "attach" | "detach" => Some(AdbRequestClass::Connection),
+        // adb takes every word that begins so for a choice.
+        _ if begins(&["transport", "tport:"]) => Some(AdbRequestClass::Choice),
+        _ if begins(&["track-devices", "wait-for-"]) => Some(AdbRequestClass::Devices),
+        _ if begins(&["mdns:"]) => Some(AdbRequestClass::Server),
+        _ if begins(&["connect:", "disconnect:", "pair:"]) => Some(AdbRequestClass::Connection),
+        _ if begins(&["emulator:"]) => Some(AdbRequestClass::EmulatorReport),
+        _ => None,
+    }
+}
+
+/// The class of a service of the chosen device. A `reverse:` is the device's own list of forwards,
+/// so clearing that list touches no other device; an end of one that names the server's port does.
+fn device_class(text: &str, server_ports: &[u16]) -> AdbRequestClass {
+    if let Some(asked) = text.strip_prefix("reverse:") {
+        return if forward_ends(asked).is_some_and(|ends| name_server_port(ends, server_ports)) {
+            AdbRequestClass::WholeServer
+        } else {
+            AdbRequestClass::DeviceService
+        };
+    }
+    match text.split(':').next().unwrap_or_default() {
+        "root" | "unroot" | "remount" | "tcpip" | "usb" | "reboot" | "disable-verity"
+        | "enable-verity" => AdbRequestClass::DeviceMode,
+        _ => AdbRequestClass::DeviceService,
+    }
+}
+
+/// The ends a request to make one port forward (`<local>;<remote>`) or to remove one (`<local>`)
+/// names; `None` for any other request.
+fn forward_ends(asked: &str) -> Option<&str> {
+    asked
+        .strip_prefix("killforward:")
+        .or_else(|| asked.strip_prefix("forward:"))
+}
+
+/// Whether one of `ends` may be a port of the server's own.
+fn name_server_port(ends: &str, server_ports: &[u16]) -> bool {
+    ends.split(';')
+        .any(|end| may_be_server_port(end, server_ports))
+}
+
+/// Whether `end`, an end of a port forward or a reverse, on either side, may be the adb server's own
+/// port, one of `server_ports`. adb keeps the server's listener in the list of the forwards, under
+/// the name `tcp:<port>`: a removal of that name takes it away, which stops the server for
+/// everyone, adb's list of forwards never shows it, and a `reverse` to it hands every device to the
+/// chosen one. The port is compared as the number adb reads (`tcp:05037`, `tcp:localhost:5037`), and
+/// a TCP end whose last part is no plain decimal number, with a host before it or without one, or
+/// whose parts before it are no host, may be it to adb, so it counts as it.
+fn may_be_server_port(end: &str, server_ports: &[u16]) -> bool {
+    // Wherever it stands: a word of adb's own request (`norebind:`) may come before it.
+    let spelled = end.to_ascii_lowercase();
+    let Some((_, place)) = spelled.split_once("tcp:") else {
+        return false;
+    };
+    // The port is the last part, with a host before it or without one: decimal digits alone, since
+    // adb reads a number and leaves what follows it (`tcp:localhost:5037x`).
+    let port = place.rsplit(':').next().unwrap_or_default();
+    !port.bytes().all(|byte| byte.is_ascii_digit())
+        || place.split(':').any(|part| match part.parse::<u16>() {
+            Ok(port) => server_ports.contains(&port),
+            Err(_) => !is_host(part),
+        })
+}
+
+/// Whether `part`, in lowercase, reads as a host's name or address and as no number.
+fn is_host(part: &str) -> bool {
+    !part.starts_with("0x")
+        && part.contains(|c: char| c == '.' || c.is_ascii_alphabetic())
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}

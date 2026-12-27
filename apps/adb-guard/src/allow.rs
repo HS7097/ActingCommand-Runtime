@@ -7,7 +7,11 @@
 //! adb reads its global options up to the first word that is none, which is the subcommand; only
 //! `wait-for-device` may be followed by another subcommand, which adb runs once the device is
 //! there, so that one is judged too.
+//!
+//! What touches the adb server itself is not told here: that is the classification the adb gate
+//! judges by too (`actingcommand_contract::adb_request`), of the request adb makes of the line.
 
+use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
 use actingcommand_contract::external_adb::{
     AdbRefusal, OTHER_ADB_WORD, RefusedAdbCommand, adb_word,
 };
@@ -151,8 +155,17 @@ fn judge_command(
             };
             (Some(then), true)
         }
-        "forward" => (forward_form(&rest, first, lent.server_port), true),
-        "reverse" => (reverse_form(&rest, lent.server_port), true),
+        "forward" => (
+            forward_form(&rest, first)
+                .filter(|_| !touches_server(&forwards_request("host:", &rest), lent.server_port)),
+            true,
+        ),
+        "reverse" => (
+            reverse_form(&rest).filter(|_| {
+                !touches_server(&forwards_request("reverse:", &rest), lent.server_port)
+            }),
+            true,
+        ),
         "devices" => (
             matches!(rest.as_slice(), [] | ["-l"]).then_some(Allowed::DeviceList),
             false,
@@ -178,16 +191,17 @@ fn judge_command(
 }
 
 /// The forms of `forward`: its list, one forward removed, one made; never `--remove-all`, which
-/// takes every device's, nor one with an end that is not the step's to name ([`end_allowed`]).
-fn forward_form(rest: &[&str], first: usize, server_port: u16) -> Option<Allowed> {
-    let allowed = |end: &str| end_allowed(end, server_port);
+/// takes every device's, nor one with an end that is no plain word ([`plain_end`]).
+fn forward_form(rest: &[&str], first: usize) -> Option<Allowed> {
     match rest {
         ["--list"] => Some(Allowed::ForwardList),
-        ["--remove", local] if allowed(local) => Some(Allowed::ForwardRemoved { local: first + 1 }),
-        ["--no-rebind", local, remote] if allowed(local) && allowed(remote) => {
+        ["--remove", local] if plain_end(local) => {
+            Some(Allowed::ForwardRemoved { local: first + 1 })
+        }
+        ["--no-rebind", local, remote] if plain_end(local) && plain_end(remote) => {
             Some(Allowed::ForwardMade { local: first + 1 })
         }
-        [local, remote] if allowed(local) && allowed(remote) => {
+        [local, remote] if plain_end(local) && plain_end(remote) => {
             Some(Allowed::ForwardMade { local: first })
         }
         _ => None,
@@ -195,55 +209,44 @@ fn forward_form(rest: &[&str], first: usize, server_port: u16) -> Option<Allowed
 }
 
 /// The forms of `reverse`, whose list and ends are the lent device's own: as [`forward_form`]'s.
-fn reverse_form(rest: &[&str], server_port: u16) -> Option<Allowed> {
-    let allowed = |end: &str| end_allowed(end, server_port);
+fn reverse_form(rest: &[&str]) -> Option<Allowed> {
     match rest {
         ["--list"] => Some(Allowed::Forwarded),
-        ["--remove", place] if allowed(place) => Some(Allowed::Forwarded),
-        ["--no-rebind", place, host] if allowed(place) && allowed(host) => Some(Allowed::Forwarded),
-        [place, host] if allowed(place) && allowed(host) => Some(Allowed::Forwarded),
+        ["--remove", place] if plain_end(place) => Some(Allowed::Forwarded),
+        ["--no-rebind", place, host] if plain_end(place) && plain_end(host) => {
+            Some(Allowed::Forwarded)
+        }
+        [place, host] if plain_end(place) && plain_end(host) => Some(Allowed::Forwarded),
         _ => None,
     }
 }
 
-/// Whether `end` may be an end of a port forward or a reverse, on either side. The adb server's own
-/// port `server_port` may not. adb keeps the server's listener in the list of the forwards, under
-/// the name `tcp:<port>`: `forward --remove` of that name takes it away, which stops the server for
-/// everyone, `forward --list` never shows it, and a `reverse` to it hands every device to the lent
-/// one. The port is compared as the number adb reads (`tcp:05037`, `tcp:localhost:5037`), and a TCP
-/// end whose last part is no plain decimal number, with a host before it or without one, or whose
-/// parts before it are no host, may be it to adb, so it is refused too. Neither may an end that
-/// begins as an option, or one with white space (adb's list parts its columns by it) or a `;` (adb
-/// parts its own request by it).
-fn end_allowed(end: &str, server_port: u16) -> bool {
-    if end.is_empty()
+/// Whether `end` is a word an end of a port forward or a reverse may be: not empty, none that begins
+/// as an option, none with white space (adb's list parts its columns by it) or a `;` (adb parts its
+/// own request by it).
+fn plain_end(end: &str) -> bool {
+    !(end.is_empty()
         || end.starts_with('-')
-        || end.contains(|c: char| c == ';' || c.is_whitespace() || c.is_control())
-    {
-        return false;
-    }
-    // Wherever it stands: a word of adb's own request (`norebind:`) may come before it.
-    let spelled = end.to_ascii_lowercase();
-    let Some((_, place)) = spelled.split_once("tcp:") else {
-        return true;
-    };
-    // The port is the last part, with a host before it or without one: decimal digits alone, since
-    // adb reads a number and leaves what follows it (`tcp:localhost:5037x`).
-    let port = place.rsplit(':').next().unwrap_or_default();
-    port.bytes().all(|byte| byte.is_ascii_digit())
-        && place.split(':').all(|part| match part.parse::<u16>() {
-            Ok(port) => port != server_port,
-            Err(_) => is_host(part),
-        })
+        || end.contains(|c: char| c == ';' || c.is_whitespace() || c.is_control()))
 }
 
-/// Whether `part`, in lowercase, reads as a host's name or address and as no number.
-fn is_host(part: &str) -> bool {
-    !part.starts_with("0x")
-        && part.contains(|c: char| c == '.' || c.is_ascii_alphabetic())
-        && part
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+/// What adb asks for the words `rest` behind `forward` or `reverse`, `to` the words its request
+/// begins with: the server's own for the one, the device's service for the other.
+fn forwards_request(to: &str, rest: &[&str]) -> String {
+    match rest {
+        ["--remove-all"] => format!("{to}killforward-all"),
+        ["--remove", end] => format!("{to}killforward:{end}"),
+        ["--no-rebind", end, other] => format!("{to}forward:norebind:{end};{other}"),
+        [end, other] => format!("{to}forward:{end};{other}"),
+        _ => format!("{to}list-forward"),
+    }
+}
+
+/// Whether the request `request` touches the adb server on `server_port`, which every device is
+/// reached through: one that names that port as an end takes the server's own listener away or
+/// hands every device to the lent one.
+fn touches_server(request: &str, server_port: u16) -> bool {
+    request_class(request.as_bytes(), &[server_port]) == AdbRequestClass::WholeServer
 }
 
 /// The first word of a row, the device it is about.
