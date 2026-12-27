@@ -3382,6 +3382,14 @@
       "type": "unix_ms",
       "description": "While no round of the ledger's background check has ended: when the first Runtime that keeps these times opened the ledger, from which the interval of the whole-file check and an overdue round are counted. Absent once a round has ended (contracts/ledger-observer.md §15, since 0.12.196)."
     },
+    "rows_checked_at_unix_ms": {
+      "type": "unix_ms",
+      "description": "When a pass of the ledger's background check last ended: it had read and authenticated every record, whatever became of the check of the whole database file after it. Absent while none has (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
+    "check_missing": {
+      "type": "vocab:ledger_check_part",
+      "description": "Which part of a round of the ledger's background check has been missing for longer than limit_ms (contracts/ledger-observer.md §15, since 0.12.196)."
+    },
     "overdue_said_unix_ms": {
       "type": "unix_ms",
       "description": "When ledger_check_overdue was last said for the round that is still missing; absent when it was not (contracts/ledger-observer.md §15, since 0.12.196)."
@@ -7847,6 +7855,22 @@
         }
       }
     },
+    "ledger_check_part": {
+      "description": "Which part of a round of the ledger's background check is missing.",
+      "review": "settled",
+      "source": {
+        "file": "crates/actingcommand-contract/src/outcome/vocabulary.rs",
+        "enum": "LedgerCheckPart"
+      },
+      "tokens": {
+        "rows": {
+          "description": "No pass has read every record within the limit, and so no check of the whole database file followed one."
+        },
+        "whole_file": {
+          "description": "A pass has read every record within the limit; only the check of the whole database file after it has not run to its end."
+        }
+      }
+    },
     "ledger_check_interruption": {
       "description": "What ended a check of the whole database file before it had read all of it.",
       "review": "settled",
@@ -7859,7 +7883,7 @@
           "description": "The write-ahead log passed ledger_observer.wal_limit_bytes, so the check gave its read snapshot back."
         },
         "runtime_ended": {
-          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger goes on with that check once the records written since are read."
+          "description": "The Runtime ended while the check ran, by a stop or a crash. The next open of the ledger runs that check again, from its beginning, once the records written since are read and the ledger has been open for ten minutes."
         }
       }
     },

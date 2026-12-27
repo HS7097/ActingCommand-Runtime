@@ -1057,8 +1057,9 @@ are read when the ledger opens (not settable); a value outside its range is `con
 restart goes on there; a shorter one lets a restart read less twice and writes more records.
 `scrub_overdue_days` is after how many days without a round, a pass over every record and the
 whole-file check at its end, the warning `ledger_check_overdue` is written, then once a day until one
-ends. Both are read when the ledger opens (not settable); a value outside its range is
-`config_value_invalid` (`out_of_range`).
+ends; it is written no earlier than a day after a whole-file check fell due
+(`scrub_whole_file_check_interval_ms`), whatever number of days is set. Both are read when the
+ledger opens (not settable); a value outside its range is `config_value_invalid` (`out_of_range`).
 
 The top-level key `frame_retention_evidence_max_age_days` (integer `1..=3650`, default `15`,
 settable; beside the two dedup switches of revision 4, and once beside `frame_retention_enabled`,

@@ -1505,7 +1505,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log above which the whole-file check gives its read snapshot back, and which `wal_over_limit_ms` watches; `16777216..=17179869184` | WAL-1227, 0.12.193 |
 | `wal_over_limit_ms` | 300 000 | ms | how long the log may stay longer than `wal_limit_bytes` before `ledger_wal_over_limit`; `1000..=86400000` | WAL-1227, 0.12.193 |
 | `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.196 below); `60000..=86400000` | SCRUB-1227, 0.12.196 |
-| `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); `1..=365` | SCRUB-1227, 0.12.196 |
+| `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.196 below); never before a day after a whole-file check fell due; `1..=365` | SCRUB-1227, 0.12.196 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1736,34 +1736,56 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     `ledger` to 20 refuses the info records wherever it reads them, so once this version has run there
     is no going back to 0.12.195 or earlier
     ([component-interfaces.md](component-interfaces.md)). The records are `ledger_check_progress` (info) while a pass goes on, at most
-    one in `scrub_progress_interval_ms`, and when its last record is read and the whole-file check
+    one in `scrub_progress_interval_ms`, and at its end or when the whole-file check after it
     starts; `ledger_check_round_ended` (info); `ledger_whole_file_check_stopped`, which is now a
     record too; `ledger_check_overdue` (warning). Each carries all of it: `check_position`, the last
     record the pass authenticated; `check_phase` `rows`, `whole_file` or `waiting`, what comes next;
     `checked_at_unix_ms`, the end of the latest round, or while none has ended
-    `unchecked_since_unix_ms`; `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
+    `unchecked_since_unix_ms`; `rows_checked_at_unix_ms`, the end of the latest pass, whatever became
+    of the check after it; `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
     `interrupted_by`, the latest whole-file check that was cut off. An open reads the newest one
-    alone.
+    alone. To know that there is none, the first open reads every other `ledger.health_observed`
+    record of the ledger, on the scrub's thread and at `scrub_rows_per_second`, before its pass
+    begins; so does each one after it until the first record is written.
   - **The next open goes on after `check_position`.** The first row it reads is that one, which is
     authenticated again as the first row of any read is, on its own and against its predecessor's
     stored hash; the pass goes on chained to its hash, up to the head of now. A row that does not
-    authenticate there is the scrub's finding, with the code and the stop of any other. What is
-    recorded is at most `scrub_progress_interval_ms` old, so a pass that stopped at damage finds it
-    again soon after each start, no longer hours later.
+    authenticate there is the scrub's finding, with the code and the stop of any other.
+  - **A damaged record stops the Runtime again after every start.** The start itself succeeds,
+    unless the damage is among the newest records, the only ones it reads. What is recorded is at
+    most `scrub_progress_interval_ms` old, so the pass is at the damage again within about that time,
+    ten minutes by default, no longer hours later. The code is an error, so the watchdog starts the
+    Runtime again; after three starts within 30 minutes it gives up and waits for a person to start
+    it ([runtime-watchdog.md](runtime-watchdog.md), "Budget"), and if each run lasts so long that
+    fewer fall within them, it goes on starting it. A start by hand runs no longer than the others.
+    Setting `scrub_rows_per_second` to 1 while the Runtime runs holds the pass off, which gives time
+    to finish what is under way and to make a backup; it repairs nothing.
   - **A record that does not hold together** (a value missing, or of another shape) is not guessed
     at: the pass starts at the first record, the count of days starts at this open, and a
     `ledger_check_progress` naming that record (`ledger_sequence`) is written at once.
   - **The whole-file check's interval** counts over a restart, from the end of the latest round. One
-    the Runtime's end cut off (`check_phase` `whole_file` is the newest word) is `interrupted_by`
-    `runtime_ended`, recorded at the next open, and runs again as soon as the pass has read the
-    records written since. One the log's limit cut off (`log_over_limit`) runs again at the end of
-    the next whole pass, as before.
-  - **A round missing** for `scrub_overdue_days` (or for the whole-file check's own interval, when
-    that is longer) is `ledger_check_overdue`, once a day until a round ends, over restarts too: a
-    record and a line of the daemon's log. The first open that finds no record of the scrub counts
-    from itself, so the version that brings this says nothing before those days are over. It writes
-    its first record when it has been open for `scrub_progress_interval_ms`; an open that ends
-    earlier leaves the count to the next.
+    the Runtime's end cut off (`check_phase` `whole_file` is the newest word; also when the check
+    itself had found damage and so stopped the Runtime, which the stop's own record says) is
+    `interrupted_by` `runtime_ended`, recorded at the next open, and runs again once the pass has
+    read the records written since. One the log's limit cut off (`log_over_limit`) runs again at the
+    end of the next whole pass, as before.
+  - **No whole-file check begins in the first ten minutes of an open**, so that it does not read the
+    disk beside a start. A pass that ends earlier with a check due keeps its place (`check_phase`
+    `rows`, every record read) until then; a restart meanwhile starts neither over.
+  - **A round missing** for `scrub_overdue_days` (or for a day more than the whole-file check's own
+    interval, when that is longer) is `ledger_check_overdue`, once a day until a round ends, over
+    restarts too: a record and a line of the daemon's log. `check_missing` says what is missing:
+    `whole_file`, a pass has read every record within that time and only the check after it has not
+    run to its end; `rows`, no pass has.
+  - **Only a round ends that warning**, so a person ends it on the running Runtime: pause the tasks
+    near the end of a pass, until `checked_at_unix_ms` is new; `scrub_rows_per_second`, set higher
+    for the while, brings that end nearer. A check of the file on a stopped Runtime
+    (`ledger-maintenance verify --structure`) does not count: it reads no record, and it writes
+    none, so the ledger does not know of it. It does tell whether the file is sound where only
+    `whole_file` is missing.
+  - **The first open** that finds no record of the scrub counts from itself, so the version that
+    brings this says nothing before those days are over. It writes its first record when it has been
+    open for `scrub_progress_interval_ms`; an open that ends earlier leaves the count to the next.
   - **Where it is seen.** Each open says one line in the daemon's log (`ledger_check_progress
     at=open …`): when the latest round ended, or that none has, and how far this one is. The
     performance status has it as `ledger_check` ([performance-control.md](performance-control.md)).
@@ -1964,9 +1986,9 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
 | `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
 | `ledger_whole_file_check_stopped` | info (until 0.12.196 daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes`, since 0.12.196 the members of `ledger_check_progress` | 0.12.193 (§15) |
-| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.196 (§15) |
+| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `rows_checked_at_unix_ms`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.196 (§15) |
 | `ledger_check_round_ended` | info | no | `elapsed_ms`; the members of `ledger_check_progress` | 0.12.196 (§15) |
-| `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`; the members of `ledger_check_progress` | 0.12.196 (§15) |
+| `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`, `check_missing`; the members of `ledger_check_progress` | 0.12.196 (§15) |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the
