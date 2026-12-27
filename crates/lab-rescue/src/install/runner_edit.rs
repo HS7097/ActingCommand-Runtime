@@ -51,13 +51,20 @@
 //!     (`ExternalRunners::one_copy_with`), what the arguments of the two name in it, and a second
 //!     runner of a kind on one application `runner_kind_in_use` ([`refuse_taken`]).
 //!   - A removal takes the entry with its application: no entry stays that is attached to nothing.
+//! - **From the program's folder alone** (External runners L2). An `add` without `--declaration` takes
+//!   the one declaration that knows the program in `--home` (`super::runner_inspect`). One of the second
+//!   version says which of its folders is the program's own, so that folder is the entry's `home`: a
+//!   `--home` that is no such program is refused before anything is composed, and so are two applications
+//!   given wrong folders of one copy. What it says beside the entry (`version`, `adb_server`, `folders`)
+//!   is in the answer. [`registration`] composes the entry of an `add` for the row that only looks.
 
 use super::external_runner;
 use super::files;
 use super::host::Host;
 use super::instance_add;
 use super::manifest::{Half, MANIFEST_FILE};
-use super::runner_declaration::{self, Folders};
+use super::runner_declaration::{self, Declaration, Folders, KnownHome};
+use super::runner_inspect::{self, Search, Source};
 use crate::cli_line::{self, Exit};
 use crate::codes::{ArgumentProblem, ConfigInEffect, InstallLocation, InstallRefusal};
 use crate::watchdog::decide::OwnerLock;
@@ -99,6 +106,8 @@ const KIND: &str = "kind";
 const KIND_FLAG: &str = "--kind";
 const HOME: &str = "home";
 const HOME_FLAG: &str = "--home";
+/// External runners L2: the same folder as the row that only looks takes it.
+const HOME_WORD: &str = "<home>";
 const INSTANCE: &str = "instance";
 const INSTANCE_FLAG: &str = "--instance";
 /// The three members, in the order an entry is written with them.
@@ -157,6 +166,8 @@ impl Action {
 #[derive(Debug, Clone)]
 pub(crate) struct Asked {
     pub(crate) action: Action,
+    /// The row that asks: the action's, or External runners L2 the one that only looks at an `add`.
+    command: InstallLocation,
     /// The runner removed or updated, or the identifier an added one takes (`--id`).
     runner: Option<String>,
     declaration: Option<PathBuf>,
@@ -172,17 +183,38 @@ pub(crate) struct Asked {
     home: Option<PathBuf>,
 }
 
-/// External runners L1: the folder `--home` gives, when `params` give one, resolved: absolute
+/// External runners L1: the folder `written` a row gives under `flag`, resolved: absolute
 /// (`not_absolute`), there and on a drive of this machine (`unusable`), as a runner's `home` is.
-fn home_given(params: Params<'_>) -> Result<Option<PathBuf>, Outcome> {
-    let Some(written) = params.get(HOME).and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    let home = runner_declaration::folder_given(HOME_FLAG, Path::new(written))?;
-    if !runner_home_valid(&home) {
-        return Err(super::unusable(HOME_FLAG));
+fn home_given(flag: &str, written: &str) -> Result<PathBuf, Outcome> {
+    let home = runner_declaration::folder_given(flag, Path::new(written))?;
+    if runner_home_valid(&home) {
+        Ok(home)
+    } else {
+        Err(super::unusable(flag))
     }
-    Ok(Some(home))
+}
+
+/// The identifier `params` give as `name`, shown as `flag`, when they give one; `not_recognised` when it
+/// is not of an identifier's form.
+fn identifier_given(params: Params<'_>, name: &str, flag: &str) -> Result<Option<String>, Outcome> {
+    let given = params.get(name).and_then(Value::as_str);
+    if given.is_some_and(|id| !external_runner_id_valid(id)) {
+        return Err(cli_line::usage_invalid(
+            Some(flag),
+            ArgumentProblem::NotRecognised,
+        ));
+    }
+    Ok(given.map(str::to_owned))
+}
+
+/// External runners L1: the application `params` name, when they name one; `unusable` when no alias can
+/// be that text.
+fn instance_given(params: Params<'_>) -> Result<Option<String>, Outcome> {
+    let given = params.get(INSTANCE).and_then(Value::as_str);
+    if given.is_some_and(|alias| validate_instance_alias(alias).is_err()) {
+        return Err(super::unusable(INSTANCE_FLAG));
+    }
+    Ok(given.map(str::to_owned))
 }
 
 /// External runners L1: the refusal of a row that leaves out the option `flag` it needs.
@@ -191,6 +223,62 @@ fn required(flag: &str) -> Outcome {
 }
 
 impl Asked {
+    /// Nothing asked yet of `action` by the row `command`.
+    fn nothing(action: Action, command: InstallLocation) -> Self {
+        Self {
+            action,
+            command,
+            runner: None,
+            declaration: None,
+            folders: Folders::default(),
+            plan: false,
+            expect: None,
+            kind: None,
+            instance: None,
+            home: None,
+        }
+    }
+
+    /// External runners L2: the parameters of `external-runner inspect` as an `add` that writes nothing,
+    /// and the folder it is asked about. The application may be left out.
+    pub(crate) fn to_inspect(params: Params<'_>) -> Result<(Self, PathBuf), Outcome> {
+        let written = instance_add::required_text(params, HOME, HOME_WORD)?;
+        let home = home_given(HOME_WORD, &written)?;
+        let asked = Self {
+            plan: true,
+            kind: identifier_given(params, KIND, KIND_FLAG)?,
+            instance: instance_given(params)?,
+            home: Some(home.clone()),
+            declaration: params
+                .get(DECLARATION)
+                .and_then(Value::as_str)
+                .map(PathBuf::from),
+            folders: Folders::of(params)?,
+            ..Self::nothing(Action::Add, InstallLocation::ExternalRunnerInspect)
+        };
+        Ok((asked, home))
+    }
+
+    /// External runners L2: whether the row only looks, and what it composes is registered by none.
+    fn only_looks(&self) -> bool {
+        self.command == InstallLocation::ExternalRunnerInspect
+    }
+
+    /// The declaration the caller named.
+    pub(crate) fn declaration(&self) -> Option<&Path> {
+        self.declaration.as_deref()
+    }
+
+    /// The folders the caller gave by name.
+    pub(crate) fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    /// What packages name an added runner by, whose declaration has the identifier `declared`.
+    pub(crate) fn kind_of(&self, declared: &str) -> String {
+        self.kind.clone().unwrap_or_else(|| declared.to_owned())
+    }
+
     /// The parameters of the row of `action`; what does not hold together is
     /// `actingctl_usage_invalid` naming the word at fault. External runners L1: an `add` names the
     /// application and the program's folder.
@@ -201,28 +289,13 @@ impl Asked {
         };
         let plan = params.get(PLAN).and_then(Value::as_bool).unwrap_or(false);
         let mut asked = Self {
-            action,
-            runner: None,
-            declaration: None,
-            folders: Folders::default(),
             plan,
-            expect: None,
-            kind: None,
-            instance: None,
-            home: None,
+            ..Self::nothing(action, action.location())
         };
         match action {
             Action::Add => {
-                asked.runner = text(NEW_ID).map(str::to_owned);
-                asked.kind = text(KIND).map(str::to_owned);
-                for (given, flag) in [(&asked.runner, "--id"), (&asked.kind, KIND_FLAG)] {
-                    if given
-                        .as_deref()
-                        .is_some_and(|id| !external_runner_id_valid(id))
-                    {
-                        return refused(flag, ArgumentProblem::NotRecognised);
-                    }
-                }
+                asked.runner = identifier_given(params, NEW_ID, "--id")?;
+                asked.kind = identifier_given(params, KIND, KIND_FLAG)?;
             }
             Action::Remove | Action::Update => {
                 asked.runner = Some(instance_add::required_text(params, RUNNER, "<runner>")?);
@@ -231,15 +304,10 @@ impl Asked {
         if action == Action::Remove {
             return Ok(asked);
         }
-        asked.instance = text(INSTANCE).map(str::to_owned);
-        if asked
-            .instance
-            .as_deref()
-            .is_some_and(|alias| validate_instance_alias(alias).is_err())
-        {
-            return refused(INSTANCE_FLAG, ArgumentProblem::Unusable);
-        }
-        asked.home = home_given(params)?;
+        asked.instance = instance_given(params)?;
+        asked.home = text(HOME)
+            .map(|written| home_given(HOME_FLAG, written))
+            .transpose()?;
         if action == Action::Add {
             if asked.instance.is_none() {
                 return Err(required(INSTANCE_FLAG));
@@ -251,12 +319,14 @@ impl Asked {
         asked.declaration = text(DECLARATION).map(PathBuf::from);
         asked.folders = Folders::of(params)?;
         match (&asked.declaration, asked.folders.is_empty()) {
+            // External runners L2: the declaration an `add` leaves out is looked for by its folder, and
+            // which folders one uses is its own to say ([`declared`]).
+            (None, _) if action == Action::Add => {}
             // Fix round 1 of L1: without a declaration only where the runner belongs is another; an
             // update that says nothing would compute no digest again.
-            (None, true) if action == Action::Update && asked.attaches() => {}
+            (None, true) if asked.attaches() => {}
             (None, _) => return refused(DECLARATION_FLAG, ArgumentProblem::Required),
-            (Some(_), true) => return refused("--dir", ArgumentProblem::Required),
-            (Some(_), false) => {}
+            (Some(_), _) => {}
         }
         if let Some(expect) = text(EXPECT) {
             if plan {
@@ -282,7 +352,7 @@ impl Asked {
 
     /// External runners L1: refuses an `--instance` no application of the configuration `document` has
     /// (`instance_invalid`, `alias` what was given).
-    fn refuse_unknown_application(&self, document: &Value) -> Result<(), Outcome> {
+    pub(crate) fn refuse_unknown_application(&self, document: &Value) -> Result<(), Outcome> {
         let Some(alias) = &self.instance else {
             return Ok(());
         };
@@ -292,24 +362,24 @@ impl Asked {
         {
             return Ok(());
         }
-        Err(
-            super::refusal(self.action.location(), InstallRefusal::InstanceInvalid)
-                .alias(alias.clone()),
-        )
+        Err(super::refusal(self.command, InstallRefusal::InstanceInvalid).alias(alias.clone()))
     }
 
     /// External runners L1: the three members the entry of the change is written with
     /// ([`ATTACHMENT`]). A row that says nothing of them ([`Self::attaches`]) leaves those the entry
     /// `before` writes, none when it writes none. Else what is not given is what the runner
     /// `registered` has, and what neither has refuses the row (`required`): no entry is left half
-    /// attached. `kind` is an added runner's.
+    /// attached. `kind` is an added runner's. External runners L2: `declared` is the folder a declaration
+    /// says is the program's own, which its arguments name `{home}`, so such an entry is always attached;
+    /// the row that only looks may leave the application out, and the entry then names none.
     fn attachment(
         &self,
         kind: &str,
+        declared: Option<&Path>,
         before: Option<&Value>,
         registered: Option<&ExternalRunner>,
     ) -> Result<Map<String, Value>, Outcome> {
-        if !self.attaches() {
+        if declared.is_none() && !self.attaches() {
             return Ok(before
                 .and_then(Value::as_object)
                 .into_iter()
@@ -318,24 +388,47 @@ impl Asked {
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect());
         }
-        let home = self
-            .home
-            .as_deref()
+        let home = declared
+            .or(self.home.as_deref())
             .or_else(|| registered.and_then(|runner| runner.home.as_deref()))
             .ok_or_else(|| required(HOME_FLAG))?;
         let instance = self
             .instance
             .as_deref()
-            .or_else(|| registered.and_then(|runner| runner.instance.as_deref()))
-            .ok_or_else(|| required(INSTANCE_FLAG))?;
-        Ok(cli_line::members(
+            .or_else(|| registered.and_then(|runner| runner.instance.as_deref()));
+        let mut attachment = cli_line::members(
             json!({
                 KIND: registered.map_or(kind, |runner| runner.kind.as_str()),
                 HOME: home.to_string_lossy(),
-                INSTANCE: instance,
             }),
             KIND,
-        ))
+        );
+        match instance {
+            Some(alias) => {
+                attachment.insert(INSTANCE.to_owned(), json!(alias));
+            }
+            None if self.only_looks() => {}
+            None => return Err(required(INSTANCE_FLAG)),
+        }
+        Ok(attachment)
+    }
+
+    /// The declaration the change is composed from, and how it was found: the one the caller named; of an
+    /// `add` that names none, External runners L2, the one that knows the program in the folder given
+    /// ([`Search::recognised`]); none for every other change.
+    fn declared_by(&self) -> Result<Option<(Declaration, Source)>, Outcome> {
+        if let Some(path) = &self.declaration {
+            let declaration = Declaration::read(self.command, path)?;
+            return Ok(Some((declaration, Source::Given)));
+        }
+        match &self.home {
+            Some(home) if self.action == Action::Add => {
+                let search = Search::of(self.command, home, None)?;
+                let (declaration, source) = search.recognised()?;
+                Ok(Some((declaration.clone(), source)))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The entry an `add` or an `update` leaves: composed from the declaration (`declared`), else the
@@ -351,10 +444,12 @@ impl Asked {
         before: Option<&Value>,
         registered: Option<&ExternalRunner>,
     ) -> Result<NewEntry, Outcome> {
-        let attachment = self.attachment(kind, before, registered)?;
-        let given = self.home.as_deref();
+        // External runners L2: a declaration that says which folder is the program's own settles it.
+        let own = declared.as_ref().and_then(|new| new.home.clone());
+        let attachment = self.attachment(kind, own.as_deref(), before, registered)?;
+        let given = own.as_deref().or(self.home.as_deref());
         let had = registered.and_then(|runner| runner.home.as_deref());
-        let command = self.action.location();
+        let command = self.command;
         // The runner whose program was moved, the folder it was in and the one it is in now. A
         // declaration was given its folders anew: nothing of the entry before is in the new one.
         let moves = match (registered, had, given) {
@@ -503,6 +598,8 @@ pub(crate) fn entry_sha256(entry: &Value) -> Result<String, Outcome> {
 /// An entry as the change leaves it.
 struct NewEntry {
     entry: Value,
+    /// External runners L2: the program's own folder, when the declaration says which that is.
+    home: Option<PathBuf>,
     /// The bytes of its program and files; `None` when one of an entry kept is not there.
     bytes: Option<u64>,
     /// [`LISTED`] by the declaration, or [`KEPT`] as the configuration had it.
@@ -517,13 +614,26 @@ struct NewEntry {
 /// `runner_not_registered`, and what the declaration's reading refuses. External runners L1: an
 /// application the file does not have, and what [`refuse_taken`] refuses.
 pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Composed, Outcome> {
-    let command = asked.action.location();
+    let command = asked.command;
     let (mut document, runners) = external_runner::decode(path, live, command)?;
     asked.refuse_unknown_application(&document)?;
-    let (declared_id, composed) = match &asked.declaration {
-        Some(declaration) => {
-            let (id, new) = declared(command, declaration, &asked.folders)?;
-            (Some(id), Some(new))
+    let of_the_asked = asked
+        .runner
+        .as_deref()
+        .and_then(|runner| runners.get(runner));
+    let (declared_id, composed) = match asked.declared_by()? {
+        Some((declaration, source)) => {
+            // One of the second version may take the program's folder from the runner it changes.
+            if let (Action::Update, Some(_), Some(runner), None) = (
+                asked.action,
+                &declaration.second,
+                &asked.runner,
+                of_the_asked,
+            ) {
+                return Err(external_runner::not_registered(command, path, runner));
+            }
+            let new = declared(asked, &declaration, source, of_the_asked)?;
+            (Some(declaration.id), Some(new))
         }
         None => (None, None),
     };
@@ -553,7 +663,7 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         Action::Remove => None,
         Action::Add | Action::Update => {
             let new = asked.entry_left(&kind, composed, before.as_ref(), registered)?;
-            refuse_taken(command, &runner, &new.entry, &runners)?;
+            refuse_taken(command, &runner, &new, &runners)?;
             // Fix round 1 of L1: said first, a folder that is another runner's is no version of this.
             if let (KEPT, Some(before)) = (new.file_list, &before) {
                 refuse_other_files(command, &runner, before, &new.entry)?;
@@ -613,6 +723,50 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         action: asked.action,
         entries,
     })
+}
+
+/// External runners L2: what an `add` would register, for the row that only looks at it.
+pub(crate) struct Registration {
+    /// What the `add`'s `--plan` answers of the entry; `entry_sha256`, which its `--expect` takes, is
+    /// `null` for an entry that names no application yet.
+    pub(crate) members: Map<String, Value>,
+    /// What the `add` would be refused for beside the registered runners ([`refuse_taken`]).
+    pub(crate) refused: Option<Outcome>,
+}
+
+/// External runners L2: the registration of `asked`, an `add` that only looks, from `declaration`, found
+/// as `source` says, beside `runners`. Refused as the declaration's reading refuses it.
+pub(crate) fn registration(
+    asked: &Asked,
+    declaration: &Declaration,
+    source: Source,
+    runners: &ExternalRunners,
+) -> Result<Registration, Outcome> {
+    let new = declared(asked, declaration, source, None)?;
+    let kind = asked.kind_of(&declaration.id);
+    let runner = free_id(&kind, runners);
+    let new = asked.entry_left(&kind, Some(new), None, None)?;
+    let refused = refuse_taken(asked.command, &runner, &new, runners).err();
+    let digest = asked
+        .instance
+        .is_some()
+        .then(|| entry_sha256(&new.entry))
+        .transpose()?;
+    let mut members = cli_line::members(
+        json!({
+            "action": asked.action.as_str(),
+            RUNNER: runner,
+            "entry_sha256": digest,
+        }),
+        RUNNER,
+    );
+    let alone = ExternalRunners::parse(&json!({ runner.as_str(): new.entry }))
+        .map_err(|failure| failure.outcome())?;
+    if let Some(read) = alone.get(&runner) {
+        members.extend(entry_members(read, &new));
+    }
+    members.extend(new.told);
+    Ok(Registration { members, refused })
 }
 
 /// External runners L1: the identifier an added runner of `kind` takes when none is given: that word,
@@ -781,13 +935,15 @@ fn refuse_left_named(
 /// already (`runner_kind_in_use`: `alias`, `external_runner`). Fix round 1: and by one a start does
 /// not have, since two programs may be told of one folder that is nobody's `home`: an attached entry
 /// whose program lies in its folder and whose arguments name another and never this one is
-/// `runner_home_unrelated` too (`json_pointer` the first such argument).
+/// `runner_home_unrelated` too (`json_pointer` the first such argument). External runners L2: not one
+/// whose declaration says that folder is the program's own: what else it is told of is no program.
 fn refuse_taken(
     command: InstallLocation,
     runner: &str,
-    entry: &Value,
+    new: &NewEntry,
     runners: &ExternalRunners,
 ) -> Result<(), Outcome> {
+    let (entry, said) = (&new.entry, new.home.is_some());
     // Everything else of the entry was read before: a declaration's by its own reading, a registered
     // one's with the file.
     let unrelated = || {
@@ -824,7 +980,8 @@ fn refuse_taken(
     }
     // An argument that names the folder in another spelling names no other one.
     let told_home = |argument: &String| argument.contains(HOME_PLACEHOLDER);
-    if new.instance.is_some()
+    if !said
+        && new.instance.is_some()
         && let Some(home) = &new.home
         && !new.args.iter().any(told_home)
         && let Some(at) = new
@@ -837,15 +994,25 @@ fn refuse_taken(
     Ok(())
 }
 
-/// The entry the declaration at `path` registers from `folders`, with its own identifier.
+/// The entry `declaration`, found as `source` says, registers for `asked`, whose runner is `registered`
+/// when it changes one. A declaration of the first version names its folders by `--dir` alone
+/// (`required`).
 fn declared(
-    command: InstallLocation,
-    path: &Path,
-    folders: &Folders,
-) -> Result<(String, NewEntry), Outcome> {
-    let expanded = runner_declaration::expand(command, path, folders)?;
+    asked: &Asked,
+    declaration: &Declaration,
+    source: Source,
+    registered: Option<&ExternalRunner>,
+) -> Result<NewEntry, Outcome> {
+    if declaration.second.is_none() && asked.folders.is_empty() {
+        return Err(required("--dir"));
+    }
+    let home = KnownHome {
+        given: asked.home.as_deref(),
+        registered: registered.and_then(|runner| runner.home.as_deref()),
+    };
+    let expanded = declaration.expand(&asked.folders, home)?;
     let mut told = Map::new();
-    told.insert("declared_id".to_owned(), json!(expanded.declared_id));
+    told.insert("declared_id".to_owned(), json!(declaration.id));
     told.insert("matched".to_owned(), expanded.matched);
     if !expanded.exclude_unmatched.is_empty() {
         told.insert(
@@ -859,15 +1026,21 @@ fn declared(
     if !expanded.outside.is_empty() {
         told.insert("outside".to_owned(), Value::Array(expanded.outside));
     }
-    Ok((
-        expanded.declared_id,
-        NewEntry {
-            entry: expanded.entry,
-            bytes: Some(expanded.bytes),
-            file_list: LISTED,
-            told,
-        },
-    ))
+    // External runners L2: what a declaration of the second version says of the program.
+    if let Some(home) = &expanded.home {
+        told.extend(runner_inspect::said_of(declaration, source, home));
+        told.insert(
+            "folders".to_owned(),
+            declaration.folder_rows(&asked.folders)?,
+        );
+    }
+    Ok(NewEntry {
+        entry: expanded.entry,
+        home: expanded.home,
+        bytes: Some(expanded.bytes),
+        file_list: LISTED,
+        told,
+    })
 }
 
 /// Fix round 1 of L1: `entry`, a registered one, kept with its files and digests as it writes them;
@@ -882,6 +1055,7 @@ fn kept(entry: Value) -> NewEntry {
         .sum::<Option<u64>>();
     NewEntry {
         entry,
+        home: None,
         bytes,
         file_list: KEPT,
         told: Map::new(),

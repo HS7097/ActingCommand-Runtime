@@ -3893,6 +3893,14 @@
       "status": "active",
       "since": "0.12.191",
       "description": "Replacing an external runner's entry in a configuration."
+    },
+    "install_external_runner_inspect": {
+      "owner": "actingctl",
+      "layer": "process",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "Looking at which program is in a folder and what registering it as an external runner would write."
     }
   }
 }

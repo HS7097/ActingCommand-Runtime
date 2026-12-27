@@ -125,6 +125,8 @@
 //! a `home`, and [`home_in_text`] an argument with `{home}` in place of that folder. Fix round 1 of
 //! L1: and what no configuration is refused by, whether an argument names a folder beside the `home`
 //! ([`names_another_folder`]) or the one the program was moved from ([`names_folder_left`]).
+//! External runners L2: and whose copy a folder is before there is an entry to ask about
+//! ([`ExternalRunners::holder_of`]).
 //!
 //! Since 0.12.194: [`adb_guard`] checks the adb guard the Runtime hands every external program in
 //! place of adb, the installation's own file, which no member of the section names.
@@ -1433,19 +1435,54 @@ impl ExternalRunners {
         if runner.home.is_none() && self.runners.iter().all(|other| other.home.is_none()) {
             return None;
         }
-        let written = RunnerPlaces::written(runner);
-        let (on_disk, _) = RunnerPlaces::on_disk(runner);
+        self.copy_beside(
+            Some(&runner.id),
+            runner.home.as_deref(),
+            &RunnerPlaces::written(runner),
+            &RunnerPlaces::on_disk(runner).0,
+        )
+    }
+
+    /// External runners L2: the first runner, in identifier order, whose copy the folder `home` is, by
+    /// the comparison [`Self::one_copy_with`] makes of an entry that has that folder and nothing else:
+    /// what keeps any other runner from being attached by it, asked before there is an entry.
+    pub fn holder_of<'a>(&'a self, home: &'a Path) -> Option<OneCopy<'a>> {
+        let at = |place: Option<Place>| RunnerPlaces {
+            home: place,
+            used: Vec::new(),
+        };
+        self.copy_beside(
+            None,
+            Some(home),
+            &at(Some(Place::written(home))),
+            &at(folder_on_disk(home).ok()),
+        )
+    }
+
+    /// The first runner, in identifier order, of another identifier than `id` that is one copy with
+    /// what has the folder `home` and is where `written` and `on_disk` say.
+    fn copy_beside<'a>(
+        &'a self,
+        id: Option<&str>,
+        home: Option<&'a Path>,
+        written: &RunnerPlaces,
+        on_disk: &RunnerPlaces,
+    ) -> Option<OneCopy<'a>> {
         self.runners
             .iter()
-            .filter(|other| other.id != runner.id)
+            .filter(|other| id != Some(other.id.as_str()))
             .find_map(|other| {
                 let (part, of_the_other) = written
                     .copy_of(&RunnerPlaces::written(other))
                     .or_else(|| on_disk.copy_of(&RunnerPlaces::on_disk(other).0))?;
-                let holder = if of_the_other { other } else { runner };
+                let folder = if of_the_other {
+                    other.home.as_deref()
+                } else {
+                    home
+                };
                 Some(OneCopy {
                     runner: other,
-                    folder: holder.home.as_deref()?,
+                    folder: folder?,
                     part,
                 })
             })

@@ -78,7 +78,7 @@ use super::fixture::{
 };
 use super::gate_503_inst_keep::junction;
 use super::host::RunningImage;
-use super::runner_declaration::{self, Expanded, Folders, MAX_FILES};
+use super::runner_declaration::{self, Declaration, Expanded, Folders, KnownHome, MAX_FILES};
 use super::runner_edit;
 use super::runtime::config_seen;
 use crate::agent_channel::Answer as Answered;
@@ -247,11 +247,9 @@ fn folders(words: &[String]) -> Result<Folders, Outcome> {
 fn expand_with(base: &Path, document: &Value, names: &[&str]) -> Result<Expanded, Outcome> {
     let path = base.join("declaration.json");
     write_json(&path, document);
-    runner_declaration::expand(
-        InstallLocation::ExternalRunnerAdd,
-        &path,
-        &folders(&dirs(base, names))?,
-    )
+    let folders = folders(&dirs(base, names))?;
+    Declaration::read(InstallLocation::ExternalRunnerAdd, &path)?
+        .expand(&folders, KnownHome::default())
 }
 
 fn expand(base: &Path, document: &Value) -> Result<Expanded, Outcome> {
@@ -272,7 +270,9 @@ fn external_e3_d1_names_match_in_any_case_and_the_files_are_sorted_and_listed_on
     let temp = TempDir::new().expect("tempdir");
     let base = programs(temp.path());
     let expanded = expand(&base, &declaration()).expect("the declaration reads");
-    assert_eq!(expanded.declared_id, ENGINE);
+    let path = base.join("declaration.json");
+    let read = Declaration::read(InstallLocation::ExternalRunnerAdd, &path).expect("it reads");
+    assert_eq!(read.id, ENGINE);
     assert_eq!(expanded.entry, entry(&base, true));
     let paths = expanded.entry["files"]
         .as_array()
@@ -579,9 +579,8 @@ fn external_e3_d7_every_mistake_of_a_declaration_is_refused_with_its_place() {
     // A member twice is ambiguous, whatever the two values are.
     let path = base.join("twice.json");
     written(&path, r#"{"id": "engine_a", "id": "engine_a"}"#);
-    let given = folders(&dirs(&base, &FOLDERS)).expect("the folders");
-    let refused = runner_declaration::expand(InstallLocation::ExternalRunnerAdd, &path, &given)
-        .expect_err("a member twice");
+    let refused =
+        Declaration::read(InstallLocation::ExternalRunnerAdd, &path).expect_err("a member twice");
     assert_eq!(value_of(&refused, "install_refusal"), invalid, "{refused}");
     assert!(refused.value("json_pointer").is_none(), "{refused}");
 }
