@@ -327,8 +327,9 @@ Observational: `provider.startup_observed`; `monitor.probe_requested`,
 `failed`, `pressure_changed`, `dedup_window`, `policy_changed`;
 `recognition.requested`, `completed`, `failed`; `artifact.verified`,
 `artifact.pin_recorded`; `runtime.fact_recorded` and `runtime.fact_invalidated`
-with an instance scope; `runtime.lifecycle_observed` carrying `device.self_check`
-or the phases `backend_open_observed`, `adb_target_recovery` and
+with an instance scope; `runtime.lifecycle_observed` carrying `device.self_check`,
+`live_view_ended` (the end of a live view, since 0.12.193; its open, a
+`command.received`, is durable) or the phases `backend_open_observed`, `adb_target_recovery` and
 `device_diagnostic_detail`. Everything else is durable, including
 `perf.balance_changed`, `artifact.created`, Runtime-scoped runtime facts (the
 configuration inventory) and every other lifecycle phase (`vendor_stdio_close`
@@ -472,6 +473,11 @@ else, so the scope holds no resource and no capture) gets no close. The start re
 that one record and passes over the scope, so the closes it writes do not grow with
 the client actions of the epoch. The scope stays among the scope sources, so the
 closes an earlier start wrote for such scopes still check on replay.
+Since 0.12.193 the same holds of a scope whose records are all a live view's own
+([live-view.md](live-view.md), "The two records of a view"): its open, and its end
+when it has one. The start reads the scope's first record and, only when that is a
+view's, the records of its request through the scope's last; one record among them
+that is no view's, wherever it stands, and the scope is closed as any other.
 
 These facts close only Runtime-owned sessions and cached Unconfirmed resources
 covered by the native positive evidence. They add no task terminal, LeaseReleased,

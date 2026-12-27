@@ -7,9 +7,9 @@
 //   1280, 60 and 6 000), `RenewLiveView`, `CloseLiveView` and `LiveViewStatus` (with and without a
 //   view) round-trip on the wire; an unknown member of each structure, the original edge's
 //   included, a word outside the edge's kinds, a missing request and a member of the wrong type
-//   are refused; each kind is a general read that records nothing, on the UI list, with its own
-//   success code since S2 serves it (0.12.182); an open names its alias for the door, and its
-//   Debug does not.
+//   are refused; each kind is a general read on the UI list, with its own success code since S2
+//   serves it (0.12.182), and only the open is one that is recorded (S5, 0.12.193, `ledger` 20);
+//   an open names its alias for the door, and its Debug does not.
 // - c2: an open past a bound (an edge outside 320 to 1280, a rate outside 1 to 60, a lease outside
 //   2 000 to 30 000) is `invalid_live_view_request` naming the member, by the request, the
 //   operation and its envelope; the bounds themselves pass; an empty alias keeps
@@ -296,8 +296,12 @@ fn live_view_s0_c1_the_four_requests_round_trip_and_refuse_an_unknown_member() {
         let class = kind.interface_class();
         assert_eq!(
             (class.block, class.class, class.g14_copied),
-            (InterfaceBlock::General, Some(InterfaceClass::Read), false),
-            "{kind:?}"
+            (
+                InterfaceBlock::General,
+                Some(InterfaceClass::Read),
+                kind == RuntimeOperationKind::OpenLiveView
+            ),
+            "{kind:?}: only the open is recorded (S5)"
         );
         assert!(ui_allows(kind), "{kind:?}");
         assert_eq!(

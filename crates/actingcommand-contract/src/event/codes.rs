@@ -179,6 +179,9 @@ closed_code!(EventAction {
     // #402 HS-2 (register §1.270): an instance's touch and capture backends switched; ledger
     // revision 6 (HS-2b, register §1.274).
     DeviceBackendSwitched => "device.backend_switched",
+    // The console's live view, S5 (`contracts/live-view.md`, "The two records of a view"): a view
+    // of a device opened (`command.received`) and ended (`live_view_ended`); ledger revision 20.
+    RuntimeLiveView => "runtime.live_view",
 });
 
 /// The closed set of codes a ledger diagnostic names (Workflow #378 A2a, decision D4). Each

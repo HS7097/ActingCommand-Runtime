@@ -283,8 +283,9 @@ shutdown request's decision, present on `shutdown_request` alone; `drill` is
 no process id, owner epoch, time, request, event, instance, configuration name or
 count. A refused shutdown request's code (`runtime_shutdown_denied`,
 `runtime_shutdown_settling`) is in its receipt, not in its record, so the page
-carries its `decision` alone. The two other records of the same event type,
-`device.self_check` and `device.backend_switched`, which are no phase, and every
+carries its `decision` alone. The other records of the same event type,
+`device.self_check`, `device.backend_switched` and (since 0.12.193, action
+`runtime.live_view`) `live_view_ended`, which are no phase, and every
 record of another type carry no such member. Every row that carries a public
 payload takes it: the lifecycle rows of `ui` and `normal`, and those of `lab` and
 `verbose`, which carry a public payload there; `forensic` rows carry the whole

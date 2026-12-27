@@ -38,7 +38,8 @@
 //   once the stream stopped, whether or not a session took a frame before the view opened.
 // - s6_h16: an open that panics is a failure like another, its thread alone gone.
 // - s6_h17: an application removed while its stream is open: the stream is closed, its view ends
-//   `instance_removed`, and what the close left is tried once more at once.
+//   `instance_removed`, which the record of its end says too (S5), and what the close left is tried
+//   once more at once.
 // - s6_h18: an application removed after its stream was closed: what that close left is tried once
 //   more.
 // - s6_h19: the shutdown tries what closes left once, every application's at the same time, and says
@@ -65,6 +66,8 @@ use super::gate_live_view_s2::{
     status_of, succeeded, traced_run_in,
 };
 use super::gate_live_view_s3::{FakeStream, INTERVAL_AT_60, all_of, defer_dispatch};
+use super::gate_live_view_s5::opened_then_ended;
+use super::instance_workers::closed_ledger_events;
 use super::*;
 use crate::codes::InstanceChangeProblem;
 use crate::host::DisplayStreamForTest;
@@ -1614,6 +1617,12 @@ fn s6_h17_a_removed_applications_stream_is_closed_and_what_it_leaves_tried_once_
         log.codes(),
         ["live_view_stream_opened", "live_view_stream_closed"],
         "nothing is left of it"
+    );
+    // S5: the view's end is recorded with why, the application gone.
+    let events = closed_ledger_events(managed.root.path());
+    assert_eq!(
+        opened_then_ended(&events, view.view_id).end(),
+        LiveViewEnd::InstanceRemoved
     );
 }
 
