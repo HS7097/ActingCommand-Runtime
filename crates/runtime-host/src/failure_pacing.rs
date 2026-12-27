@@ -55,7 +55,9 @@
 //!   says. External runners E4: an external runner registered, new or with another entry, releases so
 //!   each pair that waits or is set aside and whose latest failure is that this very runner was not
 //!   registered or a file of it was not the registered one ([`unusable_runner`],
-//!   [`FailurePairs::release_of_runners`]), and no other.
+//!   [`FailurePairs::release_of_runners`]), and no other; External runners R2: this very runner is the
+//!   one of its kind attached to the pair's own instance, so another instance's pairs over the same
+//!   kind stay as they are.
 //! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
 //!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
 //!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
@@ -167,7 +169,8 @@ impl PacedSettlement {
 /// External runners E4: the external runner a run that failed with `outcome` could not use as it was
 /// registered: one that was not registered (`external_runner_unknown`), or whose program or a file of
 /// it was not the registered one (`external_runner_hash_mismatch`). `None` for every other failure,
-/// every other end of an external step included.
+/// every other end of an external step included. External runners R2: named by its kind, as the run's
+/// package names it; which entry that is, the run's application says.
 pub(crate) fn unusable_runner(outcome: &Outcome) -> Option<&str> {
     if !outcome.is(SharedCode::ExternalRunnerUnknown)
         && !outcome.is(SharedCode::ExternalRunnerHashMismatch)
@@ -488,10 +491,11 @@ impl FailurePairs {
     }
 
     /// External runners E4: the external runners `runners` were registered, new or with another
-    /// entry: each pair that waits or is set aside and whose latest failure ended over one of them is
-    /// released with its evidence ([`FailurePair::release`]), one whose wait has just run out as well;
-    /// every other pair stays as it is.
-    pub(crate) fn release_of_runners(&mut self, runners: &BTreeSet<String>) {
+    /// entry (External runners R2: each the instance it is attached to and the kind that instance's
+    /// packages name it by): each pair of that instance that waits or is set aside and whose latest
+    /// failure ended over that kind is released with its evidence ([`FailurePair::release`]), one
+    /// whose wait has just run out as well; every other pair stays as it is.
+    pub(crate) fn release_of_runners(&mut self, runners: &BTreeSet<(InstanceId, String)>) {
         let succeeded = &self.succeeded;
         for ((instance_id, _), pair) in &mut self.pairs {
             let held = pair.until_unix_ms > 0 || pair.set_aside;
@@ -499,7 +503,7 @@ impl FailurePairs {
                 && pair
                     .runner
                     .as_ref()
-                    .is_some_and(|runner| runners.contains(runner))
+                    .is_some_and(|runner| runners.contains(&(*instance_id, runner.clone())))
             {
                 pair.release(succeeded.get(instance_id).copied().unwrap_or(0));
             }

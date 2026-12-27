@@ -34,7 +34,8 @@
 //! a member of a device group of several that met an unconfirmed close of the member's own
 //! resources (`ResourceFence::holds_device`) holds the device for that member until the fence is
 //! lifted: no other member is given it (`HostShared::device_held_for`). Fences are memory only,
-//! so none survives a restart.
+//! so none survives a restart. External runners R2: nor does its mark that a copy of an external
+//! runner whose process tree was not confirmed empty is in use (`ResourceFence::unconfirmed_runners`).
 //!
 //! An unconfirmed failure that names no registered instance, or that comes with a ledger
 //! failure, still retains the owner and ends the whole Runtime, as before. So does every
@@ -109,6 +110,11 @@ pub(super) struct ResourceFence {
     /// fence is lifted. A close refused before it began (Workflows #456, #458, #461, #475, #411
     /// A64) leaves the session to a close that follows and does not set it.
     close_unconfirmed: bool,
+    /// External runners R2 (`runner_change.rs`): the kinds of the external runners whose program ran
+    /// for the instance, its device lent or served (`lent`, `proxy`), and whose process tree could
+    /// not be confirmed empty: what is left of it may still run, so the instance's copy of each is
+    /// in use until the fence is lifted, and the mark goes with the fence.
+    unconfirmed_runners: BTreeSet<String>,
 }
 
 impl ResourceFence {
@@ -412,6 +418,44 @@ impl HostShared {
             .map(Some)
     }
 
+    /// External runners R2: [`Self::fence_contained_failure`] for `error`, the process tree of the
+    /// program of the external runner of `kind` that ran for `instance_id` not confirmed empty: the
+    /// fence, new or one that held already, marks that the instance's copy of that runner is in use
+    /// until it is lifted ([`Self::fence_holds_runner`]). The run that met it is still registered
+    /// here, so nothing changes that copy between the two.
+    pub(super) fn fence_unconfirmed_tree(
+        &self,
+        error: &RuntimeHostError,
+        instance_id: InstanceId,
+        kind: &str,
+        links: EventLinksDraft,
+    ) -> RuntimeHostResult<Option<RuntimeHostError>> {
+        let fenced = self.fence_contained_failure(error, instance_id, links)?;
+        if fenced.is_some()
+            && let Some(fence) = lock(&self.resource_fences, HostLocation::FenceInstanceResources)?
+                .get_mut(&instance_id)
+        {
+            fence.unconfirmed_runners.insert(kind.to_owned());
+        }
+        Ok(fenced)
+    }
+
+    /// External runners R2: whether `instance_id` is fenced and the process tree of a program of the
+    /// external runner of `kind` that ran for it was not confirmed empty
+    /// ([`Self::fence_unconfirmed_tree`]).
+    pub(super) fn fence_holds_runner(
+        &self,
+        instance_id: InstanceId,
+        kind: &str,
+    ) -> RuntimeHostResult<bool> {
+        Ok(lock(
+            &self.resource_fences,
+            HostLocation::ReadInstanceResourceFence,
+        )?
+        .get(&instance_id)
+        .is_some_and(|fence| fence.unconfirmed_runners.contains(kind)))
+    }
+
     /// The instance a fence for `error` takes: the failure's own instance, else `instance_id`
     /// (the instance whose work met it), when it is registered and the failure is no ledger
     /// failure.
@@ -480,6 +524,7 @@ impl HostShared {
                     },
                     person_wait: manual.then(|| PersonWait::new(now)),
                     close_unconfirmed,
+                    unconfirmed_runners: BTreeSet::new(),
                 });
                 true
             }

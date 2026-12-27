@@ -1060,7 +1060,8 @@ pub(super) struct ContainedRunControl {
     /// (`HostShared::run_book_before_gate`); nothing fails to be noted.
     run_book: super::resource_book::RunBookCell,
     /// Workflow #501 E1 (`runner_change.rs`): the external runners the run's main package names in
-    /// its external steps (no other package of a run holds one), set once when that package is
+    /// its external steps (no other package of a run holds one), each by its kind (External runners
+    /// R2: the run uses the one of it attached to its own application), set once when that package is
     /// prepared, before the run reads any runner from the configuration; empty for a run whose
     /// package names none or is not prepared yet.
     external_runners: std::sync::OnceLock<BTreeSet<String>>,
@@ -1350,8 +1351,8 @@ impl ContainedRunControl {
         let _ = self.external_runners.set(runners);
     }
 
-    /// Workflow #501 E1: whether the run's main package names the external runner `runner`, as
-    /// [`Self::note_external_runners`] noted it.
+    /// Workflow #501 E1: whether the run's main package names the external runner `runner`, a kind
+    /// (External runners R2), as [`Self::note_external_runners`] noted it.
     pub(super) fn names_external_runner(&self, runner: &str) -> bool {
         self.external_runners
             .get()
@@ -7378,6 +7379,9 @@ impl RuntimeContainedTask<'_> {
     /// `external_runner_hash_mismatch` (S2 fix round 2: the start only set such a runner aside).
     /// Workflow #501 P2 fix round 1: a `proxy` runner on an instance whose entry declares a
     /// handset answers that its form is not served there (`external_proxy_backend_unsupported`).
+    /// External runners R2: `runner` is the kind the package names, and the runner it may use is
+    /// the one of that kind attached to the run's own application; one attached to another
+    /// application, or to none, is not there for this run (`external_runner_unknown`).
     fn external_runner_known(
         &mut self,
         runner: &str,
@@ -7385,10 +7389,10 @@ impl RuntimeContainedTask<'_> {
         use actingcommand_execution_kernel::ExternalRunnerSupport;
         self.ensure_active()?;
         let runners = self.external_runners()?;
-        if runners.get(runner).is_none() {
+        let Some(attached) = runners.attached(runner, self.instance_alias) else {
             return Ok(ExternalRunnerSupport::Unknown);
-        }
-        let verified = match runners.recheck(runner) {
+        };
+        let verified = match runners.recheck(&attached.id) {
             Ok(verified) => verified,
             Err(refusal) => {
                 return Ok(match (refusal.file_index(), refusal.file_state()) {
@@ -7417,7 +7421,8 @@ impl RuntimeContainedTask<'_> {
     /// Ledger revision 14 (Workflow #501 L-1, LD2; S4): the tag of the step `operation_label`
     /// starts with: its runner and the way it reaches the device, when it is an external step of
     /// the run's own package (its run began, and no interrupt layer runs); `None` for every other
-    /// step, a layer's included.
+    /// step, a layer's included. External runners R2: the runner is named by its kind, as the
+    /// package names it; the instance says which copy it was.
     fn external_step_tag(
         &self,
         operation_label: &str,
@@ -7434,7 +7439,7 @@ impl RuntimeContainedTask<'_> {
         };
         let runners = self.external_runners()?;
         Ok(runners
-            .get(runner)
+            .attached(runner, self.instance_alias)
             .map(|configured| actingcommand_contract::ExternalRunnerTag {
                 runner: runner.clone(),
                 device_access: match configured.device_access {
@@ -7461,7 +7466,10 @@ impl RuntimeContainedTask<'_> {
     /// the step's end. The program's error output and its probe's events are attachments of the
     /// run; the step's result goes on its effect completion when its program exited by itself
     /// after its handshake, else on the run's terminal. A stop of the run ends the step with the
-    /// stop's own code, a tree not confirmed empty fences the instance alone.
+    /// stop's own code, a tree not confirmed empty fences the instance alone. External runners R2:
+    /// the runner is the one of the kind the step names attached to the run's own application, read
+    /// again here before anything starts, its folder resolved again too, and its working directory
+    /// goes by its own identifier.
     fn external_step(
         &mut self,
         request: &actingcommand_execution_kernel::ExternalStepRequest,
@@ -7478,7 +7486,7 @@ impl RuntimeContainedTask<'_> {
         }
         let host = self.host;
         let runners = self.external_runners()?;
-        let Some(runner) = runners.get(&request.runner) else {
+        let Some(runner) = runners.attached(&request.runner, self.instance_alias) else {
             return Ok(Answer::RunnerUnknown);
         };
         let hash_check = if runner.program.sha256.is_some() {
@@ -7489,7 +7497,7 @@ impl RuntimeContainedTask<'_> {
         // LD4: every end before the program's own exit leaves the step's result on the run's
         // terminal; this one, until the program ran.
         self.external_terminal_result = Some(Box::new(external::not_started(hash_check)));
-        let verified = match runners.recheck(&request.runner) {
+        let verified = match runners.recheck(&runner.id) {
             Ok(verified) => verified,
             Err(refusal) => {
                 return Ok(match (refusal.file_index(), refusal.file_state()) {
@@ -7532,7 +7540,7 @@ impl RuntimeContainedTask<'_> {
                             os_error: Option<u32>| {
             Answer::SpawnFailed { stage, os_error }
         };
-        let work_dir = match host.external_steps.work_dir(&request.runner) {
+        let work_dir = match host.external_steps.work_dir(verified.id()) {
             Ok(work_dir) => work_dir,
             Err(error) => {
                 return Ok(spawn_failed(
@@ -7681,6 +7689,17 @@ impl RuntimeContainedTask<'_> {
             let key_lost = !matches!(host.external_key_refusal(&run_key), Ok(None));
             stopped || key_lost || host.fatal.is_shutdown_requested()
         };
+        let system: &dyn actingcommand_device::ProcessTreeSystem =
+            &actingcommand_device::SystemProcessTree;
+        // External runners R2, tests only: the processes a test gives the step in place of this
+        // machine's.
+        #[cfg(test)]
+        let given = host.external_steps.process_tree_for_test();
+        #[cfg(test)]
+        let system = match &given {
+            Some(given) => external::process_tree_of_test(given),
+            None => system,
+        };
         let (run, tree_fence) = if proxy_form {
             // Workflow #501 P2: nothing is lent and no session is closed; the run serves the
             // program's requests itself, on this thread, each through its own capture and input
@@ -7692,7 +7711,7 @@ impl RuntimeContainedTask<'_> {
                 run: &mut *self,
             };
             let run = external::run_proxy_step(
-                &actingcommand_device::SystemProcessTree,
+                system,
                 external::ProxyStep {
                     program: &program,
                     arguments: &arguments,
@@ -7747,7 +7766,7 @@ impl RuntimeContainedTask<'_> {
                 Err(error) => return Err(external::run_failure(error)),
             };
             let run = external::run_lent_step(
-                &actingcommand_device::SystemProcessTree,
+                system,
                 external::LentStep {
                     program: &program,
                     arguments: &arguments,
@@ -7966,9 +7985,11 @@ impl RuntimeContainedTask<'_> {
         let mut unconfirmed = error.clone();
         unconfirmed.lifecycle.instance_id = Some(instance_id);
         unconfirmed.lifecycle.resource_quiescence = Some(ResourceQuiescence::Unconfirmed);
+        // External runners R2: with the fence, the instance's copy of the runner stays in use, for
+        // either form of the step.
         match self
             .host
-            .fence_contained_failure(&unconfirmed, instance_id, links)
+            .fence_unconfirmed_tree(&unconfirmed, instance_id, &request.runner, links)
         {
             Ok(Some(fence)) => RequestFailure::fence_without_terminal(fence),
             Ok(None) => super::external_step::run_failure(error),

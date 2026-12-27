@@ -104,7 +104,13 @@
 //!   operating system's failure as the cause), since nothing then says whose copy it is. Each is
 //!   `external_runner_unavailable` as a file that does not pass is, before it when both are so, with
 //!   `external_runner_file` 0 though the finding is of the folder: the two words say it is. A
-//!   section without a `home` is compared with nothing and read as before.
+//!   section without a `home` is compared with nothing and read as before. External runners R2: the
+//!   recheck compares them again before each start of a program and refuses a runner so found
+//!   (`external_runner_hash_mismatch`, the same `state`).
+//! - **Which runner a run may use** is not a name's but an application's (External runners R2): the
+//!   host finds the entry by the `kind` its package names and the application the run is of
+//!   ([`ExternalRunners::attached`]) and rechecks that one; with none attached the run ends
+//!   `external_runner_unknown`, whatever other application has one of that kind.
 //!
 //! External runners E2: [`ExternalRunner::failing_files`] reads the same files the same way for a
 //! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
@@ -1149,7 +1155,8 @@ impl ExternalRunner {
 
     /// External runners E2: every file of the runner that does not pass now, in the order of their
     /// places, each read as [`ExternalRunners::recheck`] reads it; empty exactly when a recheck
-    /// now would pass. Nothing stays open.
+    /// now would find no fault with a file (External runners R2: it looks at the folders too,
+    /// [`ExternalRunners::home_problems`]). Nothing stays open.
     pub fn failing_files(&self) -> Vec<RunnerRefusal> {
         self.opened().filter_map(Result::err).collect()
     }
@@ -1314,10 +1321,23 @@ impl ExternalRunners {
     /// takes, the probe in effect and whether the program's digest was compared, the files still
     /// open (`VerifiedRunner`). An identifier the section does not have is
     /// `external_runner_unknown`; a file that does not match `external_runner_hash_mismatch`,
-    /// whatever the assembly found for the runner at the start.
+    /// whatever the assembly found for the runner at the start. External runners R2: so is a runner
+    /// whose folder does not hold on the disk now ([`Self::home_problems`]: it became one with
+    /// another runner's, or it is gone), over that and not over a file, as [`Self::unavailable`]
+    /// says it. The folders are looked at with the runner's files open, which keeps the folder that
+    /// holds one of them from being replaced meanwhile. Which runner a run may ask for is the
+    /// host's to find first ([`Self::attached`]).
     pub fn recheck(&self, id: &str) -> Result<VerifiedRunner, RunnerRefusal> {
         let runner = self.get(id).ok_or_else(|| RunnerRefusal::unknown(id))?;
-        let held = runner.open_files()?;
+        let opened = runner.open_files();
+        if let Some(refusal) = self
+            .home_problems()
+            .into_iter()
+            .find(|refusal| refusal.runner == runner.id)
+        {
+            return Err(refusal);
+        }
+        let held = opened?;
         Ok(VerifiedRunner {
             id: runner.id.clone(),
             program: runner.program.path.clone(),

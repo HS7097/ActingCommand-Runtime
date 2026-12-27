@@ -52,9 +52,13 @@
 //!   is marked lent too, so that a pre-emption waits for the end of the tree as it waits for a
 //!   destructive step ([`HostShared::lend_instance`]); and a tree not confirmed empty keeps the
 //!   instance marked lent until its fence is lifted ([`LentInstance::hold_until_unfenced`]).
+//!   External runners R2: in either form such a tree also keeps the instance's copy of the runner
+//!   in use until then, with the fence itself (`HostShared::fence_unconfirmed_tree`), so no change
+//!   of the external runners gives that copy to another application (`runner_change.rs`).
 //! - **The arguments** ([`fill_argument`]): the configuration's fixed arguments first, then the
 //!   step's own, each placeholder filled: `{adb_path}` and `{device_address}` from the instance's
-//!   binding, `{work_dir}` the runner's own folder under the state root's private area,
+//!   binding, `{work_dir}` the runner's own folder under the state root's private area (External
+//!   runners R2: by its entry's identifier, so each copy of a program has its own),
 //!   `{var:<name>}` the run's value of a `choice` (its text) or an `integer` (in decimal) variable.
 //!   A filled value that holds `://` or a NUL character, or a variable of which the run holds no
 //!   such value, refuses the step before anything starts.
@@ -161,6 +165,20 @@ pub(super) struct ExternalSteps {
     /// `<state root>\private`.
     private_root: PathBuf,
     lent: Mutex<BTreeMap<InstanceId, LendState>>,
+    /// External runners R2, tests only: what the steps' programs are started among in place of this
+    /// machine's processes.
+    #[cfg(test)]
+    process_tree_for_test: Mutex<Option<TestProcessTree>>,
+}
+
+/// External runners R2, tests only: the processes a test gives the host's external steps.
+#[cfg(test)]
+pub(crate) type TestProcessTree = Arc<dyn ProcessTreeSystem + Send + Sync>;
+
+/// External runners R2, tests only: `given` as a run of a step's program takes it.
+#[cfg(test)]
+pub(super) fn process_tree_of_test(given: &TestProcessTree) -> &dyn ProcessTreeSystem {
+    &**given
 }
 
 impl ExternalSteps {
@@ -168,15 +186,29 @@ impl ExternalSteps {
         Self {
             private_root,
             lent: Mutex::new(BTreeMap::new()),
+            #[cfg(test)]
+            process_tree_for_test: Mutex::new(None),
         }
     }
 
-    /// The working directory of the runner `runner` (C1: not the configuration's to name), made
-    /// when it is not there.
-    pub(super) fn work_dir(&self, runner: &str) -> std::io::Result<PathBuf> {
-        let directory = self.private_root.join(WORK_FOLDER).join(runner);
+    /// The working directory of the runner whose entry of `external_runners` is `registration` (C1:
+    /// not the configuration's to name), made when it is not there. External runners R2: it goes by
+    /// the entry's own identifier and not by the kind a package names, so two copies of one program
+    /// never share one; an entry that writes no `kind`, as every one of before, is named by its
+    /// identifier, so its directory is where it was.
+    pub(super) fn work_dir(&self, registration: &str) -> std::io::Result<PathBuf> {
+        let directory = self.private_root.join(WORK_FOLDER).join(registration);
         fs::create_dir_all(&directory)?;
         Ok(directory)
+    }
+
+    /// External runners R2, tests only: the processes a test gave the steps, if it gave any.
+    #[cfg(test)]
+    pub(super) fn process_tree_for_test(&self) -> Option<TestProcessTree> {
+        self.process_tree_for_test
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -2439,6 +2471,18 @@ impl HostShared {
 /// them.
 #[cfg(test)]
 impl RuntimeHost {
+    /// External runners R2: the programs of the external steps are started among `system` from now
+    /// on, and never on this machine.
+    pub(crate) fn give_process_tree_for_test(
+        &self,
+        system: TestProcessTree,
+    ) -> RuntimeHostResult<()> {
+        let location = crate::codes::test_spellings::TestLocation::LendInstanceForTest;
+        let shared = self.shared_ref(location)?;
+        *lock(&shared.external_steps.process_tree_for_test, location)? = Some(system);
+        Ok(())
+    }
+
     /// Lends `instance_alias`'s device as a run's external step does, until the next call with
     /// `false`.
     pub(crate) fn lend_instance_for_test(

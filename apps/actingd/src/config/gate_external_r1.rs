@@ -21,7 +21,8 @@
 //   argument (`{home}`, which a start of the program fills), an application of the configuration,
 //   and to be the only one of its kind there.
 // - a4: two folders that became one on the disk after both were written, and one that is gone, set
-//   those registrations aside; the start goes on and a third registration stays available.
+//   those registrations aside; the start goes on and a third registration stays available. External
+//   runners R2: the recheck before a start of a program refuses the two and passes the third.
 // - a5: the record of the section carries the three members and reads back the same; without the
 //   section nothing of the configuration differs.
 // - a6: on a running host, the registration of before starts, is attached by an applied file
@@ -630,6 +631,25 @@ fn external_r1_folders_that_became_one_on_the_disk_are_set_aside_and_the_start_g
         values(&set_aside()),
         [one_copy(ENGINE, SECOND), one_copy(SECOND, ENGINE)]
     );
+
+    // External runners R2: so does the recheck a run makes before the program starts, which names
+    // each of the two alone; the third passes it.
+    let runners = in_effect(&started(&root, &section));
+    for runner in [ENGINE, SECOND] {
+        let refusal = runners
+            .recheck(runner)
+            .expect_err("one copy with the other");
+        let outcome = refusal.outcome();
+        assert!(
+            outcome.is(SharedCode::ExternalRunnerHashMismatch),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            Value::Object(outcome.values().clone()),
+            aside(runner, "home_shared")
+        );
+    }
+    assert!(runners.recheck("engine_c").is_ok(), "the third");
 }
 
 // a5.
