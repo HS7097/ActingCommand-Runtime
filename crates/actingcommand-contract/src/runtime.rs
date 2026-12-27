@@ -4491,10 +4491,18 @@ pub enum RuntimeOperation {
     /// and records nothing in the ledger. `instance` is a registered instance alias (every
     /// instance without it); `candidates: false` leaves out the candidate rows. The answer is
     /// `RuntimeResult::ScheduleExplanation`.
+    ///
+    /// Since 0.12.198 (`runtime-client` 45): `with_paused_tasks` asks for every task a pause holds
+    /// too, on `instance` or on every one ([`SchedulePausedTasks`], the answer's `paused_tasks`),
+    /// whatever the evaluation said of it. Absent (false), the request serializes, and is answered,
+    /// byte for byte as under revision 44. A Runtime of 44 or lower cannot decode a request with it: a
+    /// client sends it only to a Runtime whose manifest declares `runtime-client` 45 or later.
     ScheduleExplanation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instance: Option<String>,
         candidates: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_paused_tasks: bool,
     },
     /// Reads what the Runtime knows about its own start (Workflow #421 INST-2; #421 deploy
     /// design §4): a general read from memory that reads and records nothing in the ledger. The

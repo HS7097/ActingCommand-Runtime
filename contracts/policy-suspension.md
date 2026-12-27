@@ -1795,6 +1795,28 @@ outcome's category (Workflow #378 A6a): 0 for `suspended_reported`, whatever the
 state root is a directory whose ledger does not open), `suspended_ledger_incomplete`, and
 `runtime_state_poisoned` (`operation` `check_suspension_lift`).
 
+## What a client reads (since 0.12.198)
+
+`ScheduleExplanation` with `with_paused_tasks: true` (`runtime-client` 45,
+[runtime-interface.md](runtime-interface.md)) answers `paused_tasks`: every pair a pause holds now, of
+the request's `instance` or of every application, as the Runtime's decision memory holds it, the
+memory admission judges by and `LiftTaskPause` lifts from. It does not depend on the evaluation: the
+pair is there when another gate stopped it first (its instance blocked at the entry, not available,
+paused), and before the first evaluation of a start.
+
+`{tasks: [{instance_alias, task_id, decision_id, pause_cause?, failure_code?, since_unix_ms?}], tasks_total}`,
+by application, then task; at most 256 rows, `tasks_total` counting them all, so a list was cut where
+`tasks_total` is greater than its rows (ask for one application). `decision_id`, `pause_cause`,
+`failure_code` and `since_unix_ms` are the `paused.decision_id`, `pause_cause`, failure code and
+`paused.observed_at_unix_ms` of the pair's `suspended` row above, read off the same execution record.
+`pause_cause` and `since_unix_ms` are absent when the dispatch journal no longer holds that record
+("Why a pair is paused", last paragraph; a lift by hand of such a pause is refused
+`policy_task_pause_unidentified`), `failure_code` for a spelling the catalog does not register.
+
+Two differences from `actingd suspended`: no package is measured, so a pause a changed package lifts is
+listed until the pair's next check lifts it (the report has it under `lifted`); and a pair whose task
+the catalog no longer has is listed without the report's warning `task_not_in_catalog`.
+
 ## Known limitations
 
 - A dialog that does not darken the screen and covers a medium part of it (about 90 to 170

@@ -346,7 +346,13 @@ impl HostShared {
             RuntimeOperation::ScheduleExplanation {
                 instance,
                 candidates,
-            } => self.schedule_explanation_read(request, instance.as_deref(), *candidates),
+                with_paused_tasks,
+            } => self.schedule_explanation_read(
+                request,
+                instance.as_deref(),
+                *candidates,
+                *with_paused_tasks,
+            ),
             // Workflow #421 INST-2 (#421 deploy design §4): the Runtime's report of its own
             // start, a general read from memory that records nothing.
             RuntimeOperation::StartReport => self.start_report_read(),

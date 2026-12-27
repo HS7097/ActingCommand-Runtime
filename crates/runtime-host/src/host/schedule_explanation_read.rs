@@ -14,18 +14,27 @@ impl HostShared {
     /// instance when it is absent), with its candidate rows when `candidates` asks for them,
     /// read under the policy lock. An alias the registry does not hold is refused
     /// `instance_unknown`; an answer larger than one IPC frame is refused
-    /// `runtime_schedule_explanation_too_large_for_frame` instead of failing the frame write.
+    /// `runtime_schedule_explanation_too_large_for_frame` instead of failing the frame write. Since
+    /// 0.12.198 (`runtime-client` 45): with the tasks a pause holds when `with_paused_tasks` asks for
+    /// them, under the same lock, whatever the evaluation said and before the first one too.
     pub(super) fn schedule_explanation_read(
         &self,
         request: &RuntimeRequest,
         instance: Option<&str>,
         candidates: bool,
+        with_paused_tasks: bool,
     ) -> Result<OperationSuccess, RequestFailure> {
         if let Some(instance_alias) = instance {
             self.resolve_instance(instance_alias)?;
         }
-        let explanation = lock_for_read(self.policy()?, HostLocation::ReadScheduleExplanation)?
-            .schedule_explanation(instance, candidates);
+        let explanation = {
+            let policy = lock_for_read(self.policy()?, HostLocation::ReadScheduleExplanation)?;
+            let mut explanation = policy.schedule_explanation(instance, candidates);
+            if with_paused_tasks {
+                explanation.paused_tasks = Some(policy.paused_tasks(instance));
+            }
+            explanation
+        };
         let result = RuntimeResult::ScheduleExplanation {
             explanation: Box::new(explanation),
         };

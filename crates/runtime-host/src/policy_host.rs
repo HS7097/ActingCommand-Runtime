@@ -8490,6 +8490,48 @@ impl PolicyHost {
         self.control.pair_pause(task_id, instance_id)
     }
 
+    /// Since 0.12.198 (`runtime-client` 45; `contracts/policy-suspension.md`, "What a client reads"):
+    /// every pair the decision memory holds paused ([`PolicyControlState::held_pauses`]), of the
+    /// instance alias `instance` or of every one, by alias, then task: what `actingd suspended` reads
+    /// off the same execution records, from the memory admission judges by. A pause's cause and time
+    /// are its dispatch's execution record's, absent when the dispatch journal does not hold it. Read,
+    /// never judged: no package is measured, so a pause the next lift check would lift is named too.
+    pub(crate) fn paused_tasks(
+        &self,
+        instance: Option<&str>,
+    ) -> actingcommand_contract::SchedulePausedTasks {
+        let mut tasks = self
+            .control
+            .held_pauses()
+            .into_iter()
+            .filter(|(_, instance_alias, _)| {
+                instance.is_none_or(|wanted| wanted == instance_alias.as_str())
+            })
+            .filter_map(|(task_id, instance_alias, decision_id)| {
+                let pause = self.control.pair_pause(&task_id, &instance_alias)?;
+                let since_unix_ms = self
+                    .seen_dispatches
+                    .get(&decision_id)
+                    .and_then(|dispatch| dispatch.execution.as_ref())
+                    .map(|execution| execution.observed_at_unix_ms);
+                Some(actingcommand_contract::SchedulePausedTask {
+                    instance_alias,
+                    task_id,
+                    decision_id,
+                    pause_cause: pause.pause_cause.map(|cause| cause.as_str().to_owned()),
+                    failure_code: pause.failure_code.registered().map(Into::into),
+                    since_unix_ms,
+                })
+            })
+            .collect::<Vec<_>>();
+        let tasks_total = u32::try_from(tasks.len()).unwrap_or(u32::MAX);
+        tasks.sort_by(|left, right| {
+            (&left.instance_alias, &left.task_id).cmp(&(&right.instance_alias, &right.task_id))
+        });
+        tasks.truncate(actingcommand_contract::MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS);
+        actingcommand_contract::SchedulePausedTasks { tasks, tasks_total }
+    }
+
     /// External runners E4: each pair the decision memory holds paused
     /// ([`PolicyControlState::held_pauses`]) whose paused run ended for want of one of the external
     /// runners `runners` ([`crate::failure_pacing::unusable_runner`] of its execution record in the

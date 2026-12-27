@@ -7712,6 +7712,14 @@ tests = [
 ]
 incident = ["TASK-LIFT"]
 
+# The paused tasks a client reads (since 0.12.198; runtime-client 45; contracts/policy-suspension.md, "What a client reads"), on gate_task_lift's fixture: a pair paused on a screen its package never recorded is listed by actingd suspended on the closed root, and on the next start, which evaluated nothing yet, a ScheduleExplanation with with_paused_tasks on a connection bound to ui answers paused_tasks with that one pair, its dispatch, its pause_cause, its failure_code and the settlement's time as the report's row has them, tasks_total 1; without with_paused_tasks the answer has no such member; once the pause is lifted by hand the list is there, empty, tasks_total 0 (l5). Adapted: every ScheduleExplanation the host's gates send says with_paused_tasks false, asserting what it did
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_task_lift::task_lift_l5_a_client_reads_the_paused_tasks_the_report_lists_before_any_evaluation",
+]
+incident = ["paused tasks read"]
+
 # RESUME-DEFER (the coordinator's rulings RD1 to RD9 and its tests T1 to T6; contracts/scheduling-pause.md, "A member whose device another member holds"): the resume of a member of a device group of several whose reconnect claim another member's lease keeps past its wait lifts the pause (and with person_dealt_with ends the wait), answers Completed with scheduling_resume_reconnect_deferred (info: holder_kind, timeout_ms) as its cause and writes that row's record, and queues the reconnect on a resume_reconnect claim of the Runtime's own that keeps the member's routine gate closed until it is granted; a fenced member and an instance alone on its device are refused lease_queue_expired as before. On gate_437_g1's shape (A and B one group, C alone, manual clock, stuck recovery off, a startup package on B only); the holder is A's own resume whose reconnect waits in its first input open (the ruling's fallback: the fixture has no catalog to hold a scheduled run of A). T1: B deferred, no pause, nothing prepared under the resume, one record; B's first lease is the reconnect's and every other lease of B, its startup package's included, follows its preparation by ledger sequence. T2: B fenced is refused, its pause unmoved. T3: C alone behind a person's lease is refused, its pause unmoved. T4: B deferred while A's resume reconnects; B's reconnect follows A's. T5: a failed deferred reconnect cancels B's startup claim and keeps the lift. T6: a resume with a person's word ends the wait and defers the reconnect. No existing test changes its expectations
 [[gate]]
 coverage = "Y"

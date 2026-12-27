@@ -1661,21 +1661,54 @@ impl RuntimeClient {
         instance: Option<&str>,
         candidates: bool,
     ) -> RuntimeClientResult<actingcommand_contract::RuntimeScheduleExplanation> {
+        self.schedule_explanation_asking(instance, candidates, false)
+    }
+
+    /// Since 0.12.198 (`runtime-client` 45): [`Self::schedule_explanation`] that also asks for every
+    /// task a pause holds, of `instance` or of every one (`with_paused_tasks`; the answer's
+    /// `paused_tasks`): each with the dispatch that paused it, why, and since when, whatever gate the
+    /// latest evaluation stopped at. An answer without the list, or whose list names another
+    /// instance, is an unexpected result. Send it only to a Runtime whose manifest declares
+    /// `runtime-client` 45 or later: an earlier one cannot decode the request and ends the connection.
+    pub fn schedule_explanation_with_paused_tasks(
+        &self,
+        instance: Option<&str>,
+        candidates: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::RuntimeScheduleExplanation> {
+        self.schedule_explanation_asking(instance, candidates, true)
+    }
+
+    fn schedule_explanation_asking(
+        &self,
+        instance: Option<&str>,
+        candidates: bool,
+        with_paused_tasks: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::RuntimeScheduleExplanation> {
         const OPERATION: Location = ClientLocation::RuntimeScheduleExplanation.location();
         match self.execute(
             OPERATION,
             RuntimeOperation::ScheduleExplanation {
                 instance: instance.map(str::to_owned),
                 candidates,
+                with_paused_tasks,
             },
         )? {
             RuntimeResult::ScheduleExplanation { explanation }
-                if instance.is_none_or(|wanted| {
-                    explanation
-                        .instances
-                        .iter()
-                        .all(|entry| entry.instance_alias == wanted)
-                }) =>
+                if explanation.paused_tasks.is_some() == with_paused_tasks
+                    && instance.is_none_or(|wanted| {
+                        explanation
+                            .instances
+                            .iter()
+                            .map(|entry| &entry.instance_alias)
+                            .chain(
+                                explanation
+                                    .paused_tasks
+                                    .iter()
+                                    .flat_map(|paused| &paused.tasks)
+                                    .map(|row| &row.instance_alias),
+                            )
+                            .all(|alias| alias == wanted)
+                    }) =>
             {
                 Ok(*explanation)
             }

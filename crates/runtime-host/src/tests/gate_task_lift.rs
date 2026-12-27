@@ -24,6 +24,9 @@
 //   told once more; the old lift lifts nothing of it and naming the old dispatch is refused.
 // - l4: the refusals: a pair no pause holds, the fact refresh, another dispatch than the one that
 //   holds the pair; nothing written, nothing in the daemon's log.
+// - l5 (since 0.12.198; `runtime-client` 45): a client that asks a `ScheduleExplanation` for the
+//   paused tasks reads what `actingd suspended` lists, on a start that evaluated nothing yet; one that
+//   does not ask gets no such member; a pause lifted by hand leaves the list.
 //
 // The budget fixture's one task `fixture.observe` runs on `fixture-instance-a`, as gate_469_h2 and
 // gate_pause_loud run it: a run is a fresh start of the host on the root at its time (the root's
@@ -41,8 +44,9 @@ use crate::policy_control::PolicyValueRecord;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, Outcome};
 use actingcommand_contract::{
-    PolicyPlanningSignalKind, RuntimeChannel, RuntimePayload, StartReportTaggedState,
-    TaskPauseLift, TaskPauseLiftReason,
+    PolicyPlanningSignalKind, RuntimeChannel, RuntimePayload, RuntimeScheduleExplanation,
+    SchedulePausedTask, SchedulePausedTasks, StartReportTaggedState, TaskPauseLift,
+    TaskPauseLiftReason,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -881,4 +885,102 @@ fn task_lift_l4_a_pair_not_held_the_fact_refresh_and_another_dispatch_are_refuse
     assert_paused_at(&host, &clock, settled.observed_at_unix_ms + 1_000, 600);
     assert!(host.fatal_error().expect("runtime health").is_none());
     host.close().expect("close the host");
+}
+
+// The answer of a `ScheduleExplanation` of every instance on `client`'s connection, without the
+// candidate rows, asking for the paused tasks when `with_paused_tasks`.
+fn explained(client: &mut TestClient, with_paused_tasks: bool) -> RuntimeScheduleExplanation {
+    let request = client.request(RuntimeOperation::ScheduleExplanation {
+        instance: None,
+        candidates: false,
+        with_paused_tasks,
+    });
+    let receipt = client.send(&request);
+    let Some(RuntimeResult::ScheduleExplanation { explanation }) = receipt.result() else {
+        panic!("a schedule explanation: {receipt:?}");
+    };
+    (**explanation).clone()
+}
+
+// l5 (since 0.12.198; `runtime-client` 45; contracts/policy-suspension.md, "What a client reads"):
+// the pair paused on a screen its package never recorded, the host closed: `actingd suspended` lists
+// it. On the root's next start, which evaluated nothing yet, a client bound to `ui` that asks for the
+// paused tasks reads the pair as that row has it: its dispatch, its word, its failure's code and the
+// settlement's time, one row of one. A request that does not ask gets no such member. Once a person
+// lifted the pause, the list is there and empty.
+#[test]
+fn task_lift_l5_a_client_reads_the_paused_tasks_the_report_lists_before_any_evaluation() {
+    let root = TempDir::new().expect("tempdir");
+    let registered = instance_id();
+    let log = Arc::new(DaemonLog::default());
+    let case = Case {
+        word: PauseCause::UnrecordedScreen,
+        sources: budget_policy_sources(1),
+        runs: vec![(unrecorded(), RUN_MS)],
+        failure_code: unrecorded_screen(),
+        reason: TaskPauseLiftReason::Checked,
+    };
+    let (host, _, settled) = paused_by(&case, &root, registered, &log);
+    host.close().expect("close the first host");
+    let report = crate::suspension_report(&SuspensionReportRequest {
+        config_path: Path::new("actingd.config.json"),
+        config_modified_unix_ms: None,
+        host: &config(&root),
+        catalog: &case.sources,
+    })
+    .unwrap_or_else(|error| panic!("actingd suspended: {error}"));
+    let rows = report["suspended"].as_array().expect("the suspended rows");
+    let [row] = rows.as_slice() else {
+        panic!("one suspended row: {report:#}");
+    };
+
+    let later = settled.observed_at_unix_ms + BETWEEN_RUNS_MS;
+    let (host, _) = start(&root, registered, later, &log);
+    let mut client = ui_client(&host);
+    let asked = explained(&mut client, true);
+    assert_eq!(asked.evaluated_at_unix_ms, None, "nothing evaluated yet");
+    assert!(asked.instances.is_empty(), "{asked:?}");
+    assert_eq!(
+        asked.paused_tasks,
+        Some(SchedulePausedTasks {
+            tasks: vec![SchedulePausedTask {
+                instance_alias: POLICY_INSTANCE_ALIAS.to_owned(),
+                task_id: TASK.to_owned(),
+                decision_id: settled.decision_id.clone(),
+                pause_cause: Some(case.word.as_str().to_owned()),
+                failure_code: Some(case.failure_code.into()),
+                since_unix_ms: Some(settled.observed_at_unix_ms),
+            }],
+            tasks_total: 1,
+        })
+    );
+    assert_eq!(
+        json!([
+            row["instance_id"],
+            row["task_id"],
+            row["paused"]["decision_id"],
+            row["pause_cause"],
+            row["paused"]["observed_at_unix_ms"],
+        ]),
+        json!([
+            POLICY_INSTANCE_ALIAS,
+            TASK,
+            settled.decision_id,
+            case.word.as_str(),
+            settled.observed_at_unix_ms,
+        ]),
+        "the report's row: {row:#}"
+    );
+    assert_eq!(explained(&mut client, false).paused_tasks, None);
+
+    assert!(lifted(&lift(&mut client, TASK, None, case.reason)).recorded);
+    assert_eq!(
+        explained(&mut client, true).paused_tasks,
+        Some(SchedulePausedTasks {
+            tasks: Vec::new(),
+            tasks_total: 0,
+        })
+    );
+    drop(client);
+    host.close().expect("close the second host");
 }

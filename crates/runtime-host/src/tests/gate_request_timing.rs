@@ -208,6 +208,7 @@ fn schedule_explanation() -> RuntimeOperation {
     RuntimeOperation::ScheduleExplanation {
         instance: None,
         candidates: false,
+        with_paused_tasks: false,
     }
 }
 

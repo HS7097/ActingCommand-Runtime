@@ -21,6 +21,8 @@ pub const MAX_SCHEDULE_EXPLANATION_INSTANCES: usize = 256;
 pub const MAX_SCHEDULE_EXPLANATION_CANDIDATES: usize = 1_024;
 /// The most reason codes one candidate row lists: the last ones, ending with its `why`.
 pub const MAX_SCHEDULE_EXPLANATION_REASONS: usize = 32;
+/// The most paused tasks one answer holds; the rest are counted in `tasks_total`.
+pub const MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS: usize = 256;
 
 /// Where the selected decision's dispatch stands when the read is answered: `pending` before its
 /// intent is recorded, then as the policy host's dispatch projection holds it. A `rejected` one
@@ -125,9 +127,56 @@ pub struct ScheduleExplanationInstance {
     pub candidates_total: u32,
 }
 
+/// One task a pause holds on one instance (since 0.12.198, `runtime-client` 45;
+/// `contracts/policy-suspension.md`, "Suspension"): the pair, the dispatch whose settlement paused it
+/// (the `decision_id` a `LiftTaskPause` may name), why it paused it (`pause_cause`, a word of the
+/// vocabulary `pause_cause`), the failure's code, left out for a spelling the catalog does not
+/// register, and the Runtime clock's time of that settlement. `pause_cause` and `since_unix_ms` are
+/// left out when the Runtime holds the pause but no longer the execution record they are read from;
+/// such a pause is lifted by a changed package alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulePausedTask {
+    pub instance_alias: String,
+    pub task_id: String,
+    pub decision_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_code: Option<CodeStr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_unix_ms: Option<u64>,
+}
+
+/// Every task a pause holds, by instance alias, then task id (since 0.12.198, `runtime-client` 45):
+/// at most [`MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS`] rows, `tasks_total` counting them all, so the
+/// list was cut where it is greater than the rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchedulePausedTasks {
+    pub tasks: Vec<SchedulePausedTask>,
+    pub tasks_total: u32,
+}
+
+impl SchedulePausedTasks {
+    /// Whether the list holds together: each pair once and in order, no more rows than the bound,
+    /// and a total that is the rows' number or, only where the bound cut them, more.
+    fn is_well_formed(&self) -> bool {
+        let pair = |row: &SchedulePausedTask| (row.instance_alias.clone(), row.task_id.clone());
+        let total = usize::try_from(self.tasks_total).unwrap_or(usize::MAX);
+        self.tasks.len() == total.min(MAX_SCHEDULE_EXPLANATION_PAUSED_TASKS)
+            && self
+                .tasks
+                .windows(2)
+                .all(|rows| pair(&rows[0]) < pair(&rows[1]))
+    }
+}
+
 /// The answer of `ScheduleExplanation`: when the latest evaluation of this Runtime ran and under
 /// which catalog (both absent before the first evaluated cycle after a start), and one entry per
-/// instance it decided for, by alias.
+/// instance it decided for, by alias. Since 0.12.198 (`runtime-client` 45): `paused_tasks`, only in
+/// the answer to a request that asks for it (`with_paused_tasks`), the tasks a pause holds whatever
+/// gate the evaluation stopped at first, and before any evaluation too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeScheduleExplanation {
@@ -136,6 +185,8 @@ pub struct RuntimeScheduleExplanation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_hash: Option<String>,
     pub instances: Vec<ScheduleExplanationInstance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_tasks: Option<SchedulePausedTasks>,
 }
 
 impl RuntimeScheduleExplanation {
@@ -143,7 +194,8 @@ impl RuntimeScheduleExplanation {
     /// once and in alias order; per entry a not-running row without a task exactly when its `why`
     /// is `due_task_missing`, at most [`MAX_SCHEDULE_EXPLANATION_CANDIDATES`] candidate rows and a
     /// `candidates_total` no smaller than them, no candidate the selected task, and per row one to
-    /// [`MAX_SCHEDULE_EXPLANATION_REASONS`] reason codes ending with `why`'s.
+    /// [`MAX_SCHEDULE_EXPLANATION_REASONS`] reason codes ending with `why`'s; and the paused tasks,
+    /// where they are, in order and cut by their bound alone.
     pub fn validate(&self) -> RuntimeContractResult<()> {
         let invalid = || RuntimeContractError::new(RuntimeContractCode::InvalidScheduleExplanation);
         if self.instances.len() > MAX_SCHEDULE_EXPLANATION_INSTANCES
@@ -151,6 +203,10 @@ impl RuntimeScheduleExplanation {
                 .instances
                 .windows(2)
                 .any(|pair| pair[0].instance_alias >= pair[1].instance_alias)
+            || self
+                .paused_tasks
+                .as_ref()
+                .is_some_and(|paused| !paused.is_well_formed())
         {
             return Err(invalid());
         }
@@ -262,6 +318,7 @@ mod tests {
                 ],
                 candidates_total: 2,
             }],
+            paused_tasks: None,
         }
     }
 
@@ -282,6 +339,7 @@ mod tests {
         RuntimeOperation::ScheduleExplanation {
             instance: None,
             candidates: true,
+            with_paused_tasks: false,
         }
     }
 
@@ -397,6 +455,7 @@ mod tests {
         let empty_alias = cli_request(RuntimeOperation::ScheduleExplanation {
             instance: Some(String::new()),
             candidates: true,
+            with_paused_tasks: false,
         })
         .map_err(RuntimeContractError::code);
         assert_eq!(
