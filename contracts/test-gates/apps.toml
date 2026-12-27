@@ -4228,3 +4228,19 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_526_standby_lab::sb_l4_the_tools_have_the_rows_names_and_parameters",
 ]
 incident = ["#526 standby"]
+
+# gate_mcp_optional (since 0.12.195; contracts/install-cli.md, "Without the MCP programs"): the rescue rows new and adopt with --mcp false, on the fake host with its fake clock, into temporary roots. Without the option and with true every file is placed and state.json is byte for byte what it was; with false the two MCP programs are not placed, state.json records it, and up, an update, its verification, a rollback and its undo pass without putting them back, each plan naming them; the same for an adopted root whose kept build lacks them, and such a root without the option is refused live_build_modified as before; a copy put there by hand is neither checked, kept nor replaced and is listed in extra; a record that does not read is refused state_invalid; mcp plan refuses mcp_not_installed and op status answers without; an adopt of the build recorded as live with the other choice is refused actingctl_usage_invalid (--mcp, unusable) and changes nothing, another build laid over the root adopted as asked; a composite update whose new build does not start is rolled back by itself without them, the choice recorded and the root verifying; an adopt with false stopped before state.json is written and resumed records the choice its journal holds
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_new_places_both_and_records_nothing_unless_told_otherwise",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_a_root_built_without_them_stays_without_them",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_an_adopted_root_stays_without_them_though_its_kept_build_lacks_them",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_copies_put_there_by_hand_are_nobodys",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_a_spoiled_choice_is_refused_never_taken_for_none",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_mcp_plan_and_op_status_say_it",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_the_other_choice_for_the_build_taken_over_is_refused",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_an_update_rolled_back_by_itself_leaves_them_out",
+    "actingcommand-lab-rescue::lib::install::gate_mcp_optional::mcp_optional_an_interrupted_adopt_goes_on_by_its_choice",
+]
+incident = ["MCP-OPTIONAL"]
