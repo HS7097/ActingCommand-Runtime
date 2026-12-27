@@ -1151,6 +1151,17 @@ naming this file.
   (`in_effect` `not_applicable`). Since 0.12.194 the list says which application each runner is
   attached to (`instance`, `null` for none: no application may use it), the program's own folder
   (`home`) and what packages name it by (`kind`), and in `instances` what each application may use.
+- **Knowing a program by its folder** (External runners L2, 0.12.195; on Windows;
+  `contracts/install-cli.md`, "Knowing a program by its folder"). `ac_external_runner_inspect` takes the
+  program's own folder (`home`) and answers which program it is, by the declaration beside it or the one
+  `declaration` names; it writes and runs nothing. Before an `ac_external_runner_add` show the person its
+  `kind`, `version` (`in_range` `false`: its host was not made for that version; `read` `false`: nobody
+  knows which it is), `adb_server`, the declaration's answer about this computer's adb server, word for
+  word, and `folders`, where an `optional` one may be left out. `in_use` names the runner and the
+  application that have this copy: ask for a copy in another folder. `runner_not_recognised` and
+  `runner_kind_ambiguous` are answers, not faults to work round: ask the person for the program's own
+  folder, or which of `declarations` is meant. With `instance`, `registration.entry_sha256` is the
+  `expect` of the `ac_external_runner_add` with the same words, once the person agreed.
 - **Changing one external runner** (External runners E3, 0.12.191; on Windows;
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its
@@ -1163,7 +1174,8 @@ naming this file.
   `instance`, that application's alias, and `home`, the program's own folder, and does both or
   neither; an update takes either, to give the runner to another application or follow its program to
   another folder, and both to attach a runner registered before 0.12.194 (`instance` `null` in the
-  list). One copy serves one application: `runner_home_in_use` means the folder is registered already
+  list). Since 0.12.195 an add needs no `declaration` and no `dir` where a declaration beside the
+  program's folder knows it. One copy serves one application: `runner_home_in_use` means the folder is registered already
   (`external_runner`, and `alias` the application that has it); tell the person to put another copy in
   another folder, and give that one, never the same folder under another spelling; with a
   `json_pointer` other than `/home` the folder given is another one already and that program, file or

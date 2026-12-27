@@ -242,11 +242,9 @@ impl Second {
         invalid: &dyn Fn(&str) -> Outcome,
     ) -> Result<Self, Outcome> {
         let at = |name: &str| invalid(&format!("/{name}"));
-        let text = |name: &str| -> Result<&str, Outcome> {
-            document
-                .get(name)
-                .and_then(Value::as_str)
-                .ok_or_else(|| at(name))
+        let text = |name: &str| {
+            let text = document.get(name).and_then(Value::as_str);
+            text.ok_or_else(|| at(name))
         };
         let home = text(HOME)?;
         if !external_runner_id_valid(home) {

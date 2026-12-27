@@ -3313,7 +3313,9 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 The Lab writes an entry from a declaration and changes one without a restart (`external-runner add`,
 `remove` and `update`, External runners E3; [install-cli.md](install-cli.md), "Changing one external
 runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
-hand all the same.
+hand all the same. From a declaration of the second version (External runners L2, since 0.12.195) no
+digest is written for a file of the program's own folder, which is updated freely: it is only checked
+to be there.
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
   defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
