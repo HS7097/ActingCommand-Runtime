@@ -626,7 +626,9 @@ The v1.1 degraded mode, `ledger_write_unconfirmed` and the 10-minute halt do not
     `{"capture_seq", "event_id", "category" ("decision"|"observation"), "captured_at_unix_ms",
     "draft"}` (`draft` = the sanitized record draft, joint work and source revision included)
     and `sha256` is the SHA-256 of the exact bytes of the `record` member as written (the reader
-    takes them as a raw value; nothing is re-serialized).
+    takes them as a raw value; nothing is re-serialized). Since 0.12.195 `record` also has
+    `"own": true` when the writer was writing that record itself as it gave up or was found stalled
+    (no capture brought it); any other record has no such member (§9.4 reads it).
   - **Trailer** (only written by §9.2 step 3): `{"trailer": {"count", "first_capture_seq",
     "last_capture_seq", "lines_sha256", "reason_code"}}`; `lines_sha256` is the SHA-256 of all
     record lines' bytes (newline included) in file order; `reason_code` is the code that caused
@@ -667,6 +669,29 @@ After the ledger is opened and verified, before any new record (§12 step 2):
   person), rename the file to `*.invalid-<unix_ms>.jsonl` and keep it unchanged.
 - The ledger still cannot be written during import → refuse to start (`ledger_write_failed`),
   dump untouched.
+- **A record closing a prior owner** ([ledger-store.md](ledger-store.md), "Prior-epoch scope
+  close"; since 0.12.195, before it every start refused such a dump): a start whose reconcile gave
+  up at an owner import or a scope close left that record in its dump, marked `own` (§9.3). The
+  import admits it as that reconcile admits its own, when the header's `owner_epoch` is the owner the
+  record names as its writer, and checks what it says against the ledger in the same way; the
+  reconcile of the start right after that writer then goes on by it. An owner import names the
+  ledger's prefix right before it. Records captured before the dump was written go in ahead of it, so
+  it is written with the prefix at its place, as its writer would have written it there; nothing else
+  of it changes. Every other such record refuses the start, with the dump untouched (the records ahead
+  of it are in the ledger by then, and the next import skips them); another start meets the same
+  refusal. Each of these refusals names the dump, its value `path`; what a person can do is in each
+  code's entry of the outcome catalog:
+  - `prior_epoch_close_admission_conflict` (error), with why in its value `prior_epoch_refusal`: it is
+    not marked (`not_marked_own`: another drafter's record that was captured, or a dump of a build
+    before 0.12.195), the header names another owner (`dump_owner_differs`), its writer is not the
+    ledger's latest owner (`writer_not_latest`: another start wrote records in between, and no record
+    ahead of it in the dump names its writer; with one it goes in), or its origin or links are not the
+    ledger's own (`record_form_differs`);
+  - `prior_epoch_import_prefix_conflict` (error): an owner import whose prefix does not end in its
+    writer's own epoch within the ledger, that gives the prior owner's epoch another end, or whose
+    prior owner has an import already;
+  - `prior_epoch_import_missing` or `prior_epoch_scope_prefix_conflict` (error): a scope close whose
+    import the ledger does not hold, or that does not fit it or the scope.
 - An epoch that ended in a complete sealed dump (trailer, last record `runtime.failed`) is
   complete: no tail gap is written for it.
 - As built by AO-1: the import runs inside the writer's open, after the ledger is verified and

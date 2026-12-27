@@ -3320,11 +3320,11 @@
     },
     "realtime_press": {
       "type": "vocab:realtime_press",
-      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "The click of a set a realtime judgement was about, its pause or its resume, on realtime_not_pressed and realtime_unconfirmed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182), or, since 0.12.195, the agent's own input of a press."
     },
     "realtime_evidence": {
       "type": "vocab:realtime_evidence",
-      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182)."
+      "description": "What the screen lacked for a press a realtime judgement could make safely, on realtime_not_pressed (Realtime S3, contracts/runtime-interface.md \"RealtimeControl\", since 0.12.182); since 0.12.195 also that the agent's own input was refused, where the screen lacked nothing."
     },
     "realtime_set": {
       "type": "id",
@@ -3369,6 +3369,10 @@
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
       "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.195)."
+    },
+    "prior_epoch_refusal": {
+      "type": "vocab:prior_epoch_refusal",
+      "description": "Why the ledger refused a record closing a prior owner, on prior_epoch_close_admission_conflict, beside path the ledger dump it is in when a start refused it there (contracts/ledger-observer.md section 9.4, since 0.12.195)."
     }
   },
   "vocabularies": {
@@ -13335,6 +13339,9 @@
         },
         "resume": {
           "description": "The set's resume click: a resume and a step's start."
+        },
+        "agent": {
+          "description": "The agent's own input of a press, sent between the resume and the pause (since 0.12.195). It is no click of a set, and no judgement is about it."
         }
       }
     },
@@ -13357,6 +13364,9 @@
         },
         "pressed_recently": {
           "description": "The frame capture began before the minimum interval since the last press of the same kind had elapsed."
+        },
+        "input_refused": {
+          "description": "The screen lacked nothing: the battle was seen running, and the agent's own input was refused before anything was sent. The linked cause says why. It comes with realtime_press agent alone (since 0.12.195)."
         }
       }
     },
@@ -13561,6 +13571,28 @@
         },
         "server_not_started": {
           "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+        }
+      }
+    },
+    "prior_epoch_refusal": {
+      "description": "Why the ledger refused a record closing a prior owner before it read what the record says, the value prior_epoch_refusal of prior_epoch_close_admission_conflict (contracts/ledger-observer.md section 9.4, since 0.12.195). The first two are about the record's line in a ledger dump, so only a start that imports one gives them; a full read of the ledger can give the other two as well.",
+      "review": "pending",
+      "source": {
+        "file": "crates/ledger/src/codes.rs",
+        "enum": "PriorEpochRefusal"
+      },
+      "tokens": {
+        "not_marked_own": {
+          "description": "The dump does not mark the record as the one its writer was writing itself. A build before 0.12.195 marks none; in a dump of a later build it is a record another part of the program drafted, which no part of this build does."
+        },
+        "dump_owner_differs": {
+          "description": "The record is marked, but the dump's first line names another owner than the record names as its writer, or none. The Runtime writes no such dump: the file was changed."
+        },
+        "writer_not_latest": {
+          "description": "The record's writer is not the ledger's latest owner where the record would stand: another start wrote records after the writer's, or the ledger does not hold the writer's records at all. A record ahead of it in the dump that names the writer makes it the latest again, and the record goes in."
+        },
+        "record_form_differs": {
+          "description": "The record's origin is not the ledger's own, or it names an instance, a run, a lease or a frame, or it lacks its request, correlation or action identifier. The ledger writes no such record: the dump, or the stored record, was changed."
         }
       }
     }
