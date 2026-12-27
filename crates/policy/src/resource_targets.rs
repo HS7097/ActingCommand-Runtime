@@ -4269,6 +4269,7 @@ fn resolve_v2(
             said.map(|told| GoalNeedTaken {
                 pool_id: target.target.resource.clone(),
                 numbers: told,
+                held_by_book: target.held_by_book,
                 lifted: tasks,
             })
         })

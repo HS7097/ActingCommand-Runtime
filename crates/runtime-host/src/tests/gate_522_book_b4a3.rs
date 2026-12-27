@@ -42,6 +42,10 @@ use std::cell::Cell;
 #[path = "gate_522_book_b5.rs"]
 mod gate_522_book_b5;
 
+// Workflow #522 BOOK-B5-3: which holdings of the goal page's needs came from the books, on it too.
+#[path = "gate_goal_page_book.rs"]
+mod gate_goal_page_book;
+
 const HOUR_MS: u64 = 3_600_000;
 const A: &str = POLICY_INSTANCE_ALIAS;
 const B: &str = POLICY_INSTANCE_ALIAS_B;

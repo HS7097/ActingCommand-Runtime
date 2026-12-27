@@ -262,7 +262,8 @@ fn make_t5_the_made_part_is_read_by_the_unread_rule_as_any_goal_s_gap() {
             world.holding(TOP),
             NeedHolding::Known {
                 held: 4,
-                fresh_until_unix_ms: None
+                fresh_until_unix_ms: None,
+                booked: false,
             },
             "{round}"
         );

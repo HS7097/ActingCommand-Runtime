@@ -1242,7 +1242,11 @@ fn here_d6_a_failed_move_is_set_aside_and_the_next_work_switches_as_always() {
         assert_eq!(told.len(), 1, "{told:?}");
         let (failures, until) = told[0];
         assert_eq!(failures, 1);
-        assert_eq!(until, T0 + 2 * HOME_MS, "ten minutes from the failure");
+        // The runs' own waits move the manual clock, so the failure lies between the check and now.
+        assert!(
+            (T0 + 2 * HOME_MS..=clock_now(&bench.clock) + HOME_MS).contains(&until),
+            "ten minutes from the failure: {until}"
+        );
         assert!(bench.outcomes(B, before).is_empty(), "nothing taken");
         assert_eq!(bench.outcomes(A, before), [back_record()]);
         assert_eq!(bench.claims(A, before), 1, "tried once");
