@@ -1421,7 +1421,12 @@ sentence fails that test.
   taken is its failure, the capture's own code, with `details.look` (`frames_released`, and
   `pins_kept` with a pin kept) when the call took a frame; a refusal of the Runtime's, such as
   another member of a device group holding the device, is answered as it is, neither retried nor
-  queued. It has no dry run (`dry_run_unsupported`); `frame` stays the read-only frame.
+  queued. It has no dry run (`dry_run_unsupported`); `frame` stays the read-only frame. On a
+  device whose group has two or more applications each capture of a look, one after a press and
+  a sheet's too, opens the capture backend anew and closes it after it
+  ([device-group.md](device-group.md), "The session close of a keyless observation"), so a look
+  of several frames is as many cold opens, and every frame takes the time of the open and, on a
+  backend that streams, of ending the stream.
 - **The answer.** The command's own, with `look {path, bytes, width, height, device_width,
   device_height, scale, halved, still, waited_ms, captures, after_ms, interval_ms, still_ms,
   still_max_ms, frames_released, warnings}`: the image is a JPEG (quality 75) whose long edge is
