@@ -59,8 +59,11 @@ impl AdbRequestClass {
 /// What a request to the server begins with when the request itself follows at once.
 const DIRECT: [&str; 3] = ["host:", "host-usb:", "host-local:"];
 
-/// What it begins with when a device's name or number stands before the request itself.
-const BEHIND_A_NAME: [&str; 2] = ["host-serial:", "host-transport-id:"];
+/// What it begins with when a device's name stands before the request itself.
+const BEHIND_A_SERIAL: &str = "host-serial:";
+
+/// What it begins with when the number of a device's transport does.
+const BEHIND_A_NUMBER: &str = "host-transport-id:";
 
 /// The class of `request`, a request of adb's protocol without its length. `server_ports` are the
 /// ports of this machine by which the server is reached.
@@ -89,31 +92,71 @@ fn class_of(text: &str, server_ports: &[u16]) -> AdbRequestClass {
     if let Some(asked) = DIRECT.iter().find_map(|prefix| text.strip_prefix(prefix)) {
         return host_class(asked, server_ports).unwrap_or(AdbRequestClass::Unrecognised);
     }
-    if let Some(named) = BEHIND_A_NAME
-        .iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
-    {
-        let mut first = None;
-        for asked in behind_a_name(named) {
-            match host_class(asked, server_ports) {
-                Some(AdbRequestClass::WholeServer) => return AdbRequestClass::WholeServer,
-                class => first = first.or(class),
-            }
-        }
-        return first.unwrap_or(AdbRequestClass::Unrecognised);
+    if let Some(named) = text.strip_prefix(BEHIND_A_SERIAL) {
+        return named_class(named, behind_a_serial(named), server_ports);
+    }
+    if let Some(named) = text.strip_prefix(BEHIND_A_NUMBER) {
+        return named_class(named, behind_a_number(named), server_ports);
     }
     device_class(text, server_ports)
 }
 
-/// Every text that may be the request behind a device's name in `named`. A name has colons of its
-/// own (`127.0.0.1:16384`), so each colon may be the one that ends it, up to the first `;`, which
-/// stands only between the two ends of a port forward.
-fn behind_a_name(named: &str) -> impl Iterator<Item = &str> {
-    let names = named.find(';').unwrap_or(named.len());
-    named
-        .match_indices(':')
-        .take_while(move |(at, _)| *at < names)
-        .map(|(at, _)| &named[at + 1..])
+/// The class of a request with a device's name or number before it: `named` is the two, `asked` the
+/// request as adb parts it from the name, `None` where adb finds none.
+///
+/// No name hides a request to the whole server. One that adb cannot part counts as such, and so does
+/// one with such a request behind any other of its colons, in case another version of adb parts it
+/// there; but for a port forward's, whose text behind its `;` is its other end.
+fn named_class(named: &str, asked: Option<&str>, server_ports: &[u16]) -> AdbRequestClass {
+    let Some(asked) = asked else {
+        return AdbRequestClass::WholeServer;
+    };
+    let other_end = forward_ends(asked).and_then(|_| asked.find(';'));
+    let until = other_end.map_or(named.len(), |at| named.len() - asked.len() + at);
+    let hides_one = named[..until].match_indices(':').any(|(at, _)| {
+        host_class(&named[at + 1..], server_ports) == Some(AdbRequestClass::WholeServer)
+    });
+    if hides_one {
+        return AdbRequestClass::WholeServer;
+    }
+    host_class(asked, server_ports).unwrap_or(AdbRequestClass::Unrecognised)
+}
+
+/// The request behind a device's name in `named`, parted as adb parts them (`parse_host_service`):
+/// the name is one part, of any characters but a colon, with the kind of name or the protocol before
+/// it where it has one, an address in brackets as it stands, and the port behind it when that is all
+/// digits. `None` where adb finds no request.
+fn behind_a_serial(named: &str) -> Option<&str> {
+    /// The kinds of name that have no port.
+    const KINDS: [&str; 5] = ["usb:", "product:", "model:", "device:", "localfilesystem:"];
+    let asked = if let Some(name) = KINDS.iter().find_map(|kind| named.strip_prefix(kind)) {
+        name.split_once(':')?.1
+    } else {
+        let name = named
+            .strip_prefix("tcp:")
+            .or_else(|| named.strip_prefix("udp:"))
+            .unwrap_or(named);
+        let name = name.strip_prefix("vsock:").unwrap_or(name);
+        let bracketed = name
+            .strip_prefix('[')
+            .and_then(|address| address.split_once(']'));
+        let behind = match bracketed {
+            Some((_, behind)) => behind.strip_prefix(':')?,
+            None => name.split_once(':')?.1,
+        };
+        match behind.split_once(':') {
+            Some((port, asked)) if port.bytes().all(|byte| byte.is_ascii_digit()) => asked,
+            _ => behind,
+        }
+    };
+    (!asked.is_empty()).then_some(asked)
+}
+
+/// The request behind the number of a transport in `named`; `None` where adb finds none.
+fn behind_a_number(named: &str) -> Option<&str> {
+    let (number, asked) = named.split_once(':')?;
+    let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    (is_number && !asked.is_empty()).then_some(asked)
 }
 
 /// The class of a request to the server itself; `None` for one that is not known.

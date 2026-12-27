@@ -7,7 +7,13 @@
 //! parent of the process is looked at. A program that cannot be told is never taken for one that
 //! passes: its process ended, it cannot be opened, it is younger than the connection (so the id is
 //! another's by now), or its file cannot be read.
+//!
+//! The adb server itself runs the protected adb too and does not pass: it connects to the gate only
+//! for a device that has a way back to the gate's port, which would reach every other device by it.
+//! It is told as the process that listens on the server's port; where nobody can say which that is,
+//! who would pass is a stranger.
 
+use crate::record::KEPT;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -90,6 +96,8 @@ pub(crate) trait Machine: Send + Sync {
     fn owner(&self, connection: &Connection) -> Result<Option<u32>, u32>;
     /// The process `id`; `None` when it does not run or cannot be opened.
     fn process(&self, id: u32) -> Option<RunningProcess>;
+    /// The id of the process that listens on `port` now. The error is the system's number.
+    fn listener(&self, port: u16) -> Result<Option<u32>, u32>;
     /// The one spelling of the file at `path`, with every link followed; `None` when it is not there
     /// or cannot be reached.
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
@@ -118,6 +126,11 @@ pub(crate) enum Untold {
     Younger,
     /// Its file could not be found or read.
     File,
+    /// It may be the adb server itself: the system's table of listening sockets could not be read;
+    /// the system's number.
+    Listeners(u32),
+    /// It may be the adb server itself: no process listens on the server's port.
+    NoServer,
 }
 
 impl fmt::Display for Untold {
@@ -131,8 +144,25 @@ impl fmt::Display for Untold {
             Self::Unopened => formatter.write_str("its process ended or cannot be opened"),
             Self::Younger => formatter.write_str("its process is younger than the connection"),
             Self::File => formatter.write_str("its file cannot be read"),
+            Self::Listeners(error) => write!(
+                formatter,
+                "the system's table of listening sockets, by which the adb server itself is told, \
+                 could not be read, os error {error}"
+            ),
+            Self::NoServer => formatter.write_str(
+                "no process listens on the adb server's port, by which the adb server itself is told",
+            ),
         }
     }
+}
+
+/// What is wrong with the file at the protected adb's place, so that nobody passes as it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Unusable {
+    /// It is not there, or cannot be read.
+    Missing,
+    /// It is there with another SHA-256 than the expected one.
+    OtherBytes,
 }
 
 /// What the program on the other end is to the gate.
@@ -142,8 +172,12 @@ pub(crate) enum Standing {
     Protected,
     /// It is on the list of the programs that speak to the server themselves.
     Listed,
-    /// It is an adb at another place, or the file at the protected place with other bytes.
+    /// It is an adb at another place, while the protected one is there to be used.
     OtherAdb,
+    /// It is an adb, at the protected place or at another, while nobody passes as the protected one.
+    NoProtectedAdb(Unusable),
+    /// It is the adb server itself: its process listens on the server's port.
+    TheServer,
     /// It is neither an adb nor on the list.
     NotListed,
     Untold(Untold),
@@ -155,10 +189,15 @@ pub(crate) struct Peer {
     pub(crate) standing: Standing,
 }
 
-/// Tells who is on the other end of `connection`.
-pub(crate) fn tell(machine: &dyn Machine, known: &Known, connection: &Connection) -> Peer {
-    let image = match image_behind(machine, connection) {
-        Ok(image) => image,
+/// Tells who is on the other end of `connection`, the adb server listening on `server_port`.
+pub(crate) fn tell(
+    machine: &dyn Machine,
+    known: &Known,
+    server_port: u16,
+    connection: &Connection,
+) -> Peer {
+    let behind = match process_behind(machine, server_port, connection) {
+        Ok(behind) => behind,
         Err(untold) => {
             return Peer {
                 program: Program::default(),
@@ -166,25 +205,40 @@ pub(crate) fn tell(machine: &dyn Machine, known: &Known, connection: &Connection
             };
         }
     };
-    let file = machine.resolved(&image);
+    let file = machine.resolved(&behind.image);
     let digest = file.as_deref().and_then(|file| machine.digest(file));
-    let standing = match (file, digest) {
+    let by_file = match (file, digest) {
         (Some(file), Some(digest)) => standing(machine, known, &file, digest),
         _ => Standing::Untold(Untold::File),
     };
+    let standing = match (behind.is_the_server, by_file) {
+        (Ok(true), _) => Standing::TheServer,
+        (Err(untold), Standing::Protected | Standing::Listed) => Standing::Untold(untold),
+        (_, by_file) => by_file,
+    };
     Peer {
         program: Program {
-            path: Some(image),
+            path: Some(behind.image),
             digest,
         },
         standing,
     }
 }
 
-/// The file the process on the other end runs. The process is read between two looks at the table:
-/// while the same id holds this very connection at both, that process ran all the while and the
-/// id was no other's.
-fn image_behind(machine: &dyn Machine, connection: &Connection) -> Result<PathBuf, Untold> {
+/// The process on the other end: the file it runs, and whether it is the one that listens on the
+/// adb server's port, or why nobody can say.
+struct Behind {
+    image: PathBuf,
+    is_the_server: Result<bool, Untold>,
+}
+
+/// The process on the other end. It is read between two looks at the table: while the same id holds
+/// this very connection at both, that process ran all the while and the id was no other's.
+fn process_behind(
+    machine: &dyn Machine,
+    server_port: u16,
+    connection: &Connection,
+) -> Result<Behind, Untold> {
     let owner = || match machine.owner(connection) {
         Ok(owner) => owner.ok_or(Untold::Ended),
         Err(error) => Err(Untold::Table(error)),
@@ -194,10 +248,18 @@ fn image_behind(machine: &dyn Machine, connection: &Connection) -> Result<PathBu
     if process.created_at > connection.accepted_at {
         return Err(Untold::Younger);
     }
+    let is_the_server = match machine.listener(server_port) {
+        Ok(Some(listener)) => Ok(listener == id),
+        Ok(None) => Err(Untold::NoServer),
+        Err(error) => Err(Untold::Listeners(error)),
+    };
     if owner()? != id {
         return Err(Untold::Ended);
     }
-    Ok(process.image)
+    Ok(Behind {
+        image: process.image,
+        is_the_server,
+    })
 }
 
 fn standing(machine: &dyn Machine, known: &Known, file: &Path, digest: Digest) -> Standing {
@@ -210,7 +272,7 @@ fn standing(machine: &dyn Machine, known: &Known, file: &Path, digest: Digest) -
         || digest == known.protected.digest
         || machine.resolved(&known.protected.path).as_deref() == Some(file)
     {
-        Standing::OtherAdb
+        unusable(machine, &known.protected).map_or(Standing::OtherAdb, Standing::NoProtectedAdb)
     } else if known.listed.iter().any(is) {
         Standing::Listed
     } else {
@@ -224,12 +286,16 @@ pub(crate) fn is_adb(path: &Path) -> bool {
         .is_some_and(|stem| stem.eq_ignore_ascii_case("adb"))
 }
 
-/// Whether the protected adb is there with the bytes it is expected to have.
-pub(crate) fn is_there(machine: &dyn Machine, named: &NamedProgram) -> bool {
-    machine
-        .resolved(&named.path)
-        .and_then(|file| machine.digest(&file))
-        == Some(named.digest)
+/// What is wrong with the file at the place of `protected`, the protected adb; `None` when it is
+/// there with the bytes it is expected to have.
+pub(crate) fn unusable(machine: &dyn Machine, protected: &NamedProgram) -> Option<Unusable> {
+    let digest = machine
+        .resolved(&protected.path)
+        .and_then(|file| machine.digest(&file));
+    match digest {
+        None => Some(Unusable::Missing),
+        Some(digest) => (digest != protected.digest).then_some(Unusable::OtherBytes),
+    }
 }
 
 /// Now, in the system's 100 ns units since 1601, as the creation times of processes are; 0 for a
@@ -275,10 +341,12 @@ impl SystemMachine {
         let mut hasher = Sha256::new();
         io::copy(&mut File::open(path)?, &mut hasher)?;
         let digest = Digest(hasher.finalize().into());
-        self.digests
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_owned(), (written, digest));
+        let mut digests = self.digests.lock().unwrap_or_else(PoisonError::into_inner);
+        // A full one starts anew: a file that was in it is only read again.
+        if digests.len() >= KEPT {
+            digests.clear();
+        }
+        digests.insert(path.to_owned(), (written, digest));
         Ok(digest)
     }
 }
@@ -293,6 +361,10 @@ impl Machine for SystemMachine {
             image: PathBuf::from(process.path),
             created_at: process.created_at_windows_100ns,
         })
+    }
+
+    fn listener(&self, port: u16) -> Result<Option<u32>, u32> {
+        actingcommand_host_metrics::listening_process(port)
     }
 
     // Both failures are the caller's to tell: the program is then one that could not be told.

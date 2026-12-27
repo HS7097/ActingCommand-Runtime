@@ -26,6 +26,11 @@ fn this_program() -> PathBuf {
     std::env::current_exe().expect("this test program")
 }
 
+/// The gate's own program.
+fn gate_program() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"))
+}
+
 fn sha256(path: &Path) -> String {
     Sha256::digest(fs::read(path).expect("a program's file"))
         .iter()
@@ -37,10 +42,30 @@ fn sha256(path: &Path) -> String {
 struct Server {
     port: u16,
     connections: Receiver<TcpStream>,
+    /// The process that listens on `port` where it is not this one.
+    _process: Option<RunningGate>,
 }
 
 impl Server {
+    /// A server in a process of its own, as adb's is: the gate refuses the process that listens on
+    /// the server's port, and this program is the client. That process is a second gate, in the mode
+    /// that lets everyone through, which hands on to this program what the gate under test sends it.
     fn new() -> Self {
+        let here = Self::in_this_process();
+        let process = RunningGate::new(
+            &here,
+            gate_program(),
+            &["--mode".to_owned(), "off".to_owned()],
+        );
+        Self {
+            port: process.port,
+            connections: here.connections,
+            _process: Some(process),
+        }
+    }
+
+    /// A server whose port this very program listens on.
+    fn in_this_process() -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a local listener");
         let port = listener.local_addr().expect("its address").port();
         let (sender, connections) = mpsc::channel();
@@ -51,7 +76,11 @@ impl Server {
                 }
             }
         });
-        Self { port, connections }
+        Self {
+            port,
+            connections,
+            _process: None,
+        }
     }
 
     /// The next connection the gate made.
@@ -79,9 +108,10 @@ struct RunningGate {
 }
 
 impl RunningGate {
-    /// A gate before `server` that enforces; its protected adb is the program at `protected`.
+    /// A gate before `server` that enforces unless `more` says otherwise; its protected adb is the
+    /// program at `protected`.
     fn new(server: &Server, protected: &Path, more: &[String]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"))
+        let mut child = Command::new(gate_program())
             .args(["--port", "0", "--server-port", &server.port.to_string()])
             .arg("--protected-adb")
             .arg(protected)
@@ -240,11 +270,7 @@ fn a_slow_a_silent_and_a_half_closed_connection_hold_up_no_other() {
         sha256(&this_program()),
         this_program().to_str().expect("a path in text")
     );
-    let gate = RunningGate::new(
-        &server,
-        Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate")),
-        &["--allow".to_owned(), listed],
-    );
+    let gate = RunningGate::new(&server, gate_program(), &["--allow".to_owned(), listed]);
 
     let slow = gate.connect();
     send(&slow, &framed("host:version"));
@@ -292,7 +318,7 @@ fn a_slow_a_silent_and_a_half_closed_connection_hold_up_no_other() {
 #[test]
 fn a_program_on_no_list_is_refused_at_its_first_question() {
     let server = Server::new();
-    let protected = Path::new(env!("CARGO_BIN_EXE_actingcommand-adb-gate"));
+    let protected = gate_program();
     let mut gate = RunningGate::new(&server, protected, &[]);
     for _ in 0..2 {
         let client = gate.connect();
@@ -315,4 +341,19 @@ fn a_program_on_no_list_is_refused_at_its_first_question() {
     let name = program.file_name().expect("its name").to_string_lossy();
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("refused") && text.contains(&*name), "{text}");
+}
+
+// The adb server is no client of its own gate: the process that listens on the server's port is
+// refused though it runs the protected adb, as a device's way back to the gate's port would have it
+// ask. This program is both here, told by the system's own tables, and nothing of it reaches the
+// server.
+#[test]
+fn the_process_that_listens_on_the_servers_port_is_refused_as_the_protected_adb_too() {
+    let server = Server::in_this_process();
+    let gate = RunningGate::new(&server, &this_program(), &[]);
+    let client = gate.connect();
+    send(&client, &framed("host:version"));
+    let text = failure(&client);
+    assert!(text.contains("the adb server itself asks"), "{text}");
+    assert!(server.connections.try_recv().is_err());
 }

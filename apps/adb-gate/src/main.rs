@@ -31,7 +31,7 @@ mod gate_adb_gate;
 use crate::arguments::Settings;
 use crate::judge::Gate;
 use crate::peer::SystemMachine;
-use crate::record::FirstRefusal;
+use crate::record::Said;
 use std::io::{self, Write};
 use std::net::TcpListener;
 use std::process::ExitCode;
@@ -76,12 +76,12 @@ fn run(settings: Settings) -> io::Result<()> {
         port,
         Box::new(SystemMachine::default()),
         Box::new(unix_ms),
-        Box::new(|refused: &FirstRefusal| say(&refused.to_string())),
+        Box::new(|said: &Said| say(&said.to_string())),
     ));
     // The gate stands all the same: with it the port is no other adb's. Nobody passes as the
-    // protected adb until its file is the expected one, and each refusal says so.
-    if !gate.protected_adb_is_there() {
-        say("the protected adb is not there or is not the expected file; nobody passes as it");
+    // protected adb until its file is the expected one, and each refusal of an adb says so.
+    if let Some(refusal) = gate.no_protected_adb() {
+        say(&gate.advice(refusal));
     }
     let mut output = io::stdout();
     if let Err(error) = writeln!(output, "{started}").and_then(|()| output.flush()) {

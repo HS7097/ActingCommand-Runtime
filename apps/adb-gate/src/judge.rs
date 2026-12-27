@@ -9,8 +9,8 @@
 //! counted as one that would be refused under `observe`, let through without a look under `off`.
 
 use crate::arguments::Settings;
-use crate::peer::{Connection, Known, Machine, Peer, Standing, Untold, is_there, tell};
-use crate::record::{FirstRefusal, Judged, Records, Times};
+use crate::peer::{Connection, Known, Machine, Peer, Standing, Untold, Unusable, tell, unusable};
+use crate::record::{FirstRefusal, Judged, Records, Said, Times};
 use actingcommand_contract::adb_request::{AdbRequestClass, request_class};
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -55,8 +55,12 @@ pub(crate) enum Refusal {
     WholeServer,
     /// It is no request of adb's protocol, so nobody can say what it asks.
     NoRequest,
-    /// An adb that is not the protected one asks.
+    /// An adb that is not the protected one asks, and the protected one is there to be used.
     OtherAdb,
+    /// An adb asks while none passes as the protected one, for what is wrong with that one's file.
+    NoProtectedAdb(Unusable),
+    /// The adb server itself asks.
+    TheServer,
     /// A program that is not on the list asks.
     NotListed,
     /// Nobody can say who asks.
@@ -71,8 +75,9 @@ pub(crate) enum Judgment {
     Refused(Refusal),
 }
 
-/// One connection to the gate, as its judgments need it: who is on the other end, told at the first
-/// judgment that asks for it and the same for every later one, and whether a device was chosen.
+/// One connection to the gate, as its judgments need it: who is on the other end, told when the gate
+/// takes the connection and the same for every judgment, and whether a device was chosen. Under `off`
+/// nobody is looked at then; who is on the other end is told at the first judgment that asks for it.
 pub(crate) struct Caller {
     connection: Connection,
     peer: Option<Peer>,
@@ -89,8 +94,8 @@ impl Caller {
 /// The time of a record, in milliseconds of the Unix time.
 pub(crate) type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
-/// Where the first refusal of each program is said.
-pub(crate) type Notice = Box<dyn Fn(&FirstRefusal) + Send + Sync>;
+/// Where the gate says what it says of its judgments at once.
+pub(crate) type Notice = Box<dyn Fn(&Said) + Send + Sync>;
 
 pub(crate) struct Gate {
     known: Known,
@@ -140,14 +145,22 @@ impl Gate {
         *self.mode.lock().unwrap_or_else(PoisonError::into_inner) = mode;
     }
 
-    /// What was judged so far, a row for each program, class, device or none, and judgment. The next
-    /// slice hands it on; nothing reads it yet.
+    /// What was judged so far, a row for each program, class, device or none, and judgment, but for
+    /// [`Self::rest`]. The next slice hands it on; nothing reads it yet.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rows(&self) -> Vec<(Judged, Times)> {
         self.records().rows()
     }
 
-    /// The first refusal of every program refused so far, for the next slice as [`Self::rows`].
+    /// What was judged once the rows were full and has none of its own, for the next slice as
+    /// [`Self::rows`].
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn rest(&self) -> Option<Times> {
+        self.records().rest()
+    }
+
+    /// The first refusal of every program for every reason so far, for the next slice as
+    /// [`Self::rows`].
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.records().refused()
@@ -157,22 +170,33 @@ impl Gate {
         self.records.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the protected adb is there with the bytes it is expected to have.
-    pub(crate) fn protected_adb_is_there(&self) -> bool {
-        is_there(self.machine.as_ref(), &self.known.protected)
+    /// Why nobody passes as the protected adb now; `None` when it is there as expected.
+    pub(crate) fn no_protected_adb(&self) -> Option<Refusal> {
+        unusable(self.machine.as_ref(), &self.known.protected).map(Refusal::NoProtectedAdb)
     }
 
-    /// The connection the gate took from `client` at `accepted_at`.
+    /// The connection the gate took from `client` at `accepted_at`, a moment ago: a client that only
+    /// says something and ends may be gone by the time its request is read.
     pub(crate) fn caller(&self, client: SocketAddrV4, accepted_at: u64) -> Caller {
+        let connection = Connection {
+            client,
+            gate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port),
+            accepted_at,
+        };
         Caller {
-            connection: Connection {
-                client,
-                gate: SocketAddrV4::new(Ipv4Addr::LOCALHOST, self.port),
-                accepted_at,
-            },
-            peer: None,
+            connection,
+            peer: (self.mode() != Mode::Off).then(|| self.tell(&connection)),
             chose_a_device: false,
         }
+    }
+
+    fn tell(&self, connection: &Connection) -> Peer {
+        tell(
+            self.machine.as_ref(),
+            &self.known,
+            self.server_port,
+            connection,
+        )
     }
 
     /// Judges `request`, the next one of `caller` without its length; `None` for bytes that are no
@@ -198,7 +222,7 @@ impl Gate {
         }
         let peer = caller
             .peer
-            .get_or_insert_with(|| tell(self.machine.as_ref(), &self.known, &caller.connection));
+            .get_or_insert_with(|| self.tell(&caller.connection));
         let judgment = match (to_everyone, refusal_of(peer.standing), mode) {
             (Some(refusal), _, _) | (None, Some(refusal), Mode::Enforce) => {
                 Judgment::Refused(refusal)
@@ -229,13 +253,13 @@ impl Gate {
             }),
             Judgment::Allowed | Judgment::WouldRefuse(_) => None,
         };
-        let first = {
+        let news = {
             let mut records = self.records();
-            records.count(judged, at_ms);
-            refused.filter(|refused| records.first(refused))
+            let full = records.count(judged, at_ms);
+            [refused.and_then(|refused| records.first(refused)), full]
         };
-        if let Some(first) = first {
-            (self.notice)(&first);
+        for said in news.iter().flatten() {
+            (self.notice)(said);
         }
     }
 
@@ -253,6 +277,19 @@ impl Gate {
             Refusal::OtherAdb => {
                 format!("this machine's adb server takes one adb alone; use {protected}")
             }
+            Refusal::NoProtectedAdb(Unusable::Missing) => format!(
+                "this machine's adb server takes one adb alone, {protected}, and that file is not \
+                 there or cannot be read; no adb passes until it is back"
+            ),
+            Refusal::NoProtectedAdb(Unusable::OtherBytes) => format!(
+                "this machine's adb server takes one adb alone, {protected}, and the file there is \
+                 not the expected one, of SHA-256 {}; no adb passes until the file or what the gate \
+                 expects is put right",
+                self.known.protected.digest
+            ),
+            Refusal::TheServer => "the adb server itself asks, which it does for a device with a \
+                                   way back to this port; a device does not reach the adb server"
+                .to_owned(),
             Refusal::NotListed => format!(
                 "a program that speaks to the adb server itself has to be on the gate's list, by \
                  its path and SHA-256; or let it use {protected}"
@@ -269,6 +306,8 @@ fn refusal_of(standing: Standing) -> Option<Refusal> {
     match standing {
         Standing::Protected | Standing::Listed => None,
         Standing::OtherAdb => Some(Refusal::OtherAdb),
+        Standing::NoProtectedAdb(unusable) => Some(Refusal::NoProtectedAdb(unusable)),
+        Standing::TheServer => Some(Refusal::TheServer),
         Standing::NotListed => Some(Refusal::NotListed),
         Standing::Untold(untold) => Some(Refusal::Untold(untold)),
     }

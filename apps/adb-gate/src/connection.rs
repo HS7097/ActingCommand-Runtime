@@ -2,13 +2,13 @@
 
 //! One connection to the gate, from its first request to its end, on a thread of its own.
 //!
-//! A request is four hexadecimal digits, its length, and the text. Each one is read whole and
-//! judged before a byte of it goes to the real server. One that chooses a device is answered by the
-//! server and followed by the next request on the same connection, which is judged as the first
-//! was. Any other is the connection's last: behind a service of a device the bytes go both ways as
-//! they come, each side's end passed on to the other; behind a request to the server itself only the
-//! server speaks, so what a client sends there is taken and goes nowhere, and no request can
-//! follow unjudged.
+//! Who is on the other end is told first, before anything is read. A request is four hexadecimal
+//! digits, its length, and the text. Each one is read whole and judged before a byte of it goes to
+//! the real server. One that chooses a device is answered by the server and followed by the next
+//! request on the same connection, which is judged as the first was. Any other is the connection's
+//! last: behind a service of a device the bytes go both ways as they come, each side's end passed on
+//! to the other; behind a request to the server itself only the server speaks, so what a client
+//! sends there is taken and goes nowhere, and no request can follow unjudged.
 
 use crate::judge::{Gate, Judgment};
 use crate::say;
@@ -60,12 +60,12 @@ fn converse(
         // The gate listens on an IPv4 address alone.
         return Ok(());
     };
+    let mut caller = gate.caller(address, accepted_at);
     // adb's messages are small and each waits for the other side's.
     client.set_nodelay(true).map_err(|error| Trouble {
         doing: "set up a connection",
         error,
     })?;
-    let mut caller = gate.caller(address, accepted_at);
     let mut chosen: Option<TcpStream> = None;
     loop {
         let frame = match read_frame(client) {

@@ -2,8 +2,11 @@
 
 //! What the gate judged, counted in memory: one row for each program, class of request, whether it
 //! was for a device, and judgment, with how often and when first and last. The first refusal of
-//! each program is kept beside the rows and said at once. No row holds a device's name or anything
-//! of a request but its class.
+//! each program for each reason is kept beside the rows and said at once. No row holds a device's
+//! name or anything of a request but its class.
+//!
+//! Neither table grows for ever ([`KEPT`]): what is new to full rows is counted in one row for all of
+//! it, a first refusal that is new to a full table is not said, and that a table is full is said once.
 //!
 //! Nothing here is written anywhere: a gate that ends loses it. Handing it on is the next slice's.
 
@@ -13,6 +16,10 @@ use actingcommand_contract::adb_request::AdbRequestClass;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
+
+/// How many entries a table of the gate's has at most where programs are told apart by their paths: a
+/// program that unpacks itself to a new place at every start is another one each time.
+pub(crate) const KEPT: usize = 1000;
 
 /// What one row counts.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -34,8 +41,15 @@ pub(crate) struct Times {
     pub(crate) last_ms: u64,
 }
 
-/// The first refusal of one program: who, what it asked and why it was refused. `advice` says what
-/// lets it through, where something does.
+impl Times {
+    fn again(&mut self, at_ms: u64) {
+        self.count += 1;
+        self.last_ms = at_ms;
+    }
+}
+
+/// The first refusal of one program for one reason: who, what it asked and why it was refused.
+/// `advice` says what lets it through, where something does.
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FirstRefusal {
@@ -64,35 +78,87 @@ impl fmt::Display for FirstRefusal {
     }
 }
 
+/// What the gate says of its judgments at once, each once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// A program was refused for a reason it was not refused for before.
+    Refused(FirstRefusal),
+    /// There are [`KEPT`] rows; what has none of its own is counted in one from here on.
+    RowsFull,
+    /// [`KEPT`] first refusals were said; no other is from here on.
+    RefusalsFull,
+}
+
+impl fmt::Display for Said {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(refused) => fmt::Display::fmt(refused, formatter),
+            Self::RowsFull => write!(
+                formatter,
+                "its table of what was judged is full with {KEPT} rows; whatever is new is counted \
+                 in one row from here on"
+            ),
+            Self::RefusalsFull => write!(
+                formatter,
+                "it said the first refusals of programs {KEPT} times and says no other from here \
+                 on; whoever is refused is still answered why"
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Records {
+    /// At most [`KEPT`].
     rows: BTreeMap<Judged, Times>,
-    refused: BTreeMap<Program, FirstRefusal>,
+    /// What was judged and has no row of its own, all of it together.
+    rest: Option<Times>,
+    /// At most [`KEPT`].
+    refused: BTreeMap<(Program, Refusal), FirstRefusal>,
+    /// Whether a first refusal found no place in `refused`.
+    refusals_full: bool,
 }
 
 impl Records {
-    /// Counts one judgment.
-    pub(crate) fn count(&mut self, judged: Judged, at_ms: u64) {
-        self.rows
-            .entry(judged)
-            .and_modify(|times| {
-                times.count += 1;
-                times.last_ms = at_ms;
-            })
-            .or_insert(Times {
-                count: 1,
-                first_ms: at_ms,
-                last_ms: at_ms,
-            });
+    /// Counts one judgment, in a row of its own or, when there are [`KEPT`] others, with the rest.
+    pub(crate) fn count(&mut self, judged: Judged, at_ms: u64) -> Option<Said> {
+        let once = Times {
+            count: 1,
+            first_ms: at_ms,
+            last_ms: at_ms,
+        };
+        let has_place = self.rows.len() < KEPT;
+        match self.rows.entry(judged) {
+            Entry::Occupied(mut row) => row.get_mut().again(at_ms),
+            Entry::Vacant(place) if has_place => {
+                place.insert(once);
+            }
+            Entry::Vacant(_) => match &mut self.rest {
+                Some(rest) => rest.again(at_ms),
+                rest => {
+                    *rest = Some(once);
+                    return Some(Said::RowsFull);
+                }
+            },
+        }
+        None
     }
 
-    /// Keeps `refused` when it is its program's first; whether it is.
-    pub(crate) fn first(&mut self, refused: &FirstRefusal) -> bool {
-        match self.refused.entry(refused.program.clone()) {
-            Entry::Occupied(_) => false,
-            Entry::Vacant(place) => {
+    /// Keeps `refused` when it is its program's first for its reason, and says it.
+    pub(crate) fn first(&mut self, refused: FirstRefusal) -> Option<Said> {
+        let has_place = self.refused.len() < KEPT;
+        match self
+            .refused
+            .entry((refused.program.clone(), refused.refusal))
+        {
+            Entry::Occupied(_) => None,
+            Entry::Vacant(place) if has_place => {
                 place.insert(refused.clone());
-                true
+                Some(Said::Refused(refused))
+            }
+            Entry::Vacant(_) => {
+                let known = std::mem::replace(&mut self.refusals_full, true);
+                (!known).then_some(Said::RefusalsFull)
             }
         }
     }
@@ -106,7 +172,13 @@ impl Records {
             .collect()
     }
 
-    /// The first refusal of every program refused so far.
+    /// What was judged and has no row of its own; `None` while everything has one.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn rest(&self) -> Option<Times> {
+        self.rest
+    }
+
+    /// The first refusal of every program for every reason so far.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.refused.values().cloned().collect()

@@ -2526,12 +2526,18 @@ which an adb prints and ends at.
   ends a server nor starts one. A program that is no adb and speaks to the port itself is refused
   too, unless the start's list names it by path and SHA-256; an adb cannot be on that list. A
   program that cannot be told (its process ended or cannot be opened, or is younger than the
-  connection) counts as a stranger.
+  connection) counts as a stranger. It is told when its connection is taken. While the file at the
+  protected adb's place is gone, or has another SHA-256 than the gate expects, no adb passes, and
+  the refusal says which of the two it is. The adb server itself is refused too, though it runs the
+  protected adb: it is the process that listens on the server's port, and it connects to the gate
+  only for a device with a way back to it. While nobody can say which process that is, nobody
+  passes.
 - **What nobody may**, the protected adb included, in every mode: what touches the whole server.
   That is ending it (`host:kill`), clearing every forward or connection (`host:killforward-all`,
   `host:disconnect:` without an address, `host:reconnect-offline`), and a forward, a removal of one
   or a `reverse` that names the server's port, or the gate's, however adb would read it. Every
-  request of a connection is judged, the one behind a choice of a device as the first. What a
+  request of a connection is judged, the one behind a choice of a device as the first. No device's
+  name hides one of these: what adb could not part into a device and a request counts as one. What a
   request is, the adb guard ([linear-steps.md](linear-steps.md), "The adb guard") judges by the same
   classification, `actingcommand_contract::adb_request`.
 - **It does not look after devices.** Whoever passes may do anything on any device, one the Runtime
@@ -2541,7 +2547,9 @@ which an adb prints and ends at.
   which lets everyone through. What nobody may stays refused in all three.
 - **What it keeps**: in memory alone, how often and when first and last which program asked which
   class of request, for a device or none, and what became of it. The first refusal of each program
-  is one line on its standard error.
+  for each reason is one line on its standard error. It keeps 1000 rows and as many first refusals:
+  what is new to full rows is counted together in one, a first refusal past them is not said, and
+  that a table is full is one line.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
   device without an adb server, and one that ends processes. It is no sandbox.
 
