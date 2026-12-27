@@ -813,7 +813,11 @@ judges against.
   the close, the rest put back, the start, its checks and the release); and an `op resume` that
   stops again answers the same members. Fix round 2: never `undo` there: with a kept copy gone it
   would leave the path without a file, with an actingd running it would move files under it. Clear
-  the cause first (put the kept copy back, let the actingd end), then `op resume`. A failed
+  the cause first (put the kept copy back, let the actingd end), then `op resume`. Since 0.12.195 a
+  replaced file another hand put back already (`.prev-<ms>` copied over the live file, as a person
+  does whose Runtime does not come up) is the put-back, its swap recorded `by_hand`: the return, the
+  command's own or `op resume`'s, goes on to the start on that file, and ends as above (before,
+  `swap_not_reversed` at every `op resume`, no Runtime running). A failed
   post-start check after a start that came ready returns nothing by itself (`post_check_failed`,
   the hold kept), as before. The `install_refusal` word `config_rolled_back` is new; no key or
   location is.
@@ -1316,7 +1320,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     (a connection dropped before its receipt included) stays for `op resume`, which keeps what the
     first run recorded and adds its own run to `resumed`: a refusal recorded, the refused apply's
     end above (`unsupported_change` then names `instance add` again in `next`); none answering,
-    the stopped rule, then done unchecked (its answer's `post_check` is the step's record, with no
+    the stopped rule, then, while the live file is the new one ("The base, looked at again"), done
+    unchecked (its answer's `post_check` is the step's record, with no
     `verified`, and `next` names `up`, then `undo` should the Runtime not come up); the new file
     in use, checked; the old one, applied again. `undo` is refused `change_applied` once the apply
     was sent (answered or not, the operation ended or not) while a Runtime answers; it puts the
@@ -1414,8 +1419,8 @@ restore` ([lab-operations.json](lab-operations.json)).
     before the pause is asked, so `release-hold instance.removing` hands it back as the module's
     own), then the apply sent;
     with no Runtime, a recorded refusal puts the file back (the pause kept, `release-hold` named),
-    else the step is done unchecked (`next` names `up`). `undo` before the apply is sent puts the
-    file back, then hands the pause back, then records the pause step undone; with no Runtime to
+    else, while the live file is the new one, the step is done unchecked (`next` names `up`).
+    `undo` before the apply is sent puts the file back, then hands the pause back, then records the pause step undone; with no Runtime to
     take the hand-back the pause step stays as it was, the answer says the hold stays (`hold`
     `kept: true`, `next` its `release-hold`), and `release-hold instance.removing` once a Runtime
     runs hands it back. It is refused `change_applied` once the apply was sent, answered or not,
@@ -1448,8 +1453,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instructions` and `instructions` its `expected`, `actual` and `dropped` keys, the file applied
     and in place and the command's own hold kept (`next` its `release-hold`), as after a restart. The
     file's value of such a key is in use then: nothing is left to do unless the instruction is wanted
-    again: since 0.12.195 `next` names that too, `config_set`, one `config set` of the dropped keys
-    with the values the instructions had (whoever runs it sets them over the file's).
+    again. Since 0.12.195 the answer has the way back to it beside `next`, never in it, since it is no
+    step of the change: `optional_revert` `{config_set, note}`, `config_set` one `config set` of the
+    dropped keys with the values the instructions had, `note` saying that it is optional and sets
+    those old values over the file's. With no hold to release there is no `next`.
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
@@ -1481,8 +1488,10 @@ restore` ([lab-operations.json](lab-operations.json)).
     operation `config_base_changed` (`path` the live file), so that another hand's change is never
     swapped over. That file stays as it is; a handset's binding file swapped in already is put back;
     the operation's own pauses are handed back (after a close, with no Runtime running, they stay,
-    `next` naming `start` and `release_hold`); nothing is unfinished: `instance add` and `instance
-    remove` run again compose from the file as it is now, and the file of a `config replace` is to be
+    `next` naming `start` and `release_hold`; a close begun and not recorded done, the Runtime still
+    answering, hands them back and names `start`, since that Runtime may go down yet; the watchdog
+    starts none after a formal close, so `up` is a person's to run); nothing is unfinished:
+    `instance add` and `instance remove` run again compose from the file as it is now, and the file of a `config replace` is to be
     made anew from it. A live file that cannot be read says nothing: the operation stays, for `op
     resume`.
     **A file put back by hand.** When the Runtime refuses the apply of one of these three and another
@@ -1491,6 +1500,16 @@ restore` ([lab-operations.json](lab-operations.json)).
     (before, `swap_not_reversed` at every `op resume`), the swap recorded `by_hand`. The candidate went
     with the file it replaced, so no restart follows even for `unsupported_change`; `next` then names
     the command again (`instance_add`, `instance_remove`, `config_replace` of the file given).
+    **With no Runtime running**, `op resume` of one of these three whose apply got no answer reads the
+    live files before it says done: the next start reads what is there. Another hand's configuration
+    in place of the operation's, the one from before put back included, ends it `config_base_changed`
+    (`path` the live file; for a handset whose binding file alone was changed, `bindings_changed`
+    naming that one), nothing unfinished. That file stays; a handset's other file is put back as after
+    a refused apply; a file neither the operation's nor the one from before is named by a related
+    `swap_not_reversed` (`files`). The pause a removal or a change set on its instance waits for the
+    next start, which restores it: `hold` says so (`reason`, `kept: true`), and `next` names `start`,
+    then `release_hold`. Before, it answered done whatever file was there, and said nothing of that
+    pause.
   - **What device drives an instance** (Workflow #479 INST-H, since 0.12.117). `instance device
     <alias> (--handset ios --device-key <key> [--device-group <name>] [--key-salt-env <NAME>] |
     --mumu-index <n> --touch-backend <b> --capture-backend <b>) [--application-id <id>]` changes
@@ -3509,7 +3528,7 @@ table says, and its postconditions are unchanged.
 | `create_state_root` | Workflow #453 S4 (`new`): the state root's folder is there | create it | the folder → `<folder>.rolledback-<ms2>` when the operation made it |
 | `create_vision_root` | Workflow #453 S4 fix round 1 (`new`): `<root>\vision` is there | create it | the folder → `vision.rolledback-<ms2>` |
 | `vision_file` | Workflow #453 S9: `<dst>` holds the pin's SHA-256; a file of before is kept as `<dst>.old-<ms>` | a part that is not the file set aside `.abandoned-<ms>` and written again; finish whichever half is missing | `<dst>` holding the pin → `.rolledback-<ms2>`; `.old-<ms>` → `<dst>`; a part → `.abandoned-<ms2>` |
-| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, done unchecked; the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
+| `apply_change` | Workflow #513 B1-2 (`instance add` without a restart): the Runtime uses the file (`config.selection`), the alias registered and held `instance.added` | fix round 1: the first run's record kept, each later run's added to `resumed`; a refusal recorded: put the file back and end refused; else read the Runtime: none answering, the stopped rule, then done unchecked while the live files are the operation's own, else ended refused ("The base, looked at again"); the file in use, check; else apply again | — before it is sent, after a refusal, or once no Runtime runs (the stopped rule; then the swap is put back); after it is sent while a Runtime answers, refused `change_applied` |
 | `prune` | #503 INST-KEEP (an update that succeeded, its last step): no kept build beyond the limits and no folder set aside (`<commit>.pruning-<ms>`) but those that stay noted, the listing without entries whose folder is gone, no renamed program file of an operation it does not keep (fix round 1: the update's own, those not before it, the live build's operation's and the newest before it stay) but those that stay noted | run again from the disk | — (nothing put back) |
 
 Workflow #479 INST-H: a `stage_file` or `swap_file` step whose `dst`, `part`, `source` or `old`
@@ -3927,8 +3946,11 @@ the fragment registers, names the command.
   code or key is new.
 - **Workflow #513 hot slice 1** (since 0.12.195; "The base, looked at again"): the existing
   `config_base_changed` (`path`) also ends an operation of `instance add`, `instance remove` or a
-  change of one entry before its swap, `op resume`'s run too; `next` has the forms `config_set` and
-  `instance_remove`; no code, location or key is new.
+  change of one entry before its swap, `op resume`'s run too, and, like the existing
+  `bindings_changed` (`path`), an `op resume` that finds no Runtime and another hand's file in place
+  of the operation's; `next` has the form `instance_remove`, and the answer of a change that dropped
+  an instruction the member `optional_revert` (`config_set`, `note`) beside `next`; no code, location
+  or key is new.
 - **#503 INST-DISK** (since 0.12.132; "The state disk before a restart"): `install_refusal`
   `state_disk_low` (`path`, `free_bytes`, `limit_bytes`) and `state_disk_unreadable` (`path`,
   `limit_bytes`, the read's failure as the cause), of `install_update_plan`,

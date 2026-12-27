@@ -397,8 +397,9 @@ pub(crate) fn base_changed(operation: &Operation<'_>) -> Result<Option<Outcome>,
 /// file of an Android handset, which goes in before the configuration, is put back when it was swapped
 /// in (one another hand replaced since stays and is named, [`replaced`]), then the operation's own
 /// pauses are handed back, as [`base_moved`]'s caller does. The refusal and the members of the answer;
-/// a Runtime the operation closed and that does not run has `next` name the start beside the
-/// `release-hold` of the pauses that stay. The other hand's configuration is not touched.
+/// a Runtime the operation closed and that does not run, or (fix round 1) one whose close began and is
+/// not recorded done, has `next` name the start, beside the `release-hold` of the pauses that stay.
+/// The other hand's configuration is not touched.
 pub(crate) fn end_on_changed_base(
     operation: &mut Operation<'_>,
     state_root: &Path,
@@ -422,10 +423,16 @@ pub(crate) fn end_on_changed_base(
         operation.undone(n, Some(put_back_record(by_hand)))?;
         host.after_undone(operation.id(), n)?;
     }
-    let closed = steps
-        .iter()
-        .any(|step| step.kind == StepKind::Close && step.state != StepState::Planned);
-    let down = closed && !matches!(host.runtime().status(state_root), Ok(Some(_)));
+    // Fix round 1: a close begun and not recorded done may have asked the Runtime to stop, which then
+    // still answers while it goes down, so the start is named whatever answers now, as the close
+    // step's own refusal names it (`install start` refuses a Runtime still running).
+    let close = |state: StepState| {
+        steps
+            .iter()
+            .any(|step| step.kind == StepKind::Close && step.state == state)
+    };
+    let down = close(StepState::Started)
+        || (close(StepState::Done) && !matches!(host.runtime().status(state_root), Ok(Some(_))));
     let members = super::deploy::hand_back_own_at(operation, state_root, notes, down)?;
     Ok((refusal, members))
 }
@@ -1110,12 +1117,32 @@ pub(crate) fn put_back_order(steps: &[journal::Step]) -> Vec<usize> {
 /// [`put_back`] keeps the operation's version in its part and fails without one, whatever is run
 /// after it, so its callers ask this first; there is then nothing to put back, and nothing for
 /// [`swap_again`] to swap in. Workflow #513 hot slice 1: of a swap that added a file where there was
-/// none (the first binding file), the version from before is no file there.
+/// none (the first binding file), the version from before is no file there. Fix round 1: the automatic
+/// return of a `config_replace` whose new file did not start asks it too
+/// (`super::deploy::reverse_config`).
 pub(crate) fn back_already(operation: &Operation<'_>, n: usize) -> Result<bool, Outcome> {
     let paths = operation.paths();
     let intent = operation.intent::<SwapIntent>(n)?;
     Ok(!paths.step(&intent.part).exists()
         && file_is(&paths.step(&intent.dst), intent.old_sha256.as_deref()))
+}
+
+/// Workflow #513 hot slice 1 fix round 1: the file of the swap step `n` of `operation` when it is not
+/// the version the operation swapped in: another hand put the one from before back, put another there
+/// or took it away. `None` while it is that version; a file that is there and cannot be read says
+/// neither, the read's failure.
+pub(crate) fn not_in_place(
+    operation: &Operation<'_>,
+    n: usize,
+) -> Result<Option<PathBuf>, Outcome> {
+    let intent = operation.intent::<SwapIntent>(n)?;
+    let dst = operation.paths().step(&intent.dst);
+    match files::sha256_file(&dst) {
+        Ok((actual, _)) if actual == intent.sha256 => Ok(None),
+        Ok(_) => Ok(Some(dst)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Some(dst)),
+        Err(error) => Err(files::os_failure(&dst, &error, IoOp::Read)),
+    }
 }
 
 /// Workflow #513 hot slice 1: the member of a swap step's record, and of the record of the apply it

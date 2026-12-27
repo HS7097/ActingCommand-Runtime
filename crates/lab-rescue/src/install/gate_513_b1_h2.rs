@@ -59,6 +59,9 @@
 // - `b1h2_t15_a_configuration_changed_between_the_two_swaps_has_the_binding_file_put_back`: stopped
 //   with only the binding file swapped, the configuration changed by another hand: `op resume` ends
 //   `config_base_changed`, that configuration left, the binding file put back, nothing applied.
+// - `b1h2_t16_op_resume_with_no_runtime_ends_with_both_files_as_before` (its fix round 1): the apply
+//   with no answer, the Runtime gone, one of the two files put back by hand: `op resume` puts the
+//   other back, ends refused naming the file that hand changed and names the start, never done.
 // The machine is the fake host of `fixture.rs` with its fake Runtime and fake clock: no device, no
 // emulator, no sleep; every root is a temporary folder with neutral files, every key made up.
 
@@ -1735,6 +1738,64 @@ fn b1h2_t15_a_configuration_changed_between_the_two_swaps_has_the_binding_file_p
     );
     assert_eq!(request_words(&host), ["dry run"]);
     assert!(!unfinished(&root));
+}
+
+#[test]
+fn b1h2_t16_op_resume_with_no_runtime_ends_with_both_files_as_before() {
+    let temp = TempDir::new().expect("tempdir");
+    // The kept configuration copied back, or the new binding file, of which there was none before,
+    // taken away.
+    for (label, refusal) in [
+        ("config", "config_base_changed"),
+        ("bindings", "bindings_changed"),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+        let root = running(temp.path(), label, &host, APPLIES);
+        let old = fs::read(root.join(CONFIG)).expect("the configuration");
+        let before = journals(&root);
+        host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied: false },
+        ]);
+        let (line, exit) = add(&host, &root);
+        assert_ne!(exit, 0, "{label}: {line}");
+        assert_both_new(&root, label);
+        let (id, journal) = new_replaces(&root, &before)[0].clone();
+        host.runtime.running.set(false);
+        if label == "config" {
+            let kept = journal["inputs"]["backup"].as_str().expect("the kept file");
+            fs::copy(kept, root.join(CONFIG)).expect("copied back by hand");
+        } else {
+            let file = binding_file(&root).expect("the binding file");
+            fs::rename(&file, file.with_extension("elsewhere")).expect("taken away by hand");
+        }
+
+        let (resumed, exit) = rescue_line(&host, &root, "op resume", json!({"op": id.clone()}));
+        assert_eq!(exit, 1, "{label}: {resumed}");
+        assert_eq!(
+            top_value(&resumed, "install_refusal"),
+            refusal,
+            "{label}: {resumed}"
+        );
+        assert!(
+            refusal_of(&resumed["outcome"], "swap_not_reversed").is_none(),
+            "{label}: {resumed}"
+        );
+        assert_eq!(
+            resumed["next"],
+            json!({"start": ["up"]}),
+            "{label}: {resumed}"
+        );
+        assert_as_before(&root, &old, label);
+        let journal = journal_now(&root, &id);
+        assert_eq!(
+            step_rows(&journal),
+            hot_rows(["done", "done", "undone", "undone", "done"]),
+            "{label}: {journal}"
+        );
+        assert!(!unfinished(&root), "{label}");
+        assert_eq!(request_words(&host), ["dry run", "apply"], "{label}");
+    }
 }
 
 #[test]

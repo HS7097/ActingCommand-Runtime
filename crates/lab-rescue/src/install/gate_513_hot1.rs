@@ -19,12 +19,23 @@
 // - `hot1_t4_a_change_while_the_command_runs_is_not_swapped_over`: another hand's change after the hold
 //   is seen in the first run too;
 // - `hot1_t5_an_addition_that_restarts_is_stopped_the_same_way`: on the restart path, before the close
-//   (nothing closed, every pause handed back) and after it (the start and the release named);
-// - `hot1_t6_a_dropped_instruction_names_its_config_set`: applied in place and with the instance held.
+//   (nothing closed, every pause handed back), while the close it began is not recorded done and the
+//   Runtime still answers (fix round 1: the start named), and after it (the start and the release
+//   named);
+// - `hot1_t6_a_dropped_instruction_names_its_config_set`: applied in place and with the instance held;
+//   fix round 1: beside `next`, in a member that says it is optional.
+// Fix round 1:
+// - `hot1_t7_a_file_a_person_put_back_lets_the_return_start_the_runtime`: an addition and a replaced
+//   configuration on the restart path whose new file does not start, a person copying the kept file
+//   back before the automatic return does, while the command runs or once it stopped: the return goes
+//   on to its start on that file; a start that ends too names the start and the release;
+// - `hot1_t8_op_resume_with_no_runtime_reads_the_live_file`: each kind's apply with no answer, the
+//   Runtime gone, the kept file copied back or another configuration written: `op resume` never says
+//   done, leaves that file, names the start and the release of the pause that waits for it.
 // No device, no emulator, no sleep; every root is a temporary folder with neutral files.
 
 use super::files;
-use super::fixture::{FakeChange, FakeHost, Skip, tree, word, write_json};
+use super::fixture::{FakeChange, FakeHost, FakeStart, Skip, tree, word, write_json};
 use super::gate_513_b1_3b::{
     APPLIES, ID_A, ID_B, OTHER, TARGET, config_of, file_hash, journal_of, journals, link_of,
     new_journals, remove, request_words, rescue_line, running, step_kinds, step_of, top_code,
@@ -49,6 +60,9 @@ const BEFORE: [u64; 2] = [12, 20];
 /// A member the Runtime takes in place, and one it takes only while the instance is quiet.
 const IN_PLACE: &[&str] = &["idle"];
 const QUIET: &[&str] = &["startup_package"];
+/// The step of the restart path that starts the new file: after the pause, the close, the stage and
+/// the swap.
+const NEW_START: usize = 5;
 
 /// What the tests ask of the running Runtime without a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -510,15 +524,15 @@ fn hot1_t4_a_change_while_the_command_runs_is_not_swapped_over() {
 #[test]
 fn hot1_t5_an_addition_that_restarts_is_stopped_the_same_way() {
     let temp = TempDir::new().expect("tempdir");
-    // Stopped after the pause, and after the close.
-    for (label, stop) in [("paused", 1), ("closed", 2)] {
+    // Stopped after the pause, in the close, and after the close.
+    for (label, stop) in [("paused", 1), ("closing", 1), ("closed", 2)] {
         let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
         let root = production(temp.path(), label, &host, BEFORE);
         let before = journals(&root);
         host.crash_after.set(Some(stop));
         let (line, exit) = add(&host, &root);
         assert_ne!(exit, 0, "{label}: {line}");
-        let (id, journal) = the_operation(&root, &before);
+        let (id, mut journal) = the_operation(&root, &before);
         assert_eq!(
             step_kinds(&journal)[..3],
             [
@@ -528,6 +542,18 @@ fn hot1_t5_an_addition_that_restarts_is_stopped_the_same_way() {
             ],
             "{label}: {journal}"
         );
+        if label == "closing" {
+            // What a command that ended while its close waited leaves: the close begun, the Runtime
+            // asked to stop and still answering.
+            journal["steps"][1]["state"] = json!("started");
+            write_json(
+                &root
+                    .join("install")
+                    .join("operations")
+                    .join(format!("{id}.json")),
+                &journal,
+            );
+        }
         let asked = request_words(&host).len();
         let theirs = change_by_hand(&root);
 
@@ -549,10 +575,17 @@ fn hot1_t5_an_addition_that_restarts_is_stopped_the_same_way() {
             "{label}: {since:?}"
         );
         if stop == 1 {
-            // The Runtime was never closed: every pause of the hold handed back.
+            // The Runtime answers: every pause of the hold handed back. One asked to stop may go
+            // down yet: the start is named.
             assert!(host.runtime.running.get(), "{label}");
             assert_nothing_paused(&host, label);
             assert_eq!(line["hold"]["kept"], json!(false), "{label}: {line}");
+            let next = if label == "closing" {
+                json!({"start": ["up"]})
+            } else {
+                Value::Null
+            };
+            assert_eq!(line["next"], next, "{label}: {line}");
         } else {
             // It was: the answer names the start, and the release of the pauses that wait for it.
             assert!(!host.runtime.running.get(), "{label}");
@@ -614,17 +647,212 @@ fn hot1_t6_a_dropped_instruction_names_its_config_set() {
                 .iter()
                 .map(|(key, value)| json!(format!("{key}={value}"))),
         );
-        assert_eq!(
-            line["next"]["config_set"],
-            Value::Array(words),
+        let revert = &line["optional_revert"];
+        assert_eq!(revert["config_set"], Value::Array(words), "{label}: {line}");
+        assert!(
+            revert["note"]
+                .as_str()
+                .is_some_and(|note| note.starts_with("optional")),
             "{label}: {line}"
         );
-        // Beside the release of the hold that stays, when there is one.
-        assert_eq!(
-            line["next"].get("release_hold").is_some(),
-            members == QUIET,
-            "{label}: {line}"
-        );
+        // `next` names only what is left to do: the release of the hold that stays, or nothing.
+        if members == QUIET {
+            assert!(line["next"]["release_hold"].is_array(), "{label}: {line}");
+            assert!(line["next"].get("config_set").is_none(), "{label}: {line}");
+        } else {
+            assert!(line.get("next").is_none(), "{label}: {line}");
+        }
         assert!(!unfinished(&root), "{label}");
+    }
+}
+
+#[test]
+fn hot1_t7_a_file_a_person_put_back_lets_the_return_start_the_runtime() {
+    let temp = TempDir::new().expect("tempdir");
+    for asked in [Asked::Add, Asked::Change] {
+        // Put back while the command runs; once it stopped there; and with the return's own start
+        // ending too (each start is tried twice).
+        for (case, exits) in [("running", 2), ("stopped", 2), ("ends-too", 4)] {
+            let label = format!("{asked:?}-{case}");
+            let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+            let root = production(temp.path(), &label, &host, BEFORE);
+            let old = bytes_of(&root);
+            let before = journals(&root);
+            for _ in 0..exits {
+                host.runtime
+                    .starts
+                    .borrow_mut()
+                    .push_back(FakeStart::Exits { code: 3 });
+            }
+            if case == "stopped" {
+                host.crash_after.set(Some(NEW_START));
+            } else {
+                let watched = root.clone();
+                *host.on_step.borrow_mut() = Some(Box::new(move |n| {
+                    if n == NEW_START {
+                        let (_, journal) = journals(&watched).pop().expect("the journal");
+                        put_back_by_hand(&watched, &journal);
+                    }
+                }));
+            }
+            let (mut line, mut exit) = asked.ask(&host, temp.path(), &root);
+            host.on_step.replace(None);
+            let (id, journal) = the_operation(&root, &before);
+            if case == "stopped" {
+                assert_ne!(exit, 0, "{label}: {line}");
+                assert!(!host.runtime.running.get(), "{label}");
+                assert_eq!(
+                    line["next"],
+                    json!({"resume": ["op", "resume", id]}),
+                    "{label}: {line}"
+                );
+                put_back_by_hand(&root, &journal);
+                (line, exit) = resume(&host, &root, &id);
+            }
+
+            // The put-back is that hand's; the return went on to its start, nothing under way.
+            assert_eq!(exit, 1, "{label}: {line}");
+            assert!(
+                !names_refusal(&line, "swap_not_reversed"),
+                "{label}: {line}"
+            );
+            assert_eq!(bytes_of(&root), old, "{label}");
+            assert!(!unfinished(&root), "{label}");
+            assert_eq!(
+                line["rollback"]["config_restored"],
+                json!(true),
+                "{label}: {line}"
+            );
+            let journal = journal_of(&root, &id);
+            let swap = step_of(&journal, "swap_file");
+            assert_eq!(swap["state"], "undone", "{label}: {journal}");
+            assert_eq!(
+                swap["evidence"],
+                json!({"kept": [], "put_back": true, "by_hand": true}),
+                "{label}: {journal}"
+            );
+            if case == "ends-too" {
+                assert_eq!(
+                    top_value(&line, "install_refusal"),
+                    "runtime_start_failed",
+                    "{label}: {line}"
+                );
+                assert!(!host.runtime.running.get(), "{label}");
+                assert_eq!(line["hold"]["kept"], json!(true), "{label}: {line}");
+                assert_eq!(line["next"]["start"], json!(["up"]), "{label}: {line}");
+                assert_eq!(
+                    line["next"]["release_hold"],
+                    json!(["release-hold", journal["inputs"]["hold"]]),
+                    "{label}: {line}"
+                );
+            } else {
+                assert_eq!(
+                    top_value(&line, "install_refusal"),
+                    "config_rolled_back",
+                    "{label}: {line}"
+                );
+                assert!(host.runtime.running.get(), "{label}");
+                assert_nothing_paused(&host, &label);
+                assert!(line.get("next").is_none(), "{label}: {line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hot1_t8_op_resume_with_no_runtime_reads_the_live_file() {
+    let temp = TempDir::new().expect("tempdir");
+    for asked in ALL {
+        // The kept file copied back, or another configuration written over the operation's.
+        for put_back in [true, false] {
+            let label = format!("{asked:?}-{put_back}");
+            let host = FakeHost::new(&temp.path().join(format!("work-{label}")));
+            let root = production(temp.path(), &label, &host, APPLIES);
+            let before = journals(&root);
+            host.runtime
+                .changes
+                .borrow_mut()
+                .extend([asked.judged(), FakeChange::Lost { applied: false }]);
+            let old = bytes_of(&root);
+            let (line, exit) = asked.ask(&host, temp.path(), &root);
+            assert_ne!(exit, 0, "{label}: {line}");
+            let (id, journal) = the_operation(&root, &before);
+            host.runtime.running.set(false);
+            let left = if put_back {
+                put_back_by_hand(&root, &journal);
+                old
+            } else {
+                change_by_hand(&root)
+            };
+            let requests = request_words(&host);
+
+            // Not done: refused naming the file, which stays as that hand left it.
+            let (line, exit) = resume(&host, &root, &id);
+            assert_eq!(exit, 1, "{label}: {line}");
+            assert_eq!(
+                top_value(&line, "install_refusal"),
+                "config_base_changed",
+                "{label}: {line}"
+            );
+            assert!(
+                top_value(&line, "path")
+                    .as_str()
+                    .is_some_and(|path| path.ends_with(CONFIG)),
+                "{label}: {line}"
+            );
+            assert_eq!(
+                names_refusal(&line, "swap_not_reversed"),
+                !put_back,
+                "{label}: {line}"
+            );
+            assert_eq!(bytes_of(&root), left, "{label}");
+            assert!(!unfinished(&root), "{label}");
+            assert_eq!(request_words(&host), requests, "{label}");
+            let ended = journal_of(&root, &id);
+            let applied = step_of(&ended, "apply_change");
+            assert_eq!(applied["state"], "done", "{label}: {ended}");
+            assert_eq!(
+                applied["evidence"]["put_back"],
+                json!(put_back),
+                "{label}: {ended}"
+            );
+            assert_eq!(
+                applied["evidence"].get("by_hand").is_some(),
+                put_back,
+                "{label}: {ended}"
+            );
+
+            // The start, and the release of the one pause the operation set, which waits for it.
+            let reason = &journal["inputs"]["hold"];
+            let mut next = json!({"start": ["up"]});
+            if asked.holds() {
+                assert_eq!(line["hold"]["reason"], *reason, "{label}: {line}");
+                assert_eq!(line["hold"]["kept"], json!(true), "{label}: {line}");
+                next["release_hold"] = json!(["release-hold", reason]);
+            } else {
+                assert!(line.get("hold").is_none(), "{label}: {line}");
+            }
+            assert_eq!(line["next"], next, "{label}: {line}");
+
+            // A Runtime started again restores that pause; the release named hands it back.
+            host.runtime.restart_restored();
+            if asked.holds() {
+                assert_eq!(
+                    host.runtime.pause_of(TARGET).as_deref(),
+                    reason.as_str(),
+                    "{label}"
+                );
+                let (released, exit) =
+                    rescue_line(&host, &root, "release-hold", json!({"reason": reason}));
+                assert_eq!(exit, 0, "{label}: {released}");
+                assert_nothing_paused(&host, &label);
+            } else {
+                // Nothing of the addition took effect: its undo is not refused while that Runtime
+                // runs, and leaves the file.
+                let (undone, exit) = rescue_line(&host, &root, "undo", json!({"op": id}));
+                assert_eq!(exit, 0, "{label}: {undone}");
+                assert_eq!(bytes_of(&root), left, "{label}");
+            }
+        }
     }
 }

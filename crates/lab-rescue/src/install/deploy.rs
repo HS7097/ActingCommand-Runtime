@@ -1657,7 +1657,11 @@ fn reverse_files(
 /// it aside (`.abandoned-<ms2>`, kept), and the rollback record's `reversed_at_unix_ms`. A swap
 /// that cannot be put back fails the step there (`swap_not_reversed` with `files`, the cause of
 /// `install_operation_interrupted`): nothing more is put back or started, the hold stays, and `op
-/// resume` goes on from that swap.
+/// resume` goes on from that swap. Workflow #513 hot slice 1 fix round 1: a file from before that
+/// another hand put back already ([`super::config_swap::back_already`], as a person does whose Runtime
+/// does not come up) is the put-back, its swap recorded undone [`super::config_swap::BY_HAND`], and the
+/// return goes on to its start; before, the operation's own version, gone with the file that hand
+/// replaced, failed the step at every `op resume`, no Runtime running.
 fn reverse_config(
     operation: &mut Operation<'_>,
     n: usize,
@@ -1675,8 +1679,13 @@ fn reverse_config(
     let steps = operation.journal().steps.clone();
     let mut put_back = Vec::new();
     for swap in super::config_swap::put_back_order(&steps) {
-        super::config_swap::put_back(operation, swap)?;
-        operation.undone(swap, Some(json!({"kept": [], "put_back": true})))?;
+        let mut record = json!({"kept": [], "put_back": true});
+        if super::config_swap::back_already(operation, swap)? {
+            record[super::config_swap::BY_HAND] = Value::Bool(true);
+        } else {
+            super::config_swap::put_back(operation, swap)?;
+        }
+        operation.undone(swap, Some(record))?;
         put_back.push(steps[swap - 1].target.clone());
     }
     let ms2 = operation.host().now_unix_ms();
