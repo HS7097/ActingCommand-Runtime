@@ -143,7 +143,7 @@ Workflow #501 S2's row (since 0.12.165, `actingd-config` revision 49): the top-l
 `external_runners` (object, default `none`, not settable: read at the assembly of a file, a
 start's or, Workflow #501 E1, an applied one's; "External runners" below), reported in `config.parameters.top_level` only for a file that names it; the
 members of a runner, its optional `probe` and (fix round 1 of Workflow #501 S4, revision 49 still)
-`handshake_ms` among them, and (External runners E3, revision 67) `label` and `describe`, are no rows of their own, and the defaults of those it may leave out
+`handshake_ms` among them, and (External runners E3, revision 67) `label` and `describe` and (External runners R1, revision 71) `kind`, `home` and `instance`, are no rows of their own, and the defaults of those it may leave out
 are the section's, not the defaults file's.
 The diagnostic JSON reclamation's row (`actingd-config` revision 50): the top-level
 `frame_retention_diagnostic_max_age_days` (integer `1..=3650`, default `none`, settable, read at
@@ -3208,6 +3208,8 @@ and is served by the run itself, a capture at most every `capture_interval_ms`.
 
 ```json
 {"external_runners": {"<runner id>": {
+  "kind": "<what a package's external step names, optional>",
+  "home": "<absolute path of the program's own folder>", "instance": "<an application's alias>",
   "program": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>",
   "files": [{"path": "<absolute path>", "sha256": "<64 lowercase hex digits, optional>"}],
   "args": ["<fixed leading argument>"], "max_ms": 600000, "handshake_ms": 30000,
@@ -3280,6 +3282,32 @@ hand all the same.
   is 200 to 10000, by default 1000 (a capture asked sooner is answered once it has passed; a
   `lent` program takes no frame through the Runtime, so its value decides nothing there). No
   member names a working directory: the Runtime fixes it below the state root, one per runner.
+- **One copy, one application** (External runners R1, since 0.12.194, `actingd-config` 71; the
+  owner's direction of 12-27). An external program is only ever attached to a configured application,
+  and one copy of it to one at most: such a program does not run twice from one folder, so a second
+  application takes a second copy in another folder. Three optional members say so:
+  - `kind`, what a package's external step names, of an identifier's form; the runner's own
+    identifier when left out.
+  - `home`, the program's own folder, which is the copy: an absolute path on a drive of this machine
+    without `..`; a network path is none.
+  - `instance`, the alias of the application the runner is attached to. Left out, it is attached to
+    none, as every entry written before this revision is; nothing is refused over it, and a start
+    (one line of its log) and check-config (a `note`) name each such runner,
+    `external_runner_not_attached`. An application's side of it is read from here and kept nowhere
+    else: what an application may use is every runner that names it, none by default.
+  - `{home}` in an argument of `args` is given to the program as `home`, as it is written there
+    (without a `home` an argument stays as written). A runner with an `instance` has a `home`, and
+    either its `program` lies in it or an argument holds `{home}`: the folder compared is then the
+    folder the program is told.
+  - Two runners are one copy when the `home` of one is the other's or lies in it, or the `program` or
+    a file of one lies in the other's `home`: the section is refused, attached or not and whatever
+    their identifiers and kinds, so to attach a copy that is registered already, its own entry is
+    changed. Several may start one `program` that lies in no `home`. The paths are compared by their
+    letters: case, `/` and `\`, a doubled or trailing separator, a `.` and a leading `\\?\` make no
+    difference. One application has one runner of a `kind` at most.
+  - What the disk says comes after and refuses nothing, as with the files below: with every link
+    resolved, two runners that are one copy are both set aside, and so is one whose `home` is no
+    folder now or cannot be resolved ("The files" below).
 - **The probe.** `probe`, optional, says what the host keeps of what the program reports during
   one external step and the most one step keeps; each of its three members is optional and takes
   its default when left out, and a runner without `probe` takes all three: `level` `off`
@@ -3306,10 +3334,17 @@ hand all the same.
   `probe_level_unknown`; (External runners E3) a `label` that is not one line of its length
   `label_invalid`, a `describe.name` or `describe.version` that is no JSON pointer to a member
   `pointer_invalid`, and a `describe.file` the runner does not register
-  `describe_file_unregistered`. Each also names the runner (`external_runner`) and, for a mistake of its
+  `describe_file_unregistered`; (External runners R1) a `kind` outside an identifier's form
+  `runner_id_invalid`, a `home` that is none `path_not_absolute`, an `instance` without a `home` or
+  with one that neither holds the program nor is named by an argument `required_missing`, an
+  `instance` no application of the file has `instance_unknown` (`alias` what it names), two runners
+  that are one copy `runner_home_shared` and two of one `kind` on one application
+  `runner_kind_repeated`, each of the last two naming the later runner in identifier order, the
+  earlier one's entry (`keys`) and the application that one is attached to (`alias`, when it is).
+  Each also names the runner (`external_runner`) and, for a mistake of its
   `program` or of an entry of `files`, the file by its place (`external_runner_file`: 0 the
-  program, n the n-th entry of `files`), never its path; `runner_id_invalid`, whose identifier is
-  itself the mistake, and a section of another JSON type name no runner.
+  program, n the n-th entry of `files`), never its path; an entry's own identifier outside its form
+  (`runner_id_invalid`), itself the mistake, and a section of another JSON type name no runner.
 - **The files.** A start and check-config then look at each runner's program and files, in
   identifier order: what is at the place first, then the file opened for reading (on Windows
   sharing it for reading only) and the SHA-256 of each that has one written compared with it. A
@@ -3328,6 +3363,10 @@ hand all the same.
   that is not there, [actingd-check-config.md](actingd-check-config.md)). That row is what the
   start, or (Workflow #501 E1) the latest apply of a file, found; nothing reads it to hold a run
   back, and a change of an instance is not refused because it would turn on or off meanwhile.
+  External runners R1: a runner whose folder does not hold on the disk is set aside the same way,
+  over that and not over a file, with `state` `home_shared` (`keys` the entries of the others; each
+  of them is set aside too) or `home_unresolved` (no folder is there, or the operating system does
+  not resolve it, its failure the `caused_by`); `external_runner_file` is then 0 and names no file.
   External runners E2: the state of every file now, not only the first, is the Lab's
   `external-runner check` ([install-cli.md](install-cli.md), "The external runners of a
   configuration").
@@ -3355,7 +3394,10 @@ hand all the same.
   (External runners E3, `actingd-config` 67) refuses a runner that names `label` or `describe`, and
   with it, as with each of these, the whole file: it does not start (`config_value_invalid`,
   `member_unknown`), where a runner whose files do not pass is only set aside. Take both members out
-  of every runner before going back below it (an update from a declaration without them does).
+  of every runner before going back below it (an update from a declaration without them does). A
+  Runtime before 0.12.194 (External runners R1, `actingd-config` 71) refuses the whole file the same
+  way for a runner that names `kind`, `home` or `instance`: take the three out, and write the folder
+  itself where an argument says `{home}`, before going back below it.
 
 ## Facts
 
@@ -3662,7 +3704,8 @@ so the code moved here; SR-1 emits it at start and in `check-config`), `perf_con
 (Workflow #385 P-c; domain `perf_`), `agent_wake_config_invalid` (Workflow #432 AGT-1a; domain
 `agent_`), and (fix round 2, a warning) `external_runner_unavailable` (Workflow #501 S2, since
 0.12.165; domain `external_runner_`, shared with the contract; values `external_runner`,
-`external_runner_file`, `state`). The recheck's `external_runner_unknown` and
+`external_runner_file`, `state` and, External runners R1, `keys`) and (External runners R1, info,
+since 0.12.194) `external_runner_not_attached` (value `external_runner`). The recheck's `external_runner_unknown` and
 `external_runner_hash_mismatch` (same values) are the contract's shared codes, which a run's
 external step also emits ([linear-steps.md](linear-steps.md), "External steps"). Owner
 `runtime-host`:

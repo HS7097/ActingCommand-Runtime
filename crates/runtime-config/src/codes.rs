@@ -54,8 +54,13 @@ actingcommand_contract::outcome_codes! {
         /// an external runner's program or one of its files missing, unreadable or of another
         /// SHA-256 than the one the section writes for it, and set the runner aside as
         /// unavailable (keys `external_runner`, `external_runner_file`, `state`); the Runtime
-        /// starts all the same.
+        /// starts all the same. External runners R1: or found the folder of the program no folder,
+        /// or the same copy as another runner's on the disk (`keys`), `external_runner_file` 0.
         ExternalRunnerUnavailable => "external_runner_unavailable": warning / none,
+        /// Info (External runners R1, since 0.12.194). A start or check-config read an external
+        /// runner whose entry names no application (key `external_runner`): it is attached to none.
+        /// Nothing is refused.
+        ExternalRunnerNotAttached => "external_runner_not_attached": info / none,
         /// Warning (the console's live view, S6, since 0.12.190). An entry (`alias`) of the list
         /// `config_key` (`live_view.display_stream.instances`) does nothing: no application has
         /// that alias, or its application is on no emulator (`config_value_problem`). Nothing is
@@ -99,12 +104,15 @@ actingcommand_contract::outcome_vocabulary! {
         ClaimTtlOutOfRange => "claim_ttl_out_of_range",
         /// Workflow #432 AGT-1a: the `agent_wake` section leaves out one of its keys; it is whole
         /// or absent. Workflow #501 S2: an external runner, or an entry of its `files`, leaves out
-        /// a member it requires.
+        /// a member it requires. External runners R1: one that names an `instance` has no `home`, or
+        /// its program does not lie in it and no argument names it (`{home}`).
         RequiredMissing => "required_missing",
         /// A rule's kind outside the section's closed list.
         KindUnknown => "kind_unknown",
         /// A rule's `instances` that is neither `*` nor a list of configured aliases. A note,
         /// never a refusal: an entry of `live_view.display_stream.instances` no application has.
+        /// External runners R1: an external runner's `instance` no application of the configuration
+        /// has.
         InstanceUnknown => "instance_unknown",
         /// A daily cap above the budget, or the budget above the rows `host.agent_wake` keeps.
         CapsExceed => "caps_exceed",
@@ -135,10 +143,11 @@ actingcommand_contract::outcome_vocabulary! {
         /// A note, never a refusal: a program a registered channel names is not there.
         ChannelProgramMissing => "channel_program_missing",
         /// Workflow #501 S2: an `external_runners` identifier that is not 1 to 32 bytes of `a-z`,
-        /// `0-9` and `_`.
+        /// `0-9` and `_`; External runners R1: or an external runner's `kind` that is not.
         RunnerIdInvalid => "runner_id_invalid",
         /// An external runner's `program`, a `path` of its `files` or (External runners E3) its
-        /// `describe.file`, that is not absolute.
+        /// `describe.file`, that is not absolute; External runners R1: or its `home`, that is not an
+        /// absolute path on a drive of this machine without `..`.
         PathNotAbsolute => "path_not_absolute",
         /// An external runner's or one of its files' `sha256`, written, that is not 64 lowercase
         /// hexadecimal digits (one left out is no mistake).
@@ -161,6 +170,13 @@ actingcommand_contract::outcome_vocabulary! {
         /// External runners E3: an external runner's `describe.file` that is neither its `program`
         /// nor one of its `files`.
         DescribeFileUnregistered => "describe_file_unregistered",
+        /// External runners R1 (since 0.12.194): two external runners are one copy of a program: the
+        /// `home` of one is the other's or lies in it, or the program or a file of one lies in the
+        /// other's `home`.
+        RunnerHomeShared => "runner_home_shared",
+        /// External runners R1 (since 0.12.194): two external runners of one `kind` name one
+        /// application.
+        RunnerKindRepeated => "runner_kind_repeated",
         /// Workflow #526 standby (since 0.12.192): the package an instruction names in
         /// `idle.standby_package` may not be that instance's standby package; the host's refusal
         /// names the rule (`standby_problem`).

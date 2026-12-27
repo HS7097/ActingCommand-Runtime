@@ -157,6 +157,11 @@ crate::outcome_vocabulary! {
         Missing => "missing",
         Sha256Mismatch => "sha256_mismatch",
         Unreadable => "unreadable",
+        /// External runners R1: an external runner's own folder (`home`), which is no file, leads to
+        /// the same place on the disk as another runner's.
+        HomeShared => "home_shared",
+        /// External runners R1: that folder is not there, or cannot be resolved.
+        HomeUnresolved => "home_unresolved",
     }
 }
 

@@ -6,8 +6,9 @@
 //! the SHA-256 of each.
 //!
 //! - **The key.** One top-level key, [`EXTERNAL_RUNNERS`]: an object of runner identifiers (1 to
-//!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{program, sha256?, files?,
-//!   args?, max_ms, handshake_ms?, device_access, capture_interval_ms?, probe?, label?, describe?}`,
+//!   [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and `_`), each `{kind?, home?, instance?,
+//!   program, sha256?, files?, args?, max_ms, handshake_ms?, device_access, capture_interval_ms?,
+//!   probe?, label?, describe?}`,
 //!   an entry of `files` `{path, sha256?}` (Workflow #501 S4 fix round 1: `handshake_ms`, how long the host
 //!   waits for the program's reply to its greeting, 1000 to 600000, by default 30000; Workflow
 //!   #501 P2: `device_access` `lent` or `proxy`, and `capture_interval_ms`, the shortest time
@@ -25,6 +26,21 @@
 //!   ([`RunnerDescription`]), where the program's own name and version are read: one of the
 //!   runner's files, of JSON, and two JSON pointers into it. The Runtime checks their shape, keeps
 //!   them with the entry and reads neither for a run; the Lab shows them.
+//! - **One copy, one application** (External runners R1, `actingd-config` revision 71; the owner's
+//!   direction of 12-27: an external program is only ever attached to a configured application, and
+//!   one copy of it to one at most). `kind` is what a package's external step names, of an
+//!   identifier's form, by default the entry's own identifier; `home` the program's own folder,
+//!   which is the copy; `instance` the alias of the application the entry is attached to, none when
+//!   left out ([`ExternalRunners::unattached`]: an entry of before revision 71 is read so, and the
+//!   assembly notes it, `external_runner_not_attached`). An attached entry has a `home`, and its
+//!   `program` lies in it or an argument of `args` holds [`HOME_PLACEHOLDER`], which a start of the
+//!   program is given as the entry's `home` ([`ExternalRunner::filled_args`]), so that the folder
+//!   compared and the folder the program is told are one text. Two entries whose `home` is one
+//!   folder or lies in the other's, or one of which registers a program or a file in the other's
+//!   `home`, are one copy registered twice, and one application has one entry of a `kind` at most:
+//!   each refuses the section. How two folders are compared is `crate::runner_home`'s. An
+//!   application's side of it is read from here and stored nowhere else:
+//!   [`ExternalRunners::attached_to`], [`ExternalRunners::attached`].
 //! - **The probe.** `probe` `{level?, max_events?, max_bytes?}` ([`RunnerProbe`]) says what the
 //!   host keeps of what the program reports during one external step and the most one step keeps:
 //!   `level` `off`, `events` or `frames` (the events and the images), by default `events`;
@@ -48,9 +64,18 @@
 //!   `describe.name` or `.version` that is no JSON pointer `pointer_invalid`, and a
 //!   `describe.file` that is neither the runner's program nor one of its `files`
 //!   `describe_file_unregistered`. A member `probe` does not take is `member_unknown`, as one a runner
-//!   or a file does not take. Every refusal but `runner_id_invalid` (whose identifier no token can
-//!   carry) and one of the whole section's type names the runner (`external_runner`) and, for a
-//!   mistake of its program or of an entry of `files`, the file by its place
+//!   or a file does not take. External runners R1: a `kind` outside an identifier's form
+//!   `runner_id_invalid`; a `home` that is no absolute path on a drive of this machine without `..`
+//!   `path_not_absolute`; an `instance` without `home`, or whose `home` neither holds the program
+//!   nor is named by an argument, `required_missing`; an `instance` no application of the
+//!   configuration has `instance_unknown` ([`ExternalRunners::refuse_unknown_instances`], which only
+//!   the assembly can ask; `alias` what the entry names, when an alias can be that text); one copy
+//!   registered twice `runner_home_shared` and one kind twice on one application
+//!   `runner_kind_repeated`, each naming the later of the two entries in identifier order, the
+//!   earlier by its key (`keys`) and the application that one is attached to (`alias`, when it is).
+//!   Every refusal but that of an entry's own identifier (`runner_id_invalid`, whose identifier no
+//!   token can carry) and one of the whole section's type names the runner (`external_runner`) and,
+//!   for a mistake of its program or of an entry of `files`, the file by its place
 //!   (`external_runner_file`), never by its path.
 //! - **The files.** [`ExternalRunners::unavailable`] (actingd's assembly: a start and
 //!   check-config) and [`ExternalRunners::recheck`] (the host, before each start of a program)
@@ -70,6 +95,16 @@
 //!   with
 //!   every file still open, so that none can be written, renamed or deleted until the caller drops
 //!   it (once the program has started).
+//! - **The folders on the disk** (External runners R1, [`ExternalRunners::home_problems`]). The
+//!   section's own rule reads no disk, and what the disk says may change after the section was
+//!   written: a folder is replaced by a link to another one. So the assembly compares the folders
+//!   again as the operating system resolves them, and refuses nothing over it: two entries that are
+//!   one copy there are both set aside (`home_shared`, each naming the other by its key, `keys`),
+//!   and so is one whose `home` is no folder now or cannot be resolved (`home_unresolved`, the
+//!   operating system's failure as the cause), since nothing then says whose copy it is. Each is
+//!   `external_runner_unavailable` as a file that does not pass is, before it when both are so, with
+//!   `external_runner_file` 0 though the finding is of the folder: the two words say it is. A
+//!   section without a `home` is compared with nothing and read as before.
 //!
 //! External runners E2: [`ExternalRunner::failing_files`] reads the same files the same way for a
 //! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
@@ -79,15 +114,17 @@
 //! of a run whose package has an external step, and again before each start of its program.
 
 use crate::codes::{ConfigCode, ConfigValueProblem};
-use crate::effective::ConfigFailure;
+use crate::effective::{ConfigFailure, RunnerAtFault};
+use crate::runner_home::{self, Place};
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
 };
-use actingcommand_contract::FactScalar;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::outcome::{Code, FileState, IoOp, Outcome};
+use actingcommand_contract::{FactScalar, validate_instance_alias};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -106,12 +143,20 @@ pub const DEVICE_ACCESS_LENT: &str = "lent";
 /// every frame and sends every input it asks for, through its own capture and input.
 pub const DEVICE_ACCESS_PROXY: &str = "proxy";
 
+/// External runners R1: what stands in an argument of `args` for the entry's own `home`.
+pub const HOME_PLACEHOLDER: &str = "{home}";
+
 /// External runners E3: the longest `label`, in bytes. Schema.
 pub const MAX_RUNNER_LABEL_BYTES: usize = 128;
 /// External runners E3: the longest JSON pointer of `describe`, in bytes. Schema.
 const MAX_POINTER_BYTES: usize = 256;
 
 /// The members of one runner.
+/// External runners R1: what a package names it by, the program's own folder, and the application
+/// it is attached to.
+const KIND: &str = "kind";
+const HOME: &str = "home";
+const INSTANCE: &str = "instance";
 const PROGRAM: &str = "program";
 const SHA256: &str = "sha256";
 const FILES: &str = "files";
@@ -126,7 +171,10 @@ const CAPTURE_INTERVAL_MS: &str = "capture_interval_ms";
 /// External runners E3: what a person is shown.
 const LABEL: &str = "label";
 const DESCRIBE: &str = "describe";
-const RUNNER_MEMBERS: [&str; 11] = [
+const RUNNER_MEMBERS: [&str; 14] = [
+    KIND,
+    HOME,
+    INSTANCE,
     PROGRAM,
     SHA256,
     FILES,
@@ -205,7 +253,9 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 // `member_unknown`); a file that names neither keeps its revision. Interface anchor
 // `actingd-config` revision 67 (External runners E3): a runner's members `label` and `describe`,
 // which a Runtime before it refuses (`member_unknown`); a file that names neither keeps its
-// revision.
+// revision. Interface anchor `actingd-config` revision 71 (External runners R1): a runner's members
+// `kind`, `home` and `instance`, which a Runtime before it refuses the same way; a file that names
+// none keeps its revision and is read as before, its runners attached to no application.
 pub(crate) static ROWS: &[KeyRow] = &[KeyRow {
     name: KeyName::Exact(EXTERNAL_RUNNERS),
     file_path: FilePath::Key,
@@ -358,13 +408,23 @@ pub struct RunnerDescription {
 /// One external runner as the section declares it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalRunner {
-    /// Its identifier, the member name a package's external step names it by.
+    /// Its identifier, the member name of its entry.
     pub id: String,
+    /// External runners R1: what a package's external step names (`kind`), the identifier when left
+    /// out, so an entry that writes it at that default is the same entry.
+    pub kind: String,
+    /// External runners R1: the program's own folder, as written, when written: one copy of the
+    /// program is one `home`. An entry with an `instance` has it.
+    pub home: Option<PathBuf>,
+    /// External runners R1: the alias of the application it is attached to; `None` for one attached
+    /// to no application.
+    pub instance: Option<String>,
     /// The executable.
     pub program: RunnerFile,
     /// The files it reads as code or configuration, in the file's order; may be empty.
     pub files: Vec<RunnerFile>,
-    /// The fixed arguments put before the ones a package gives, in order; may be empty.
+    /// The fixed arguments put before the ones a package gives, in order, as written; may be empty.
+    /// A start of the program takes [`ExternalRunner::filled_args`].
     pub args: Vec<String>,
     /// The longest one run may take on this machine, in milliseconds.
     pub max_ms: u64,
@@ -419,7 +479,7 @@ impl VerifiedRunner {
         &self.program
     }
 
-    /// The fixed leading arguments, in order.
+    /// The fixed leading arguments, in order; External runners R1: `{home}` in them filled.
     pub fn args(&self) -> &[String] {
         &self.args
     }
@@ -468,6 +528,8 @@ pub struct RunnerRefusal {
     runner: String,
     file: Option<(usize, FileState)>,
     os_cause: Option<Outcome>,
+    /// External runners R1: the runners that are the same copy (`home_shared`), by identifier.
+    same_copy: Vec<String>,
 }
 
 impl RunnerRefusal {
@@ -477,6 +539,7 @@ impl RunnerRefusal {
             runner: runner.to_owned(),
             file: None,
             os_cause: None,
+            same_copy: Vec::new(),
         }
     }
 
@@ -486,6 +549,17 @@ impl RunnerRefusal {
             runner: runner.to_owned(),
             file: Some((index, problem.state)),
             os_cause: problem.os_cause,
+            same_copy: Vec::new(),
+        }
+    }
+
+    /// External runners R1: a refusal over the runner's folder, `problem`'s state one of the two
+    /// words of a `home`. Its codes require the place of a file, and the folder is none, so it says
+    /// 0, the program's, which the folder keeps from starting; the word says it is the folder.
+    fn home(runner: &str, problem: FileProblem, same_copy: Vec<String>) -> Self {
+        Self {
+            same_copy,
+            ..Self::file(runner, 0, problem)
         }
     }
 
@@ -499,11 +573,13 @@ impl RunnerRefusal {
     }
 
     /// The file's place: 0 the program, n the n-th entry of `files`; `None` for an unknown runner.
+    /// External runners R1: 0 too for a refusal over the runner's folder.
     pub fn file_index(&self) -> Option<usize> {
         self.file.map(|(index, _)| index)
     }
 
-    /// The file's state: `missing`, `sha256_mismatch` or `unreadable`.
+    /// The file's state: `missing`, `sha256_mismatch` or `unreadable`; External runners R1: the
+    /// folder's, `home_shared` or `home_unresolved`.
     pub fn file_state(&self) -> Option<FileState> {
         self.file.map(|(_, state)| state)
     }
@@ -515,9 +591,14 @@ impl RunnerRefusal {
     }
 
     /// The start's warning for a runner its assembly set aside ([`ExternalRunners::unavailable`]):
-    /// `external_runner_unavailable` with this refusal's values and cause.
+    /// `external_runner_unavailable` with this refusal's values and cause; External runners R1: and,
+    /// for `home_shared`, the runners that are the same copy by their keys (`keys`).
     pub fn unavailable_warning(&self) -> Outcome {
-        self.outcome_as(ConfigCode::ExternalRunnerUnavailable)
+        let warning = self.outcome_as(ConfigCode::ExternalRunnerUnavailable);
+        if self.same_copy.is_empty() {
+            return warning;
+        }
+        warning.keys(self.same_copy.iter().map(|other| runner_key(other)))
     }
 
     fn outcome_as(&self, code: impl Into<Code>) -> Outcome {
@@ -556,6 +637,19 @@ impl FileProblem {
             os_cause: Some(Outcome::from_io_error(error, op)),
         }
     }
+
+    /// External runners R1: a `home` that is no folder now, or that `failed` the operating system.
+    fn home_unresolved(failed: Option<(&std::io::Error, IoOp)>) -> Self {
+        Self {
+            state: FileState::HomeUnresolved,
+            os_cause: failed.map(|(error, op)| Outcome::from_io_error(error, op)),
+        }
+    }
+}
+
+/// External runners R1: the key of the entry of the runner `id`, as `keys` names it.
+pub(crate) fn runner_key(id: &str) -> String {
+    format!("{EXTERNAL_RUNNERS}.{id}")
 }
 
 /// Whether `id` is a runner identifier: 1 to [`MAX_RUNNER_ID_BYTES`] bytes of `a-z`, `0-9` and
@@ -722,6 +816,161 @@ fn describe(
     }))
 }
 
+/// External runners R1: a runner's `kind`, of an identifier's form; its identifier `id` when left
+/// out.
+fn kind(id: &str, value: Option<&Value>) -> Result<String, ConfigFailure> {
+    let kind = value.map(text).transpose()?.unwrap_or(id);
+    if runner_id_valid(kind) {
+        Ok(kind.to_owned())
+    } else {
+        Err(invalid(ConfigValueProblem::RunnerIdInvalid))
+    }
+}
+
+/// External runners R1: a runner's `home`, when written: a folder's absolute path on a drive of this
+/// machine (`runner_home::folder_named`). What is there is the assembly's to look at.
+fn home(value: Option<&Value>) -> Result<Option<PathBuf>, ConfigFailure> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let home = Path::new(text(value)?);
+    if runner_home::folder_named(home) {
+        Ok(Some(home.to_path_buf()))
+    } else {
+        Err(invalid(ConfigValueProblem::PathNotAbsolute))
+    }
+}
+
+/// External runners R1: a runner's `instance`, when written: a text an application's alias can be,
+/// since no application has another (`instance_unknown`). Whether one has it is the assembly's to ask
+/// ([`ExternalRunners::refuse_unknown_instances`]).
+fn instance(value: Option<&Value>) -> Result<Option<String>, ConfigFailure> {
+    let Some(alias) = value.map(text).transpose()? else {
+        return Ok(None);
+    };
+    if validate_instance_alias(alias).is_ok() {
+        Ok(Some(alias.to_owned()))
+    } else {
+        Err(invalid(ConfigValueProblem::InstanceUnknown))
+    }
+}
+
+/// External runners R1: an entry attached to an application has a `home`, and that folder is the one
+/// its program is of: the program lies in it, or an argument tells the program of it
+/// ([`HOME_PLACEHOLDER`]). Without either the folder compared with the others' would say nothing of
+/// what the program loads.
+fn attachable(
+    home: Option<&Path>,
+    program: &RunnerFile,
+    args: &[String],
+) -> Result<(), ConfigFailure> {
+    let tied = home.is_some_and(|home| {
+        Place::written(home).holds(&Place::written(&program.path))
+            || args.iter().any(|arg| arg.contains(HOME_PLACEHOLDER))
+    });
+    if tied {
+        Ok(())
+    } else {
+        Err(invalid(ConfigValueProblem::RequiredMissing))
+    }
+}
+
+/// External runners R1: where one runner is: its `home`, when it has one that resolves, and its
+/// program and files.
+struct RunnerPlaces {
+    home: Option<Place>,
+    files: Vec<Place>,
+}
+
+impl RunnerPlaces {
+    /// By the letters of its entry (`Place::written`).
+    fn written(runner: &ExternalRunner) -> Self {
+        Self {
+            home: runner.home.as_deref().map(Place::written),
+            files: runner
+                .registered()
+                .map(|file| Place::written(&file.path))
+                .collect(),
+        }
+    }
+
+    /// As the disk resolves them now (`Place::on_disk`), and why its `home` does not, when it does
+    /// not. A program or a file that does not resolve is left out here: the look at the files
+    /// themselves names it (`open_checked`).
+    fn on_disk(runner: &ExternalRunner) -> (Self, Option<FileProblem>) {
+        let (home, unresolved) = match runner.home.as_deref().map(folder_on_disk) {
+            None => (None, None),
+            Some(Ok(place)) => (Some(place), None),
+            Some(Err(problem)) => (None, Some(problem)),
+        };
+        let files = runner
+            .registered()
+            .filter_map(|file| Place::on_disk(&file.path).ok())
+            .collect();
+        (Self { home, files }, unresolved)
+    }
+
+    /// Whether this runner and `other` are one copy of a program: the `home` of one is the other's
+    /// or lies in it, or the program or a file of one lies in the other's `home`.
+    fn same_copy(&self, other: &Self) -> bool {
+        self.reaches_into(other) || other.reaches_into(self)
+    }
+
+    /// Whether this runner's `home`, program or one of its files is or lies in `other`'s `home`.
+    fn reaches_into(&self, other: &Self) -> bool {
+        other
+            .home
+            .as_ref()
+            .is_some_and(|home| self.home.iter().chain(&self.files).any(|at| home.holds(at)))
+    }
+}
+
+/// External runners R1: the folder at `home` as the disk resolves it now; `home_unresolved` when no
+/// folder is there or the operating system does not say what is.
+fn folder_on_disk(home: &Path) -> Result<Place, FileProblem> {
+    let failed = |error: std::io::Error, op| FileProblem::home_unresolved(Some((&error, op)));
+    let metadata = std::fs::metadata(home).map_err(|error| failed(error, IoOp::Metadata))?;
+    if !metadata.is_dir() {
+        return Err(FileProblem::home_unresolved(None));
+    }
+    Place::on_disk(home).map_err(|error| failed(error, IoOp::Canonicalize))
+}
+
+/// External runners R1 (module documentation, *One copy, one application*): the first two of
+/// `runners`, in identifier order, that are one copy by the letters of their entries, or of one
+/// `kind` on one application. A section without a `home` attaches no runner and has nothing to
+/// compare.
+fn refuse_pairs(runners: &[ExternalRunner]) -> Result<(), ConfigFailure> {
+    if runners.iter().all(|runner| runner.home.is_none()) {
+        return Ok(());
+    }
+    let placed = runners
+        .iter()
+        .map(|runner| (runner, RunnerPlaces::written(runner)))
+        .collect::<Vec<_>>();
+    for (at, (later, places)) in placed.iter().enumerate() {
+        for (earlier, others) in &placed[..at] {
+            let one_kind = later.instance.is_some()
+                && later.instance == earlier.instance
+                && later.kind == earlier.kind;
+            let problem = if places.same_copy(others) {
+                ConfigValueProblem::RunnerHomeShared
+            } else if one_kind {
+                ConfigValueProblem::RunnerKindRepeated
+            } else {
+                continue;
+            };
+            return Err(invalid(problem).of_runner_at_fault(RunnerAtFault {
+                runner: later.id.clone(),
+                file: None,
+                beside: Some(earlier.id.clone()),
+                alias: earlier.instance.clone(),
+            }));
+        }
+    }
+    Ok(())
+}
+
 /// A refusal of runner `id`'s shape naming the runner and, for a mistake of its program (0) or of
 /// the n-th entry of its `files` (n), the file by its place, never by its path (fix round 2 of the
 /// review: with several runners, the refusal says which one and where).
@@ -754,6 +1003,12 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
                 .collect::<Result<Vec<_>, _>>()
         })
         .map_err(of_runner(id, None))?;
+    let kind = kind(id, members.get(KIND)).map_err(of_runner(id, None))?;
+    let home = home(members.get(HOME)).map_err(of_runner(id, None))?;
+    let instance = instance(members.get(INSTANCE)).map_err(of_runner(id, None))?;
+    if instance.is_some() {
+        attachable(home.as_deref(), &program, &args).map_err(of_runner(id, None))?;
+    }
     let max_ms = required(members, MAX_MS)
         .and_then(max_ms)
         .map_err(of_runner(id, None))?;
@@ -776,6 +1031,9 @@ fn parse_runner(id: &str, entry: &Value) -> Result<ExternalRunner, ConfigFailure
     let describe = describe(members.get(DESCRIBE), &registered).map_err(of_runner(id, None))?;
     Ok(ExternalRunner {
         id: id.to_owned(),
+        kind,
+        home,
+        instance,
         program,
         files,
         args,
@@ -857,15 +1115,30 @@ fn open_checked(file: &RunnerFile) -> Result<File, FileProblem> {
 }
 
 impl ExternalRunner {
+    /// The program, then each file of `files`, in the order of their places.
+    fn registered(&self) -> impl Iterator<Item = &RunnerFile> {
+        std::iter::once(&self.program).chain(&self.files)
+    }
+
+    /// External runners R1: `args` as a start of the program takes them: [`HOME_PLACEHOLDER`] in each
+    /// filled with the entry's `home` as it is written; each as written when the entry has none.
+    pub fn filled_args(&self) -> Vec<String> {
+        let Some(home) = &self.home else {
+            return self.args.clone();
+        };
+        let home = home.to_string_lossy();
+        self.args
+            .iter()
+            .map(|arg| arg.replace(HOME_PLACEHOLDER, &home))
+            .collect()
+    }
+
     /// The program (0) and each file of `files` (n, its n-th entry), each opened and checked when
     /// the iterator reaches it.
     fn opened(&self) -> impl Iterator<Item = Result<File, RunnerRefusal>> {
-        std::iter::once(&self.program)
-            .chain(&self.files)
-            .enumerate()
-            .map(move |(index, file)| {
-                open_checked(file).map_err(|problem| RunnerRefusal::file(&self.id, index, problem))
-            })
+        self.registered().enumerate().map(move |(index, file)| {
+            open_checked(file).map_err(|problem| RunnerRefusal::file(&self.id, index, problem))
+        })
     }
 
     /// The program, then each file in order, each opened and checked; the first that does not
@@ -893,7 +1166,36 @@ impl ExternalRunners {
             .map(|(id, entry)| parse_runner(id, entry))
             .collect::<Result<Vec<_>, _>>()?;
         runners.sort_by(|left, right| left.id.cmp(&right.id));
+        refuse_pairs(&runners)?;
         Ok(Self { runners })
+    }
+
+    /// External runners R1: refuses the first runner attached to an application that none of
+    /// `aliases`, the configured applications', names (`instance_unknown`, with what the entry
+    /// writes as `alias`). Only the assembly has the aliases, so only a start, check-config and the
+    /// reading of a change ask it.
+    pub fn refuse_unknown_instances<'a>(
+        &self,
+        aliases: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), ConfigFailure> {
+        let aliases = aliases.into_iter().collect::<BTreeSet<_>>();
+        for runner in &self.runners {
+            if let Some(alias) = runner.instance.as_deref()
+                && !aliases.contains(alias)
+            {
+                return Err(
+                    invalid(ConfigValueProblem::InstanceUnknown).of_runner_at_fault(
+                        RunnerAtFault {
+                            runner: runner.id.clone(),
+                            file: None,
+                            beside: None,
+                            alias: Some(alias.to_owned()),
+                        },
+                    ),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// The section from the key's value in effect: none when the configuration does not carry it.
@@ -917,16 +1219,93 @@ impl ExternalRunners {
         self.runners.iter().find(|runner| runner.id == id)
     }
 
+    /// External runners R1: the runner of `kind` attached to the application `alias`, the one its
+    /// packages' external steps of that kind may run; `None` when none is. There is one at most.
+    pub fn attached(&self, kind: &str, alias: &str) -> Option<&ExternalRunner> {
+        self.attached_to(alias).find(|runner| runner.kind == kind)
+    }
+
+    /// External runners R1: every runner attached to the application `alias`, what it may use, in
+    /// identifier order; none by default.
+    pub fn attached_to(&self, alias: &str) -> impl Iterator<Item = &ExternalRunner> {
+        self.runners
+            .iter()
+            .filter(move |runner| runner.instance.as_deref() == Some(alias))
+    }
+
+    /// External runners R1: every runner attached to no application, in identifier order; one whose
+    /// entry was written before `actingd-config` revision 71 among them.
+    pub fn unattached(&self) -> impl Iterator<Item = &ExternalRunner> {
+        self.runners
+            .iter()
+            .filter(|runner| runner.instance.is_none())
+    }
+
+    /// External runners R1: what the assembly notes of each runner of [`Self::unattached`]:
+    /// `external_runner_not_attached` naming it. Nothing is refused over it.
+    pub fn unattached_notes(&self) -> Vec<Outcome> {
+        self.unattached()
+            .map(|runner| {
+                Outcome::new(ConfigCode::ExternalRunnerNotAttached)
+                    .external_runner(runner.id.clone())
+            })
+            .collect()
+    }
+
+    /// External runners R1 (module documentation, *The folders on the disk*): the runners whose
+    /// `home` does not hold on the disk now, in identifier order: `home_unresolved` for one that is
+    /// no folder there or cannot be resolved, `home_shared` for each of two that are one copy
+    /// there, naming the other. Nothing is read for a section without a `home`.
+    pub fn home_problems(&self) -> Vec<RunnerRefusal> {
+        if self.runners.iter().all(|runner| runner.home.is_none()) {
+            return Vec::new();
+        }
+        let (places, unresolved): (Vec<_>, Vec<_>) =
+            self.runners.iter().map(RunnerPlaces::on_disk).unzip();
+        self.runners
+            .iter()
+            .zip(unresolved)
+            .enumerate()
+            .filter_map(|(at, (runner, unresolved))| {
+                if let Some(problem) = unresolved {
+                    return Some(RunnerRefusal::home(&runner.id, problem, Vec::new()));
+                }
+                let same_copy = self
+                    .runners
+                    .iter()
+                    .zip(&places)
+                    .enumerate()
+                    .filter(|(other, (_, others))| *other != at && places[at].same_copy(others))
+                    .map(|(_, (other, _))| other.id.clone())
+                    .collect::<Vec<_>>();
+                (!same_copy.is_empty()).then(|| {
+                    RunnerRefusal::home(
+                        &runner.id,
+                        FileProblem::of(FileState::HomeShared),
+                        same_copy,
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// actingd's assembly (a start and check-config; fix round 2 of the review): each runner's
     /// program and files read as [`Self::recheck`] reads them, in identifier order, and for each
     /// runner one of whose files does not pass now the refusal of its first such file: the runners
     /// the assembly sets aside as unavailable. It refuses no configuration: a program or a file
     /// updated, moved or deleted never keeps the Runtime from starting; the recheck before each
-    /// start of a program keeps that program from running. Nothing stays open.
+    /// start of a program keeps that program from running. Nothing stays open. External runners R1:
+    /// one whose folder does not hold ([`Self::home_problems`]) is set aside over that instead.
     pub fn unavailable(&self) -> Vec<RunnerRefusal> {
+        // Both in identifier order, one for a runner at most.
+        let mut homes = self.home_problems().into_iter().peekable();
         self.runners
             .iter()
-            .filter_map(|runner| runner.open_files().err())
+            .filter_map(|runner| {
+                homes
+                    .next_if(|home| home.runner == runner.id)
+                    .or_else(|| runner.open_files().err())
+            })
             .collect()
     }
 
@@ -942,7 +1321,7 @@ impl ExternalRunners {
         Ok(VerifiedRunner {
             id: runner.id.clone(),
             program: runner.program.path.clone(),
-            args: runner.args.clone(),
+            args: runner.filled_args(),
             max_ms: runner.max_ms,
             handshake_ms: runner.handshake_ms,
             device_access: runner.device_access,

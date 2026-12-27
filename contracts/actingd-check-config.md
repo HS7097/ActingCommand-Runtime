@@ -704,8 +704,11 @@ What the check noted is not a member of `report`: each is one `note` link of
   for it;
 - Workflow #501 S2 fix round 2: one `external_runner_unavailable` (warning,
   values `external_runner`, `external_runner_file`, `state`) per external runner
-  whose program or a file is missing, unreadable or of another digest, in
-  identifier order (see "External runners");
+  whose program or a file is missing, unreadable or of another digest, or
+  (External runners R1; also `keys`) whose folder does not hold on the disk, in
+  identifier order (see "External runners"); then, since 0.12.194, one
+  `external_runner_not_attached` (info, value `external_runner`) per external
+  runner that is attached to no application, in identifier order;
 - since 0.12.190: one `config_live_view_stream_instance_unusable` (warning,
   values `config_key` `live_view.display_stream.instances`, `alias` the entry,
   `config_value_problem` `instance_unknown` or `emulator_required`) per entry of
@@ -1577,6 +1580,15 @@ there refuses nothing: the runner is set aside, and one `external_runner_unavail
 `check_config_passed` and a `note` link of the `external_runners` subsystem row; a start writes
 the same as a warning daemon line and goes on. The host's recheck before each start of a program
 refuses such a runner (`external_runner_hash_mismatch`). It runs no program.
+
+External runners R1 (since 0.12.194; [runtime-config.md](runtime-config.md), *One copy, one
+application*): check-config, a start and the reading of a change of the file check alike which
+application each runner is attached to (`instance`) and the folder its program is of (`home`). Two
+runners that are one copy by what is written (`runner_home_shared`), one kind twice on one
+application (`runner_kind_repeated`) and an application the file does not have (`instance_unknown`)
+refuse the configuration; two folders that are one only on the disk, and one that is gone, set those
+runners aside as a file that does not pass does; and a runner attached to no application is read and
+noted (`external_runner_not_attached`; a start writes it as a daemon line).
 
 ## Exit code
 

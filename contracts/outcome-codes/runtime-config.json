@@ -182,6 +182,8 @@
         "range_max": "optional",
         "external_runner": "optional",
         "external_runner_file": "optional",
+        "alias": "optional",
+        "keys": "optional",
         "standby_problem": "optional",
         "page_id": "optional",
         "pool_id": "optional",
@@ -199,6 +201,22 @@
       "common_causes": "An instruction or configuration assembly check found an invalid type, range, repeated change, missing value or section-level inconsistency.",
       "handling": "Check the operation and the reported key and problem where present. Correct the relevant input or combination before submitting a change or validating the configuration again."
     },
+    "external_runner_not_attached": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-config",
+      "layer": "config",
+      "uncertain": false,
+      "values": {
+        "external_runner": "required"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.194",
+      "description": "An external runner the configuration registers is attached to no application: its entry has no instance (contracts/runtime-config.md, \"External runners\", One copy, one application). Result: the configuration is read and the Runtime starts; no other runner and no application is touched. A note of check-config and a line of the daemon's log at a start, one per such runner; never a record.",
+      "common_causes": "An entry written before 0.12.194, when an entry named no application, or one whose application was left out on purpose.",
+      "handling": "To let an application's packages use it, give its entry the program's own folder (home) and the application's alias (instance), with {home} in args or the program below home. An entry nobody needs is taken out. Nothing else has to be done."
+    },
     "external_runner_unavailable": {
       "category": "warning",
       "ladder_class": "none",
@@ -209,6 +227,7 @@
         "external_runner": "required",
         "external_runner_file": "required",
         "state": "required",
+        "keys": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -218,9 +237,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.165",
-      "description": "A declared external runner did not pass its file availability or integrity check.",
-      "common_causes": "A referenced program, script or profile could not be found, read or matched to its expected identity.",
-      "handling": "Verify the declared runner and the trusted distribution for each dependency. Use a fresh check after repair; do not remove a digest simply to make a file acceptable."
+      "description": "A declared external runner did not pass its file availability or integrity check. Since 0.12.194 (External runners R1) also: its own folder (home) is, once the disk resolved it, one copy with another runner's (state home_shared, keys the entries of the others; each of them is reported too), or is no folder now or cannot be resolved (state home_unresolved, the operating system's failure its cause when there is one); external_runner_file is then 0 and names no file.",
+      "common_causes": "A referenced program, script or profile could not be found, read or matched to its expected identity. Of a folder: it was replaced by a link to another runner's after both entries were written, or it was moved or deleted.",
+      "handling": "Verify the declared runner and the trusted distribution for each dependency. Use a fresh check after repair; do not remove a digest simply to make a file acceptable. Of a folder: put a copy of its own back at each home, or register the copy where it is now, then run check-config again."
     },
     "perf_config_invalid": {
       "category": "error",

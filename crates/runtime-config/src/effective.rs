@@ -194,7 +194,39 @@ pub struct ConfigFailure {
     /// Workflow #501 S2 fix round 2: the external runner a refusal of the `external_runners`
     /// section's shape concerns and, for its program or an entry of its `files`, the file's place
     /// (`external_runner`, `external_runner_file`). Boxed as `blackout` is.
-    external_runner: Option<Box<(String, Option<usize>)>>,
+    external_runner: Option<Box<RunnerAtFault>>,
+}
+
+/// What a refusal of the `external_runners` section names beside its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunnerAtFault {
+    pub(crate) runner: String,
+    /// The file's place, for a mistake of the runner's program or of an entry of its `files`.
+    pub(crate) file: Option<usize>,
+    /// External runners R1: the other runner it cannot be registered beside, by identifier (`keys`,
+    /// its entry's key).
+    pub(crate) beside: Option<String>,
+    /// External runners R1: the application that other one is attached to, when it is, or the one
+    /// the runner names and the configuration does not have; a text an alias can be.
+    pub(crate) alias: Option<String>,
+}
+
+impl RunnerAtFault {
+    fn with_values(&self, outcome: Outcome) -> Outcome {
+        let outcome = outcome.external_runner(self.runner.clone());
+        let outcome = match self.file {
+            Some(file) => outcome.external_runner_file(file),
+            None => outcome,
+        };
+        let outcome = match &self.beside {
+            Some(other) => outcome.keys([external_runners::runner_key(other)]),
+            None => outcome,
+        };
+        match &self.alias {
+            Some(alias) => outcome.alias(alias.clone()),
+            None => outcome,
+        }
+    }
 }
 
 impl ConfigFailure {
@@ -214,7 +246,18 @@ impl ConfigFailure {
     /// mistake of one of its files, the file by its place (0 the program, n the n-th entry of
     /// `files`), never by its path.
     pub fn with_external_runner(mut self, runner: &str, file: Option<usize>) -> Self {
-        self.external_runner = Some(Box::new((runner.to_owned(), file)));
+        self.external_runner = Some(Box::new(RunnerAtFault {
+            runner: runner.to_owned(),
+            file,
+            beside: None,
+            alias: None,
+        }));
+        self
+    }
+
+    /// External runners R1: the failure naming everything of `at_fault`.
+    pub(crate) fn of_runner_at_fault(mut self, at_fault: RunnerAtFault) -> Self {
+        self.external_runner = Some(Box::new(at_fault));
         self
     }
 
@@ -323,7 +366,8 @@ impl ConfigFailure {
     /// `blackout_config_invalid` (Workflow #386 SR-1) `field`, `blackout_id` and (SR-4a1)
     /// `blackout_source` instead, the keys that code declares. Workflow #501 S2 fix round 2: for a
     /// refusal of an external runner's shape also `external_runner` and, for one of its files,
-    /// `external_runner_file`.
+    /// `external_runner_file`. External runners R1: and `keys` with the other runner's key and
+    /// `alias` with the application, for a refusal that is of either.
     pub fn with_values(&self, outcome: Outcome) -> Outcome {
         if let Some((field, blackout_id, source)) = self.blackout.as_deref() {
             let outcome = outcome.field(field.clone()).blackout_source(*source);
@@ -338,10 +382,7 @@ impl ConfigFailure {
             None => outcome,
         };
         let outcome = match self.external_runner.as_deref() {
-            Some((runner, Some(file))) => outcome
-                .external_runner(runner.clone())
-                .external_runner_file(*file),
-            Some((runner, None)) => outcome.external_runner(runner.clone()),
+            Some(at_fault) => at_fault.with_values(outcome),
             None => outcome,
         };
         match self.range {

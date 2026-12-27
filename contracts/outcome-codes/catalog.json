@@ -908,7 +908,7 @@
     },
     "state": {
       "type": "vocab:file_state",
-      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file)."
+      "description": "The state of one file in an integrity check (a files record field; Workflow #501 S2, since 0.12.165: also the one file external_runner_hash_mismatch and external_runner_unavailable name by external_runner_file; External runners R1, since 0.12.194: with home_shared and home_unresolved the runner's own folder, beside external_runner_file 0)."
     },
     "files": {
       "type": "records",
@@ -3284,7 +3284,7 @@
     },
     "external_runner_file": {
       "type": "integer",
-      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it)."
+      "description": "Which file of an external runner a refusal or a warning names, by its place, never by its path: 0 the program, n the n-th entry of the runner's files (Workflow #501 S2, contracts/runtime-config.md \"External runners\", since 0.12.165; fix round 2: also on config_value_invalid for a mistake of that file's shape, and on external_runner_unavailable; Workflow #501 S3: also on external_runner_hash_mismatch at a linear_steps external step, as the runtime's answer names it; External runners R1, since 0.12.194: 0 too, naming no file, beside a state of the runner's own folder, home_shared or home_unresolved)."
     },
     "external_handshake_failure": {
       "type": "vocab:external_handshake_failure",
@@ -6856,6 +6856,12 @@
         },
         "unreadable": {
           "description": "Present, but cannot be read."
+        },
+        "home_shared": {
+          "description": "Of an external runner's own folder (home), never of a file: with every link resolved on the disk it is the folder of another runner, one of the two lies in the other, or the program or a file of one runner lies in the other's folder, so both are one copy of the program (External runners R1, since 0.12.194)."
+        },
+        "home_unresolved": {
+          "description": "Of an external runner's own folder (home), never of a file: no folder is there now, or the operating system does not resolve it, so nothing says whose copy of the program it is (External runners R1, since 0.12.194)."
         }
       }
     },
@@ -9543,13 +9549,13 @@
           "description": "A ladder claim's TTL not above the heartbeat bound, beyond the longest renewal, or below the hold margin."
         },
         "required_missing": {
-          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2)."
+          "description": "The agent_wake section leaves out one of its keys; it is whole or absent (Workflow #432 AGT-1a). An external runner, or an entry of its files, leaves out a member it requires (Workflow #501 S2). An external runner that names an instance has no home, or its program does not lie in that folder and no argument of its args holds {home} (External runners R1, since 0.12.194)."
         },
         "kind_unknown": {
           "description": "An agent_wake rule's kind outside the section's closed list."
         },
         "instance_unknown": {
-          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases. A note, never a refusal: an entry of live_view.display_stream.instances no application has."
+          "description": "An agent_wake rule's instances that are neither * nor a list of configured aliases. A note, never a refusal: an entry of live_view.display_stream.instances no application has. An external runner's instance that no application of the configuration has (alias, left out when no alias can be that text): before an application is removed, what is attached to it is taken out or attached to another (External runners R1, since 0.12.194)."
         },
         "caps_exceed": {
           "description": "An agent_wake daily cap above the budget, or the budget above the rows host.agent_wake keeps."
@@ -9585,10 +9591,10 @@
           "description": "A note, never a refusal: a program a registered channel names is not there."
         },
         "runner_id_invalid": {
-          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2)."
+          "description": "An external_runners identifier that is not 1 to 32 bytes of a-z, 0-9 and _ (Workflow #501 S2), or an external runner's kind that is not (External runners R1, since 0.12.194; then external_runner names the runner)."
         },
         "path_not_absolute": {
-          "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2)."
+          "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2); or its home, that is not an absolute path on a drive of this machine without .. (a network path is none; External runners R1, since 0.12.194)."
         },
         "sha256_invalid": {
           "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
@@ -9610,6 +9616,12 @@
         },
         "describe_file_unregistered": {
           "description": "An external runner's describe.file that is neither its program nor one of its files, so that nothing checks it (External runners E3, since 0.12.191)."
+        },
+        "runner_home_shared": {
+          "description": "Two external runners are one copy of a program: the home of one is the home of the other or lies in it, whatever the case, the separators or a trailing one, or the program or a file of one lies in the other's home. external_runner is the later of the two in identifier order, keys the entry of the earlier one, and alias the application that one is attached to, left out when it is attached to none. Result: the configuration is refused. Operation: such a program does not run twice from one folder, so put another copy of it in another folder and register that one, or take one of the two entries out (External runners R1, since 0.12.194)."
+        },
+        "runner_kind_repeated": {
+          "description": "Two external runners of one kind name one application, so nothing would say which of them a package's external step runs. external_runner is the later of the two in identifier order, keys the entry of the earlier one and alias the application. Result: the configuration is refused. Operation: take one of them out, or attach it to another application (External runners R1, since 0.12.194)."
         },
         "standby_package_unfit": {
           "description": "The package an instruction names in idle.standby_package may not be that instance's standby package; standby_problem says which rule it breaks (Workflow #526 standby, since 0.12.192)."
