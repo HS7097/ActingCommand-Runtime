@@ -144,7 +144,8 @@ pub(crate) fn instance_needs(
             notes,
             fresh_until_unix_ms,
         )
-        .with_making_from(taken.making_from),
+        .with_making_from(taken.making_from)
+        .with_booked_pools(taken.booked),
     )
 }
 
@@ -911,10 +912,12 @@ fn recipe_order<'t>(
 /// #455 MAKE (register §1.558): what [`take_apart`] gives: each pool's need, by the pool as the
 /// root's files write it, and, for each pool whose need holds a made part
 /// ([`PoolNeedKind::Making`]), the pools of its recipe's `from` items, which say who makes it.
+/// Workflow #522 BOOK-B5-3: and the pools whose holding it took from the instance's resource book.
 #[derive(Debug, Default)]
 struct TakenApart {
     pools: BTreeMap<String, PoolNeed>,
     making_from: BTreeMap<String, Vec<String>>,
+    booked: BTreeSet<String>,
 }
 
 /// #455 MAKE (register §1.558; module doc, "Taking apart"): how many makings of `recipe` the
@@ -923,15 +926,19 @@ struct TakenApart {
 /// what one making takes of it⌋, each holding read as an item's own ([`NeedsSources::holding`]) and
 /// taken whole, not shared out among the items that use it. Fix round 1: an item named in both
 /// `from` and `cost` takes the sum of its two amounts for one making. An item whose holding is not
-/// known or unread, or that names no pool, pays for none: `(0, None)`.
+/// known or unread, or that names no pool, pays for none: `(0, None)`. Workflow #522 BOOK-B5-3: last,
+/// the pools among them whose holding came from the instance's resource book, whether the holdings pay
+/// for a making or for none (that is their doing too); no pool where one holding is not known, which
+/// alone says that nothing is made.
 fn makings_in_hand(
     recipe: &GoalRecipe,
     items: &BTreeMap<&str, &GoalTableItem>,
     sources: &dyn NeedsSources,
     makings: u128,
-) -> (u128, Option<u64>) {
+) -> (u128, Option<u64>, BTreeSet<String>) {
+    let mut booked_pools = BTreeSet::new();
     if makings == 0 {
-        return (0, None);
+        return (0, None, booked_pools);
     }
     let mut per_making = BTreeMap::<&str, u128>::new();
     for (input, per) in recipe.from.iter().chain(&recipe.cost) {
@@ -944,18 +951,25 @@ fn makings_in_hand(
         let holding = items
             .get(input)
             .and_then(|item| item.pool.as_deref())
-            .map(|pool| sources.holding(pool));
-        let Some(NeedHolding::Known {
-            held,
-            fresh_until_unix_ms: holding_fresh_until,
-        }) = holding
+            .map(|pool| (pool, sources.holding(pool)));
+        let Some((
+            pool,
+            NeedHolding::Known {
+                held,
+                fresh_until_unix_ms: holding_fresh_until,
+                booked,
+            },
+        )) = holding
         else {
-            return (0, None);
+            return (0, None, BTreeSet::new());
         };
         paid = paid.min(u128::from(held) / per.max(1));
         fresh_until_unix_ms = earliest(fresh_until_unix_ms, holding_fresh_until);
+        if booked {
+            booked_pools.insert(pool.to_owned());
+        }
     }
-    (paid, fresh_until_unix_ms)
+    (paid, fresh_until_unix_ms, booked_pools)
 }
 
 /// The needs `need`, by item, taken apart once (module doc, "Taking apart"), by pool as the root's
@@ -966,7 +980,8 @@ fn makings_in_hand(
 /// then; with `made` 0 the pool is `Covered`, byte for byte as before. Fix round 1: `k` is 0, and
 /// no holding of its items is read for it, when the instance has no maker of the pool
 /// ([`NeedsSources::has_maker`]). Its recipe's items keep the needs the taking apart gives them
-/// either way.
+/// either way. Workflow #522 BOOK-B5-3: each pool a holding was read of here that came from the
+/// instance's resource book is noted (`booked`), which moves no need and no note.
 fn take_apart(
     tables: &StandardPackGoalTables,
     mut need: BTreeMap<String, u128>,
@@ -981,6 +996,7 @@ fn take_apart(
         .collect::<BTreeMap<_, _>>();
     let mut pools = BTreeMap::new();
     let mut making_from = BTreeMap::<String, Vec<String>>::new();
+    let mut booked_pools = BTreeSet::new();
     for item in recipe_order(tables, &items) {
         let Some(amount) = need.get(&item.name).copied().filter(|amount| *amount > 0) else {
             continue;
@@ -990,7 +1006,11 @@ fn take_apart(
                 NeedHolding::Known {
                     held,
                     fresh_until_unix_ms: holding_fresh_until,
+                    booked,
                 } => {
+                    if booked {
+                        booked_pools.insert(pool.clone());
+                    }
                     *fresh_until_unix_ms = earliest(*fresh_until_unix_ms, holding_fresh_until);
                     let covered = amount.min(u128::from(held));
                     let makes = u128::from(recipe.makes.max(1));
@@ -1004,12 +1024,13 @@ fn take_apart(
                         .filter_map(|(input, _)| items.get(input.as_str()))
                         .filter_map(|from_item| from_item.pool.clone())
                         .collect::<Vec<_>>();
-                    let (paid, inputs_fresh_until) =
+                    let (paid, inputs_fresh_until, inputs_booked) =
                         if makings > 0 && sources.has_maker(pool, &from) {
                             makings_in_hand(recipe, &items, sources, makings)
                         } else {
-                            (0, None)
+                            (0, None, BTreeSet::new())
                         };
+                    booked_pools.extend(inputs_booked);
                     let made = (amount - covered).min(paid.saturating_mul(makes));
                     let pool_need = if made == 0 {
                         PoolNeed {
@@ -1081,5 +1102,9 @@ fn take_apart(
             }),
         }
     }
-    TakenApart { pools, making_from }
+    TakenApart {
+        pools,
+        making_from,
+        booked: booked_pools,
+    }
 }

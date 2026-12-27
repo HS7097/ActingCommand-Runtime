@@ -119,9 +119,30 @@ fn options() -> GoalPagePart {
     }
 }
 
+/// The page of `needs` of an evaluation that took one holding from the resource book.
+fn booked_page() -> GoalPageView {
+    GoalPageView {
+        rows: vec![GoalPageRow::Set {
+            evaluated_at_unix_ms: 900,
+            identity: "fixture".to_owned(),
+            tables_sha256: None,
+            records_set_at_unix_ms: 800,
+            fresh_until_unix_ms: None,
+            current: true,
+            booked_pools: Some(vec!["pool.low".to_owned()]),
+        }],
+        rows_total: 1,
+        cut: None,
+        next: None,
+        evaluated_at_unix_ms: Some(900),
+        ..page(INSTANCE)
+    }
+}
+
 // 1: the request as given and the page as answered. The first call sends no cursor and no limit
 // (absent from the wire); the second sends the first page's `next` and a limit of 2; each answers
-// the scripted page whole.
+// the scripted page whole. Workflow #522 BOOK-B5-3 (`runtime-client` 41): neither names the book;
+// `goal_page_view_with_book` sends `with_book` and answers the booked pools as the Runtime named them.
 #[test]
 fn rr4b1_c1_goal_page_view_sends_its_members_as_given_and_answers_the_page() {
     let root = TempDir::new().expect("tempdir");
@@ -143,6 +164,14 @@ fn rr4b1_c1_goal_page_view_sends_its_members_as_given_and_answers_the_page() {
                             page: Box::new(page(INSTANCE)),
                         },
                     )
+                })
+                .request(|request| {
+                    completed(
+                        request,
+                        RuntimeResult::GoalPageViewed {
+                            page: Box::new(booked_page()),
+                        },
+                    )
                 }),
         ]
     });
@@ -155,6 +184,10 @@ fn rr4b1_c1_goal_page_view_sends_its_members_as_given_and_answers_the_page() {
         .goal_page_view(INSTANCE, options(), first.next.clone(), Some(2))
         .expect("the next page");
     assert_eq!(second, page(INSTANCE));
+    let booked = client
+        .goal_page_view_with_book(INSTANCE, GoalPagePart::Needs, None, None)
+        .expect("the page that asks for the book");
+    assert_eq!(booked, booked_page());
     drop(client);
     let record = runtime.finish();
     assert!(record.unscripted.is_empty(), "{:?}", record.unscripted);
@@ -173,6 +206,8 @@ fn rr4b1_c1_goal_page_view_sends_its_members_as_given_and_answers_the_page() {
                    "part": {"part": "options", "entry": "raise"},
                    "cursor": serde_json::to_value(cursor(2)).expect("encode the cursor"),
                    "limit": 2}),
+            json!({"operation": "goal_page_view", "instance_alias": INSTANCE,
+                   "part": {"part": "needs"}, "with_book": true}),
         ]
     );
 }
