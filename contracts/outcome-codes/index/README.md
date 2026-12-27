@@ -14,16 +14,16 @@ codes whose `review` is `settled`; the others are `pending`. Each owner's file l
 its fragment, retired ones included, sorted by code, with its category, ladder class, `since`,
 status (a retired code with the code that replaces it, where it names one), review, text (`written`
 when both texts are written, else `TBD`) and the first sentence of its description, cut at a space
-within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1831
+within 160 characters and then ending in `…`. The index holds codes only: the catalog's 1832
 locations are not in it, and 13 of the header's 42 owners have no fragment file and so no file here.
 
 ## Codes by status
 
 | Status | Codes |
 |---|---:|
-| active | 4125 |
+| active | 4126 |
 | retired | 168 |
-| all | 4293 |
+| all | 4294 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 | success | 127 |
 | info | 279 |
 | warning | 265 |
-| error | 3383 |
+| error | 3384 |
 | fatal | 71 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4109 |
+| `common_causes` and `handling` both written | 4110 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 16 |
 | `settled` | 4065 |
-| `pending` | 60 |
-| all active codes | 4125 |
+| `pending` | 61 |
+| all active codes | 4126 |
 
 ## By owner
 
@@ -79,4 +79,4 @@ locations are not in it, and 13 of the header's 42 owners have no fragment file 
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4293 | 4125 | 4109 | 4065 |
+| all | 4294 | 4126 | 4110 | 4065 |
