@@ -968,6 +968,11 @@ mod gate_realtime_press;
 // holds replaced by the Runtime's own pause, never without one in between; the looks that end it, its
 // deadline, a restart and the rounds that press the resume.
 mod gate_realtime_hand_over;
+// A realtime takeover's deadline: its battle looked at on the claim of its lift and handed over as by a
+// request, two looks outside it before the hold ends, and no other pause of the device ended first; an
+// agent's new takeover in the place of the Runtime's pause, and the pauses kept beside a battle let go
+// with it.
+mod gate_realtime_deadline;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).

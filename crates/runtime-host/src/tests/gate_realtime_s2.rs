@@ -521,6 +521,11 @@ impl Realtime {
 
     /// The host closed and started again on the same state root and the same packs.
     pub(super) fn restart(self) -> Self {
+        self.restart_after(0)
+    }
+
+    /// Since 0.12.197: [`Self::restart`], the clock moved on `down_ms` while no host runs.
+    pub(super) fn restart_after(self, down_ms: u64) -> Self {
         let Self {
             host,
             clock,
@@ -537,6 +542,7 @@ impl Realtime {
             "the Runtime ran before its restart"
         );
         host.close().expect("close the host");
+        clock.advance(down_ms);
         let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, one_device);
         Self {
             host,

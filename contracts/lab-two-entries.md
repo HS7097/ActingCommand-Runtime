@@ -1555,8 +1555,9 @@ expiry").
   mode` are refused unless the install root's manifest declares `runtime-client` 35 or later
   (`runtime_operation_unsupported`, operation `realtime_control`), and a realtime takeover of an
   application held by another party's pause without a deadline, which it would only borrow, is
-  refused (`lab_realtime_hold_borrowed`). `handback` and the deadline resume nothing in the game:
-  it is left as it is, paused or not. A declaration whose receipt did not come in time
+  refused (`lab_realtime_hold_borrowed`). `handback` resumes nothing in the game: it is left as it
+  is, paused or not. Since 0.12.197 the deadline of a takeover declared realtime does
+  ([scheduling-pause.md](scheduling-pause.md), "A takeover's deadline in a battle"). A declaration whose receipt did not come in time
   (`runtime_receipt_timeout`) is of a result not known: the holds it would release may be kept
   (`kept`), each ending at the deadline or by `handback` given the takeover id.
 - **After a press** (Realtime S5, since 0.12.182; the coordinator's rulings of 12-20 on S5). A

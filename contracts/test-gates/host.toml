@@ -8177,6 +8177,27 @@ tests = [
 ]
 incident = ["Realtime hand-over"]
 
+# A realtime takeover's deadline (0.12.197; the owner's direction of 12-27; the coordinator's rulings of 12-28 on it; contracts/scheduling-pause.md, "A takeover's deadline in a battle" and "A battle that runs out"), on gate_realtime_hand_over's screens and readings, the lease sweep's own ticks waited for by what they leave: at the deadline a paused battle is resumed and the hold replaced by takeover.running_out with one realtime_hand_over_at_deadline, then watched (a); a running battle is not pressed, at the first look or the second (b); one look outside the battle leaves the hold past its deadline with nothing dispatched and no look before the next is due, the second ends it with scheduling_pause_expired (c); an unknown screen, a resume that did not take, a failed capture and a package that is another's replace the hold too, realtime_hand_over_unresumed below the record and in the daemon's log (d); no reader finds either application of the device without a pause while both holds are replaced (e); the other application's hold is not lifted before both looks saw the battle over (f); a takeover's hold takes the place of takeover.running_out, the looks end, the application beside it stays paused until it is taken too, while a tool's pause without a deadline and one over the new hold are refused (g); a person's resume or pause of the battle's application ends the pause beside it with one realtime_battle_let_go, a person's pause beside it stands (h); a hand-over the deadline came before answers the pause it finds (i), and a deadline the hand-over came before does nothing (j); a normal takeover, or one declared normal again, ends as before (k); a restart between the looks brings both holds back and two more looks end them (l); a deadline that came while no Runtime ran is met at the start, one that came too long ago is not restored (m); under the global pause it does the same and that pause stands (n). Goes red when the deadline lifts the hold of a paused or running battle, when one look outside it ends the hold, when an application of the device is let go before the battle is settled, when a takeover over takeover.running_out is refused, or when a hand-over at the same moment fails. Adapted: gate_realtime_s2's harness can move its clock while no host runs
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_a_a_paused_battle_is_resumed_and_its_hold_replaced",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_b_a_running_battle_is_not_pressed_at_the_first_look_or_the_second",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_c_one_look_outside_the_battle_leaves_the_hold_and_the_second_ends_it_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_d_whatever_keeps_the_battle_from_being_seen_running_replaces_the_hold_and_says_why",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_e_no_reader_finds_an_application_without_a_pause_while_both_holds_are_replaced",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_f_no_other_hold_of_the_device_ends_before_the_battle_was_seen_over",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_g_an_agent_takes_the_application_over_again_and_the_looks_end",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_h_the_pause_kept_beside_a_battle_a_person_let_go_ends_with_it",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_i_a_hand_over_the_deadline_came_before_answers_the_pause_it_finds",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_j_a_deadline_the_hand_over_came_before_does_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_k_a_normal_takeover_ends_at_its_deadline_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_l_a_restart_between_the_looks_brings_the_holds_back_and_two_more_looks_end_them",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_m_a_deadline_that_came_while_no_runtime_ran_is_met_at_the_start",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_deadline::deadline_n_under_the_global_pause_the_battle_is_handed_over_all_the_same",
+]
+incident = ["Realtime hand-over"]
+
 # The press in one action, left by its review (0.12.196; contracts/runtime-interface.md, RealtimeControl): a failure that came once the agent's input was handed to its device and leaves no answer is Failed, never Denied, whatever it was, and so is a terminal record of a press that poisons and any one of a hand-over that replaced nothing; every other action's is answered as it is; built by hand, no host
 [[gate]]
 coverage = "Y"

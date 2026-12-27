@@ -5680,7 +5680,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.169",
-      "description": "A tool cannot take over the application's existing pause with an expiry.",
+      "description": "A tool cannot take over the application's existing pause with an expiry. Since 0.12.197 one such pause gives way, takeover.running_out, and only to a hold that has a deadline itself, as an agent's takeover has.",
       "common_causes": "The requested quiet_or_lift hold would replace or borrow an existing timed instance pause, whether or not the new request has a deadline.",
       "handling": "Check the current holder and expiry. Wait for the existing pause to end before requesting a separate tool hold."
     },

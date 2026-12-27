@@ -43,7 +43,8 @@
 //! - u: a terminal record that cannot be written: completed, `realtime_hand_over_unrecorded` the cause
 //!   and a line of the daemon's log; the looks go on. Where nothing was replaced the request fails.
 //!
-//! Every game, server, package, page and target is made up.
+//! Every game, server, package, page and target is made up. Since 0.12.197 `gate_realtime_deadline`
+//! builds on these screens and readings.
 
 use super::gate_realtime_press::{at_capture, causes, fail_capture};
 use super::gate_realtime_s2::{
@@ -68,25 +69,25 @@ use actingcommand_scheduler::ClaimGate;
 use serde_json::json;
 
 /// The reason of the pause under which a battle runs out.
-const OUT: &str = TAKEOVER_RUNNING_OUT_PAUSE_REASON;
+pub(super) const OUT: &str = TAKEOVER_RUNNING_OUT_PAUSE_REASON;
 /// The defaults of `scheduling.realtime`.
-const RUN_OUT_MS: u64 = 20 * MINUTE_MS;
-const LOOK_MS: u64 = 20_000;
+pub(super) const RUN_OUT_MS: u64 = 20 * MINUTE_MS;
+pub(super) const LOOK_MS: u64 = 20_000;
 /// The set `field`'s `confirm_within_ms`.
 const CONFIRM_MS: u64 = 1_500;
 
 /// A paused battle that runs once it is resumed.
-const RUNS_ONCE_RESUMED: Screen = |_, inputs| {
+pub(super) const RUNS_ONCE_RESUMED: Screen = |_, inputs| {
     if inputs == 0 {
         vec!["battle_paused"]
     } else {
         vec!["battle_field"]
     }
 };
-const PAUSED: Screen = |_, _| vec!["battle_paused"];
-const RUNNING: Screen = |_, _| vec!["battle_field"];
-const OUTSIDE: Screen = |_, _| vec!["result"];
-const UNKNOWN: Screen = |_, _| Vec::new();
+pub(super) const PAUSED: Screen = |_, _| vec!["battle_paused"];
+pub(super) const RUNNING: Screen = |_, _| vec!["battle_field"];
+pub(super) const OUTSIDE: Screen = |_, _| vec!["result"];
+pub(super) const UNKNOWN: Screen = |_, _| Vec::new();
 
 /// A's takeover declared realtime, its set pressing once a judgement.
 fn taken_over() -> Realtime {
@@ -94,7 +95,7 @@ fn taken_over() -> Realtime {
 }
 
 /// The pause of `alias` as the status answers it.
-fn pause_of(held: &Realtime, alias: &str) -> Option<InstancePauseState> {
+pub(super) fn pause_of(held: &Realtime, alias: &str) -> Option<InstancePauseState> {
     let receipt = held.send(RuntimeOperation::status());
     let Some(RuntimeResult::Status { status }) = receipt.result() else {
         panic!("a status: {receipt:?}");
@@ -132,7 +133,7 @@ fn handed_over(screen: Screen) -> (Realtime, u64) {
 
 /// The rounds left to press the resume in and the looks one after another outside the battle, as the
 /// watch of A's battle has them; `None` once its pause ended.
-fn watched(held: &Realtime) -> Option<(u32, u32)> {
+pub(super) fn watched(held: &Realtime) -> Option<(u32, u32)> {
     held.host
         .run_out_watch_for_test(A)
         .expect("the watch of A's battle")
@@ -141,7 +142,7 @@ fn watched(held: &Realtime) -> Option<(u32, u32)> {
 
 /// The clock moved on to the next look at A's battle while `screen` shows it, that look waited for, and
 /// what the watch then has.
-fn look(held: &Realtime, screen: Screen) -> Option<(u32, u32)> {
+pub(super) fn look(held: &Realtime, screen: Screen) -> Option<(u32, u32)> {
     show(held, screen);
     looked(held)
 }
@@ -154,7 +155,7 @@ fn looked(held: &Realtime) -> Option<(u32, u32)> {
 }
 
 /// How many frames of A were captured.
-fn captures(held: &Realtime) -> usize {
+pub(super) fn captures(held: &Realtime) -> usize {
     held.states[A].capture_count.load(Ordering::Acquire)
 }
 
@@ -179,7 +180,7 @@ fn next_look(held: &Realtime) -> Option<u64> {
 }
 
 /// One tick of the looks, beside the lease sweep's own.
-fn tick(held: &Realtime) {
+pub(super) fn tick(held: &Realtime) {
     held.host
         .run_out_look_tick_for_test()
         .expect("one tick of the looks");
@@ -196,7 +197,7 @@ fn assert_no_look(held: &Realtime) {
 }
 
 /// The global pause as the pauses hold it.
-fn global_pause(held: &Realtime) -> Option<SchedulingPauseState> {
+pub(super) fn global_pause(held: &Realtime) -> Option<SchedulingPauseState> {
     let (global, _) = held
         .host
         .scheduling_pauses_for_test()
@@ -205,7 +206,7 @@ fn global_pause(held: &Realtime) -> Option<SchedulingPauseState> {
 }
 
 /// A person's global pause, as the pauses then hold it.
-fn pause_globally(held: &Realtime) -> Option<SchedulingPauseState> {
+pub(super) fn pause_globally(held: &Realtime) -> Option<SchedulingPauseState> {
     let paused = held.send(RuntimeOperation::PauseScheduling {
         scope: SchedulingPauseScope::Global,
         pause_reason: SchedulingPauseReason::new("person.stop").expect("a pause reason"),
@@ -239,7 +240,7 @@ fn assert_warned(receipt: &RuntimeReceipt, code: &str, due: u64, below: &[&str])
 }
 
 /// The outcomes with `code` the pauses' lifts recorded.
-fn moments(held: &Realtime, code: &str) -> Vec<Outcome> {
+pub(super) fn moments(held: &Realtime, code: &str) -> Vec<Outcome> {
     let events = all_events(&held.host);
     phases(&events)
         .into_iter()
@@ -255,7 +256,7 @@ fn moments(held: &Realtime, code: &str) -> Vec<Outcome> {
 }
 
 /// The pause of `alias` ends, and its instance is back with the scheduler.
-fn await_lifted(held: &Realtime, alias: &str) {
+pub(super) fn await_lifted(held: &Realtime, alias: &str) {
     wait_until("the pause ends", || pause_of(held, alias).is_none());
     wait_until("the application is back with the scheduler", || {
         held.host
@@ -524,7 +525,7 @@ fn hand_over_f_without_a_frame_the_request_fails_and_the_hold_stands() {
 }
 
 /// Ends the watcher of a test however the test ends.
-struct Done<'a>(&'a AtomicBool);
+pub(super) struct Done<'a>(pub(super) &'a AtomicBool);
 
 impl Drop for Done<'_> {
     fn drop(&mut self) {
