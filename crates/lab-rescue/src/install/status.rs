@@ -368,6 +368,11 @@ pub(crate) fn status(words: &[&str], host: &dyn Host) -> Result<Answer, Outcome>
         .with("rollback_window", window)?
         .with("mcp_servers_on_old_images", on_old_images)?
         .with("lab_on_old_images", lab_on_old_images)?;
+    // MCP-OPTIONAL (since 0.12.195): the parts of a build the root does without, as its state file
+    // names them; absent when there is none.
+    if let Some(state) = state.as_ref().filter(|state| !state.without.is_empty()) {
+        answer = answer.with("without", &state.without)?;
+    }
     if let Some(operation_id) = flags.value("--operation") {
         let operation = Operation::load(host, &paths, operation_id, STATUS)
             .map_err(|_| super::unusable("--operation"))?;

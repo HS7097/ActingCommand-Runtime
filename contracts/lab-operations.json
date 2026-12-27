@@ -3920,6 +3920,7 @@
         {"name": "new_state_root", "form": "option", "type": "dir", "required": false, "note": "--new-state-root, never --state-root: the module refuses a parameter named state_root on every row; the state root, absent or empty; absent: the new root's folder state"},
         {"name": "mumu_root", "form": "option", "type": "dir", "required": false, "note": "written as the first configuration's mumu_root"},
         {"name": "lab_authoring", "form": "option", "type": "boolean", "required": false, "note": "the first configuration's lab_module_authoring; absent: true"},
+        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "whether tools gets the two MCP programs, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe; false is recorded in install\\state.json and every later update, rollback and start goes by it; absent: true"},
         {"name": "watchdog", "form": "switch", "type": "boolean", "required": false, "note": "registers the watchdog's task for the new root last; nothing is started"}
       ],
       "help": "Builds a fresh installation root from a verified release or kept build, with its first configuration and an empty state root; starts nothing.",
@@ -3978,7 +3979,9 @@
     {
       "name": "adopt",
       "module": "rescue",
-      "params": [],
+      "params": [
+        {"name": "mcp", "form": "option", "type": "boolean", "required": false, "note": "false takes the root over without the two MCP programs in tools, actinglab-mcp.exe and actingcommand-mcp-entry-g2.exe: there or not, they are not checked and not kept, and install\\state.json records it; true takes them over; absent: as the root has recorded, a root not adopted yet as true"}
+      ],
       "help": "Takes a root that scripts installed under the installer: verifies the live build, keeps a copy of it and writes the state.",
       "output": "the adopted root's state",
       "writes": true,

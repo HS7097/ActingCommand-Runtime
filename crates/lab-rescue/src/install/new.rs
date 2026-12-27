@@ -2,7 +2,7 @@
 
 //! Workflow #453 S4 (`contracts/install-cli.md`, "Fresh root"; register, "Slice #453 S4"): the
 //! rescue row `new <new_root> --build <dir> [--new-state-root <dir>] [--mumu-root <dir>]
-//! [--lab-authoring true|false] [--watchdog]`, a fresh installation root built from a verified
+//! [--lab-authoring true|false] [--mcp true|false] [--watchdog]`, a fresh installation root built from a verified
 //! release or kept build, with its first configuration. `actingctl install` has no `new`.
 //!
 //! - **Where.** The row acts on the root it names, not on the root of the program that runs it:
@@ -42,12 +42,16 @@
 //!   so the first start of the root mints the identity and claims the state root.
 //! - **`--watchdog`**: the watchdog's task registered for the new root, last, after the operation
 //!   ended; nothing is started.
+//! - **`--mcp false`** (MCP-OPTIONAL, since 0.12.195; `contracts/install-cli.md`, "Without the MCP
+//!   programs"): the two MCP programs are not placed in `tools\`, and `install\state.json` records
+//!   it (`without`), which every later check and update goes by. Absent or `true`: everything is
+//!   placed and nothing recorded, as before. The kept build is whole either way.
 
 use super::files::{self, join_relative};
 use super::host::Host;
 use super::journal::{self, Opening, Operation, PlannedStep, Previous, Step, StepKind, StepState};
 use super::lock::WriterLock;
-use super::manifest::{self, BuildManifest, BuildProblem, Half};
+use super::manifest::{self, BuildManifest, BuildProblem, Half, OptionalPart};
 use super::plan::{Edge, EdgeResult, Party};
 use super::programs::{self, Deadline};
 use super::state::{
@@ -127,6 +131,10 @@ struct NewInputs {
     mumu_root: Option<String>,
     lab_authoring: bool,
     watchdog: bool,
+    /// MCP-OPTIONAL: the parts of the build the new root does without; in the journal only when
+    /// there is one. The check of the placed tree goes by it, `state.json` being written last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    without: Vec<OptionalPart>,
 }
 
 /// The intent of the steps on the kept build: its commit, its part folder and its folder.
@@ -206,6 +214,18 @@ fn text<'a>(params: Params<'a>, name: &str) -> Option<&'a str> {
     params.get(name).and_then(Value::as_str)
 }
 
+/// A choice of the row, `flag` on the command line: `true` unless it is given as `false`.
+fn chosen(params: Params<'_>, name: &str, flag: &str) -> Result<bool, Outcome> {
+    match params.get(name) {
+        None | Some(Value::Null) => Ok(true),
+        Some(Value::Bool(given)) => Ok(*given),
+        Some(_) => Err(cli_line::usage_invalid(
+            Some(flag),
+            ArgumentProblem::WrongType,
+        )),
+    }
+}
+
 /// The row's answer for `params` on `host`, as `initiator`: the answer, or a refusal without
 /// members (a usage refusal among them).
 pub(crate) fn row(
@@ -225,16 +245,8 @@ pub(crate) fn row(
             ArgumentProblem::Required,
         ));
     };
-    let lab_authoring = match params.get("lab_authoring") {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(given)) => *given,
-        Some(_) => {
-            return Err(cli_line::usage_invalid(
-                Some("--lab-authoring"),
-                ArgumentProblem::WrongType,
-            ));
-        }
-    };
+    let lab_authoring = chosen(params, "lab_authoring", "--lab-authoring")?;
+    let without = OptionalPart::without_mcp(chosen(params, "mcp", super::adopt::MCP_FLAG)?);
     let watchdog = params
         .get("watchdog")
         .and_then(Value::as_bool)
@@ -265,7 +277,7 @@ pub(crate) fn row(
         }
     };
     // 2. The build verifies.
-    let verified = match verify_build(host, Path::new(build))? {
+    let mut verified = match verify_build(host, Path::new(build))? {
         Ok(verified) => verified,
         Err(refused) => return Ok(refused),
     };
@@ -281,6 +293,9 @@ pub(crate) fn row(
         );
     }
 
+    // MCP-OPTIONAL: no step names a file the new root does without; the kept build is copied from
+    // the source by its own manifests, whole.
+    verified.build.leave_out(&without);
     // The first write: the root's folder, then the writer lock and the operation.
     files::create_dir_all(&root)?;
     let paths = Paths::resolve(&root)?;
@@ -298,6 +313,7 @@ pub(crate) fn row(
         mumu_root: mumu_root.as_deref().map(files::plain),
         lab_authoring,
         watchdog,
+        without,
     };
     let opening = Opening {
         kind: OperationKind::New,
@@ -908,18 +924,10 @@ fn run(
                         }
                     }
                     // The live tree: every manifest file in place.
-                    _ => match manifest::verify_build(&paths.root) {
-                        Ok(live) if live.commit == commit => {}
-                        _ => {
-                            let cause = super::adopt::verify_live(NEW, &paths)
-                                .err()
-                                .unwrap_or_else(|| {
-                                    super::refusal(NEW, InstallRefusal::LiveBuildInvalid)
-                                        .path(&paths.root)
-                                });
-                            return Err(operation.interrupted(cause));
-                        }
-                    },
+                    _ => {
+                        super::adopt::verify_placed(NEW, &paths, commit, &inputs.without)
+                            .map_err(|cause| operation.interrupted(cause))?;
+                    }
                 }
             }
             StepKind::PlaceBuild => {
@@ -1082,6 +1090,7 @@ fn run(
                     }],
                     packs: Vec::new(),
                     config_sha256: Some(format!("sha256:{config_sha256}")),
+                    without: inputs.without.clone(),
                     ..InstallState::default()
                 };
                 state::write_state(&paths, &recorded)
