@@ -67,6 +67,9 @@ mod spend_bounded;
 mod books;
 // Workflow #522 BOOK-B4b-3: the runs told their turns that a key's row already holds.
 mod covered;
+// Workflow #522 BOOK-B4b, the chain's head: whether a chain's head only hands a key on to the steps after
+// it. The host asks at a run's end; no evaluation reads it.
+mod chain_steps;
 
 use benefit::KnownBenefit;
 pub(crate) use benefit::manual_request;
@@ -82,6 +85,7 @@ pub use capped::{
     KeptConsumer, KeptEpisode, KeptMember, KeptRound, instance_valued_pool_ids,
 };
 pub use chain_handover::{ChainEntryHolds, ChainHandoverInputs, RestingPage};
+pub use chain_steps::{ChainStep, chain_head_hands_on};
 pub(crate) use consumption::{
     Amounts, ConsumptionAmounts, resolve as resolve_consumptions, with_values,
 };

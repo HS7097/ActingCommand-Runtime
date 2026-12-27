@@ -37,6 +37,7 @@ use crate::policy_control::{
     PolicyExecutionTiming, PolicyValueRecord, active_activity_window, is_availability_denial,
 };
 use crate::recovery_read::{RECOVERY_PAGE_EVENTS, read_event_types, read_event_types_after};
+use crate::resource_booking::KeyChange;
 use crate::suspension_lift::SuspensionLiftView;
 use crate::tagged_state::TaggedStart;
 use crate::{
@@ -3870,6 +3871,20 @@ impl PolicyHost {
                     && !table.changed_since_built()
             })
             .map(|table| table.task_packages().clone())
+    }
+
+    /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the package of each task of the active
+    /// catalog books, each with the way it books it, by task id, from the same table and `None` where
+    /// [`Self::task_packages`] is; a task whose package that table could not read has no entry.
+    pub(crate) fn task_booked_keys(&self) -> Option<BTreeMap<String, Vec<KeyChange>>> {
+        let active = self.active.as_ref()?;
+        self.remedies
+            .table()
+            .filter(|table| {
+                table.catalog_hash() == active.generation.catalog_hash()
+                    && !table.changed_since_built()
+            })
+            .map(|table| table.booked_keys().clone())
     }
 
     pub(crate) fn active_loaded_at(

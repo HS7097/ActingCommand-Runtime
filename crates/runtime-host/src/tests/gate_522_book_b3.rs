@@ -47,6 +47,11 @@ use serde_json::{Value, json};
 use std::num::NonZeroU64;
 use std::sync::atomic::AtomicU64;
 
+// Workflow #522 BOOK-B4b, the chain's head: what a run that only hands a key on to the steps after it
+// leaves of its row, and how the next reading of this gate finds one that did more.
+#[path = "gate_522_book_chain.rs"]
+mod gate_522_book_chain;
+
 const DRIFT: &str = "resource_book_drift";
 const UNWRITTEN: &str = "resource_book_unwritten";
 // When the readers of the plan's tests read their key. Workflow #522 BOOK-B4a-1: its gate

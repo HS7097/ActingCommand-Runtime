@@ -3238,6 +3238,70 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-1"]
 
+# Workflow #522 BOOK-B4b, the chain's head (since 0.12.193; the coordinator's rulings of 12-26 on B4b, supplement F; contracts/resource-readings.md, "Bookings", In a chain), the plan of a run's end: a run that only hands a key on leaves its row in force as it is, where the same run that does not ends it run_unbooked; with no row on the key's reading it opens one of no run (the write opened, nothing booked), on which the step after it is the first to book though the head moved since the reading, and that step alone opens none; it opens none on a reading that expired, that something moved after or a reset cleared, on a record that is no reading, or where a row stopped; its own reading of the key opens a row and is not blocked
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task on a manual Runtime clock: one real reading of 100, then two rounds of a chain whose head declares the consumption of 30 and books nothing and whose step books it: the head's end leaves the row in force with nothing booked, each step's end books 30 on it (70, 40, base the one reading), the next head leaves it as it is; the key's record is the one reading; no warning
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e1_one_reading_serves_a_chain_whose_step_spends",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, with the evaluator's own judgement (BOOK-B4b-3; contracts/scheduling/README.md, "Pool lines", A run its row covers): on the row the host's scheduled runs of a chain leave, marked as covering, the head told a gap on the pool is covered once its step has gone and the pool holds what was booked; after the head alone it is unread
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e2_the_row_a_step_leaves_covers_its_head",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task, the head reading the key on its way: a reading that matches what the step booked proves the step's package and opens the row again; one 15 below, as after a head that took some unsaid, is one resource_book_drift (drift_by -15), ends the row on that reading by that run and takes back what was proved; the step books nothing on that reading and the next reading opens a row again
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force, a head whose step declares the key again and books it, by its catalog entry and its bound package, leaves the row as it is, and so it does where a later step books what it gives; with a step that books none, or only a gain of the key the head declares a consumption of, one of two that books none, or a step before or after the one that books that declares the key again and books none or books it the other way alone, the row ends run_unbooked by the head, its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head (contracts/resource-readings.md, "Bookings", In a chain): only a package each of whose runs is one turn, with no operation it may do again (row 1 of the table under Counting), may be a head that hands a key on; one that repeats an operation up to a constant cap, makes its turns one after another, sets them on one page or goes by another value may not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_p2_only_a_package_of_one_turn_may_hand_a_key_on",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: with a row in force and a step that books what the head declares, a head that completed its package's designated effect, one that failed (its guard refused its tap) and one whose package declares a loop, though the run made no round, each end the row run_unbooked by the head, its sums kept
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e5_a_head_that_did_more_than_go_to_the_page_stops_the_row",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head, through the host's own path of a scheduled contained task: on an instance that holds no book, a head that reads the key on its way and then completes its designated effect leaves an ended row (run_unbooked, by the head, no run booked) on its own reading, and the step after it opens none there
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::book_chain_e6_what_a_head_read_before_it_did_more_opens_no_row",
+]
+incident = ["#522 BOOK-B4b"]
+
 # Workflow #522 BOOK-B5-1 (runtime-client 39; the coordinator's rulings of 12-26 on B5; contracts/runtime-interface.md, "The pools of an application"): PoolView without with_book, ResourceTargetView and GoalView answer the same, member for member, with the switch on and a row in force as with it off, the pools' view with the members of before and the record's amount, and read no book; with with_book the same view is answered with book_in_use and the row's book beside
 [[gate]]
 coverage = "Y"
