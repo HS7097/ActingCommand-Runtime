@@ -4229,33 +4229,42 @@ tests = [
 ]
 incident = ["#526 standby"]
 
-# The adb gate, S2 (since 0.12.195; contracts/runtime-config.md, "The adb gate", "Whose server is ended"), on a machine of the test's own: of whoever listens on adb's own port only another adb's process is ended, by its bytes or its version alike, once, and named; the protected adb by any way to its file, a program that is no adb, a process or a file nobody can tell, two processes, an unreadable table and any adb while the protected one's file is gone are left, each with its word; one that is another process by then or that the system does not end is said. The digest of a file put in another's place with the same length and times is taken anew
+# The adb gate, S2 (since 0.12.195; contracts/runtime-config.md, "The adb gate", "Whose server is ended"), on a machine of the test's own: of whoever listens on adb's own port only an adb server that is not the real one is ended, once, and named, another adb's and the protected adb's alike, while another process with the protected adb or nobody listens on the server's port; the process that listens on both ports, one beside which that port's listener cannot be told, is two or is another program, an adb with the protected one's bytes elsewhere or in an installation's folder, a program that is no adb, a process or a file nobody can tell, two processes, an unreadable table and any adb while the protected one's file is gone are left, each with its word. All of it is looked at again while the process is held: one that let go of the port, that listens on both by then or beside which nobody can tell any more is not ended, a real server that came up meanwhile saves nobody, and one the system does not end is said. A program whose server comes back is ended three times in ten minutes, then left until the first is ten minutes ago. The digest of a file put in another's place with the same length and times is taken anew
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::nothing_but_another_adbs_server_is_ended_on_adbs_own_port",
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::whose_process_is_ended_is_looked_at_again_while_it_is_held",
+    "actingcommand-adb-gate::bin:actingcommand-adb-gate::gate_adb_gate::a_server_that_keeps_coming_back_is_left_after_three_times",
     "actingcommand-adb-gate::bin:actingcommand-adb-gate::peer::tests::a_file_put_in_place_of_another_is_read_anew",
 ]
 incident = ["another program's adb stops the shared server"]
 
-# The adb gate, S2 (since 0.12.195), the gate itself with programs of the test's own under adb's name, on free ports: a gate that is ended by force while a client holds on leaves the server it started answering and its port to the next gate, which takes on that server, started once, with -L tcp:localhost, the port and the switch; a later build takes the port within its two seconds from a gate whose client never lets go, with that gate's mode, the earlier one ending by itself, and the same gate started again ends at once; a gate whose port was asked for and not taken stands again; another adb's server on the port is ended and counted, the protected adb's own and a program that is no adb are left running and said, and the port is taken once it is free; over the channel the counts are read, the mode goes from the next request on, and what is no ask changes nothing
+# The adb gate, S2 (since 0.12.195), the gate itself with programs of the test's own under adb's name, on free ports: a gate that is ended by force while a client holds on leaves the server it started answering and its port to the next gate, which takes on that server, started once, with -L tcp:localhost, the port and the switch; a later build takes the port within its two seconds from a gate whose client never lets go, with that gate's mode, the earlier one ending by itself, and the same gate started again ends at once, and it takes it as well after fifty connections that ended in good order and with a client that lets go the moment it is cut; a gate whose port was asked for and not taken stands again; beside the real server another adb's server on the port and the protected adb's own are ended and counted, a program that is no adb is left running and said, and the port is taken once it is free; the server from before a change of the port is ended before another is started, once and never two at a time; the real server with the gate's port beside its own is left and is the server; another installation's is left, by its bytes and by its folder, and none is started until it is gone; a gate told to leave, over the channel and by the command, names its server, ends, and leaves it running; over the channel the counts are read, the mode goes from the next request on, and what is no ask changes nothing
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-adb-gate::post::the_server_and_the_port_outlive_the_gate_and_the_next_one_takes_them_on",
     "actingcommand-adb-gate::post::a_later_gate_takes_the_port_from_one_whose_client_holds_on",
+    "actingcommand-adb-gate::post::a_later_gate_takes_the_port_though_many_connections_have_ended_on_it",
     "actingcommand-adb-gate::post::a_gate_whose_port_is_not_taken_after_all_stands_again",
     "actingcommand-adb-gate::post::another_adbs_server_is_ended_on_the_port_and_nobody_elses",
+    "actingcommand-adb-gate::post::the_server_from_before_the_port_was_changed_is_ended_before_another_is_started",
+    "actingcommand-adb-gate::post::the_real_server_is_never_ended_though_it_has_the_gates_port_too",
+    "actingcommand-adb-gate::post::another_installations_server_is_left_and_none_is_started_beside_it",
+    "actingcommand-adb-gate::post::a_gate_that_is_told_to_leave_ends_and_its_server_runs_on",
     "actingcommand-adb-gate::post::the_mode_is_set_and_the_counts_are_read_over_the_channel",
 ]
 incident = ["another program's adb stops the shared server"]
 
-# The adb gate, S2 (since 0.12.195; contracts/runtime-watchdog.md, "The adb gate"; contracts/install-cli.md, "INSTALL-BUSY"), who keeps it. With no adb_gate section, an empty one and 5037 named, a tick asks for no gate and its report and log hold no word of one, and the Runtime has no keeper; on another port the tick looks after the gate first and starts the Runtime all the same, what was said one line of the log each and in the report, the count of starts the Runtime's alone; the Runtime looks again without a rest after a gate that stood, with growing rests after ones that did not, and says a trouble once. An update that replaces a running gate lists it with the helpers that are renamed aside and is not blocked
+# The adb gate, S2 (since 0.12.195; contracts/runtime-watchdog.md, "The adb gate"; contracts/install-cli.md, "INSTALL-BUSY"), who keeps it. With no adb_gate section, an empty one and 5037 named, a tick asks for no gate and its report and log hold no word of one, and the Runtime has no keeper; on another port the tick looks after the gate first and starts the Runtime all the same, what was said one line of the log each and in the report, the count of starts the Runtime's alone; while a Runtime holds its owner lock, answering or not, whatever port the file names by now, a tick asks how the gate stands and starts none; an adb server the gate ended is one line of the log, once; the Runtime looks again without a rest after a gate that stood, with growing rests after ones that did not, and says a trouble once. An update that replaces a running gate lists it with the helpers that are renamed aside and is not blocked
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-watchdog::lib::gate_adb_gate_tick::on_adbs_own_port_a_tick_does_nothing_of_a_gate",
     "actingcommand-watchdog::lib::gate_adb_gate_tick::on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing",
+    "actingcommand-watchdog::lib::gate_adb_gate_tick::while_a_runtime_runs_a_tick_asks_for_the_gate_and_starts_none",
+    "actingcommand-watchdog::lib::gate_adb_gate_tick::an_adb_server_the_gate_ended_is_in_the_log_once",
     "actingcommand-actingd::bin:actingcommand-actingd::gate_adb_gate_keeper::on_adbs_own_port_the_runtime_keeps_no_gate",
     "actingcommand-actingd::bin:actingcommand-actingd::gate_adb_gate_keeper::a_gate_that_ends_is_started_again_at_once_and_one_that_keeps_ending_with_rests",
     "actingcommand-lab-rescue::lib::install::gate_install_busy::ib_ih_a_running_adb_gate_is_renamed_aside",

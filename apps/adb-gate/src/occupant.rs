@@ -3,15 +3,35 @@
 //! Who stands on a port, and the one case in which the gate ends another program's process.
 //!
 //! That case (the owner's ruling of 12-27: another program's adb server may not push the shared one
-//! out) is narrow on purpose, since a process that was ended cannot be brought back. All of it has to
-//! be known: exactly one process listens where a client of adb's own port arrives; the file it runs is
-//! named as adb's is; and that file is not the protected adb. What it is, is looked at again while
-//! the process is held (`Machine::end`). Where anything of it is missing, and where the program is
-//! no adb or is the protected one, nothing is ended and it is said who stands there.
+//! out) is an adb server on adb's own port that is not the real one. Two servers would take the phones
+//! on USB from each other, so one the protected adb started there is no exception: whoever uses that
+//! adb reaches the real server through the gate. It is narrow on purpose, since a process that was
+//! ended cannot be brought back. All of it has to be known:
+//!
+//! - exactly one process listens where a client of adb's own port arrives, and the file it runs is the
+//!   protected adb or named as adb's is;
+//! - it is not the real server. That is told by who listens on the server's port, never by the file:
+//!   another process that runs the protected adb, or nobody, so that there is no real server. One
+//!   process on both ports is the real server, with a forward of adb's own port. Where nobody can say
+//!   who listens there, or another program does, the server on adb's own port may be in use;
+//! - it is no other installation's of this software: not the protected adb's bytes at another place,
+//!   and no adb in a folder of an installation;
+//! - the same program's server was not ended [`OFTEN`] times within [`WITHIN`] already.
+//!
+//! All but the last is looked at again while the process is held (`Machine::end`). Where any of it is
+//! missing nothing is ended, and it is said who stands there.
 
 use crate::peer::{Known, Machine, NotEnded, RunningProcess, is_adb};
 use actingcommand_adb_gate_link::{AdbGateTrouble, Trouble};
 use actingcommand_host_metrics::LoopbackListener;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How often one program's server is ended within [`WITHIN`]. One that comes back more often is
+/// started again by something, which ending it does not stop: it is left and said, and the gate tries
+/// again once the first of these is longer ago.
+const OFTEN: usize = 3;
+const WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// Who listens where a connection to one port of 127.0.0.1 arrives.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,39 +79,136 @@ pub(crate) fn occupant(machine: &dyn Machine, known: &Known, port: u16) -> Occup
     }
 }
 
+/// The servers this gate ended within the last [`WITHIN`]: the program each ran, and when, on a clock
+/// that only goes on.
+#[derive(Debug, Default)]
+pub(crate) struct Closes(Vec<(PathBuf, Duration)>);
+
+impl Closes {
+    fn too_many(&mut self, program: &Path, now: Duration) -> bool {
+        self.0.retain(|(_, at)| now.saturating_sub(*at) < WITHIN);
+        self.0
+            .iter()
+            .filter(|(closed, _)| closed == program)
+            .count()
+            >= OFTEN
+    }
+}
+
 /// What became of whoever stood on adb's own port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Cleared {
     /// Nobody listens there.
     Free,
-    /// Another adb's server did and was ended.
+    /// An adb server that was not the real one did and was ended.
     Ended(u32, RunningProcess),
     /// It stands there still.
     Left(Trouble),
 }
 
-/// Clears `port`, adb's own, of another adb's server, and of nothing else.
-pub(crate) fn clear(machine: &dyn Machine, known: &Known, port: u16) -> Cleared {
-    let about = |kind, id, process: &RunningProcess| {
-        Trouble::of(kind)
-            .with_process(id)
-            .with_program(&process.image)
+/// Clears `port`, adb's own, of an adb server that is not the real one, whose port is `server_port`,
+/// and of nothing else. `now` is the time of `closes`.
+pub(crate) fn clear(
+    machine: &dyn Machine,
+    known: &Known,
+    (port, server_port): (u16, u16),
+    closes: &mut Closes,
+    now: Duration,
+) -> Cleared {
+    let (id, process) = match beside_the_server(machine, known, (port, server_port)) {
+        Ok(beside) => beside,
+        Err(None) => return Cleared::Free,
+        Err(Some(trouble)) => return Cleared::Left(trouble),
     };
-    Cleared::Left(match occupant(machine, known, port) {
-        Occupant::Nobody => return Cleared::Free,
-        Occupant::OtherAdb(id, process) => match machine.end(id, &process, port) {
-            Ok(()) => return Cleared::Ended(id, process),
-            Err(NotEnded::Changed) => about(AdbGateTrouble::PortUntold, id, &process),
-            Err(NotEnded::Refused(error)) => {
-                about(AdbGateTrouble::PortCloseRefused, id, &process).with_os_error(Some(error))
-            }
-        },
-        Occupant::ProtectedAdb(id, process) => {
-            about(AdbGateTrouble::PortProtectedAdb, id, &process)
+    if closes.too_many(&process.image, now) {
+        return Cleared::Left(about(AdbGateTrouble::PortKeepsComing, id, &process));
+    }
+    let still = || {
+        beside_the_server(machine, known, (port, server_port))
+            .is_ok_and(|(again, same)| again == id && same == process)
+    };
+    match machine.end(id, &still) {
+        Ok(()) => {
+            closes.0.push((process.image.clone(), now));
+            Cleared::Ended(id, process)
         }
-        Occupant::NoAdb(id, process) => about(AdbGateTrouble::PortOtherProgram, id, &process),
-        Occupant::Untold(id, error) => untold(AdbGateTrouble::PortUntold, id, error),
-    })
+        Err(NotEnded::Changed) => Cleared::Left(about(AdbGateTrouble::PortUntold, id, &process)),
+        Err(NotEnded::Refused(error)) => Cleared::Left(
+            about(AdbGateTrouble::PortCloseRefused, id, &process).with_os_error(Some(error)),
+        ),
+    }
+}
+
+/// The process on `port`, adb's own, when it is an adb server that is not the real one and may be ended;
+/// otherwise what stands there, `None` when nobody.
+fn beside_the_server(
+    machine: &dyn Machine,
+    known: &Known,
+    (port, server_port): (u16, u16),
+) -> Result<(u32, RunningProcess), Option<Trouble>> {
+    let (id, process, protected) = match occupant(machine, known, port) {
+        Occupant::Nobody => return Err(None),
+        Occupant::ProtectedAdb(id, process) => (id, process, true),
+        Occupant::OtherAdb(id, process) => (id, process, false),
+        Occupant::NoAdb(id, process) => {
+            return Err(Some(about(AdbGateTrouble::PortOtherProgram, id, &process)));
+        }
+        Occupant::Untold(id, error) => {
+            return Err(Some(untold(AdbGateTrouble::PortUntold, id, error)));
+        }
+    };
+    let left = |kind| Err(Some(about(kind, id, &process)));
+    match occupant(machine, known, server_port) {
+        Occupant::ProtectedAdb(server, _)
+        | Occupant::OtherAdb(server, _)
+        | Occupant::NoAdb(server, _)
+        | Occupant::Untold(Some(server), _)
+            if server == id =>
+        {
+            return left(AdbGateTrouble::PortTheServer);
+        }
+        Occupant::Nobody | Occupant::ProtectedAdb(..) => {}
+        Occupant::OtherAdb(..) | Occupant::NoAdb(..) | Occupant::Untold(..) => {
+            return left(AdbGateTrouble::PortServerUntold);
+        }
+    }
+    if !protected {
+        match of_an_installation(machine, known, &process.image) {
+            Some(false) => {}
+            Some(true) => return left(AdbGateTrouble::PortOtherInstallation),
+            None => return left(AdbGateTrouble::PortUntold),
+        }
+    }
+    Ok((id, process))
+}
+
+/// Whether the adb at `image`, which is not the protected one, is another installation's of this
+/// software: it has the protected one's bytes, or lies in an installation. `None` when nobody can say.
+fn of_an_installation(machine: &dyn Machine, known: &Known, image: &Path) -> Option<bool> {
+    let file = machine.resolved(image)?;
+    Some(machine.digest(&file)? == known.protected.digest || machine.installed(&file)?)
+}
+
+fn about(kind: AdbGateTrouble, id: u32, process: &RunningProcess) -> Trouble {
+    Trouble::of(kind)
+        .with_process(id)
+        .with_program(&process.image)
+}
+
+/// Who keeps a second server from being started while the gate does not have `port`, adb's own: an adb
+/// server there, or whoever nobody can tell, which may be one.
+pub(crate) fn withholds_a_server(
+    machine: &dyn Machine,
+    known: &Known,
+    port: u16,
+) -> Option<Trouble> {
+    match occupant(machine, known, port) {
+        Occupant::Nobody | Occupant::NoAdb(..) => None,
+        Occupant::ProtectedAdb(id, process) | Occupant::OtherAdb(id, process) => {
+            Some(about(AdbGateTrouble::ServerWithheld, id, &process))
+        }
+        Occupant::Untold(id, error) => Some(untold(AdbGateTrouble::ServerWithheld, id, error)),
+    }
 }
 
 /// What nobody can say of a port: `kind`, with the process and the system's number as far as known.

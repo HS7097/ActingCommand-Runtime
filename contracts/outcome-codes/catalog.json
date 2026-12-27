@@ -13551,14 +13551,23 @@
         "port_other_program": {
           "description": "A program that is no adb listens on adb's own port (pid, program). It is never ended."
         },
-        "port_protected_adb": {
-          "description": "The protected adb itself runs a server on adb's own port (pid, program), as one that was started before the server was given a port of its own does. It is never ended."
+        "port_the_server": {
+          "description": "The process that listens on adb's own port (pid, program) is the one that listens on the port configured for the adb server too: the real server itself, which was given a forward of adb's own port while no gate stood there. It is never ended."
+        },
+        "port_server_untold": {
+          "description": "An adb server listens on adb's own port (pid, program), and nobody can say whether it is the real one: who listens on the port configured for the adb server cannot be told, or is a program that is not the protected adb. Nothing was ended."
+        },
+        "port_other_installation": {
+          "description": "The adb server on adb's own port (pid, program) is another installation's of this software: its adb has the protected one's bytes at another place, or lies in a folder of an installation. It is never ended."
+        },
+        "port_keeps_coming": {
+          "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
         },
         "port_untold": {
-          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, or it was another one a moment later. Nothing was ended."
+          "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."
         },
         "port_close_refused": {
-          "description": "Another adb's server listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and the system did not let the gate end it (os_error), as one that runs with more rights."
         },
         "port_refused": {
           "description": "The system does not give adb's own port to the gate (os_error), though no process is found to listen on it."
@@ -13571,6 +13580,9 @@
         },
         "server_not_started": {
           "description": "The protected adb was told to start its server and none listens on the configured port afterwards."
+        },
+        "server_withheld": {
+          "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         }
       }
     },

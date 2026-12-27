@@ -59,6 +59,9 @@ pub enum Ask {
     HandOver,
     /// The gate that asked has the place; the one that hears it ends.
     Taken,
+    /// End, and start no adb server any more; the one that runs goes on. Nobody takes the gate's place,
+    /// but whoever keeps one starts another at its next look.
+    Leave,
 }
 
 /// What the gate answers.
@@ -74,6 +77,9 @@ pub enum Answer {
     },
     /// Another program is taking the place right now.
     Busy,
+    /// The gate ends now. [`Status::server`] is who listens on the server's port as it does,
+    /// [`Place::Pending`] when nobody.
+    Leaving(Box<Status>),
     NotUnderstood,
 }
 
@@ -202,11 +208,25 @@ impl fmt::Display for Trouble {
     }
 }
 
-/// The servers of other adbs the gate ended to have its port.
+/// The adb servers the gate ended to have its port.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closed {
     pub count: u64,
     pub last: Option<ClosedServer>,
+}
+
+impl Closed {
+    /// The outcome of the last of them, which was ended on `port`.
+    pub fn outcome(&self, port: u16) -> Option<Outcome> {
+        self.last.as_ref().map(|last| {
+            Outcome::new(AdbGateCode::AdbGateServerClosed)
+                .pid(last.process_id)
+                .program(&last.program)
+                .adb_port(port)
+                .at_unix_ms(last.at_ms)
+                .count(self.count)
+        })
+    }
 }
 
 /// One of them.

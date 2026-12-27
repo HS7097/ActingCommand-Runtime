@@ -925,7 +925,7 @@ fn tick_once(
         Ok(tick) => tick,
         Err(failure) => return (Decision::Misconfigured(failure), None, false),
     };
-    let gate_logged = keep_adb_gate(seams, &mut tick, directory);
+    let gate_logged = keep_adb_gate(seams, &mut tick, directory, state);
     let supervised = supervise(seams, tick, directory, state, now, from_task, wait_until);
     match gate_logged {
         Ok(()) => supervised,
@@ -936,25 +936,64 @@ fn tick_once(
 
 /// Since 0.12.195 (`contracts/runtime-watchdog.md`, "The adb gate"): before the Runtime, the adb gate,
 /// while the configuration gives the adb server a port of its own; on adb's own port nothing at all.
+///
+/// A gate that is started ends the adb server on adb's own port, and the configuration read here may
+/// be one no Runtime uses yet: written while one runs, it takes effect at that one's next start. So
+/// while a process holds the owner lock, as this tick observed it, the gate is asked and none is
+/// started: that Runtime keeps the gate itself, by the port it started with.
+///
 /// A gate that was started and whatever keeps it from standing is a line of the log, the latter at
-/// every tick for as long as it lasts. It changes nothing of the tick's decision and counts against no
-/// budget: the Runtime is started without a gate too.
-fn keep_adb_gate(seams: &dyn TickSeams, tick: &mut Tick, directory: &Path) -> Result<(), Outcome> {
+/// every tick for as long as it lasts, and each adb server the gate ended last is one line, once. It
+/// changes nothing of the tick's decision and counts against no budget: the Runtime is started without
+/// a gate too.
+fn keep_adb_gate(
+    seams: &dyn TickSeams,
+    tick: &mut Tick,
+    directory: &Path,
+    state: &mut WatchdogState,
+) -> Result<(), Outcome> {
     let installation = &tick.installation;
-    if installation.adb_server_port == DEFAULT_ADB_SERVER_PORT {
+    let (root_plain, server_port) = (&installation.root_plain, installation.adb_server_port);
+    if server_port == DEFAULT_ADB_SERVER_PORT {
         return Ok(());
     }
-    let kept = seams.keep_adb_gate(&installation.root_plain, installation.adb_server_port);
-    let logged = kept.said.iter().try_for_each(|said| {
+    let kept = if tick.live.is_some() {
+        seams.look_at_adb_gate(root_plain, server_port)
+    } else {
+        seams.keep_adb_gate(root_plain, server_port)
+    };
+    let logged = log_adb_gate(seams, &kept, directory, state);
+    tick.adb_gate = Some(kept);
+    logged
+}
+
+/// The lines of the log `kept` gives ([`keep_adb_gate`]).
+fn log_adb_gate(
+    seams: &dyn TickSeams,
+    kept: &Kept,
+    directory: &Path,
+    state: &mut WatchdogState,
+) -> Result<(), Outcome> {
+    let ended = kept
+        .status
+        .as_ref()
+        .and_then(|status| status.closed.last.as_ref())
+        .map(|server| server.at_ms);
+    if ended.is_some()
+        && ended != state.adb_server_closed_at_unix_ms
+        && let Some(closed) = kept.closed()
+    {
+        log::append_outcome(directory, seams.now_unix_ms(), Level::Warn, &closed)?;
+        state.adb_server_closed_at_unix_ms = ended;
+    }
+    kept.said.iter().try_for_each(|said| {
         let level = if said.category() > Category::Info {
             Level::Warn
         } else {
             Level::Info
         };
         log::append_outcome(directory, seams.now_unix_ms(), level, said)
-    });
-    tick.adb_gate = Some(kept);
-    logged
+    })
 }
 
 /// The Runtime's part of one tick ([`tick_once`]): the decision, the start included.

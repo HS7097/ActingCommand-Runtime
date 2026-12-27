@@ -14,6 +14,9 @@ actingcommand_contract::outcome_codes! {
         /// The gate found no adb server of its own on the configured port and could not start one
         /// (`adb_gate_trouble`).
         AdbGateServerUnready => "adb_gate_server_unready": warning / none,
+        /// The gate ended an adb server that was not the real one to have adb's own port (`pid`,
+        /// `program`, `adb_port`, `at_unix_ms`; `count`, how many it ended since it was started).
+        AdbGateServerClosed => "adb_gate_server_closed": warning / none,
     }
 }
 
@@ -41,11 +44,17 @@ actingcommand_contract::outcome_vocabulary! {
         NotReplaced => "not_replaced",
         /// A program that is no adb listens on adb's own port.
         PortOtherProgram => "port_other_program",
-        /// The protected adb itself runs a server on adb's own port.
-        PortProtectedAdb => "port_protected_adb",
+        /// The real server itself has adb's own port beside its own: a forward of it, never ended.
+        PortTheServer => "port_the_server",
+        /// An adb server is on adb's own port, and nobody can say whether it is the real one.
+        PortServerUntold => "port_server_untold",
+        /// The adb server on adb's own port is another installation's of this software.
+        PortOtherInstallation => "port_other_installation",
+        /// The same program's adb server was ended on adb's own port again and again and is back.
+        PortKeepsComing => "port_keeps_coming",
         /// Nobody can say which program listens on adb's own port.
         PortUntold => "port_untold",
-        /// Another adb's server on adb's own port could not be ended.
+        /// An adb server on adb's own port that is not the real one could not be ended.
         PortCloseRefused => "port_close_refused",
         /// The system does not give adb's own port, though no process listens on it.
         PortRefused => "port_refused",
@@ -55,5 +64,7 @@ actingcommand_contract::outcome_vocabulary! {
         ServerUntold => "server_untold",
         /// The adb server was started and does not listen on its port.
         ServerNotStarted => "server_not_started",
+        /// None was started, since another stands on adb's own port, or a program nobody can tell.
+        ServerWithheld => "server_withheld",
     }
 }

@@ -7,6 +7,10 @@
 //! What cannot be done is said, never hidden, and stops nothing else: the Runtime's own adb goes to the
 //! server's port directly and starts a server there where it finds none.
 //!
+//! A gate that is started ends the adb server it finds on adb's own port. So whoever keeps one goes by
+//! the port a Runtime uses, never by one a file merely names: the Runtime by the port it started with,
+//! the watchdog's tick by the configuration only while no Runtime runs ([`look`] otherwise).
+//!
 //! The gate of another installation of this machine is left alone: two that replaced each other in
 //! turn would cut every connection each time.
 
@@ -95,6 +99,13 @@ impl Kept {
             status: Some(status),
             said,
         }
+    }
+
+    /// What the gate says of the adb server it ended last. It says so for as long as it runs, so
+    /// whoever writes a log goes by when that was.
+    pub fn closed(&self) -> Option<Outcome> {
+        let status = self.status.as_ref()?;
+        status.closed.outcome(status.port)
     }
 
     /// Says `trouble` before anything else.

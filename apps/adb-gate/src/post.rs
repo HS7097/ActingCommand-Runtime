@@ -4,11 +4,15 @@
 //! where it takes on the server that is there and starts one where none is. Both are looked after for
 //! as long as the gate runs; what is in the way is said once and asked for over the control channel
 //! (`control.rs`), and stops nothing else.
+//!
+//! Its own port comes first: an adb server there that is not the real one is ended, the port taken, and
+//! only then a server started. While one stands there that is not ended, none is started: two would
+//! take the phones on USB from each other.
 
 use crate::connection;
 use crate::connections::Connections;
 use crate::judge::{Gate, Judgment};
-use crate::occupant::{Cleared, Occupant, clear, occupant, untold};
+use crate::occupant::{Cleared, Closes, Occupant, clear, occupant, untold, withholds_a_server};
 use crate::peer::{self, Program, RunningProcess};
 use crate::record::Times;
 use crate::{listen, note, say, server};
@@ -39,8 +43,12 @@ pub(crate) struct Post {
     connections: Arc<Connections>,
     /// What this gate is.
     start: GateStart,
-    /// Held while the port is taken or left, one of it at a time.
-    turn: Mutex<()>,
+    /// Since when it runs, the beginning of the time of the servers it ended.
+    began: Instant,
+    /// Held while the port is taken or left, one of it at a time, with the servers ended to take it.
+    turn: Mutex<Closes>,
+    /// Whether an adb server is started where none is, held while one is started.
+    starts: Mutex<bool>,
     /// Held for a moment alone, so that how the gate stands can always be asked.
     now: Mutex<Now>,
 }
@@ -61,6 +69,23 @@ struct Listening {
     thread: JoinHandle<()>,
 }
 
+impl Now {
+    /// Whether the gate has its port. The thread that takes connections ends when it is told to alone;
+    /// one that is gone without that failed, and the port with it.
+    fn listens(&mut self) -> bool {
+        let failed = self
+            .listening
+            .take_if(|listening| listening.thread.is_finished());
+        if let Some(failed) = failed {
+            // What it failed with it said on standard error itself.
+            let _ = failed.thread.join();
+            say("the thread that took connections is gone; the port is taken anew");
+            self.stand = Place::Pending;
+        }
+        self.listening.is_some()
+    }
+}
+
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -77,7 +102,9 @@ impl Post {
             gate,
             connections: Arc::default(),
             start,
-            turn: Mutex::new(()),
+            began: Instant::now(),
+            turn: Mutex::default(),
+            starts: Mutex::new(true),
             now: Mutex::new(Now {
                 listening: None,
                 handed_over: false,
@@ -110,21 +137,23 @@ impl Post {
         self.stand(Ok(listener));
     }
 
-    /// Takes the port unless the gate has it or leaves it to another one. Another adb's server on it is
-    /// ended first; whoever else stands there is left and said, and the next look tries again.
+    /// Takes the port unless the gate has it or leaves it to another one. An adb server on it that is not
+    /// the real one is ended first; whoever else stands there is left and said, and the next look tries
+    /// again.
     pub(crate) fn take_port(&self) {
-        let _turn = lock(&self.turn);
+        let mut closes = lock(&self.turn);
         {
-            let now = lock(&self.now);
-            if now.handed_over || now.listening.is_some() {
+            let mut now = lock(&self.now);
+            if now.handed_over || now.listens() {
                 return;
             }
         }
-        self.stand(self.free_port());
+        self.stand(self.free_port(&mut closes));
     }
 
-    fn free_port(&self) -> Result<TcpListener, Trouble> {
+    fn free_port(&self, closes: &mut Closes) -> Result<TcpListener, Trouble> {
         let port = self.gate.port();
+        let ports = (port, self.gate.server_port());
         let refused = |error: &io::Error| {
             Trouble::of(AdbGateTrouble::PortRefused).with_os_error(os_number(error))
         };
@@ -132,15 +161,15 @@ impl Post {
             Ok(listener) => return Ok(listener),
             Err(error) => error,
         };
-        match clear(self.gate.machine(), self.gate.known(), port) {
+        let (machine, known) = (self.gate.machine(), self.gate.known());
+        match clear(machine, known, ports, closes, self.began.elapsed()) {
             Cleared::Free => return Err(refused(&error)),
             Cleared::Left(trouble) => return Err(trouble),
             Cleared::Ended(process_id, process) => self.closed(process_id, &process),
         }
         for _ in 0..TRIES {
             // Taken only from nobody: a program that came in between is judged at the next look.
-            let left = occupant(self.gate.machine(), self.gate.known(), port);
-            if left == Occupant::Nobody {
+            if occupant(machine, known, port) == Occupant::Nobody {
                 match listen::alone_on(port) {
                     Ok(listener) => return Ok(listener),
                     Err(again) => error = again,
@@ -153,7 +182,7 @@ impl Post {
 
     fn closed(&self, process_id: u32, process: &RunningProcess) {
         say(&format!(
-            "ended the adb server of another adb on port {}: process {process_id}, {}",
+            "ended an adb server that is not the real one on port {}: process {process_id}, {}",
             self.gate.port(),
             process.image.display()
         ));
@@ -252,27 +281,37 @@ impl Post {
     // --- the adb server's port ---
 
     /// Takes on the protected adb's server on the server's port, whoever started it, and has one
-    /// started where nobody listens; never a second one, and none where another program listens.
+    /// started where nobody listens; never a second one, one on the gate's own port counted, and none
+    /// where another program listens.
     fn look_after_server(&self) {
         let place = match self.server() {
             Some(place) => place,
             None => {
-                {
-                    let mut now = lock(&self.now);
-                    if now
-                        .server_started
-                        .is_some_and(|started| started.elapsed() < SERVER_START_PAUSE)
-                    {
-                        // One that was there is gone again so soon; what else was said still holds.
-                        if let Place::Held { process_id } = now.server {
-                            say(&format!("the adb server, process {process_id}, is gone"));
-                            now.server = Place::Pending;
-                        }
-                        return;
-                    }
-                    now.server_started = Some(Instant::now());
+                // Held to the end of a start, which a gate that is told to leave waits for.
+                let starts = lock(&self.starts);
+                if !*starts {
+                    return;
                 }
-                self.start_server()
+                if let Some(other) = self.other_server() {
+                    Place::Trouble(other)
+                } else {
+                    {
+                        let mut now = lock(&self.now);
+                        if now
+                            .server_started
+                            .is_some_and(|started| started.elapsed() < SERVER_START_PAUSE)
+                        {
+                            // One that was there is gone again so soon; what else was said still holds.
+                            if let Place::Held { process_id } = now.server {
+                                say(&format!("the adb server, process {process_id}, is gone"));
+                                now.server = Place::Pending;
+                            }
+                            return;
+                        }
+                        now.server_started = Some(Instant::now());
+                    }
+                    self.start_server()
+                }
             }
         };
         let mut now = lock(&self.now);
@@ -294,6 +333,15 @@ impl Post {
             Place::Pending => {}
         }
         now.server = place;
+    }
+
+    /// Who keeps a server from being started, though nobody listens on its port: another one on the port
+    /// the gate does not have.
+    fn other_server(&self) -> Option<Trouble> {
+        if lock(&self.now).listens() {
+            return None;
+        }
+        withholds_a_server(self.gate.machine(), self.gate.known(), self.gate.port())
     }
 
     /// Who has the server's port; `None` when nobody listens there.
@@ -344,8 +392,23 @@ impl Post {
 
     // --- what is asked over the control channel ---
 
+    /// Starts no adb server from here on and waits for a start that is under way, so that none comes
+    /// once the gate is gone. How the gate stands then, with who has the server's port now; `None` while
+    /// it leaves its own port to another gate, which is the one to tell then.
+    pub(crate) fn leave(&self) -> Option<Status> {
+        if lock(&self.now).handed_over {
+            return None;
+        }
+        *lock(&self.starts) = false;
+        Some(Status {
+            server: self.server().unwrap_or(Place::Pending),
+            ..self.status()
+        })
+    }
+
     pub(crate) fn status(&self) -> Status {
-        let now = lock(&self.now);
+        let mut now = lock(&self.now);
+        now.listens();
         Status {
             program: self.start.program.clone(),
             program_sha256: self.start.program_sha256.clone(),

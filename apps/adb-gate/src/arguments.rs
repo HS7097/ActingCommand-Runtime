@@ -10,12 +10,23 @@
 //!   takes, else `enforce`;
 //! - `--allow <sha256>=<path>`, as often as needed: a program that speaks to the adb server itself
 //!   and passes too. An adb is none: only the protected one passes.
+//!
+//! Or, alone, `--leave` with the port of a gate that stands: that one ends and starts no adb server any
+//! more, and this program stands nowhere.
 
 use crate::peer::{Digest, Known, NamedProgram, is_adb};
 use actingcommand_adb_gate_link::Mode;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
+
+/// What the program was started for.
+#[derive(Debug)]
+pub(crate) enum Told {
+    Stand(Settings),
+    /// Have the gate on this port leave.
+    Leave(u16),
+}
 
 /// What the gate works with.
 #[derive(Debug)]
@@ -35,6 +46,7 @@ pub(crate) enum Problem {
     Missing,
     ServerOnTheGatesPort,
     AdbOnTheList,
+    NotAlone,
 }
 
 /// Why the arguments are none of a start: the option and what is wrong with it.
@@ -54,10 +66,13 @@ impl fmt::Display for ArgumentError {
             Problem::Missing => "is missing",
             Problem::ServerOnTheGatesPort => "is the port the gate stands on",
             Problem::AdbOnTheList => "names an adb; only the protected one passes",
+            Problem::NotAlone => "has more behind it than its port",
         };
         write!(formatter, "{} {told}", self.option)
     }
 }
+
+const LEAVE: &str = "--leave";
 
 const OPTIONS: [&str; 6] = [
     "--port",
@@ -68,13 +83,15 @@ const OPTIONS: [&str; 6] = [
     "--allow",
 ];
 
-pub(crate) fn read(
-    mut arguments: impl Iterator<Item = OsString>,
-) -> Result<Settings, ArgumentError> {
+pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told, ArgumentError> {
     let (mut port, mut server_port, mut mode) = (None, None, None);
     let (mut adb, mut digest, mut listed) = (None, None, Vec::new());
+    let mut first = true;
     while let Some(option) = arguments.next() {
         let option = option.to_string_lossy().into_owned();
+        if std::mem::take(&mut first) && option == LEAVE {
+            return leaving(arguments).map_err(|problem| ArgumentError { option, problem });
+        }
         let wrong = |problem| ArgumentError {
             option: option.clone(),
             problem,
@@ -112,7 +129,7 @@ pub(crate) fn read(
             problem: Problem::ServerOnTheGatesPort,
         });
     }
-    Ok(Settings {
+    Ok(Told::Stand(Settings {
         port,
         server_port,
         mode,
@@ -123,7 +140,18 @@ pub(crate) fn read(
             },
             listed,
         },
-    })
+    }))
+}
+
+/// The port behind `--leave`, with nothing behind it.
+fn leaving(mut arguments: impl Iterator<Item = OsString>) -> Result<Told, Problem> {
+    let port = arguments.next().ok_or(Problem::WithoutValue)?;
+    let port = port.to_str().and_then(|port| port.parse::<u16>().ok());
+    let port = port.filter(|port| *port != 0).ok_or(Problem::BadValue)?;
+    if arguments.next().is_some() {
+        return Err(Problem::NotAlone);
+    }
+    Ok(Told::Leave(port))
 }
 
 /// Puts `value` in its empty place; `None` is a value the option cannot have.

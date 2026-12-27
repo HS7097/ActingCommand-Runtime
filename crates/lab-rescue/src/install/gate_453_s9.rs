@@ -55,7 +55,7 @@
 // real model, library or license file, no program spawned, no sleep (the fake clock).
 
 use super::fixture::{BuildSpec, C1, FakeHost, code, live_root, run, sha256_hex, tree, word};
-use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
+use super::host::{Host, Installer, Listener, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::Speaks;
 use super::runtime::RuntimeLink;
 use crate::agent_channel::Answer as Answered;
@@ -262,7 +262,7 @@ impl Host for Machine {
             .run_adb_program(program, arguments, server_port, timeout_ms)
     }
 
-    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
+    fn listening_process(&self, port: u16) -> Result<Option<Listener>, Outcome> {
         self.fake.listening_process(port)
     }
 

@@ -5,13 +5,17 @@
 //! listens on the port `-L tcp:localhost:<port>` names, answers every request with `OKAY`, a question
 //! for its version with a version too, and keeps each connection until the client ends it. Each start
 //! of it is one line in the file `FAKE_ADB_NOTES` names: its words, then, after ` | `, the port and the
-//! switch of adb's own variables. A server ends when the listener on the port `FAKE_ADB_LEASH`, the
-//! test's, is gone, so that none outlives the test. It is no adb: it reaches no device. Never shipped.
+//! switch of adb's own variables. A server that starts while another of the same notes runs notes that
+//! too, and one that is given the port `FAKE_ADB_ALSO` listens there beside its own, as adb's does for a
+//! forward. A server ends when the listener on the port `FAKE_ADB_LEASH`, the test's, is gone, so that
+//! none outlives the test. It is no adb: it reaches no device. Never shipped.
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -22,20 +26,23 @@ fn variable(name: &str) -> String {
     std::env::var(name).unwrap_or_default()
 }
 
-fn main() -> ExitCode {
-    let words = std::env::args().skip(1).collect::<Vec<_>>();
-    let line = format!(
-        "{} | {} {}\n",
-        words.join(" "),
-        variable("ANDROID_ADB_SERVER_PORT"),
-        variable("ADB_REJECT_KILL_SERVER")
-    );
+fn note(line: &str) {
     OpenOptions::new()
         .append(true)
         .create(true)
         .open(variable("FAKE_ADB_NOTES"))
-        .and_then(|mut notes| notes.write_all(line.as_bytes()))
-        .expect("note the start");
+        .and_then(|mut notes| notes.write_all(format!("{line}\n").as_bytes()))
+        .expect("a note");
+}
+
+fn main() -> ExitCode {
+    let words = std::env::args().skip(1).collect::<Vec<_>>();
+    note(&format!(
+        "{} | {} {}",
+        words.join(" "),
+        variable("ANDROID_ADB_SERVER_PORT"),
+        variable("ADB_REJECT_KILL_SERVER")
+    ));
     let port = words
         .iter()
         .find_map(|word| word.strip_prefix("tcp:localhost:"))
@@ -80,11 +87,29 @@ fn serve(port: u16) -> ExitCode {
         let _ = leash.read(&mut [0]);
         std::process::exit(0);
     });
-    let listener = TcpListener::bind(("127.0.0.1", port)).expect("the server's port");
+    // The system lets the file go with the process that holds it, however that ends.
+    let alone = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(Path::new(&variable("FAKE_ADB_NOTES")).with_extension("server"));
+    if alone.is_err() {
+        note("a server beside another");
+    }
+    if let Ok(also) = variable("FAKE_ADB_ALSO").parse::<u16>() {
+        let also = TcpListener::bind(("127.0.0.1", also)).expect("the other port");
+        thread::spawn(move || take_from(&also));
+    }
+    take_from(&TcpListener::bind(("127.0.0.1", port)).expect("the server's port"));
+    drop(alone);
+    ExitCode::SUCCESS
+}
+
+fn take_from(listener: &TcpListener) {
     for client in listener.incoming().flatten() {
         thread::spawn(move || answer(client));
     }
-    ExitCode::SUCCESS
 }
 
 fn answer(mut client: TcpStream) {

@@ -5,9 +5,13 @@
 //! system gives the port to nobody while one of them lasts; this gate then takes the port and says so,
 //! and the earlier one ends. When it cannot take the port in time it goes away without a word, and the
 //! earlier one stands again. The adb server is not touched: this gate takes it on as it is.
+//!
+//! And telling the gate that stands to leave without one in its place ([`dismiss`]), for a person who
+//! moves the server's port, changes the adb or removes the installation: with the gate gone nothing
+//! starts the server again that they end next.
 
 use crate::listen::alone_on;
-use actingcommand_adb_gate_link::{Answer, Ask, GateStart, Line, Mode, Unanswered};
+use actingcommand_adb_gate_link::{Answer, Ask, GateStart, Line, Mode, Status, Unanswered};
 use std::fmt;
 use std::io;
 use std::net::TcpListener;
@@ -21,6 +25,9 @@ const LEAVING: Duration = Duration::from_secs(5);
 const TAKING: Duration = Duration::from_secs(2);
 /// How long the earlier gate has to end.
 const ENDING: Duration = Duration::from_secs(5);
+/// How long a gate that is told to leave has to say so: it waits for a start of the adb server that is
+/// under way, which has 30 s.
+const LAST_START: Duration = Duration::from_secs(40);
 const LOOK: Duration = Duration::from_millis(10);
 
 /// What became of the gate that stood.
@@ -43,6 +50,8 @@ pub(crate) enum Unrelieved {
     Busy,
     /// The system did not give the port in time.
     Port(io::Error),
+    /// It said that it leaves and still runs.
+    Stays,
 }
 
 impl fmt::Display for Unrelieved {
@@ -58,6 +67,7 @@ impl fmt::Display for Unrelieved {
                 formatter,
                 "the gate that stood left the port and the system did not give it: {error}"
             ),
+            Self::Stays => formatter.write_str("the gate said that it leaves and still runs"),
         }
     }
 }
@@ -88,6 +98,28 @@ pub(crate) fn relieve(own: &GateStart) -> Result<Relieved, Unrelieved> {
         .map_err(|_| Unrelieved::Unanswered(Unanswered::Silent))?;
     line.ends(Some(within(ENDING)));
     Ok(Relieved::Ended { listener, mode })
+}
+
+/// Has the gate on `port` leave; what it said of itself last, once it is gone. `None` when none stands
+/// there.
+pub(crate) fn dismiss(port: u16) -> Result<Option<Status>, Unrelieved> {
+    let within = |time: Duration| Instant::now() + time;
+    let mut line = match Line::open(port, within(ANSWER)) {
+        Ok(line) => line,
+        Err(Unanswered::Nobody) => return Ok(None),
+        Err(unanswered) => return Err(Unrelieved::Unanswered(unanswered)),
+    };
+    let last = match line.ask(Ask::Leave, within(LAST_START)) {
+        Ok(Answer::Leaving(last)) => *last,
+        Ok(Answer::Busy) => return Err(Unrelieved::Busy),
+        Ok(_) => return Err(Unrelieved::Unanswered(Unanswered::Garbled)),
+        Err(unanswered) => return Err(Unrelieved::Unanswered(unanswered)),
+    };
+    if line.ends(Some(within(ENDING))) {
+        Ok(Some(last))
+    } else {
+        Err(Unrelieved::Stays)
+    }
 }
 
 fn take(port: u16, until: Instant) -> io::Result<TcpListener> {

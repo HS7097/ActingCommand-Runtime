@@ -72,6 +72,15 @@ fn converse(post: &Post, mut line: Line) {
                 say("another gate took the port; this one ends");
                 std::process::exit(0);
             }
+            Ok(Ask::Leave) => match post.leave() {
+                Some(last) => {
+                    say("was told to leave; this gate ends and starts no adb server any more");
+                    // It ends all the same when whoever asked is gone.
+                    let _ = line.say(&Answer::Leaving(Box::new(last)));
+                    std::process::exit(0);
+                }
+                None => Answer::Busy,
+            },
             Ok(Ask::Taken) | Err(_) => Answer::NotUnderstood,
         };
         if line.say(&answer).is_err() {

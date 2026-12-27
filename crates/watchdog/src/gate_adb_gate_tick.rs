@@ -2,21 +2,27 @@
 
 // Since 0.12.195 (contracts/runtime-watchdog.md, "The adb gate"): what a tick does of the adb gate, on
 // the tick's seams (`start::TickSeams`): nothing at all while the adb server is on adb's own port;
-// on a port of its own the gate first, then the Runtime, whatever became of the gate. The fake machine
-// notes what it was asked for, in order; no gate, no adb and no Runtime is started.
+// on a port of its own the gate first, then the Runtime, whatever became of the gate; while a Runtime
+// runs only a question. The fake machine notes what it was asked for, in order; no gate and no adb is
+// started, and the one Runtime that runs is a host without instances in this process.
 
 use super::decide::LiveOwner;
 use super::gate_382_a4::install_root;
 use super::observe::{self, HostProbe};
 use super::start::{Attempt, StartedProcess, StartedState, Target, TickSeams};
 use super::{Report, log, run_once_with};
-use actingcommand_adb_gate_link::{AdbGateCode, AdbGateTrouble, Kept, Trouble};
+use crate::no_instance_runtime::{NoInstances, TEST_SALT};
+use actingcommand_adb_gate_link::{
+    AdbGateCode, AdbGateTrouble, Closed, ClosedServer, Kept, Mode, Place, Status, Trouble,
+};
 use actingcommand_contract::outcome::{Detail, Outcome};
+use actingcommand_runtime_host::{RuntimeHost, RuntimeHostConfig};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -25,7 +31,10 @@ const T0: u64 = 1_800_000_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
+    // The gate is looked after: one is started where none stands.
     Gate(PathBuf, u16),
+    // How the gate stands, and nothing else.
+    Look(PathBuf, u16),
     Runtime,
 }
 
@@ -99,6 +108,13 @@ impl TickSeams for Machine {
         self.asked
             .borrow_mut()
             .push(Asked::Gate(root_plain.to_owned(), server_port));
+        self.kept.clone()
+    }
+
+    fn look_at_adb_gate(&self, root_plain: &Path, server_port: u16) -> Kept {
+        self.asked
+            .borrow_mut()
+            .push(Asked::Look(root_plain.to_owned(), server_port));
         self.kept.clone()
     }
 }
@@ -210,4 +226,99 @@ fn on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing() {
         logged[1].contains(" WARN adb_gate_not_standing adb_gate_trouble=port_other_program pid=7"),
         "{logged:?}"
     );
+}
+
+// The configuration names a port of the server's own, and a Runtime runs that was started before it
+// did: that Runtime's adb server is still on adb's own port, where a gate would end it. So the tick asks
+// how the gate stands and starts none, whether the Runtime answers or only holds its owner lock, and
+// what it hears is in the log all the same.
+#[test]
+fn while_a_runtime_runs_a_tick_asks_for_the_gate_and_starts_none() {
+    for (answers, decided) in [
+        (true, "watchdog_alive"),
+        (false, "watchdog_owner_lock_held"),
+    ] {
+        let base = TempDir::new().expect("tempdir");
+        let root = installation(base.path(), Some(json!({"server_port": 25_037})));
+        let state = root.join("state");
+        let journal = state.join("owner.lock");
+        let (mut runtime, mut silent) = (None, None);
+        if answers {
+            // A Runtime of its own begins without the crashed owner of the fixture.
+            fs::remove_file(&journal).expect("no owner before it");
+            let config = RuntimeHostConfig::new(state, TEST_SALT);
+            runtime = Some(RuntimeHost::start(config, Arc::new(NoInstances)).expect("a Runtime"));
+        } else {
+            let owner = File::options()
+                .read(true)
+                .write(true)
+                .open(&journal)
+                .expect("the owner journal");
+            owner.try_lock().expect("the owner lock");
+            silent = Some(owner);
+        }
+        let absent = Trouble::of(AdbGateTrouble::Absent).not_standing();
+        let machine = Machine::new(Kept {
+            status: None,
+            said: vec![absent],
+        });
+
+        let report = run_once_with(&machine, &root, true);
+        if let Some(runtime) = runtime {
+            runtime.close().expect("the Runtime closes");
+        }
+        drop(silent);
+
+        let line = line(&report);
+        assert_eq!(line["outcome"]["code"], decided, "{line}");
+        let plain = observe::plain_path(&fs::canonicalize(&root).expect("the root"));
+        assert_eq!(*machine.asked.borrow(), [Asked::Look(plain, 25_037)]);
+        let logged = gate_lines(&root);
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged[0].contains(" WARN adb_gate_not_standing adb_gate_trouble=absent"),
+            "{logged:?}"
+        );
+    }
+}
+
+// An adb server the gate ended is one line of the log, however long the gate goes on saying so, and the
+// next one it ends is another.
+#[test]
+fn an_adb_server_the_gate_ended_is_in_the_log_once() {
+    let base = TempDir::new().expect("tempdir");
+    let root = installation(base.path(), Some(json!({"server_port": 25_037})));
+    let ended_at = |at_ms| Status {
+        program: PathBuf::from("gate.exe"),
+        program_sha256: String::new(),
+        process_id: 12,
+        port: 5037,
+        server_port: 25_037,
+        protected_adb: PathBuf::from("adb.exe"),
+        protected_sha256: String::new(),
+        mode: Mode::Enforce,
+        stand: Place::Held { process_id: 12 },
+        server: Place::Held { process_id: 25 },
+        closed: Closed {
+            count: at_ms,
+            last: Some(ClosedServer {
+                process_id: 9,
+                program: PathBuf::from("other.exe"),
+                at_ms,
+            }),
+        },
+    };
+    for (at_ms, lines) in [(1, 1), (1, 1), (2, 2)] {
+        let machine = Machine::new(Kept {
+            status: Some(ended_at(at_ms)),
+            said: Vec::new(),
+        });
+        run_once_with(&machine, &root, true);
+        let logged = gate_lines(&root);
+        assert_eq!(logged.len(), lines, "{at_ms}: {logged:?}");
+        let last = &logged[lines - 1];
+        assert!(last.contains(" WARN adb_gate_server_closed "), "{last}");
+        assert!(last.contains(" pid=9 program=other.exe"), "{last}");
+        assert!(last.contains(" adb_port=5037"), "{last}");
+    }
 }

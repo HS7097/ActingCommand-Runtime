@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -105,14 +105,18 @@ pub(crate) trait Machine: Send + Sync {
     fn resolved(&self, path: &Path) -> Option<PathBuf>;
     /// The SHA-256 of the file at `path`; `None` when it cannot be read.
     fn digest(&self, path: &Path) -> Option<Digest>;
-    /// Ends the process `id`, but only while it still is `process` and still listens on `port`.
-    fn end(&self, id: u32, process: &RunningProcess, port: u16) -> Result<(), NotEnded>;
+    /// Whether the file at `path` lies in an installation of this software, by the manifest an
+    /// installation has; `None` when a folder above it cannot be looked at.
+    fn installed(&self, path: &Path) -> Option<bool>;
+    /// Ends the process `id`, but only where `still` holds once the process is held, so that its id is
+    /// no other's until it ended: `still` looks at everything it is ended for once more.
+    fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded>;
 }
 
 /// Why a process was not ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotEnded {
-    /// It is another process by now, or listens there no more; nothing was done.
+    /// Something it was to be ended for does not hold any more; nothing was done.
     Changed,
     /// The system refused, or the process did not end in time; the system's number.
     Refused(u32),
@@ -321,6 +325,9 @@ pub(crate) fn unusable(machine: &dyn Machine, protected: &NamedProgram) -> Optio
 /// How long a process that is ended has to be gone, in milliseconds.
 const ENDING_MS: u32 = 5_000;
 
+/// What an installation of this software has in its `runtime` folder and in its `tools` folder.
+const MANIFEST: &str = "BUILD-MANIFEST.json";
+
 /// Now, in the system's 100 ns units since 1601, as the creation times of processes are; 0 for a
 /// clock before 1970, which makes every process younger.
 pub(crate) fn now() -> u64 {
@@ -445,7 +452,26 @@ impl Machine for SystemMachine {
         self.read_digest(path).ok()
     }
 
-    fn end(&self, id: u32, process: &RunningProcess, port: u16) -> Result<(), NotEnded> {
+    fn installed(&self, path: &Path) -> Option<bool> {
+        for folder in path.ancestors().skip(1) {
+            for manifest in [folder.join(MANIFEST), folder.join("runtime").join(MANIFEST)] {
+                match fs::metadata(&manifest) {
+                    Ok(found) if found.is_file() => return Some(true),
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) => {}
+                    // The caller says that nobody can tell and ends nothing.
+                    Err(_) => return None,
+                }
+            }
+        }
+        Some(false)
+    }
+
+    fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows_sys::Win32::System::Threading::{
@@ -469,9 +495,7 @@ impl Machine for SystemMachine {
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
         // While the handle is open the id is no other process's, so what is looked at from here on is
         // what is ended.
-        if self.process(id).as_ref() != Some(process)
-            || self.listener(port) != Ok(LoopbackListener::Process(id))
-        {
+        if !still() {
             return Err(NotEnded::Changed);
         }
         // SAFETY: a live handle opened for it.
