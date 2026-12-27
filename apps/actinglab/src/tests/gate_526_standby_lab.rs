@@ -27,10 +27,10 @@ use crate::cli_module::{self, words};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ConfigParameterSource, ConfigSettingChange, ConfiguredSetting, FactScalar, FactValue,
-    OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode, RuntimeErrorProjection,
-    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
-    RuntimeOperation, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
-    config_instance_parameters_fact_key,
+    IdentifierIssuer, OriginModule, RUNTIME_FACT_SCHEMA_VERSION, RuntimeErrorCode,
+    RuntimeErrorProjection, RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot,
+    RuntimeInstanceStatus, RuntimeOperation, RuntimeReceipt, RuntimeReceiptState, RuntimeRequest,
+    RuntimeResult, TerminalEvent, config_instance_parameters_fact_key,
 };
 use actingcommand_lab_ops::core_ops::{self, Caller, Place};
 use actingcommand_lab_ops::events::CursorBinding;
@@ -364,13 +364,27 @@ fn configured(
                 }
             })
             .collect();
-        ScriptedAnswer::completed(
-            request,
-            RuntimeResult::SettingsConfigured {
-                settings,
-                config_version: Some(VERSION + 1),
-            },
-        )
+        // A receipt of settings configured names the event that recorded them.
+        let terminal = TerminalEvent {
+            sequence: VERSION + 1,
+            event_id: *IdentifierIssuer::new()
+                .expect("identifier issuer")
+                .mint_event_id()
+                .expect("event id")
+                .transport(),
+        };
+        ScriptedAnswer::Receipt(Box::new(
+            RuntimeReceipt::success(
+                request,
+                RuntimeReceiptState::Completed,
+                Some(terminal),
+                RuntimeResult::SettingsConfigured {
+                    settings,
+                    config_version: Some(VERSION + 1),
+                },
+            )
+            .expect("a receipt of settings configured"),
+        ))
     }
 }
 
