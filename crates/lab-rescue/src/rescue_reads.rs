@@ -127,15 +127,35 @@ pub static READ_HERE: [Reads; 29] = [
     reads("external-runner", &["config"]),
     reads("external-runner check", &["runner", "config"]),
     // External runners E3: a declaration with its folders, or the runner itself; the plan and the
-    // digest it answers.
+    // digest it answers. External runners L1: and the application it is attached to, the program's
+    // own folder and what packages name it by.
     reads(
         "external-runner add",
-        &["declaration", "dir", "id", "plan", "expect", "config"],
+        &[
+            "instance",
+            "home",
+            "declaration",
+            "dir",
+            "kind",
+            "id",
+            "plan",
+            "expect",
+            "config",
+        ],
     ),
     reads("external-runner remove", &["runner", "plan", "config"]),
     reads(
         "external-runner update",
-        &["runner", "declaration", "dir", "plan", "expect", "config"],
+        &[
+            "runner",
+            "instance",
+            "home",
+            "declaration",
+            "dir",
+            "plan",
+            "expect",
+            "config",
+        ],
     ),
     reads("watchdog install", &[]),
     reads("watchdog uninstall", &[]),

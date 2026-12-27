@@ -212,16 +212,22 @@ pub(crate) fn applies(paths: &Paths) -> bool {
 /// Whether the root's Runtime manifest declares `runtime-client` `revision` or later; one that
 /// cannot be read says no.
 pub(crate) fn declares(paths: &Paths, revision: u64) -> bool {
-    declared(paths).is_some_and(|[_, max]| max >= revision)
+    declares_of(paths, CLIENT_INTERFACE, revision)
 }
 
-/// The `runtime-client` range the root's Runtime manifest declares; `None` when the manifest or
-/// the declaration cannot be read.
-fn declared(paths: &Paths) -> Option<[u64; 2]> {
+/// External runners L1: whether the root's Runtime manifest declares `revision` or later of
+/// `interface`; one that cannot be read says no.
+pub(crate) fn declares_of(paths: &Paths, interface: &str, revision: u64) -> bool {
+    declared(paths, interface).is_some_and(|[_, max]| max >= revision)
+}
+
+/// The range of `interface` the root's Runtime manifest declares; `None` when the manifest or the
+/// declaration cannot be read.
+fn declared(paths: &Paths, interface: &str) -> Option<[u64; 2]> {
     manifest::read_manifest(&paths.root.join(Half::Runtime.dir()))
         .ok()
         .and_then(|manifest| manifest.speaks())
-        .and_then(|speaks| speaks.get(CLIENT_INTERFACE).copied())
+        .and_then(|speaks| speaks.get(interface).copied())
 }
 
 /// Workflow #513 B1-3b (ruling 88): the interface edge a removal is refused by when the root's
@@ -234,6 +240,17 @@ pub(crate) fn apply_edge(paths: &Paths) -> plan::Edge {
 /// [`apply_edge`] against the revision `revision` (External runners E3: the one that applies a change
 /// of the external runners, `super::runner_change`).
 pub(crate) fn apply_edge_at(paths: &Paths, revision: u64) -> plan::Edge {
+    edge_at(paths, CLIENT_INTERFACE, APPLY_EDGE_CHECK, revision)
+}
+
+/// External runners L1: the failed edge `check` of `interface`: the range the root's Runtime manifest
+/// declares (none when it cannot be read) against the revision `revision` the command needs.
+pub(crate) fn edge_at(
+    paths: &Paths,
+    interface: &'static str,
+    check: &'static str,
+    revision: u64,
+) -> plan::Edge {
     let party = |party: &'static str, source: &'static str, range: Option<[u64; 2]>| plan::Party {
         party,
         source,
@@ -241,11 +258,11 @@ pub(crate) fn apply_edge_at(paths: &Paths, revision: u64) -> plan::Edge {
         game: None,
     };
     plan::Edge {
-        interface: CLIENT_INTERFACE,
-        check: APPLY_EDGE_CHECK,
+        interface,
+        check,
         result: plan::EdgeResult::Fail,
         parties: vec![
-            party("R", "manifest", declared(paths)),
+            party("R", "manifest", declared(paths, interface)),
             party("I", "request", Some([revision, revision])),
         ],
         keys: Vec::new(),

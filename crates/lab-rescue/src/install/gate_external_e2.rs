@@ -25,7 +25,7 @@
 //   a runner not asked about are passed over.
 
 use super::fixture::{BuildSpec, C1, FakeHost, live_root, sha256_hex, tree};
-use super::runtime::{ExternalRunSeen, ExternalRunsSeen};
+use super::runtime::{ExternalRunSeen, ExternalRunsSeen, RunsOf};
 use crate::agent_channel::Answer as Answered;
 use crate::codes::ActingctlCode;
 use crate::rescue::{self, Context};
@@ -37,7 +37,7 @@ use actingcommand_contract::{
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_config::ExternalRunners;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -225,6 +225,7 @@ fn external_e2_l1_the_list_of_a_running_runtime_names_each_runner_and_its_newest
                 "runner": SOUND, "in_effect": "yes", "program": program,
                 "program_sha256_written": true, "device_access": "proxy", "max_ms": 900_000,
                 "files": 2, "files_sha256_written": 1,
+                "kind": SOUND, "home": null, "instance": null,
                 "last_run": {
                     "request_id": request, "instance_id": null, "device_access": "proxy",
                     "state": "succeeded", "first_fact_unix_ms": 2_000,
@@ -235,6 +236,7 @@ fn external_e2_l1_the_list_of_a_running_runtime_names_each_runner_and_its_newest
                 "runner": BROKEN, "in_effect": "yes", "program": program,
                 "program_sha256_written": false, "device_access": "lent", "max_ms": 60_000,
                 "files": 4, "files_sha256_written": 3, "last_run": null,
+                "kind": BROKEN, "home": null, "instance": null,
             },
         ])
     );
@@ -243,10 +245,22 @@ fn external_e2_l1_the_list_of_a_running_runtime_names_each_runner_and_its_newest
         json!({"since_unix_ms": 1_000, "examined": 500, "complete": false})
     );
     assert!(line.get("warnings").is_none(), "{line}");
-    assert_eq!(
-        *bench.host.runtime.external_runs_asked.borrow(),
-        [BTreeSet::from([SOUND.to_owned(), BROKEN.to_owned()])]
-    );
+    assert_eq!(*bench.host.runtime.external_runs_asked.borrow(), [asked()]);
+}
+
+/// The runs asked for of the two runners, neither attached to an application: those of its own
+/// identifier's kind, on any.
+fn asked() -> BTreeMap<String, RunsOf> {
+    [SOUND, BROKEN]
+        .into_iter()
+        .map(|runner| {
+            let runs = RunsOf {
+                kind: runner.to_owned(),
+                instance_id: None,
+            };
+            (runner.to_owned(), runs)
+        })
+        .collect()
 }
 
 #[test]
@@ -509,8 +523,9 @@ fn external_e2_c3_a_candidate_is_read_without_the_root_or_its_runtime() {
     assert!(bench.host.runtime.external_runs_asked.borrow().is_empty());
 }
 
-/// r1: a run whose first fact is at `at`, which `runners` took part in.
-fn run(at: u64, runners: &[(&str, ExternalDeviceAccess)]) -> QueryRunsRow {
+/// r1: a run whose first fact is at `at`, which `runners` took part in; External runners L1:
+/// `gate_external_l1` puts it on an application.
+pub(super) fn run(at: u64, runners: &[(&str, ExternalDeviceAccess)]) -> QueryRunsRow {
     QueryRunsRow {
         status: RunBriefStatus {
             request_id: request_id(),
@@ -549,7 +564,7 @@ fn run(at: u64, runners: &[(&str, ExternalDeviceAccess)]) -> QueryRunsRow {
 
 #[test]
 fn external_e2_r1_the_newest_run_of_each_runner_is_the_first_that_carries_its_tag() {
-    let asked = BTreeSet::from([SOUND.to_owned(), BROKEN.to_owned()]);
+    let asked = asked();
     let mut seen = ExternalRunsSeen::default();
     let lent = ExternalDeviceAccess::Lent;
     let proxy = ExternalDeviceAccess::Proxy;

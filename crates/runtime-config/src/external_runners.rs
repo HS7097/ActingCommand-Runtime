@@ -119,6 +119,13 @@
 //! person (the Lab's `external-runner check`) and names every one that does not pass, not only the
 //! first.
 //!
+//! External runners L1: the Lab's rows that change an entry ask here what this section would say of
+//! it: [`ExternalRunners::one_copy_with`] whether it is a copy registered already, by the comparison
+//! above, and which part of the entry is ([`OneCopy`]), [`runner_home_valid`] whether a folder may be
+//! a `home`, and [`home_in_text`] an argument with `{home}` in place of that folder. Fix round 1 of
+//! L1: and what no configuration is refused by, whether an argument names a folder beside the `home`
+//! ([`names_another_folder`]) or the one the program was moved from ([`names_folder_left`]).
+//!
 //! This module starts no process; the host (Workflow #501 S4) calls the recheck before any layer
 //! of a run whose package has an external step, and again before each start of its program.
 
@@ -672,6 +679,46 @@ pub fn runner_id_valid(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
+/// External runners L1: whether `path` may be a runner's `home`: absolute, on a drive of this machine
+/// and without `..`. What is there is not looked at.
+pub fn runner_home_valid(path: &Path) -> bool {
+    runner_home::folder_named(path)
+}
+
+/// External runners L1: the argument `text` of an entry with [`HOME_PLACEHOLDER`] in place of `home`
+/// wherever a path in it is that folder or lies in it; `None` when none does and, fix round 1, when
+/// the program would not be told the same text, letter for letter: filled with `home` as a start
+/// fills it, another case or `/` for `\` would come back as `home` writes it, and a JSON text or a
+/// web address may not stay what it was.
+pub fn home_in_text(text: &str, home: &Path) -> Option<String> {
+    runner_home::named_in(text, home, HOME_PLACEHOLDER)
+        .filter(|named| filled(named, home) == filled(text, home))
+}
+
+/// External runners R1: `argument` as a start of the program is given it: [`HOME_PLACEHOLDER`] in it
+/// filled with `home` as it is written.
+fn filled(argument: &str, home: &Path) -> String {
+    argument.replace(HOME_PLACEHOLDER, &home.to_string_lossy())
+}
+
+/// External runners L1: where `path` lies below `home`, by the letters as two homes are compared:
+/// empty for the folder itself, `None` for a path elsewhere.
+pub fn path_in_home(path: &Path, home: &Path) -> Option<PathBuf> {
+    runner_home::below(path, home)
+}
+
+/// Fix round 1 of L1: whether the argument `text` names, anywhere in it, a path on a drive that is
+/// neither `home` nor in it, by the letters or as the disk resolves the two now.
+pub fn names_another_folder(text: &str, home: &Path) -> bool {
+    runner_home::names_another(text, home)
+}
+
+/// Fix round 1 of L1: whether the argument `text` still names the folder `left`, or a place in it, that
+/// is not in the folder `now` its program was moved to, however it is written.
+pub fn names_folder_left(text: &str, left: &Path, now: &Path) -> bool {
+    runner_home::names_left(text, left, now)
+}
+
 /// Whether `digest` is a SHA-256 as the section writes it: 64 lowercase hexadecimal digits.
 fn sha256_valid(digest: &str) -> bool {
     digest.len() == 64
@@ -885,41 +932,87 @@ fn attachable(
     }
 }
 
+/// Fix round 1 of L1: what of an entry one of its paths is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerPart {
+    /// Its `home`.
+    Home,
+    /// Its program (0) or the n-th entry of its `files` (n).
+    File(usize),
+    /// The argument of `args` at this place, from 0.
+    Argument(usize),
+}
+
+impl RunnerPart {
+    /// Where the part is written, as a JSON pointer into the entry: `/home`, `/program`, `/files/<n>`
+    /// or `/args/<n>`, each list counted from 0.
+    pub fn json_pointer(self) -> String {
+        match self {
+            Self::Home => format!("/{HOME}"),
+            Self::File(0) => format!("/{PROGRAM}"),
+            Self::File(place) => format!("/{FILES}/{}", place - 1),
+            Self::Argument(at) => format!("/{ARGS}/{at}"),
+        }
+    }
+}
+
+/// External runners L1: a registered runner that is one copy of a program with the entry asked about
+/// ([`ExternalRunners::one_copy_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OneCopy<'a> {
+    pub runner: &'a ExternalRunner,
+    /// The folder of that copy: the registered runner's `home`, or the `home` of the entry asked
+    /// about where that is the folder the registered one uses beside its own, or without one.
+    pub folder: &'a Path,
+    /// Fix round 1: what of the entry asked about is that copy: its `home`, which is the folder, lies
+    /// in it or around it, or holds what the registered runner uses; else, its `home` another one, the
+    /// first of its program, files and arguments that is in the folder.
+    pub part: RunnerPart,
+}
+
 /// External runners R1: where one runner is: its `home`, when it has one that resolves, and its
 /// program and files; fix round 1 of R2: and what its arguments name, when it is attached to an
 /// application ([`named_places`]).
 struct RunnerPlaces {
     home: Option<Place>,
-    files: Vec<Place>,
-    named: Vec<Place>,
+    /// Its program and files and what its arguments name, each beside what of the entry it is.
+    used: Vec<(RunnerPart, Place)>,
 }
 
 /// Fix round 1 of R2: where the paths lie that the arguments of `runner` name
 /// (`runner_home::paths_named`), each argument as a start of the program is given it, `{home}`
 /// filled, and each path as `place` finds it. None for a runner attached to no application: no run
 /// starts it, and an entry of before attaches nothing, whatever its arguments name.
-fn named_places(runner: &ExternalRunner, place: impl Fn(&Path) -> Option<Place>) -> Vec<Place> {
+fn named_places(
+    runner: &ExternalRunner,
+    place: impl Fn(&Path) -> Option<Place>,
+) -> Vec<(RunnerPart, Place)> {
     if runner.instance.is_none() {
         return Vec::new();
     }
     runner
         .filled_args()
         .iter()
-        .flat_map(|argument| runner_home::paths_named(argument))
-        .filter_map(place)
+        .enumerate()
+        .flat_map(|(at, argument)| {
+            runner_home::paths_named(argument).map(move |path| (RunnerPart::Argument(at), path))
+        })
+        .filter_map(|(part, path)| place(path).map(|place| (part, place)))
         .collect()
 }
 
 impl RunnerPlaces {
     /// By the letters of its entry (`Place::written`).
     fn written(runner: &ExternalRunner) -> Self {
+        let mut used = runner
+            .registered()
+            .enumerate()
+            .map(|(index, file)| (RunnerPart::File(index), Place::written(&file.path)))
+            .collect::<Vec<_>>();
+        used.extend(named_places(runner, |path| Some(Place::written(path))));
         Self {
             home: runner.home.as_deref().map(Place::written),
-            files: runner
-                .registered()
-                .map(|file| Place::written(&file.path))
-                .collect(),
-            named: named_places(runner, |path| Some(Place::written(path))),
+            used,
         }
     }
 
@@ -933,31 +1026,49 @@ impl RunnerPlaces {
             Some(Ok(place)) => (Some(place), None),
             Some(Err(problem)) => (None, Some(problem)),
         };
-        let files = runner
+        let mut used = runner
             .registered()
-            .filter_map(|file| Place::on_disk(&file.path).ok())
-            .collect();
-        let named = named_places(runner, Place::nearest_on_disk);
-        (Self { home, files, named }, unresolved)
+            .enumerate()
+            .filter_map(|(index, file)| {
+                let place = Place::on_disk(&file.path).ok()?;
+                Some((RunnerPart::File(index), place))
+            })
+            .collect::<Vec<_>>();
+        used.extend(named_places(runner, Place::nearest_on_disk));
+        (Self { home, used }, unresolved)
     }
 
     /// Whether this runner and `other` are one copy of a program: the `home` of one is the other's
     /// or lies in it, or the program or a file of one, or a path its arguments name, lies in the
     /// other's `home`.
     fn same_copy(&self, other: &Self) -> bool {
-        self.reaches_into(other) || other.reaches_into(self)
+        self.reaches_into(other).is_some() || other.reaches_into(self).is_some()
     }
 
-    /// Whether this runner's `home`, program or one of its files, or a path its arguments name, is
-    /// or lies in `other`'s `home`.
-    fn reaches_into(&self, other: &Self) -> bool {
-        other.home.as_ref().is_some_and(|home| {
-            self.home
-                .iter()
-                .chain(&self.files)
-                .chain(&self.named)
-                .any(|at| home.holds(at))
-        })
+    /// The first of this runner's `home`, its program, its files and the paths its arguments name that
+    /// is or lies in `other`'s `home`; `None` when none does.
+    fn reaches_into(&self, other: &Self) -> Option<RunnerPart> {
+        let folder = other.home.as_ref()?;
+        if self.home.as_ref().is_some_and(|home| folder.holds(home)) {
+            return Some(RunnerPart::Home);
+        }
+        self.used
+            .iter()
+            .find(|(_, place)| folder.holds(place))
+            .map(|(part, _)| *part)
+    }
+
+    /// Fix round 1 of L1: what of this runner makes it one copy with `other`, and whether the copy is
+    /// `other`'s own `home` ([`OneCopy`]); `None` when the two are not one ([`Self::same_copy`]).
+    fn copy_of(&self, other: &Self) -> Option<(RunnerPart, bool)> {
+        let own = self.reaches_into(other);
+        match other.reaches_into(self) {
+            Some(theirs) => {
+                let of_homes = [own, Some(theirs)].contains(&Some(RunnerPart::Home));
+                Some((RunnerPart::Home, of_homes))
+            }
+            None => own.map(|part| (part, true)),
+        }
     }
 }
 
@@ -1168,11 +1279,7 @@ impl ExternalRunner {
         let Some(home) = &self.home else {
             return self.args.clone();
         };
-        let home = home.to_string_lossy();
-        self.args
-            .iter()
-            .map(|arg| arg.replace(HOME_PLACEHOLDER, &home))
-            .collect()
+        self.args.iter().map(|arg| filled(arg, home)).collect()
     }
 
     /// The program (0) and each file of `files` (n, its n-th entry), each opened and checked when
@@ -1274,6 +1381,34 @@ impl ExternalRunners {
         self.runners
             .iter()
             .filter(move |runner| runner.instance.as_deref() == Some(alias))
+    }
+
+    /// External runners L1: the first runner, in identifier order, of another identifier than `runner`
+    /// that is one copy with it, by the letters of their entries or as the disk resolves them now: what
+    /// keeps `runner` from being registered beside it. The first alone refuses a section; the second
+    /// would set both aside at the next start. Fix round 1: with what of `runner` it is, and the
+    /// folder ([`OneCopy`]).
+    pub fn one_copy_with<'a>(&'a self, runner: &'a ExternalRunner) -> Option<OneCopy<'a>> {
+        // Without a `home` on either side there is nothing to compare, and nothing is looked at.
+        if runner.home.is_none() && self.runners.iter().all(|other| other.home.is_none()) {
+            return None;
+        }
+        let written = RunnerPlaces::written(runner);
+        let (on_disk, _) = RunnerPlaces::on_disk(runner);
+        self.runners
+            .iter()
+            .filter(|other| other.id != runner.id)
+            .find_map(|other| {
+                let (part, of_the_other) = written
+                    .copy_of(&RunnerPlaces::written(other))
+                    .or_else(|| on_disk.copy_of(&RunnerPlaces::on_disk(other).0))?;
+                let holder = if of_the_other { other } else { runner };
+                Some(OneCopy {
+                    runner: other,
+                    folder: holder.home.as_deref()?,
+                    part,
+                })
+            })
     }
 
     /// External runners R1: every runner attached to no application, in identifier order; one whose

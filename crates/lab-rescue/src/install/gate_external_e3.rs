@@ -31,9 +31,9 @@
 //   `unchanged`.
 // - o1: other runners the file has otherwise than the Runtime are named by `--plan`, by the finished
 //   `add` and by its undo, each added, removed or updated, and the undo leaves them in effect.
-// - h1: add, update (the digests alone, then a new declaration) and remove, each with a dry run, the
-//   swap, the apply and the two checks, no pause, no close, no start; every other value of the file
-//   and the members' order as they were; a removal names the working folder and the package.
+// - h1: add, update (from the declaration: a file changed, then one more) and remove, each with a dry
+//   run, the swap, the apply and the two checks, no pause, no close, no start; every other value of
+//   the file and the members' order as they were; a removal names the working folder and the package.
 // - h2: a runner in use: the file put back byte for byte, the instances named, nothing unfinished.
 // - h3: an apply with no answer: `op resume` checks a change that took effect, sends one that did
 //   not again, and with no Runtime ends unchecked naming the start and the undo.
@@ -61,6 +61,9 @@
 // - e4 (External runners E4): the tasks a pause still holds over a runner a change registers are asked
 //   of a Runtime that declares `runtime-client` 40 and named by the finished `add` and by the undo of a
 //   removal; of one that declares 39 they are neither asked nor named.
+// External runners L1: every `add` here attaches the runner to the emulator's application by the
+// engine's folder, which its arguments then name `{home}` (`registered`); what the rows make of the
+// application and the folder is `gate_external_l1`'s, which uses this file's bench.
 
 use super::files;
 use super::fixture::{
@@ -85,19 +88,24 @@ use actingcommand_lab_ops::initiator::Initiator;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use tempfile::TempDir;
 
-const ADD: &str = "external-runner add";
-const REMOVE: &str = "external-runner remove";
-const UPDATE: &str = "external-runner update";
-const LIST: &str = "external-runner";
+pub(super) const ADD: &str = "external-runner add";
+pub(super) const REMOVE: &str = "external-runner remove";
+pub(super) const UPDATE: &str = "external-runner update";
+pub(super) const LIST: &str = "external-runner";
 /// The runner the declaration names, and one registered before it.
-const ENGINE: &str = "engine_a";
+pub(super) const ENGINE: &str = "engine_a";
 const OTHER: &str = "engine_b";
+/// The applications of the bench's configuration, one on an emulator and one on a phone.
+pub(super) const EMULATOR: &str = "neutral.a";
+pub(super) const PHONE: &str = "neutral.phone";
 /// The `runtime-client` range of a Runtime that applies a change of the runners, and of one before.
-const APPLIES: [u64; 2] = [18, 38];
+pub(super) const APPLIES: [u64; 2] = [18, 38];
 const BEFORE: [u64; 2] = [18, 37];
+/// The `actingd-config` range of a Runtime whose runners name an application.
+const ATTACHES: [u64; 2] = [5, 71];
 const GAME: &str = "neutral-game";
 
 /// The folders the declaration's files are in, below `base`.
@@ -120,13 +128,13 @@ fn programs(base: &Path) -> PathBuf {
     base
 }
 
-fn written(path: &Path, bytes: &str) {
+pub(super) fn written(path: &Path, bytes: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("create a folder");
     fs::write(path, bytes).expect("write a file");
 }
 
 /// The canonical spelling of the path `relative` below `base`.
-fn at(base: &Path, relative: &str) -> String {
+pub(super) fn at(base: &Path, relative: &str) -> String {
     let path = files::join_relative(base, relative);
     files::plain(&fs::canonicalize(path).expect("a path that is there"))
 }
@@ -154,8 +162,19 @@ fn declaration() -> Value {
     })
 }
 
-/// The entry [`declaration`] registers from `base`, the digests written when `digests`.
-fn entry(base: &Path, digests: bool) -> Value {
+/// External runners L1: [`entry`] with its digests as an `add` of the bench registers it: attached to
+/// the emulator's application by the engine's folder, the argument that names a folder in it told so.
+pub(super) fn registered(base: &Path) -> Value {
+    let mut entry = entry(base, true);
+    entry["kind"] = json!(ENGINE);
+    entry["home"] = json!(at(base, "engine"));
+    entry["instance"] = json!(EMULATOR);
+    entry["args"][2] = json!(format!("--lib={{home}}{MAIN_SEPARATOR}lib"));
+    entry
+}
+
+/// The entry [`declaration`] reads as against `base`, the digests written when `digests`.
+pub(super) fn entry(base: &Path, digests: bool) -> Value {
     let listed = [
         "engine/about.json",
         "engine/lib/deep/two.BIN",
@@ -583,6 +602,7 @@ fn external_e3_d8_what_a_link_leads_out_of_its_folder_is_named_with_where_it_is(
         "{dir:engine:linked/sub}",
         "{file:engine:linked/extra.bin}",
         "{dir:data}",
+        "{dir:engine}",
     ]);
     write_json(&bench.programs.join("declaration.json"), &document);
     let named = |item: &str, place: &str, below: &str| json!({"item": item, "place": place, "path": at(&elsewhere, below)});
@@ -610,23 +630,49 @@ fn external_e3_d8_what_a_link_leads_out_of_its_folder_is_named_with_where_it_is(
     );
 }
 
-/// A root whose configuration registers `section`, its live build declaring `runtime-client`
-/// `client`, with the declaration and its folders beside it.
-struct Bench {
-    temp: TempDir,
-    host: FakeHost,
-    root: PathBuf,
-    programs: PathBuf,
+/// The bench's two applications as a configuration has them: an emulator's and a phone's.
+fn applications() -> Value {
+    json!([
+        {
+            "alias": EMULATOR,
+            "instance_id": "instance_0000000000000000000000000000000a",
+            "application_id": "neutral.application",
+            "instance_index": 0,
+            "touch_backend": "neutral-touch",
+            "capture_backend": "neutral-capture",
+        },
+        {
+            "alias": PHONE,
+            "instance_id": "instance_0000000000000000000000000000000b",
+            "application_id": "neutral.application",
+            "device": {"kind": "handset", "system": "ios"},
+        },
+    ])
+}
+
+/// A root whose configuration has the two applications and registers `section`, its live build
+/// declaring `runtime-client` `client`, with the declaration and its folders beside it.
+pub(super) struct Bench {
+    pub(super) temp: TempDir,
+    pub(super) host: FakeHost,
+    pub(super) root: PathBuf,
+    pub(super) programs: PathBuf,
 }
 
 impl Bench {
     /// The root with no Runtime running.
-    fn stopped(client: [u64; 2], section: Option<Value>) -> Self {
+    pub(super) fn stopped(client: [u64; 2], section: Option<Value>) -> Self {
+        Self::declaring(client, ATTACHES, section)
+    }
+
+    /// External runners L1: the same of a build that declares `actingd-config` `config`.
+    pub(super) fn declaring(client: [u64; 2], config: [u64; 2], section: Option<Value>) -> Self {
         let temp = TempDir::new().expect("tempdir");
         let host = FakeHost::new(&temp.path().join("work"));
         let mut build = BuildSpec::new(C1);
         for half in [&mut build.runtime, &mut build.tools] {
             half.speaks["runtime-client"] = json!(client);
+            half.speaks["actingd-config"] = json!(config);
         }
         let root = live_root(temp.path(), "runners", &build);
         let programs = programs(temp.path());
@@ -638,6 +684,7 @@ impl Bench {
             programs,
         };
         let mut config = bench.document();
+        config["instances"] = applications();
         if let Some(section) = section {
             config["external_runners"] = section;
         }
@@ -672,30 +719,30 @@ impl Bench {
     }
 
     /// The same with a Runtime running on that file.
-    fn running(client: [u64; 2], section: Option<Value>) -> Self {
+    pub(super) fn running(client: [u64; 2], section: Option<Value>) -> Self {
         let bench = Self::stopped(client, section);
         bench.start();
         bench
     }
 
     /// The Runtime starts on the root's file as it is now.
-    fn start(&self) {
+    pub(super) fn start(&self) {
         let runtime = &self.host.runtime;
-        runtime.boot(&["neutral.a"]);
+        runtime.boot(&[EMULATOR, PHONE]);
         *runtime.change_root.borrow_mut() = Some(self.root.clone());
         *runtime.in_use.borrow_mut() = Some(self.document());
         *runtime.selection.borrow_mut() = Some(self.config_hash());
     }
 
-    fn config(&self) -> PathBuf {
+    pub(super) fn config(&self) -> PathBuf {
         self.root.join("actingd.config.json")
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         fs::read(self.config()).expect("the configuration")
     }
 
-    fn document(&self) -> Value {
+    pub(super) fn document(&self) -> Value {
         serde_json::from_slice(&self.bytes()).expect("the configuration's JSON")
     }
 
@@ -704,7 +751,7 @@ impl Bench {
     }
 
     /// The rescue row `name` with `params`: its line and exit code.
-    fn row(&self, name: &str, params: Value) -> (Value, u8) {
+    pub(super) fn row(&self, name: &str, params: Value) -> (Value, u8) {
         let Value::Object(params) = params else {
             panic!("the parameters are an object: {params}");
         };
@@ -719,9 +766,12 @@ impl Bench {
         line_of(rescue::answer_with(&context, name, &params))
     }
 
-    /// The parameters of an `add` or `update` from the declaration, with `more`.
-    fn declared(&self, more: Value) -> Value {
+    /// The parameters of an `add` or `update` from the declaration, attached to the emulator's
+    /// application by the engine's folder, with `more`.
+    pub(super) fn declared(&self, more: Value) -> Value {
         let mut params = json!({
+            "instance": EMULATOR,
+            "home": self.programs.join("engine"),
             "declaration": self.programs.join("declaration.json"),
             "dir": dirs(&self.programs, &FOLDERS),
         });
@@ -732,7 +782,7 @@ impl Bench {
     }
 
     /// `row` planned first, then run with the digest the plan answered.
-    fn confirmed(&self, name: &str, params: &Value) -> (Value, u8) {
+    pub(super) fn confirmed(&self, name: &str, params: &Value) -> (Value, u8) {
         let mut plan = params.clone();
         plan["plan"] = json!(true);
         let (line, exit) = self.row(name, plan);
@@ -743,19 +793,19 @@ impl Bench {
     }
 
     /// The runner added, done.
-    fn added(&self) -> Value {
+    pub(super) fn added(&self) -> Value {
         let (line, exit) = self.confirmed(ADD, &self.declared(json!({})));
         assert_eq!(exit, 0, "{line}");
         line
     }
 
     /// The entries of the file, by runner.
-    fn section(&self) -> Value {
+    pub(super) fn section(&self) -> Value {
         self.document()["external_runners"].clone()
     }
 
     /// What the Runtime was asked, each request's first words without its hash, since the last call.
-    fn asked(&self) -> Vec<String> {
+    pub(super) fn asked(&self) -> Vec<String> {
         self.host
             .runtime
             .calls
@@ -799,12 +849,12 @@ fn line_of(answered: Answered) -> (Value, u8) {
     }
 }
 
-fn top<'a>(line: &'a Value, key: &str) -> &'a Value {
+pub(super) fn top<'a>(line: &'a Value, key: &str) -> &'a Value {
     &line["outcome"]["values"][key]
 }
 
 /// The names of the steps of an answer, in order.
-fn step_names(line: &Value) -> Vec<&str> {
+pub(super) fn step_names(line: &Value) -> Vec<&str> {
     line["steps"]
         .as_array()
         .expect("the steps")
@@ -858,7 +908,7 @@ fn external_e3_d5_the_label_and_the_programs_own_name_and_version_are_shown() {
     bench.added();
     assert_eq!(
         bench.section()[ENGINE],
-        entry(&bench.programs, true),
+        registered(&bench.programs),
         "written with the entry"
     );
     // The list says them without the declaration at hand.
@@ -898,7 +948,7 @@ fn external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes() {
     assert_eq!(line["outcome"]["code"], "install_command_done", "{line}");
     assert_eq!(top(&line, "installation_changed"), false, "{line}");
     assert_eq!(top(&line, "external_runner"), ENGINE, "{line}");
-    let expected = entry(&bench.programs, true);
+    let expected = registered(&bench.programs);
     let digest = runner_edit::entry_sha256(&expected).expect("a digest");
     assert_eq!(line["entry_sha256"], json!(digest), "{line}");
     assert_eq!(line["program"], expected["program"], "{line}");
@@ -977,7 +1027,7 @@ fn external_e3_p1_a_plan_writes_nothing_and_its_digest_is_what_expect_takes() {
     assert_eq!(exit, 1, "{line}");
     assert_eq!(top(&line, "install_refusal"), "runner_entry_changed");
     assert_eq!(top(&line, "expected_sha256"), &json!(digest), "{line}");
-    let now = runner_edit::entry_sha256(&entry(&bench.programs, true)).expect("a digest");
+    let now = runner_edit::entry_sha256(&registered(&bench.programs)).expect("a digest");
     assert_eq!(top(&line, "actual_sha256"), &json!(now), "{line}");
     assert_eq!(tree(bench.temp.path()), before, "nothing is written");
 }
@@ -989,11 +1039,12 @@ fn external_e3_p2_a_digest_that_is_not_the_entrys_is_refused_when_nothing_change
     let candidate = bench.temp.path().join("candidate.json");
     fs::copy(bench.config(), &candidate).expect("the candidate");
     let before = tree(bench.temp.path());
-    let digest = runner_edit::entry_sha256(&entry(&bench.programs, true)).expect("a digest");
+    let digest = runner_edit::entry_sha256(&registered(&bench.programs)).expect("a digest");
     let another = "0".repeat(64);
-    let of_the_entry = json!({"runner": ENGINE});
+    // External runners L1: without its declaration an update says where the runner belongs.
+    let of_the_entry = json!({"runner": ENGINE, "instance": EMULATOR});
     let of_the_declaration = bench.declared(json!({"runner": ENGINE}));
-    let of_a_candidate = json!({"runner": ENGINE, "config": candidate});
+    let of_a_candidate = json!({"runner": ENGINE, "instance": EMULATOR, "config": candidate});
     for mut params in [of_the_entry, of_the_declaration, of_a_candidate] {
         params["expect"] = json!(another);
         let (line, exit) = bench.row(UPDATE, params.clone());
@@ -1113,37 +1164,39 @@ fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
     let before = bench.bytes();
     let (line, exit) = bench.confirmed(ADD, &bench.declared(json!({})));
     takes_effect("add", &line, exit, &before);
-    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
-    let (line, exit) = bench.row(ADD, bench.declared(json!({"plan": true})));
+    assert_eq!(bench.section()[ENGINE], registered(&bench.programs));
+    let again = json!({"plan": true, "id": ENGINE});
+    let (line, exit) = bench.row(ADD, bench.declared(again));
     assert_eq!(exit, 1, "{line}");
     assert_eq!(top(&line, "install_refusal"), "runner_exists", "{line}");
 
-    // Its files hashed again: the list is kept, the one digest changed.
-    let (line, exit) = bench.row(UPDATE, json!({"runner": ENGINE}));
+    // Its files hashed again, from its declaration: the one digest changed, and is named.
+    let again = bench.declared(json!({"runner": ENGINE}));
+    let (line, exit) = bench.row(UPDATE, again.clone());
     assert_eq!(exit, 0, "{line}");
     assert_eq!(line["unchanged"], true, "{line}");
     assert!(bench.asked().is_empty(), "nothing to change");
     let start = files::join_relative(&bench.programs, "adapter/start.txt");
     written(&start, "a newer start");
     let before = bench.bytes();
-    let (line, exit) = bench.confirmed(UPDATE, &json!({"runner": ENGINE}));
+    let (line, exit) = bench.confirmed(UPDATE, &again);
     takes_effect("update", &line, exit, &before);
-    assert_eq!(line["file_list"], "kept", "{line}");
+    assert_eq!(line["file_list"], "listed", "{line}");
     assert_eq!(
         line["changes"],
         json!({"changed": [at(&bench.programs, "adapter/start.txt")], "added": [], "removed": []}),
         "{line}"
     );
-    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
+    assert_eq!(bench.section()[ENGINE], registered(&bench.programs));
 
-    // From the declaration again: a file more.
+    // And a file more.
     written(
         &files::join_relative(&bench.programs, "engine/lib/three.bin"),
         "three",
     );
     let before = bench.bytes();
-    let (line, exit) = bench.confirmed(UPDATE, &bench.declared(json!({"runner": ENGINE})));
-    takes_effect("update from the declaration", &line, exit, &before);
+    let (line, exit) = bench.confirmed(UPDATE, &again);
+    takes_effect("update with a file more", &line, exit, &before);
     assert_eq!(line["file_list"], "listed", "{line}");
     assert_eq!(
         line["changes"]["added"],
@@ -1176,7 +1229,7 @@ fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
     );
     for (name, params) in [
         (REMOVE, json!({"runner": ENGINE})),
-        (UPDATE, json!({"runner": ENGINE})),
+        (UPDATE, json!({"runner": ENGINE, "instance": EMULATOR})),
     ] {
         let (line, exit) = bench.row(name, params);
         assert_eq!(exit, 1, "{line}");
@@ -1624,7 +1677,7 @@ fn external_e3_s1_what_only_a_restart_takes_stops_and_names_config_replace() {
             .expect("the candidate's JSON");
         assert_eq!(
             candidate["external_runners"][ENGINE],
-            entry(&bench.programs, true)
+            registered(&bench.programs)
         );
         line
     };
@@ -1660,7 +1713,7 @@ fn external_e3_c1_with_no_runtime_the_file_alone_is_swapped() {
     assert_eq!(line["runtime_running"], false, "{line}");
     assert_eq!(line["applied"], false, "{line}");
     assert_eq!(line["also_takes_effect"], Value::Null, "{line}");
-    assert_eq!(bench.section()[ENGINE], entry(&bench.programs, true));
+    assert_eq!(bench.section()[ENGINE], registered(&bench.programs));
     assert_eq!(
         journalled(&bench.journal()),
         [("stage_file", "done"), ("swap_file", "done")]
@@ -1717,7 +1770,7 @@ fn external_e3_k1_a_candidate_is_changed_without_a_root_and_the_roots_own_file_i
     };
     assert_eq!(
         read(&candidate)["external_runners"][ENGINE],
-        entry(&bench.programs, true)
+        registered(&bench.programs)
     );
     let (line, exit) = bench.row(REMOVE, json!({"runner": ENGINE, "config": candidate}));
     assert_eq!(exit, 0, "{line}");

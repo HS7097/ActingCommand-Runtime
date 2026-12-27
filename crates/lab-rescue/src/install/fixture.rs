@@ -7,7 +7,7 @@ use super::host::{Host, Installer, NotFinished, NotRan, Ran, RunningImage};
 use super::manifest::{Speaks, parse_declaration};
 use super::runtime::{
     ChangeFailed, Closed, ConfigSeen, Drained, ExternalRunsSeen, InstanceSeen, PauseFailed,
-    PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink, RuntimeSeen,
+    PauseSeen, PlanSeen, ResumeFailed, Resumed, RunsOf, RuntimeLink, RuntimeSeen,
 };
 use super::{Answer, Face, execute_as};
 use crate::codes::ActingctlCode;
@@ -1372,7 +1372,7 @@ pub(super) struct FakeRuntime {
     /// External runners E2: what a read of the runners' newest runs answers (none by default: no
     /// run found in a window read whole), and every such read, in order: the runners asked about.
     pub(super) external_runs: RefCell<Option<Result<ExternalRunsSeen, Outcome>>>,
-    pub(super) external_runs_asked: RefCell<Vec<BTreeSet<String>>>,
+    pub(super) external_runs_asked: RefCell<Vec<BTreeMap<String, RunsOf>>>,
     /// Workflow #513 B1-4 fix round 1: the instruction keys the next [`FakeChange::Changed`] applied no
     /// longer holds (the file drops or supersedes them; none by default). Fix round 2: and the
     /// instructions others set as it is applied, before the checks after it read them.
@@ -2005,7 +2005,7 @@ impl RuntimeLink for FakeRuntime {
     fn external_runs(
         &self,
         _state_root: &Path,
-        runners: &BTreeSet<String>,
+        runners: &BTreeMap<String, RunsOf>,
         since_unix_ms: u64,
     ) -> Result<ExternalRunsSeen, Outcome> {
         if !self.running.get() {

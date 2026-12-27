@@ -334,6 +334,15 @@ pub(crate) struct ExternalRunSeen {
     pub(crate) failure_code: Option<CodeStr>,
 }
 
+/// External runners L1: whose newest run is asked for: a run that carries the tag of `kind`, what a
+/// package names a runner by, on the application of `instance_id`; on any application when there is
+/// none, for a runner attached to no application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunsOf {
+    pub(crate) kind: String,
+    pub(crate) instance_id: Option<InstanceId>,
+}
+
 /// External runners E2: the newest run of each runner asked about, read from the runs that began
 /// from `since_unix_ms` on, newest first and at most [`EXTERNAL_RUN_PAGES`] pages of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -350,15 +359,26 @@ pub(crate) struct ExternalRunsSeen {
 }
 
 impl ExternalRunsSeen {
-    /// Examines `rows`, the runs after those examined, newest first: the first row that carries a
-    /// runner's tag is that runner's newest run. Whether every one of `runners` has its own now.
-    pub(crate) fn examine(&mut self, runners: &BTreeSet<String>, rows: &[QueryRunsRow]) -> bool {
+    /// Examines `rows`, the runs after those examined, newest first: the first row that carries the
+    /// tag of a runner's kind and (External runners L1) ran on that runner's application is that
+    /// runner's newest run. Whether every one of `runners`, by identifier, has its own now.
+    pub(crate) fn examine(
+        &mut self,
+        runners: &BTreeMap<String, RunsOf>,
+        rows: &[QueryRunsRow],
+    ) -> bool {
         for row in rows {
             self.examined += 1;
             for tag in &row.status.external {
-                if runners.contains(&tag.runner) {
+                let its_own = runners.iter().filter(|(_, of)| {
+                    of.kind == tag.runner
+                        && of
+                            .instance_id
+                            .is_none_or(|own| row.status.instance_id == Some(own))
+                });
+                for (runner, _) in its_own {
                     self.latest
-                        .entry(tag.runner.clone())
+                        .entry(runner.clone())
                         .or_insert_with(|| ExternalRunSeen {
                             request_id: row.status.request_id,
                             instance_id: row.status.instance_id,
@@ -596,12 +616,12 @@ pub(crate) trait RuntimeLink {
         state_root: &Path,
         config_sha256: &str,
     ) -> Result<InstanceChange, ChangeFailed>;
-    /// External runners E2: the newest run of each of `runners` among the runs that began from
-    /// `since_unix_ms` on (`QueryRuns`, `runtime-client` 32; [`ExternalRunsSeen`]).
+    /// External runners E2: the newest run of each of `runners`, by identifier, among the runs that
+    /// began from `since_unix_ms` on (`QueryRuns`, `runtime-client` 32; [`ExternalRunsSeen`]).
     fn external_runs(
         &self,
         state_root: &Path,
-        runners: &BTreeSet<String>,
+        runners: &BTreeMap<String, RunsOf>,
         since_unix_ms: u64,
     ) -> Result<ExternalRunsSeen, Outcome>;
 }
@@ -992,7 +1012,7 @@ impl RuntimeLink for SystemRuntime {
     fn external_runs(
         &self,
         state_root: &Path,
-        runners: &BTreeSet<String>,
+        runners: &BTreeMap<String, RunsOf>,
         since_unix_ms: u64,
     ) -> Result<ExternalRunsSeen, Outcome> {
         let client = connect(state_root, self.initiator)?;
