@@ -348,12 +348,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A recognition pack's package or target declaration is invalid, or a recognition evaluation failed without a more specific code.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The evaluation of a recognition target failed and the recognition pack has no narrower code for the reason, so the target neither matched nor missed. Despite its name, this code alone does not show that the package is damaged.",
+      "common_causes": "The sample deadline had passed or too little of it was left, an ordinary template search passed its time limit, or a target that needs several frames was read on fewer, as on the single frame of an unknown screen. Less often, the named target does not exist or cannot be evaluated. A frame's recognition record also shows this code when the failed evaluation has its own outcome, such as target_match_search_incomplete or display_map_unresolved.",
+      "handling": "Do not count it as a miss and do not replace the package on this code alone. Look at the failed evaluation first: the run diagnostics show its more specific outcome in place of this code when it has one, and timing when the template search ran out of time; an observation's row also gives the error message. If the run ended with recognition_sample_deadline_exceeded, candidate_sample_deadline_exceeded or candidate_sample_budget_insufficient, its sampling ran out of time. If it ended with contained_task_recognition_failed or contained_task_guard_evaluation_failed and there is no timing, time may still be the cause: a target sampled under the step's deadline is refused before it is read when the deadline has passed or less time is left than its timeout_ms allows its reads, and the diagnostics do not say so. For every kind of timeout check the host's load, the step's time budget and the size of the search region. Check the target and the package only after time and frames are ruled out. A package refused while it loads is reported as resource_declaration_invalid or contained_task_admission_failed, not by this code."
     },
     "recognition_pack_target_unsupported": {
       "category": "error",

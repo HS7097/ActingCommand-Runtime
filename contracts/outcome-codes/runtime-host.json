@@ -5600,12 +5600,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A run's kernel started a recognition while the one before it was still open (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). Only that run ends, with this code, not severe: its failure terminal is written and its lease ended as for any failure of a run in its course, and nothing is latched. Every later request of the run's kernel is answered with the same failure, so nothing more of the run reaches the device or the ledger, and the run ends failed with it whatever its kernel returned (the first breach of a run is its terminal's). One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
-      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
-      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
+      "description": "The run attempted to start recognition while its previous recognition was still open. The kernel normally closes a recognition or ends the run before it starts another, so seeing this means a Runtime or kernel defect; only this run fails and the Runtime goes on.",
+      "common_causes": "The previous recognition identity had not been cleared by a completion or abandonment.",
+      "handling": "Inspect start and close records for the frame, and report them with the run's task.failed record, its contained_task_breach_contained warning and the package. Check prior effects before resuming work."
     },
     "contained_task_recovered_after_restart": {
       "category": "error",
@@ -7238,12 +7238,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports fact input scope capacity exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The fact store could not track the input result of one more instance: it already tracks 1024 different instances, the fixed limit. The input itself is over, and its input.committed or input.failed record is in the ledger. A running Runtime halts as a whole (host_halted true); a start that reads the same records does not come up.",
+      "common_causes": "An instance without an earlier input result got its first one while 1024 others already had one. Every instance id that ever had an input result in this ledger counts, removed instances included, because the ledger's state keeps the newest result of each.",
+      "handling": "Do not repeat the input; read its own record for what it did. Restarting does not help: a start loads the newest input result of every instance and meets the limit again. The limit is not a setting, removing an instance from the configuration frees no place, and no command of this build removes these records. Keep the whole state root and report it. Without a changed build, only a complete copy of the state root made before that instance's first input starts again, and it loses every later record."
     },
     "fact_input_scope_missing": {
       "category": "error",
@@ -7318,12 +7318,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports fact ledger position invalid.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Fact projection rejected a zero ledger position or a history position beyond the current head. A poisoned read can halt the host.",
+      "common_causes": "An internal position check failed. A request for a position past the head is refused earlier as project_decision_cursor_invalid or policy_input_position_unavailable, one for position 0 is refused before that by the validation of the request or report itself, and a run's fact snapshot uses the ledger head, so ordinary input does not cause this code.",
+      "handling": "Report it as an internal defect with the requested position and the ledger head; choosing another position does not repair it. If host_halted is true, recheck the head after restart before requesting the view."
     },
     "fact_observation_in_future": {
       "category": "error",
@@ -7554,12 +7554,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Workflow #384 D2: a reading mark is looser than the scheduling-layer selection document that reads its key (confidence_below_document) or the reading interval exceeds the freshness it needs (interval_exceeds_freshness). check-config warning; emitted once actingd loads a scheduling-layer document (D2-S1 decision D3) and, for the interval, once D2-S4 reads scheduling.fact_refresh.min_interval_ms.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A recognition package's reading of fact_key is looser than its use in scheduling asks for: the mark's confidence floor is below the one the scheduling selection document declares (reader_problem confidence_below_document), or the minimum reading interval is longer than the freshness needed (interval_exceeds_freshness). It is registered as a warning of the configuration check. No path of this build emits it: no code makes that comparison, and actingd loads no scheduling selection document.",
+      "common_causes": "None in this build: actingd builds its catalog from the configured files or from the standard packs, and both ways leave the selection document out, so there is nothing to compare a reading mark with.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from another build, because nothing in this build gives it. Keep the whole output, with package_id, fact_key and reader_problem, and operation and request_id when given, and report a defect. Do not retry. Do not change the package's marks or the refresh settings because of it, and do not infer that a reading was wrong or was refused."
     },
     "fact_adjustment_skipped": {
       "category": "info",
@@ -8143,12 +8143,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A host package run was handed a key of another instance or holder (a breach of one run's own account; contracts/runtime-outcomes.md, \"A breach of one run's own account\"). The run is refused before it executes, with this code, not severe: it writes no terminal (as its other refusals before it executes), a lease it already held is ended as a failed run's, and nothing is latched. One warning contained_task_breach_contained tells of it, in the ledger and the daemon's log. The Runtime, its other instances and later runs go on. Until 0.12.149 it stopped the whole Runtime.",
-      "common_causes": "A fault of the Runtime or its kernel: a record of the run sent out of order, twice or not at all, or a state the host keeps of the run that does not match what the run sent.",
-      "handling": "Nothing to undo: the next run starts afresh. Report the package and the run's records (its task.failed and its contained_task_breach_contained warning): a run that breaks its own account is a fault of the Runtime or its kernel to fix."
+      "description": "The host refused one of its own package runs (a startup package, an idle rest, a recovery rung or the startup before a run) because the lease it was handed names another instance or holder than the run's request. Nothing reached the device. Only this run is refused: it writes no task terminal, nothing is latched, and the Runtime and later runs go on. No path of this build emits it; before 0.12.149 it stopped the whole Runtime.",
+      "common_causes": "None in this build: the host builds each such request with the holder of the very lease it then runs on, a renewal keeps the lease's instance and holder, and a package prepared for another instance is refused first with startup_package_instance_mismatch.",
+      "handling": "Seeing it means an internal invariant broke. Nothing needs to be undone, and the lease needs no action: whoever holds it, the package's own claim, the recovery ladder or the run that lent it, ends it as usual. Find the contained_task_breach_contained warning that names this code, in the ledger or the daemon's log; it also names the instance and the request. Keep it with the runtime.failed record of the same package and report a defect. Later runs start afresh, so do not repeat the package to test it."
     },
     "host_test_observation_install_lock_poisoned": {
       "category": "error",
@@ -8163,12 +8163,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports host test observation install lock poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A test could not install its sink for observing the host's request handling, because the lock that admits one sink at a time was poisoned by an earlier panic in the same process. No sink was installed. No path of this build's programs emits it: the code that takes the lock is compiled only with the test-observation feature, which is off by default and which the release build does not turn on.",
+      "common_causes": "None in this build's programs. In a test run with that feature, a test panicked, for example on a failed assertion, while it held the observation guard, and a later test in the same process then tried to install its own sink.",
+      "handling": "In a test run, find the first test that panicked in that process and fix that one; this code only follows from it. From actingd or a Lab command it means a program built with test code or a broken internal invariant: keep the whole answer, with operation and request_id when given, and the program's version, and report a defect. Do not retry, and infer nothing from it about a device, a task or the ledger."
     },
     "host_test_observation_owner_overflow": {
       "category": "error",
@@ -8183,12 +8183,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports host test observation owner overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A test could not install its observer of the host's request handling because the 64-bit counter that numbers the observers was used up. No observer was installed. No released program can emit this code: the observer exists only in builds with the test-observation feature.",
+      "common_causes": "None in this build. No released program is built with that feature, and only tests call the installer. Even there the counter starts at one in each test process and grows by one with each observer installed, so it does not run out in practice.",
+      "handling": "If a Runtime or a tool reports it, a test build is in use or an internal invariant broke: keep the outcome, note which program and build gave it, and report a defect. Do not retry on it, and do not infer anything from it about a request, a device or the ledger; the observer only watches."
     },
     "host_test_observation_sink_already_installed": {
       "category": "error",
@@ -8203,12 +8203,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports host test observation sink already installed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A test could not install its observer of the host's request handling because another observer was still in place. The earlier one was left as it was. No released program can emit this code: the observer exists only in builds with the test-observation feature.",
+      "common_causes": "None in this build. No released program is built with that feature, and only tests call the installer. Even there a second install waits until the first observer has been removed, so it finds the place empty.",
+      "handling": "If a Runtime or a tool reports it, a test build is in use or an internal invariant broke: keep the outcome, note which program and build gave it, and report a defect. Do not retry on it, and do not infer anything from it about a request, a device or the ledger; the observer only watches."
     },
     "host_test_observation_sink_lock_poisoned": {
       "category": "error",
@@ -8223,12 +8223,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports host test observation sink lock poisoned.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A test could not install its observer of the host's request handling because an earlier panic had poisoned the lock around the place where the observer is kept. No observer was installed. No released program can emit this code: the observer exists only in builds with the test-observation feature.",
+      "common_causes": "None in this build. No released program is built with that feature, and only tests call the installer. In a test process it takes a thread that panicked while it held this lock.",
+      "handling": "If a Runtime or a tool reports it, a test build is in use or an internal invariant broke: keep the outcome, note which program and build gave it, and report a defect. In a test run, look for the first panic in the same process; this failure only follows from it. Do not infer anything from it about a request, a device or the ledger."
     },
     "input_execution_plan_invalid": {
       "category": "error",
@@ -8492,13 +8492,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.63",
-      "description": "Retired (Workflow #434 LAB-6S4a): The installer's transition (InstallTransition, install-control [0, 0]) and actingd's held start went, and with them every path that emitted this code; a record that carries it stays readable. Was: The Runtime host reports install preparation not authorized.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A held start (actingd --install-held) was not in the preparing phase when it checked or finished its startup preparation. This was a defensive check; no path in the 0.12 builds that carried it is known to reach it.",
+      "common_causes": "None known in 0.12: the start first waited for the preparing phase, and only the release deadline ended that phase early, which the start reported as release_timeout instead. The code would mean that the recorded phase and the start disagreed.",
+      "handling": "Check the historical release and phase records; treat the code as a sign of an inconsistent internal state at that time. The held-start interface was removed in 0.12.63; do not repeat release."
     },
     "install_preparation_selfcheck_failed": {
       "category": "error",
@@ -9076,12 +9076,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports invalid monitor instance registry.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The monitor registry holds the alias of every registered instance, with or without a monitor, and was asked to hold more than 1024, the fixed limit. At a start the Runtime does not come up. When an instance is added to a running Runtime, this code is the cause given with instance_change_refused: nothing is changed and the Runtime goes on.",
+      "common_causes": "The configuration that the start read has more than 1024 instances, or an instance was added while 1024 were registered. The addition checks the limit once more after its records are written, but the first check under the same lock has already refused by then, so that second check does not fail in this build.",
+      "handling": "Count all instances of the configuration, not the monitors; clearing a monitor frees no place, and the limit is not a setting. At a start, remove instances from the configuration or put the previous file back, then start again; the same file is refused again. For a refused addition, remove another instance first and then apply the addition anew. If this code itself is the receipt's code with host_halted true, the second check failed and an internal invariant broke: the addition may be partly recorded, so report it and compare the configuration with the registered instances after the restart."
     },
     "invalid_policy_cadence": {
       "category": "error",
@@ -10682,12 +10682,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports nemu input capability unsupported.",
-      "common_causes": "A key or a text sent to an instance whose input is the emulator's own interface (touch_backend nemu_ipc) in a form it does not take. Since 0.12.190 such an instance sends its keys and texts through its adb: the back key (back, or Android's 4 or KEYCODE_BACK), every key given by Android's key code in decimal digits, and a text of printable ASCII characters. A key of another spelling (a name, a word), and a text with any other character or with the two characters %s, which adb would type as a space, are refused. Before 0.12.190 every key but the back key and every text were. A key other than the back key on an instance whose touch_backend is adb_shell_input is input_key_unsupported (the key train).",
-      "handling": "Nothing was sent. Give the key by Android's key code (66 is Enter; actinglab's key also takes back, home, menu, enter and escape), or the text in printable ASCII characters without %s; actinglab's refusal carries details.hint saying so. For anything else press the screen's own control instead: a tap, or do with capture on the package's element."
+      "description": "The host refused a key or a text that an instance whose touch_backend is nemu_ipc cannot send as it was given. Nothing was sent; the receipt is denied and the lease stays as it was. Since 0.12.190 such an instance sends keys and texts through its adb, so only two things are refused: a key that is neither the back key (back, KEYCODE_BACK or 4) nor Android's key code in decimal digits, and a text with a character outside printable ASCII or with the two characters %s. From 0.12.69 to 0.12.189 every key but the back key and every text were refused, and before 0.12.69 every key and every text.",
+      "common_causes": "A key given by a name, such as KEYCODE_ENTER, or as code 0. A text with an accent, another script or a line break, for which adb types nothing, or with %s, which adb would type as a space.",
+      "handling": "Sending the same input again is refused again. Give the key by Android's key code (66 is Enter; actinglab's key also takes back, home, menu, enter and escape) or the text in printable ASCII without %s; the details.hint of actinglab's refusal says the same. For anything else press the screen's own control: a tap, or do with capture on the package's element. The host refuses all of these before it records an input intent. The backend repeats the same check after the intent, but no input reaches that refusal since 0.12.190: an input.failed record beside the refusal in such a build means that the two checks disagree, an internal fault to report. In the records of 0.12.69 to 0.12.189 it means that the emulator's library had no key calls for the back key. That input.failed record says not_performed, and nothing was sent then either."
     },
     "nemu_input_deadline_overflow": {
       "category": "error",
@@ -11047,12 +11047,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.60",
-      "description": "Workflow #453 S11 (contracts/state-root-installation.md): the state root's record installation.json names another installation than the one the Runtime, actingd unlock-owner or a ledger maintenance pass runs from, or this installation has no identity file install\\identity.json while the state root has a record; the developer text says which of the two. path is the state root and at_unix_ms the time the record's installation claimed it. Nothing was written; a start's refusal leaves the owner journal as it was, except after two starts raced, when the start that lost closes the owner epoch it opened. check-config refuses the same configuration at stage config_state_root.",
-      "common_causes": "The configuration's state_root names the state root of another installation (a configuration copied from another installation root, or edited by hand), or this installation's identity file was removed.",
-      "handling": "Correct state_root in this installation's configuration so that it names this installation's own state root, or put the previous configuration file back. When this installation is meant to own that state root, hand it over with actingd claim-state-root --config <this installation's configuration> --actor <name> (the Lab's rescue row state-root claim) while no Runtime runs on it: it keeps the old record as installation.json.old-<ms> and writes this installation's (Workflow #453 S12; contracts/state-root-installation.md, Handing a state root over)."
+      "description": "The state root's record installation.json names another installation than the one the command runs from, or the state root has a record and this installation has no identity file install\\identity.json. A start, unlock-owner or ledger-maintenance was refused before it wrote anything, and check-config refuses the same configuration. path is the state root, at_unix_ms the time its recorded installation claimed it.",
+      "common_causes": "Usually state_root in the configuration is wrong: the file was copied from another installation root or edited by hand. Otherwise this installation's identity file was removed, or this installation is meant to take over a state root that another one claimed. With operation record_state_root_installation the record appeared only after the first check, for example when two starts raced.",
+      "handling": "Compare path with the state root this installation should use. If the configuration names the wrong one, correct state_root or put the previous configuration file back, then start again; neither installation was changed. If the identity file is lost, put it back from a backup of this installation. Only when this installation really is to own that state root, and no Runtime runs on it, hand it over with actingd claim-state-root --config <this installation's configuration> --actor <name>: it keeps the old record as installation.json.old-<ms>, and the installation that owned the state root is refused there from then on. A restart without a correction is refused again, and the watchdog holds this fatal stop. A start refused at operation record_state_root_installation has only opened and closed its own owner epoch."
     },
     "state_root_installation_record_invalid": {
       "category": "fatal",
@@ -11632,12 +11632,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports owner unlock confirmation missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "An offline owner release found a retained owner record but was asked for without the confirmation that the owner's resources are closed. The release was refused and the owner record stays as it was. No path of this build emits it.",
+      "common_causes": "None in this build: actingd unlock-owner is the only caller and always passes the confirmation, because running the command is the confirmation. Before 0.12.168 the command took it as an option of its own. Seeing it means that another program asked the host for a release without it.",
+      "handling": "Keep the output and report which program asked. There is no confirmation to add: actingd unlock-owner has no such option any more and refuses the old one. Run that command only after checking that the previous owner has exited and its device resources are closed, because running it already records them as closed."
     },
     "owner_unlock_failed": {
       "category": "error",
@@ -12310,12 +12310,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline identity reused.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pipeline monitor received a second start under an identifier whose first start it was still timing. It kept the first start and counted a monitoring failure, which a perf.monitor_degraded record can carry. The run and its inputs are not affected.",
+      "common_causes": "Usually a package step that scans a list: each of its moves, and the tap that ends it, records a task.effect_intent under the step's one action id, and no task.effect_completed comes between them. That is normal, and no identifier was issued twice. A capture or recognition id that starts twice is not expected in this build, which issues those anew each time.",
+      "handling": "Find the pipeline record with the time that the perf.monitor_degraded record gives. If it is a task.effect_intent of a scan step, nothing needs repair: leave that step's action latency out, because it is measured from the first move, and judge the run by its own result. For any other record, keep the ledger and report a defect. When failures follow each other without a good pipeline record between them, the monitor stops pipeline timing until the next start (performance.monitor.max_consecutive_failures, 3 by default). Do not repeat an input for timing."
     },
     "performance_pipeline_instance_missing": {
       "category": "error",
@@ -12330,12 +12330,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports performance pipeline instance missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The pipeline monitor received a capture, recognition, input or task record that names no instance, so it could not attribute a timing. It counted a monitoring failure, which a perf.monitor_degraded record can carry; the record itself is stored and its operation is not affected.",
+      "common_causes": "Usually a record that belongs to no instance by design: a recognition of a saved image, which writes two such records, the task end that an evidence export adds, or the progress and end of a Lab debug run that a client reports. An instance's own run, capture or input without its instance is not expected in this build.",
+      "handling": "Find the pipeline record with the time that the perf.monitor_degraded record gives and look at its type and action. If it is one of the records without an instance, nothing needs repair and it says nothing about a device: take the result from that command's own receipt. If it belongs to a run, capture or input of an instance, keep the ledger and report a defect. When failures follow each other without a good pipeline record between them, as two saved-image recognitions in a row do, the monitor stops pipeline timing until the next start (performance.monitor.max_consecutive_failures, 3 by default)."
     },
     "performance_pipeline_instance_unknown": {
       "category": "error",
@@ -13554,12 +13554,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy evaluation rejected.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The policy evaluator refused the facts, outcomes, catalog data or time it was given, so an evaluation, an admission check or a policy view produced no result. Usually the Runtime runs on: a scheduled evaluation is skipped and repeated later, and a single dispatch or request is refused. The same code from the host's blackout check halts the whole Runtime (host_halted is true).",
+      "common_causes": "A fact, outcome, priority offset or resource entry is invalid, duplicated, dated after the evaluation time or names something the catalog does not have, or a time or amount computed from the catalog overflows. Two branches are internal guards and not expected in this version: a candidate missing from the instance snapshot it was built from, and a failed blackout check, whose sources cannot build an interval that it refuses.",
+      "handling": "If host_halted is not true, read the linked policy failure or its text for the refused input, correct that fact, outcome or catalog, and let the next evaluation or a new request read it. A policy_evaluation_skipped record marks a skipped evaluation. Do not rerun tasks for it. If host_halted is true, keep the ledger and the configuration and report a broken invariant with scheduling.blackout.host, the instance's own blackout list and the catalog's maintenance events. After the restart confirm that the Runtime stays up past its first blackout check."
     },
     "policy_evaluation_skipped": {
       "category": "warning",
@@ -14683,12 +14683,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run failure severity ambiguous.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not settle a failed scheduled run because the severity stored on its task.failed record did not say whether the failure was severe or recoverable. No path in this build emits this code: the host no longer reads that from the record's severity.",
+      "common_causes": "None in this build. A failed run's class now comes from the failure code and the failure_severe flag in the record's payload, which always give severe or recoverable. The code is still named only in the list of refusals that make a start set one run aside instead of failing.",
+      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the ledger and the outcome, note which Runtime version wrote it, and report a defect. Do not rerun the task, and do not infer from it how the run ended or what it did on the device; the run's own task.failed record says how it ended."
     },
     "policy_run_failure_state_invalid": {
       "category": "error",
@@ -15123,12 +15123,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy run terminal disposition missing.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A scheduled run that completed with success has a task terminal without the scheduling disposition its catalog needs, so the host could not tell which outcome the run ended on. A rebuild of outcomes also reports it when the terminal of such a run is not a plain success. The run was not repeated.",
+      "common_causes": "Not expected in this version. A run whose package does not declare every outcome key its catalog refers to is refused before it starts (policy_run_outcome_declaration_mismatch), and a run that declares outcomes ends with a disposition or is written as a failure. Seeing this means an internal invariant broke; the ledger may also have been damaged or altered.",
+      "handling": "If the Runtime did not start, restarting does not help: every start reads the same terminal. If host_halted is true, a running Runtime halted while settling a run or rebuilding outcomes, and its next start meets the same record. Keep the state root, compare the run's terminal with the outcome keys its catalog refers to, and report a defect. No command adds a disposition to a written terminal; the only way back without a fix is a complete backup of the state root. Do not run the task again or edit the ledger."
     },
     "policy_run_terminal_invalid": {
       "category": "error",
@@ -15223,12 +15223,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports policy scheduling outcome capacity exceeded.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host would have to keep scheduling outcomes for more than 16384 pairs of task and instance, the fixed limit of this build. It halts or refuses to start instead of dropping a pair.",
+      "common_causes": "Only pairs whose latest completed run came from a catalog that refers to the task's outcome keys count. Such a pair stays in the ledger after its task or instance is gone, so many renamed tasks or instances can add up. A running host counts pairs whose latest run succeeded; a start, and the rebuild after open runs are settled, also count pairs whose latest run failed or was stopped.",
+      "handling": "If the Runtime did not start, restarting does not help: every start counts the same records. If host_halted is true, the run that met the limit is already recorded as executed and completed, so do not run it again, and expect the next start to fail too. Keep the state root and report it: no configuration key raises the limit and no command removes a pair. Only a changed build or a complete earlier backup of the state root gets the Runtime running again."
     },
     "policy_seed_encode_failed": {
       "category": "error",
@@ -18796,12 +18796,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports runtime stopping.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The Runtime is stopping and refused work that had not started: a call from the daemon into the host, the opening of a live view, or a scheduled run already handed to its instance's worker. None of the refused work ran. A refused scheduled run has its lease released and is settled as interrupted, not as a failure of the task.",
+      "common_causes": "A shutdown was accepted, the daemon is closing the host, or a fatal failure halted the Runtime, which asks for the same stop. Work closed for a start that is still preparing cannot cause it in this version: nobody can call the host before the start has opened it.",
+      "handling": "Do not wait for this Runtime to take work again: once it is stopping it only exits. If host_halted is true or the daemon log shows a halting failure, deal with that failure first. Confirm that this Runtime has exited, then ask again on the next one once it is ready. For a refused scheduled run read its settlement before anything else and do not submit it by hand: the next start normally lifts the interruption, and the scheduler decides again."
     },
     "runtime_sweeper_spawn_failed": {
       "category": "error",
@@ -19036,12 +19036,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports saved ocr deadline overflow.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "The host could not compute the end time of a saved-frame OCR request. It halts the whole Runtime (host_halted is true) before it records the recognition request or opens the source.",
+      "common_causes": "Not expected in this version: the host adds a fixed 120 seconds, which is not a setting, to the monotonic clock, and that does not overflow on a working system. Seeing it means the clock or an internal invariant is broken.",
+      "handling": "Report a defect with the daemon log; no setting and no change to the request avoids it. After the restart first confirm that the Runtime is ready and that work the halt interrupted is settled. Then the same recognition may be requested again: this request read nothing and stored no result."
     },
     "saved_ocr_evaluation_failed": {
       "category": "error",
@@ -19196,12 +19196,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime host reports saved source artifact eviction failed.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Saved-frame OCR found that an earlier attempt to delete the requested image had failed, so it did not use the image. The record does not say whether the file is still there or intact.",
+      "common_causes": "The source ledger holds an eviction intent for the image and a failed outcome for it, for example because the file was in use. The host saw them in the ledger prefix the request named, or at the ledger head after it could not read the image. This version writes no new eviction intents; it only finishes those an earlier build left open.",
+      "handling": "Starting the source Runtime does not repair it: a failed deletion is final in that ledger and is not tried again. Read the failed outcome there for the file error, and use another verified capture. If the source ledger is SQLite and this image is needed, a request whose prefix ends before the eviction intent can still use it, if the file is there and matches its recorded hash."
     },
     "saved_source_artifact_mismatch": {
       "category": "error",
@@ -20815,12 +20815,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A stuck-recovery ladder skipped its return_home rung: the failed run bound no recovery package and no return-home package is configured for its game and server (the rung's recovery_rung_finished outcome; formerly the reason no_recovery_package).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A stuck-recovery ladder skipped its return-home rung because it had no return-home package to run. No package ran for this rung, and the ladder goes on with its remaining rungs.",
+      "common_causes": "The failed run named no recovery package, and the standard packs gave none for its game and server: no pack root is configured, the game has no root, or its bundle names none. The same skip follows when the game's pack root exists but cannot be read or is invalid. A ladder that no failed run started also skips it when the instance has no startup package, from which it would learn the game.",
+      "handling": "First look for a standard_pack_read record shortly before this one. If it carries an error, the game's pack root was refused: repair that root, the package may well be in it. Without such an error, check whether a return-home package is meant to exist for this game and server. Then read the later rungs and the ladder's result."
     },
     "recovery_rung_skipped_no_startup_package": {
       "category": "info",
@@ -21624,12 +21624,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A run the Runtime started itself (a ladder rung, a startup package, or a policy run held by performance pacing) was still active when a blackout started and was stopped at its next checkpoint; its cancellation reason is BlackoutStop. A policy run settles as a condition termination and is rerun after the blackout. Client runs (direct and Lab runs) are never stopped this way.",
-      "common_causes": "The blackout table changed after the run was admitted, or a ladder rung or startup package outlasted its estimate.",
-      "handling": "Nothing to repair for one occurrence."
+      "description": "A run that the Runtime had started itself was still active when a blackout began and was stopped at its next checkpoint. No path in this build emits this code: a blackout that begins does not stop a run that is already active.",
+      "common_causes": "None in this build. A run can be asked to stop only by its deadline, a cancel or an operator pause. The setting scheduling.blackout.stop_in_flight_at_start is read and checked, but nothing acts on it. Blackouts keep work out beforehand instead, for example with blackout_active or blackout_approaching.",
+      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the run's records with blackout_id and blackout_start_unix_ms, note which Runtime version wrote them, and report a defect. Do not rerun the task on it: the run may already have sent input. Its place in scheduling.rerun.condition_codes does not show that a rerun is owed."
     },
     "session_feature_fact_invalid": {
       "category": "error",
@@ -21645,12 +21645,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A session.feature. record breaks the feature-lock fact rules (its value is not a boolean, or it declares invalidate_on events); the publication request is refused. Not fatal.",
-      "common_causes": "A client wrote a number or a text, or attached invalidation events.",
-      "handling": "Publish a boolean record without invalidate_on."
+      "description": "A request to publish a feature lock, a fact whose key starts with session.feature., was refused because the record broke the rules for such facts. No path in this build emits this code: this build has no rules of its own for these keys.",
+      "common_causes": "None in this build. A record under session.feature. passes only the checks that every published fact passes, so a value that is not a boolean, or a record that names invalidation events, is not refused for being a feature lock.",
+      "handling": "Seeing it means the answer came from another Runtime version or an internal invariant broke. Keep the request, its receipt and fact_key, note the client and Runtime versions, and report a defect. Do not publish the record again on it, and do not infer from it that a feature is locked or open: this build gives such a fact no meaning of its own."
     },
     "policy_cost_commit_waiting": {
       "category": "info",
@@ -21668,12 +21668,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A candidate whose task declares an entry-cost step (cost_commit) is deferred because the instance's pacing stage (pacing_stage) is above scheduling.cost_commit.max_stage; the instance's other candidates run as usual. It is evaluated again when the stage changes.",
-      "common_causes": "Host load keeps the instance at stage s3 or s4.",
-      "handling": "Nothing to repair."
+      "description": "A candidate whose task has a step that pays an entry cost (cost_commit) was held back because the instance's pacing_stage was above the highest stage allowed for such a task. No path in this build emits this code: the scheduler has no such gate yet.",
+      "common_causes": "None in this build. A task file that declares cost_commit is refused as resource_declaration_invalid, because the member is unknown, so no candidate can have such a step. The settings under scheduling.cost_commit are read and checked, but nothing acts on them.",
+      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the decision with instance_id and pacing_stage, note which Runtime version wrote it, and report a defect. Do not change scheduling.cost_commit.max_stage for it; that has no effect in this build. Do not infer that any cost was paid or saved."
     },
     "session_pack_schedule_invalid": {
       "category": "error",
@@ -22238,12 +22238,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A value the configuration in effect holds, or an identity a configuration record needs, is not of the type the reader expects (an internal invariant).",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "A configuration reader could not interpret an effective setting or resolve an identity in the required form. Setting values are already checked at load, at restore and at every change, so this means an internal invariant broke.",
+      "common_causes": "Not a bad setting: the key table refuses a wrong type, range or backend name first. One known way in this build: a request that clears touch_backend or capture_backend of a fixture instance, which has no backends, passes those checks, and the reader then finds no value. Anything else is a defect between those checks and the reader.",
+      "handling": "Keep the ledger and logs and report a Runtime defect with the operation; the configuration itself is unlikely to be wrong. If the request cleared a backend key of a fixture instance, do not send it again: it would halt the Runtime again. A poisoned request halts the host; if host_halted is true, verify restored settings and actual backend state after restart before another change."
     },
     "performance_event_rejected": {
       "category": "error",
@@ -22871,12 +22871,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Performance pacing ended a policy run to be rerun: it reached its wall-clock ceiling after pacing lengthened it (yield_cause wall_ceiling) or was preempted while held (preempted). Its cancellation reason is PerformanceYield; the run settles as a condition termination and is owed a rerun (Workflow #385 PERF §7.4). Registered by SH-1 for P-k and P-h to emit. Workflow #469 V0: not raised yet: no site of this build raises it, since no run's control asks for a performance yield (one that held it would be invalid state, contained_task_cancellation_state_invalid); its category is decided before 0.13.0.",
-      "common_causes": "The host stayed slow long enough for a lengthened run to reach its ceiling, or the instance was paused by its share while the run was held.",
-      "handling": "Nothing to repair for one occurrence; the run is rerun."
+      "description": "Performance pacing ended a scheduled run so that it could be rerun later: the run had reached its time limit after pacing slowed it (yield_cause wall_ceiling), or it was preempted while pacing held it (preempted). No path in this build emits this code.",
+      "common_causes": "None in this build. Pacing can slow a run, but it never holds one or ends one, and a slowed run that reaches its deadline ends with contained_task_deadline_exceeded, like any other run.",
+      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the run's records with yield_cause and held_ms, note which Runtime version wrote them, and report a defect. Do not rerun the task on it: the run may already have sent input. Its place in scheduling.rerun.condition_codes does not show that a rerun is owed."
     },
     "perf_hold_expired": {
       "category": "info",
@@ -22894,12 +22894,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A policy run was held at its pace checkpoint longer than the hold limit (timeout_ms) and ended; its cancellation reason is PerformanceYield, it is owed a rerun, and the recovery ladder may start once performance releases the instance (Workflow #385 PERF §7.4, M387 §3.7). Registered by SH-1 for P-h to emit. Workflow #469 V0: not raised yet: no site of this build raises it, since no run's control asks for a performance yield (one that held it would be invalid state, contained_task_cancellation_state_invalid); its category is decided before 0.13.0.",
-      "common_causes": "The host stayed in the deepest pacing stage longer than the hold limit.",
-      "handling": "Nothing to repair for one occurrence; the run is rerun."
+      "description": "A scheduled run was held by performance pacing for longer than the hold limit (timeout_ms) and was ended so that it could be rerun later. No path in this build emits this code: this build's pacing never holds a run.",
+      "common_causes": "None in this build. Pacing can slow a run's steps, but there is no hold that could run out. The settings under performance.pacing.hold are checked, but nothing acts on them.",
+      "handling": "Seeing it means the outcome came from another Runtime version or an internal invariant broke. Keep the run's records with held_ms and timeout_ms, note which Runtime version wrote them, and report a defect. Do not rerun the task on it: the run may already have sent input. Its place in scheduling.rerun.condition_codes does not show that a rerun is owed."
     },
     "input_action_unsupported": {
       "category": "error",
@@ -22914,12 +22914,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "An input request names an action this build decodes but does not perform: the single-touch path drag (InputAction::SingleTouchPathDragV1) is reserved until Workflow #406 T-3. The request is refused before any effect; nothing reaches the device.",
-      "common_causes": "A client built for a later Runtime sent the path drag to this build.",
-      "handling": "Send the action to a Runtime that performs it, or use a supported input action."
+      "description": "The host refused an input request that named an action its build could read but not perform, and sent nothing to the device. No path in this build emits this code: the one action it was registered for, the single-touch path drag, is now performed.",
+      "common_causes": "None in this build. The host no longer refuses any action because its build cannot perform it. What the instance's own input cannot perform is reported under another code, for example input_key_unsupported or nemu_input_capability_unsupported for a key.",
+      "handling": "Seeing it means the answer came from another Runtime version or an internal invariant broke. Keep the request and its receipt, note the client and Runtime versions, and report a defect. Do not send the input again on it. For an action the instance's input cannot perform, follow the code that this build gives."
     },
     "device_link_lost": {
       "category": "error",
@@ -24244,13 +24244,13 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "retired",
       "since": "0.12.0",
       "retired_in": "0.12.12",
-      "description": "Retired (emu-watch, Alice's ruling 35: a scheduling pause never holds the emulator start). A scheduling pause holds the instance or the global gate: the autostart claim queues again as a gated entry and releases its key; the resume grants it again (Workflow #369 S6c, H-5). A report line.",
-      "common_causes": "TBD",
-      "handling": "TBD"
+      "description": "Retired in 0.12.12. In earlier builds an automatic emulator start that already held its instance's key found the instance's routine work held just before the Start. The host queued the start again, released the key and wrote this report line; this attempt did not start the emulator.",
+      "common_causes": "A scheduling pause of the instance or of all instances, or a resource fence on the instance, was in force while the automatic start waited with its key.",
+      "handling": "In an old log, follow the later start of alias: it was queued to be granted after the hold ended. Current builds never queue such a start again and do not emit this code. A pause still holds automatic starts in them: the start ends as emulator_autostart_skipped, and its skip_reason names the pause."
     },
     "emulator_autostart_skipped": {
       "category": "info",
@@ -24426,12 +24426,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.37",
-      "description": "A message does not fit agent_wake.summary.max_chars with its header, kind word and path, none of which is ever cut (Workflow #432 AGT-1b). The section check cannot see the registry, so a limit set below a channel's floor while the Runtime runs ends here: the row is failed and nothing is sent.",
-      "common_causes": "agent_wake.summary.max_chars was set below the floor of a registered channel.",
-      "handling": "Raise agent_wake.summary.max_chars; actingd check-config names a channel that does not fit."
+      "description": "A wake message was not sent because its header, kind word and body path alone are longer than agent_wake.summary.max_chars. The host marked it as failed. Only the instance alias or date in a message is ever shortened, never these parts.",
+      "common_causes": "agent_wake.summary.max_chars was lowered while the Runtime ran, or a channel with a longer name was registered then. Only a start and actingd check-config compare the limit with the registered channels.",
+      "handling": "Raise agent_wake.summary.max_chars, which can be set while the Runtime runs (at most 2048), or register the channel under a shorter name and point the rules at it. agent_channel names the channel, and file names the body that was already written: read it there, because this message is not sent again. actingd check-config refuses a limit that is too short for a registered channel."
     },
     "agent_wake_channel_unknown": {
       "category": "error",
@@ -25601,12 +25601,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The hold is being released, or the last release is still reconnecting: a new acquire or release is refused. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A request while a release is under way.",
-      "handling": "Wait for the release record to end, then read Status."
+      "description": "Reserved for a player hold request refused because a release is still in progress, or an acquire refused while the reconnect after a release still runs. No path in this build emits it: the host answers both player hold requests with not_implemented before it looks at any hold.",
+      "common_causes": "None in this build. The phases of a player hold are not built yet, so no instance is ever releasing one; the code is registered and nothing constructs it.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id and operation, note the versions of the Runtime and the client, and report a defect. Do not resend the request, and do not infer from it that a hold exists or is about to end."
     },
     "player_hold_not_held": {
       "category": "error",
@@ -25621,12 +25621,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "ReleasePlayerHold refused: the instance has no player hold. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "The hold already ended, or never existed.",
-      "handling": "Read Status; nothing to end."
+      "description": "Reserved for a ReleasePlayerHold request refused because the instance has no player hold, so there is nothing to give back. No path in this build emits it: the host answers ReleasePlayerHold with not_implemented without looking for a hold.",
+      "common_causes": "None in this build. The check belongs to the release behaviour, which is not built yet; the code is registered and nothing constructs it.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id and operation, note the versions of the Runtime and the client, and report a defect. Do not resend the release, and do not take it as proof that the device is free or that automation may use it."
     },
     "player_hold_expectation_mismatch": {
       "category": "error",
@@ -25665,12 +25665,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "AcquirePlayerHold refused: its request_id was already accepted, in this owner epoch or an earlier one, and no hold of that id stands. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A client resent an acquire with an old id.",
-      "handling": "Prepare a new acquire; never resend an old one."
+      "description": "Reserved for an AcquirePlayerHold refused because its request_id was already accepted, in this owner epoch or an earlier one, and that hold no longer stands. No path in this build emits it: the host answers AcquirePlayerHold with not_implemented, accepts none and looks up no earlier request.",
+      "common_causes": "None in this build. No acquire is ever accepted, so no request_id can have been used for one; the code is registered and nothing constructs it.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id, note the versions of the Runtime and the client, and report a defect. Do not send the acquire again, with the same request_id or a new one, and infer nothing from it about an earlier acquire."
     },
     "player_hold_drain_incomplete": {
       "category": "error",
@@ -25686,12 +25686,12 @@
         "request_id": "optional",
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The acquire failed: in-flight runs did not reach a checkpoint by the grace deadline (drain timeout plus 30 s); the hold is lifted, pauses and fences stay. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A run between checkpoints for longer than the drain timeout allows.",
-      "handling": "Read Status and try again, with a longer drain timeout if the run is long."
+      "description": "Reserved for an acquire of a player hold that failed because a run had not reached a checkpoint by the grace deadline, 30 s after the drain timeout. The hold would be lifted again while pauses and fences stay. No path in this build emits it: the host answers AcquirePlayerHold with not_implemented and drains no run for it.",
+      "common_causes": "None in this build. The drain of a player hold is not built yet; the code is registered and nothing constructs it. The drain that does run belongs to scheduling pauses and has its own code, scheduling_pause_drain_incomplete.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id and alias, note the versions of the Runtime and the client, and report a defect. Do not repeat the acquire with a longer drain timeout, do not stop a run because of it, and do not infer that the instance is held or free."
     },
     "player_hold_handback_busy": {
       "category": "error",
@@ -25707,12 +25707,12 @@
         "request_id": "optional",
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The acquire failed: a lease, a worker's run, an autostart key or a ladder step did not end by the grace deadline, or the close had not started by it; the hold is lifted. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "Something kept the device busy past the grace deadline.",
-      "handling": "Read Status and try again."
+      "description": "Reserved for an acquire of a player hold that failed because the instance was still busy, or the close of its session had not started, at the grace deadline. Busy means a lease, a worker's policy run, an autostart key or a recovery ladder step that had not ended; the hold would be lifted again. No path in this build emits it: the host answers AcquirePlayerHold with not_implemented, waits for no work and closes no session for it.",
+      "common_causes": "None in this build. The hand-back step of a player hold is not built yet; the code is registered and nothing constructs it. The hand-back that does run belongs to scheduling pauses and has its own code, scheduling_pause_release_busy.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id and alias, note the versions of the Runtime and the client, and report a defect. Do not repeat the acquire, do not end a lease or a run because of it, and do not infer that the device was handed over or is busy."
     },
     "player_hold_interrupted": {
       "category": "warning",
@@ -25730,12 +25730,12 @@
         "hold_id": "optional",
         "hold_phase": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The Runtime shut down during the acquire: the hold is kept and is held after the next start (restored_from_phase acquiring). The receipt is Failed with the projection runtime_unavailable; a carrier code: word it by this code, not by the class. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A shutdown or restart while a hold was being acquired.",
-      "handling": "After the restart, settle the stored attempt (reopened) against Status: the hold is held."
+      "description": "Reserved for an acquire of a player hold cut short by the Runtime's shutdown: the hold would be kept and stand as held after the next start. The receipt would be a failed one with runtime_code runtime_unavailable. No path in this build emits it: the host answers AcquirePlayerHold with not_implemented and stores no hold, so a shutdown has none to interrupt or keep.",
+      "common_causes": "None in this build. No acquire is ever under way when a shutdown begins; the code is registered and only tests build a receipt with it.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id, alias, hold_id and hold_phase, note the versions of the Runtime and the client, and report a defect. Do not resend the acquire, and do not take it as proof that a hold was kept or will stand after the restart."
     },
     "player_hold_persist_failed": {
       "category": "error",
@@ -25751,12 +25751,12 @@
         "request_id": "optional",
         "failed_phase": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "A player hold record was refused by the ledger (LedgerFailure): during the acquire the hold is gone, during the release it is held again. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "The ledger refused the host.player_hold or host.idle_state record.",
-      "handling": "Read Status; the instance's hold is as it shows."
+      "description": "Reserved for a player hold change that failed because the ledger refused its record. A refused acquire would leave no hold and a refused release would leave the instance held; failed_phase would name the phase it failed in. No path in this build emits it: the host answers both player hold requests with not_implemented and writes no record for them.",
+      "common_causes": "None in this build. No player hold is ever stored, so no such record can be refused; the code is registered and nothing constructs it. A refused record of a scheduling pause has its own code, scheduling_pause_persist_failed.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id, operation and failed_phase, note the versions of the Runtime and the client, and report a defect. Do not resend the request, and do not infer from it whether the instance is held or that the ledger is damaged."
     },
     "player_hold_not_durable": {
       "category": "error",
@@ -25771,12 +25771,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "AcquirePlayerHold refused: the effective ledger_observer.tag.workbench_patterns does not match host.player_hold, so a hold could not survive a restart. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "An explicit pattern list in the configuration file without host.player_hold.",
-      "handling": "Add host.player_hold to the patterns (or remove the explicit list) and restart."
+      "description": "Reserved for an AcquirePlayerHold refused because ledger_observer.tag.workbench_patterns does not cover host.player_hold, so the hold would be lost at a restart. No path in this build emits it: the host answers AcquirePlayerHold with not_implemented and never checks the patterns for a hold.",
+      "common_causes": "None in this build. No player hold is stored, so none needs to survive a restart; the default patterns do not cover host.player_hold either. The code is registered and nothing constructs it.",
+      "handling": "Seeing it means an internal invariant broke or the answer came from a Runtime of another build. Keep the receipt with its request_id, note the versions of the Runtime and the client, and report a defect. Do not change ledger_observer.tag.workbench_patterns or restart because of it, and do not resend the acquire."
     },
     "player_hold_fact_invalid": {
       "category": "error",
@@ -25791,12 +25791,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The Runtime refused to start: the persisted host.player_hold record is damaged. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A damaged runtime fact.",
-      "handling": "Report it with the start log; the Runtime does not start until the record is readable."
+      "description": "Reserved for a start refused because the stored record of the player holds, the runtime fact host.player_hold, is damaged. No path in this build emits it: the start does not look for that fact and restores no player hold.",
+      "common_causes": "None in this build. Storing and restoring player holds is not built yet; the code is registered and nothing constructs it. A damaged list of scheduling pauses has its own code, scheduling_pause_fact_invalid.",
+      "handling": "Seeing it means an internal invariant broke or the output came from a Runtime of another build. Keep the output of that start, note the version of the Runtime that wrote it, and report a defect. Do not restart repeatedly to clear it, do not change ledger records because of it, and do not infer that any instance is held."
     },
     "player_hold_fact_untagged": {
       "category": "error",
@@ -25813,12 +25813,12 @@
         "fact_key": "optional",
         "hold_count": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "The Runtime refused to start: persisted player holds of registered instances exist, but the effective tag patterns do not match host.player_hold, so they would be lost and automation would take the devices back. Both checks take the whole key; hold_count counts registered aliases only; a failed index read reports its own code instead. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "An explicit pattern list without host.player_hold while a hold was persisted.",
-      "handling": "Add host.player_hold to the patterns and start again."
+      "description": "Reserved for a start refused because stored player holds would be lost: ledger_observer.tag.workbench_patterns does not cover host.player_hold. fact_key would name the fact and hold_count would count the holds of registered instances. No path in this build emits it: the start neither looks for stored player holds nor checks the patterns for them.",
+      "common_causes": "None in this build. No player hold is stored, so none can be left out by the patterns; the code is registered and nothing constructs it.",
+      "handling": "Seeing it means an internal invariant broke or the output came from a Runtime of another build. Keep the output of that start with fact_key and hold_count, note the version of the Runtime that wrote it, and report a defect. Do not change ledger_observer.tag.workbench_patterns or restart repeatedly because of it, and do not infer that any instance is held or free."
     },
     "player_hold_restored": {
       "category": "info",
@@ -25832,12 +25832,12 @@
         "at_unix_ms": "optional",
         "restored_from_phase": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Daemon start line: a persisted player hold was restored, held, revision 1. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "A hold was in effect at the last stop.",
-      "handling": "Nothing to do; the hold stands until a counter ends it."
+      "description": "Reserved for a daemon start line saying that the player hold of alias, in force when the previous Runtime stopped, stands again. hold_id would name the hold, at_unix_ms would say since when it holds, and restored_from_phase whether it had been held or was still being acquired. No path in this build emits it: the start restores no player hold.",
+      "common_causes": "None in this build. No player hold can be acquired or stored, so none is there to restore; the code is registered and nothing constructs it. A restored scheduling pause has its own code, scheduling_pause_restored.",
+      "handling": "Seeing it means an internal invariant broke or the line came from a Runtime of another build. Keep the output of that start with alias and hold_id, note the version of the Runtime that wrote it, and report a defect. Do not infer from it that a person holds the device or that automation is kept off it."
     },
     "player_hold_dropped": {
       "category": "warning",
@@ -25848,12 +25848,12 @@
       "values": {
         "alias": "optional"
       },
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.35",
-      "description": "Daemon start line: a persisted player hold was dropped because its alias is no longer registered. Workflow #429 R-7a (register section 1.233, contracts/player-hold.md); R-7a registers it, R-7b first emits it.",
-      "common_causes": "The instance was removed from the configuration.",
-      "handling": "Nothing to do unless the alias should still exist."
+      "description": "Reserved for the start line that a stored player hold was dropped because its instance (alias) is no longer registered. No code path of this build emits it: this build never records a player hold and its start looks for none.",
+      "common_causes": "None in this build. The code was registered ahead of the player hold feature. The requests that take and release a hold are refused with not_implemented and record nothing, and the start report always leaves its list of dropped holds empty.",
+      "handling": "Seeing it means an internal invariant broke, or the line came from another build that does keep player holds. Keep the daemon log, note alias and the build version, and report a defect. Do not retry anything, and do not conclude from it that the instance was removed or that its device is free."
     },
     "dispatch_player_held": {
       "category": "info",
@@ -27464,10 +27464,10 @@
     "admit_install_reset_cleanup": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: admit install reset cleanup."
+      "description": "Admitting a safe reset request, also while an installer transition drained the host, when only a reset still awaited from that connection was let in. No result of this build is reported here: installer transitions were removed in 0.12.63, and a safe reset is admitted like other work, under admit_runtime_work."
     },
     "admit_lab_operation": {
       "owner": "runtime-host",
@@ -27536,18 +27536,18 @@
     "adopt_install_pause_origins": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: adopt install pause origins."
+      "description": "Setting the owner epochs on the scheduling pauses in memory that an installer-held start had carried over. No result of this build is reported here: held starts were removed in 0.12.63, and every start rebuilds its pauses from the saved pause fact, under restore_scheduling_pauses."
     },
     "advance_install_transition": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: advance install transition."
+      "description": "Moving an open installer transition on: ending it at its deadline, or marking its drain finished once the host was idle. No result of this build is reported here: installer transitions were removed in 0.12.63."
     },
     "append_agent_wake": {
       "owner": "runtime-host",
@@ -27842,18 +27842,18 @@
     "authorize_approval_connection": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: authorize approval connection."
+      "description": "Checking that the connection sending an approval decision had declared a governance identity. No result of this build is reported here: the approval request was removed in 0.12.63, and configured approvals are written inside the host, under record_configured_approval."
     },
     "authorize_install_transition": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: authorize install transition."
+      "description": "Checking that the connection asking to change an installer transition had declared a governance identity; a query needed none. No result of this build is reported here: the installer transition request was removed in 0.12.63."
     },
     "authorize_policy_dispatch": {
       "owner": "runtime-host",
@@ -28162,10 +28162,10 @@
     "cancel_queues_for_drain": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: cancel queues for drain."
+      "description": "Removing each instance's waiting requests while an installer transition drained the host, except the continuation a recovery ladder had queued for itself, before recording each cancellation. No result of this build is reported here: that drain was removed in 0.12.63; a stopping host empties its queues under cancel_instance_queue."
     },
     "change_scheduling_pause": {
       "owner": "runtime-host",
@@ -28218,18 +28218,18 @@
     "check_install_preparation": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: check install preparation."
+      "description": "Checking, at each boundary of a start's preparation, that no stop and no unreleased installer hold kept the start from going on. No result of this build is reported here: the boundaries remain, but a start stopped there by a latched failure is reported at install_transition."
     },
     "check_install_selfcheck": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: check install selfcheck."
+      "description": "Judging together the device self-checks of the instances a start had prepared, to decide whether an installer-held start could go on. No result of this build is reported here: held starts were removed in 0.12.63, and a start no longer judges those self-checks together."
     },
     "check_resource_reading_pools": {
       "owner": "runtime-host",
@@ -28283,10 +28283,10 @@
     "cleanup_governance_connection": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: cleanup governance connection."
+      "description": "Dropping a closing connection from the set of connections with a declared governance identity, before its channel binding and its queues were cleaned up. No result of this build is reported here: that set was removed in 0.12.63; the channel binding that replaced it is dropped under cleanup_connection_channel."
     },
     "cleanup_runtime_connection": {
       "owner": "runtime-host",
@@ -28688,10 +28688,10 @@
     "declare_governance_connection": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: declare governance connection."
+      "description": "Adding a connection to the set of those with a declared governance identity, after its accepted declaration was recorded. No result of this build is reported here: the declaration request was removed in 0.12.63, and a connection now declares its channel, under bind_channel."
     },
     "decode_backup_binding": {
       "owner": "runtime-host",
@@ -28840,10 +28840,10 @@
     "encode_runtime_lifecycle_failure": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: encode runtime lifecycle failure."
+      "description": "Encoding a Runtime lifecycle failure for its ledger record. No result of this build is reported here: preparing those records and writing them are both covered by append_runtime_lifecycle_failure."
     },
     "end_lease_device_use": {
       "owner": "runtime-host",
@@ -29257,10 +29257,10 @@
     "initialize_install_transition": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: initialize install transition."
+      "description": "Taking the lifecycle admission as a start began, to clear the facts of an earlier installer transition and, in an installer-held start, open its own. No result of this build is reported here: held starts were removed in 0.12.63; the check for such old facts that remains is read_old_install_transition."
     },
     "initialize_policy_runtime": {
       "owner": "runtime-host",
@@ -30934,58 +30934,58 @@
     "read_install_fact_clock": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install fact clock."
+      "description": "Reading the observation time of the previous installer transition or installer pause fact, before giving the next one a later time. No result of this build is reported here: those facts are no longer written since 0.12.63; the scheduling pause fact reads its previous time under read_scheduling_pause_fact_clock."
     },
     "read_install_pause_instances": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install pause instances."
+      "description": "Reading the registered instances whose scheduling pauses an installer transition was about to save, once the host it drained was idle. No result of this build is reported here: installer transitions were removed in 0.12.63."
     },
     "read_install_pauses": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install pauses."
+      "description": "Reading the global and instance scheduling pauses that an installer transition was about to save, once the host it drained was idle. No result of this build is reported here: installer transitions were removed in 0.12.63; the saved pause table is written under persist_scheduling_pause."
     },
     "read_install_preparation_deadline": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install preparation deadline."
+      "description": "Reading, before an instance's device backends were opened, the release deadline that bounded the opening while an installer-held start prepared. Nothing in this version reports here: the held start was removed in 0.12.63, and backend opens have no such deadline now."
     },
     "read_install_previous_facts": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install previous facts."
+      "description": "Locking the runtime fact store to read the previous owner's install transition and pause facts, before an installer-held start checked them against the ledger. Nothing in this version reports here: the held start was removed in 0.12.63, and a start now looks for those facts only to invalidate them, at read_old_install_transition."
     },
     "read_install_reset_cleanup": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install reset cleanup."
+      "description": "Checking, while an installer's drain had closed admission, whether a safe reset came from a connection that still owed one for that instance, before the reset was let through. Nothing in this version reports here: the drain was removed in 0.12.63, and a safe reset is admitted as ordinary work at admit_runtime_work."
     },
     "read_install_restored_pauses": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read install restored pauses."
+      "description": "Copying the pause table that an installer-held start had taken over from its predecessor, to give those pauses an origin and record them as the scheduling pause fact. Nothing in this version reports here: the held start was removed in 0.12.63, and every start restores its pauses from that fact, read at read_scheduling_pause_fact."
     },
     "read_install_startup_pause": {
       "owner": "runtime-host",
@@ -31750,10 +31750,10 @@
     "read_test_ledger_head": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: read test ledger head."
+      "description": "Reading the ledger's last event sequence for a test hook while an installer-held start waited at one of the hook's checkpoints; only builds with test hooks contained it. Nothing in this version reports here: the hook was removed together with the held start in 0.12.63."
     },
     "read_transfer_request": {
       "owner": "runtime-host",
@@ -32313,10 +32313,10 @@
     "reject_install_request": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: reject install request."
+      "description": "Locking lifecycle admission to refuse an installer's transition request that had failed request validation, before the refusal was recorded. Nothing in this version reports here: that request kind was removed in 0.12.63 and no longer decodes, so such a request stops at runtime_request_decode_failed."
     },
     "release_failed_policy_run": {
       "owner": "runtime-host",
@@ -32586,10 +32586,10 @@
     "resolve_governance_identity_instance": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: resolve governance identity instance."
+      "description": "Locking the instance registry to find the instance that a client's governance identity card named by alias, before the card was accepted or refused and recorded. Nothing in this version reports here: the identity card and the request that declared it were removed in 0.12.63."
     },
     "resolve_input_frame": {
       "owner": "runtime-host",
@@ -32722,10 +32722,10 @@
     "restore_install_pauses": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: restore install pauses."
+      "description": "Putting any pauses recovered from the previous owner's install transition into the pause table at startup, including the refusal of a pause whose instance is not registered. Nothing in this version reports here: the installer-held start that recovered them was removed in 0.12.63, and a start restores saved pauses at restore_scheduling_pauses."
     },
     "restore_scheduling_pauses": {
       "owner": "runtime-host",
@@ -33373,10 +33373,10 @@
     "validate_install_pause_scopes": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: validate install pause scopes."
+      "description": "Locking the instance registry to compare the instances named by pauses recovered from the previous owner's install transition with the registered ones, before those pauses replaced the pause table. Nothing in this version reports here: the installer-held start was removed in 0.12.63, and a start reads the registry for saved pauses at read_scheduling_pause_scopes."
     },
     "validate_lab_after_projection": {
       "owner": "runtime-host",
@@ -33597,18 +33597,18 @@
     "verify_install_previous": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: verify install previous."
+      "description": "Reading the ledger's last sequence and paging through its runtime fact records for the previous owner's drained install transition, before an installer-held start looked for that owner's shutdown. Nothing in this version reports here: the held start was removed in 0.12.63, and no start verifies a predecessor's transition."
     },
     "verify_install_previous_shutdown": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A Runtime host operation or stage: verify install previous shutdown."
+      "description": "Paging through the lifecycle records written after the previous owner's drained install transition for that owner's accepted shutdown, before an installer-held start took over its pauses. Nothing in this version reports here: the held start was removed in 0.12.63, and no start verifies a predecessor's transition."
     },
     "verify_proposal_reports": {
       "owner": "runtime-host",
@@ -33709,26 +33709,26 @@
     "runtime_lifecycle_install_drain": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime lifecycle failure stage: an install transition's drain (formerly runtime.lifecycle.install_drain)."
+      "description": "The lifecycle stage of an installer's drain of the running Runtime: refused requests to begin, abort or commit it, refused queries outside the held and release stages, and the drain's timeout. Nothing in this version reports at this stage: the install transition was removed in 0.12.63, and only records of earlier versions name it."
     },
     "runtime_lifecycle_install_held": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime lifecycle failure stage: a held install start (formerly runtime.lifecycle.install_held)."
+      "description": "The lifecycle stage of a start held for the installer until its release was accepted: a failure of the start in that time, its held timeout and refused queries of it. Nothing in this version reports at this stage: the held start was removed in 0.12.63, and only records of earlier versions name it."
     },
     "runtime_lifecycle_install_release": {
       "owner": "runtime-host",
       "layer": "host",
-      "review": "pending",
+      "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A runtime lifecycle failure stage: a released install start preparing (formerly runtime.lifecycle.install_release)."
+      "description": "The lifecycle stage of an installer's release of a held start and the preparation after it: refused release requests, refused queries after the release, the release timeout, and failures or unavailable instances met while the start prepared. Nothing in this version reports at this stage: the held start was removed in 0.12.63, and only records of earlier versions name it."
     },
     "runtime_lifecycle_policy_initialization": {
       "owner": "runtime-host",
