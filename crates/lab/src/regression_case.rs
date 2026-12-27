@@ -34,6 +34,9 @@
 //!   reads the package's templates for them, as a run of such an instance does, and refuses a name
 //!   under which the package holds no image (`member_invalid`); the verdict names them. A case
 //!   without the member is read and run as before.
+//! - **One comparison** (since 0.12.199): a template short of its bar on a scene brought to the
+//!   package's base is compared once, as the Runtime ships
+//!   ([`RegressionPackage::with_smoothed_retry`] says otherwise, for a whole run of cases).
 
 use crate::codes::{
     LabCode, RegressionNotRun, RegressionProblem, RegressionResult, RegressionVerdict,
@@ -535,11 +538,17 @@ impl RegressionPackage {
     /// must agree, the `package_id` its control declares, and `ocr` for the expectations that need
     /// text recognition. A package without an evaluator or a page set, or whose two do not agree,
     /// is `package_refused`. The coordinator's rulings of 12-08, B2: and the template variants it
-    /// carries (`LoadedBundle::template_variant_coverage`), each with at least one image.
+    /// carries (`LoadedBundle::template_variant_coverage`), each with at least one image. Since
+    /// 0.12.199 its templates are compared once, as the Runtime ships
+    /// ([`Self::with_smoothed_retry`]).
     pub fn from_bundle(bundle: &LoadedBundle, ocr: &LabOcr) -> Result<Self, RegressionCheck> {
-        let evaluator = bundle.evaluator().cloned().ok_or_else(|| {
-            package_refused("the package gives no recognition evaluator".to_owned())
-        })?;
+        let evaluator = bundle
+            .evaluator()
+            .cloned()
+            .ok_or_else(|| {
+                package_refused("the package gives no recognition evaluator".to_owned())
+            })?
+            .with_smoothed_retry(false);
         let detector = bundle
             .detector()
             .cloned()
@@ -570,6 +579,15 @@ impl RegressionPackage {
             package_id,
             variants,
         })
+    }
+
+    /// Since 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled frame"):
+    /// this package with a template short of its bar on a scene brought to its base compared a
+    /// second time, both sides smoothed (`true`), as a Runtime whose
+    /// `execution.smoothed_retry.enabled` is on compares it, or once.
+    pub fn with_smoothed_retry(mut self, enabled: bool) -> Self {
+        self.evaluator = self.evaluator.with_smoothed_retry(enabled);
+        self
     }
 
     /// The verdict of `case` with its scene `scene_png` on this package: fix round 1, the case's

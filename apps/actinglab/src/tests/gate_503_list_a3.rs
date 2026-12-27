@@ -419,6 +419,7 @@ fn check(fixture: &Fixture, step: Option<&str>) -> crate::CliOutcome<Value> {
         &fixture.frames,
         step,
         &LabOcr::with_provider(Arc::new(CardNames)),
+        false,
     )
 }
 

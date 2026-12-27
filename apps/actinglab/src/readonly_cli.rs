@@ -10,7 +10,7 @@ use super::{
 use crate::flag_args::reads::{FlagReads, ReadPart};
 use actingcommand_lab::{
     CurrentPageRequest, DetectPageOutput, DetectPageRequest, DetectPageResponse, IsVisibleRequest,
-    ReadonlyRecognitionInput, RecognizeRequest,
+    ReadonlyRecognitionInput, RecognizeRequest, RecognizeResponse,
 };
 use actingcommand_ledger::IdKind;
 use serde::Serialize;
@@ -198,10 +198,15 @@ pub(super) const IS_VISIBLE_READS: FlagReads = FlagReads {
 /// refuse it (the legacy semantic capture is retired), so `--fresh-delay-ms`, which only a capture
 /// would read, is never read. Workflow #428 LAB-OCR-DL: and its switch `--ocr-deadline-max`, which
 /// raises the OCR inference deadline of the evaluation of the saved scene and is refused without
-/// one.
+/// one. Since 0.12.199: and `--smoothed-retry` (`offline_rule::smoothed_retry`), refused without one
+/// too.
 pub(super) const READONLY_INPUT_READS: ReadPart = ReadPart {
     options: &["--scene"],
-    switches: &["--require-fresh", super::offline_ocr::OCR_DEADLINE_MAX_FLAG],
+    switches: &[
+        "--require-fresh",
+        super::offline_ocr::OCR_DEADLINE_MAX_FLAG,
+        super::offline_rule::SMOOTHED_RETRY_FLAG,
+    ],
     refused: &["--capture"],
 };
 
@@ -248,19 +253,24 @@ pub(super) fn run_recognize(global: &GlobalOptions, args: &[String]) -> CliOutco
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
     let display_rule = prepared.display_rule;
+    let smoothed_retry = prepared.input.smoothed_retry;
     let request = RecognizeRequest {
         input: prepared.input,
         target,
     };
+    // Since 0.12.199: how the reading compared; nothing is judged of a click-only target.
+    let response = lab.recognize(request)?;
+    let judged = matches!(response, RecognizeResponse::Evaluated(_));
+    let mut answer = serialize_response(response);
+    if judged {
+        answer = super::offline_rule::stating_smoothed_retry(answer, smoothed_retry);
+    }
     // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
     // the template variants it read the package for. Workflow #522 S2: and the display rule.
     super::offline_rule::answer_with_rule(
         super::offline_variants::answer_with_variants(
             with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    serialize_response(lab.recognize(request)?)?,
-                    ocr_deadline_max,
-                )?,
+                super::offline_ocr::with_ocr_deadline(answer?, ocr_deadline_max)?,
                 template_allowance,
             )?,
             template_variants.as_deref(),
@@ -275,11 +285,15 @@ pub(super) fn run_detect_page(global: &GlobalOptions, args: &[String]) -> CliOut
     refuse_repeated_options(&flags, "detect-page", &FRAME_SET_REPEATS)?;
     let mut ledger = semantic_ledger_context("detect-page", global, args);
     let result = (|| -> CliOutcome<Value> {
+        // `--check-pages` validates the page set and evaluates nothing. Since 0.12.199: so it takes
+        // no `--smoothed-retry`, and its answer does not say how a template was compared.
+        let check_pages = flags.bool("--check-pages");
+        if check_pages {
+            super::offline_rule::smoothed_retry(&flags, false)?;
+        }
         // #479 TPL-ALLOW: the allowance the detection judges under, read with the frame input
         // (`prepare_recognition_input_with_config`).
         let prepared = prepare_frame_input(global, &flags, true)?;
-        let check_pages = flags.bool("--check-pages");
-        // `--check-pages` validates the page set and evaluates nothing.
         if !check_pages {
             super::offline_ocr::require_pages(&prepared.input.resources)?;
         }
@@ -290,21 +304,25 @@ pub(super) fn run_detect_page(global: &GlobalOptions, args: &[String]) -> CliOut
         let template_allowance = prepared.template_allowance;
         let template_variants = prepared.template_variants;
         let display_rule = prepared.display_rule;
+        let smoothed_retry = prepared.input.smoothed_retry;
         let request = DetectPageRequest {
             input: prepared.input,
             check_pages,
         };
-        let output = lab.detect_page(request)?;
+        let mut answer = lab
+            .detect_page(request)
+            .and_then(|output| record_detect_page_output(&mut ledger, output));
+        // Since 0.12.199: how the detection compared, a refusal of two pages that matched too.
+        if !check_pages {
+            answer = super::offline_rule::stating_smoothed_retry(answer, smoothed_retry);
+        }
         // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392
         // V5b: and the template variants it read the package for. Workflow #522 S2: and the
         // display rule.
         super::offline_rule::answer_with_rule(
             super::offline_variants::answer_with_variants(
                 with_template_allowance(
-                    super::offline_ocr::with_ocr_deadline(
-                        record_detect_page_output(&mut ledger, output)?,
-                        ocr_deadline_max,
-                    )?,
+                    super::offline_ocr::with_ocr_deadline(answer?, ocr_deadline_max)?,
                     template_allowance,
                 )?,
                 template_variants.as_deref(),
@@ -328,18 +346,21 @@ pub(super) fn run_current_page(global: &GlobalOptions, args: &[String]) -> CliOu
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
     let display_rule = prepared.display_rule;
+    let smoothed_retry = prepared.input.smoothed_retry;
     let request = CurrentPageRequest {
         input: prepared.input,
     };
+    // Since 0.12.199: how the detection compared, a refusal of two pages that matched too.
+    let answer = super::offline_rule::stating_smoothed_retry(
+        lab.current_page(request).and_then(serialize_response),
+        smoothed_retry,
+    )?;
     // #479 TPL-OFFLINE: the allowance the detection judged under, when given. Workflow #392 V5b:
     // and the template variants it read the package for. Workflow #522 S2: and the display rule.
     super::offline_rule::answer_with_rule(
         super::offline_variants::answer_with_variants(
             with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    serialize_response(lab.current_page(request)?)?,
-                    ocr_deadline_max,
-                )?,
+                super::offline_ocr::with_ocr_deadline(answer, ocr_deadline_max)?,
                 template_allowance,
             )?,
             template_variants.as_deref(),
@@ -362,19 +383,22 @@ pub(super) fn run_is_visible(global: &GlobalOptions, args: &[String]) -> CliOutc
     let template_allowance = prepared.template_allowance;
     let template_variants = prepared.template_variants;
     let display_rule = prepared.display_rule;
+    let smoothed_retry = prepared.input.smoothed_retry;
     let request = IsVisibleRequest {
         input: prepared.input,
         target,
     };
+    // Since 0.12.199: how the reading compared.
+    let answer = super::offline_rule::stating_smoothed_retry(
+        lab.is_visible(request).and_then(serialize_response),
+        smoothed_retry,
+    )?;
     // #479 TPL-OFFLINE: the allowance the reading judged under, when given. Workflow #392 V5b: and
     // the template variants it read the package for. Workflow #522 S2: and the display rule.
     super::offline_rule::answer_with_rule(
         super::offline_variants::answer_with_variants(
             with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    serialize_response(lab.is_visible(request)?)?,
-                    ocr_deadline_max,
-                )?,
+                super::offline_ocr::with_ocr_deadline(answer, ocr_deadline_max)?,
                 template_allowance,
             )?,
             template_variants.as_deref(),
@@ -635,9 +659,11 @@ fn prepare_recognition_input_with_config(
     // the package is loaded or the scene read.
     let template_variants = super::offline_variants::template_variants_option(flags)?;
     // Workflow #428 LAB-OCR-DL: the switch only where the frame is a saved scene, refused before
-    // the package is loaded or the scene read.
-    let ocr_deadline_max =
-        super::offline_ocr::ocr_deadline_max(flags, flags.optional_path("--scene").is_some())?;
+    // the package is loaded or the scene read. Since 0.12.199: and the one of the second
+    // comparison.
+    let saved_scene = flags.optional_path("--scene").is_some();
+    let ocr_deadline_max = super::offline_ocr::ocr_deadline_max(flags, saved_scene)?;
+    let smoothed_retry = super::offline_rule::smoothed_retry(flags, saved_scene)?;
     let resources =
         super::contained_resources::load_with_ocr_deadline(flags, "readonly", ocr_deadline_max)?;
     // Workflow #392 V5b: the package read as it is prepared for an instance of those variants.
@@ -673,6 +699,7 @@ fn prepare_recognition_input_with_config(
                 .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
             // Workflow #522 S2: the four readers set it (`prepare_frame_input`); none here.
             display_rule: None,
+            smoothed_retry,
         },
         capture_instance_alias,
         ocr_deadline_max,

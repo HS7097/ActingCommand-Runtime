@@ -183,6 +183,8 @@ fn run_boxes(global: &GlobalOptions, args: &[String]) -> CliOutcome<Value> {
             template_allowance: actingcommand_recognition_pack::TemplateAllowance::NONE,
             // The rule is the boxes' own, not a reader's.
             display_rule: None,
+            // No template is compared.
+            smoothed_retry: false,
         },
         frame_size,
         page,
@@ -214,7 +216,7 @@ fn argument_refused(flag: &str, problem: &str, message: String) -> CliError {
 /// <id>[,<id>...]] [--sweep-limit-s <n>]` and the anchor area and insets, the factor swept
 /// (`offline_rule::probe_mode`). Workflow #522 C4: `--calibration-root <game directory>`
 /// takes the anchors, insets and time limit, refusing the other modes' options before loading, and
-/// since 0.12.198 `--smoothed-retry`, which it alone takes.
+/// since 0.12.198 `--smoothed-retry`, which of the probe's modes it alone takes.
 fn run_probe(args: &[String]) -> CliOutcome<Value> {
     let flags = FlagArgs::parse_reading(args, &LAYOUT_PROBE_READS)?;
     refuse_repeated_options(&flags, "layout probe", &[])?;
@@ -272,6 +274,8 @@ fn run_probe(args: &[String]) -> CliOutcome<Value> {
                     template_allowance: allowance,
                     // Workflow #522 S2: the probe takes its rule as its scale, not as a reader's.
                     display_rule: None,
+                    // The probe searches each mark once itself.
+                    smoothed_retry: false,
                 },
                 page,
                 tolerance_px,

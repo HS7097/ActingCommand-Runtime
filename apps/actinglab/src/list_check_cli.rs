@@ -2,15 +2,18 @@
 
 //! Workflow #503 LIST-A3 (register §1.534; `contracts/resource-readings.md`, "List readings",
 //! "Offline"; `contracts/lab-operations.json`, the row `package list-check`): `actinglab package
-//! list-check --package <path> --frames <directory> [--step <operation id>]`, the Lab's offline
-//! check of a list reading over saved frames.
+//! list-check --package <path> --frames <directory> [--step <operation id>] [--smoothed-retry]`, the
+//! Lab's offline check of a list reading over saved frames.
 //!
 //! - **What it reads.** The package as `replay` admits it (`replay_cli::admit_with`, the one
 //!   recognition set-up: the Runtime's OCR provider, a pack with an OCR target refused
 //!   `lab_ocr_unavailable` without one) and the frames as `replay` takes them
 //!   (`replay_cli::frame_paths`: every entry of the directory a PNG file, in file-name order; the
 //!   step's dispatched frame, then every capture of its scan). It opens no Runtime connection,
-//!   touches no device and writes nothing.
+//!   touches no device and writes nothing. Since 0.12.199 a template (a picture of the layout) short
+//!   of its bar on a frame brought to the package's base is compared once, as the Runtime ships, and
+//!   a second time only with `--smoothed-retry` (`contracts/runtime-config.md`, "A second comparison
+//!   on a resampled frame"); the answer says which (`smoothed_retry`).
 //! - **What it checks.** The `read_list` step `--step` names, or, without it, every `read_list`
 //!   step of the task in declaration order, each by the kernel's dry run of a list reading
 //!   (`dry_run_list_reading`, the run's own scan over the frames, a new reading of them for each
@@ -29,6 +32,7 @@
 //!   `--json` the answer prints as text for a person ([`people`]).
 
 use super::codes::ActinglabCode;
+use super::offline_rule::{SMOOTHED_RETRY_FLAG, SMOOTHED_RETRY_MEMBER};
 use super::{CliError, CliOutcome, ErrorKind, FlagArgs, GlobalOptions};
 use actingcommand_contract::outcome::Detail;
 use actingcommand_lab::{LabOcr, ListReadingDryRun, PreparedContainedTask, dry_run_list_reading};
@@ -40,7 +44,11 @@ use std::path::Path;
 /// The command's words, as its row and its refusals name it.
 const COMMAND: &str = "package list-check";
 /// The flags it takes, each once: its row's parameters.
-pub(crate) const LIST_CHECK_FLAGS: [&str; 3] = ["--package", "--frames", "--step"];
+pub(crate) const LIST_CHECK_FLAGS: [&str; 4] =
+    ["--package", "--frames", "--step", SMOOTHED_RETRY_FLAG];
+/// Since 0.12.199: the one of them that takes no value, nor one from the next word but `true` or
+/// `false` (`FlagArgs::parse_switches`).
+pub(crate) const LIST_CHECK_SWITCHES: [&str; 1] = [SMOOTHED_RETRY_FLAG];
 /// The member of the answer that holds each checked step.
 const STEPS: &str = "steps";
 
@@ -56,25 +64,30 @@ pub(super) fn run_list_check(global: &GlobalOptions, flags: &FlagArgs) -> CliOut
     let frames = one_value(flags, "--frames")?
         .ok_or_else(|| refused("--frames", "required", "requires --frames <directory>"))?;
     let step = one_value(flags, "--step")?;
+    let smoothed_retry = crate::offline_rule::smoothed_retry_once(flags)?;
     list_check(
         Path::new(&package),
         Path::new(&frames),
         step.as_deref(),
         crate::offline_ocr::lab_ocr(),
+        smoothed_retry,
     )
 }
 
 /// The check of the package at `package` over the frames of the directory `frames`, for the
 /// `read_list` step `step` or every one of the task, with the OCR provider `ocr` (the process's;
-/// a test's scripted one). See the module's description for what it answers and how it ends.
+/// a test's scripted one). Since 0.12.199: a template short of its bar on a frame brought to the
+/// package's base compared a second time when `smoothed_retry`, once otherwise, as the Runtime
+/// ships. See the module's description for what it answers and how it ends.
 pub(crate) fn list_check(
     package: &Path,
     frames: &Path,
     step: Option<&str>,
     ocr: &LabOcr,
+    smoothed_retry: bool,
 ) -> CliOutcome<Value> {
     let paths = crate::replay_cli::frame_paths(frames)?;
-    let task = crate::replay_cli::admit_with(package, ocr)?;
+    let task = crate::replay_cli::admit_with(package, ocr, smoothed_retry)?;
     let steps = checked_steps(&task, step)?;
     let mut answers = Vec::with_capacity(steps.len());
     let mut failed = None;
@@ -111,6 +124,7 @@ pub(crate) fn list_check(
         "package_id": task.package_label(),
         "task_id": task.task_label(),
         "frames_given": paths.len(),
+        SMOOTHED_RETRY_MEMBER: smoothed_retry,
         "production_global_ledger_written": false,
         "whole": failed.is_none() && not_whole.is_empty(),
         STEPS: answers,

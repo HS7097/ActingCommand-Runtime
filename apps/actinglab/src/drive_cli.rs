@@ -20,7 +20,8 @@ const ONE_FRAME_REPEATS: &[&str] = &[];
 /// (also its first positional, `target_argument`), the seed, the dry run, and the readers' frame
 /// input and package; `--capture` it reads and then refuses with the readers'. Workflow #434
 /// LAB-5B4: its command line is parsed by it (`FlagArgs::parse_reading`). #479 TPL-OFFLINE: and
-/// the readers' template allowance.
+/// the readers' template allowance. Since 0.12.199: and, in the readers' frame input,
+/// `--smoothed-retry`, as `navigate`.
 pub(super) const TAP_TARGET_READS: FlagReads = FlagReads {
     row: "tap-target",
     parts: &[
@@ -80,6 +81,7 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
         // #392 V5b: and the template variants its package is read for, when given.
         let (input, ocr_deadline_max, template_allowance, template_variants) =
             super::readonly_cli::recognition_input_with_config(global, &flags, false, &config)?;
+        let smoothed_retry = input.smoothed_retry;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
         let request = TapTargetRequest {
@@ -90,12 +92,15 @@ pub(super) fn run_tap_target(global: &GlobalOptions, args: &[String]) -> CliOutc
             capture_requested,
             draw: super::lab_draw::press_draw(seed)?,
         };
+        // Since 0.12.199: how the plan compared, the refusal of a target that did not pass too.
+        let answer = super::offline_rule::stating_smoothed_retry(
+            lab.tap_target(request, &mut ledger)
+                .and_then(serialize_response),
+            smoothed_retry,
+        )?;
         super::offline_variants::answer_with_variants(
             super::readonly_cli::with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    serialize_response(lab.tap_target(request, &mut ledger)?)?,
-                    ocr_deadline_max,
-                )?,
+                super::offline_ocr::with_ocr_deadline(answer, ocr_deadline_max)?,
                 template_allowance,
             )?,
             template_variants.as_deref(),
@@ -131,6 +136,7 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
         // #392 V5b: and the template variants its package is read for, when given.
         let (input, ocr_deadline_max, template_allowance, template_variants) =
             super::readonly_cli::recognition_input_with_config(global, &flags, true, &config)?;
+        let smoothed_retry = input.smoothed_retry;
         let mut lab =
             super::env_detection::build_drive_lab(config, instance_alias.as_deref(), !dry_run)?;
         let request = NavigateRequest {
@@ -144,12 +150,15 @@ pub(super) fn run_navigate(global: &GlobalOptions, args: &[String]) -> CliOutcom
             poll: (!dry_run).then(|| parse_optional_duration_ms(&flags, "--poll-ms", 500)),
             draw: super::lab_draw::press_draw(seed)?,
         };
+        // Since 0.12.199: how the plan compared, a refusal the page decided too.
+        let answer = super::offline_rule::stating_smoothed_retry(
+            lab.navigate(request, &mut ledger)
+                .and_then(serialize_response),
+            smoothed_retry,
+        )?;
         super::offline_variants::answer_with_variants(
             super::readonly_cli::with_template_allowance(
-                super::offline_ocr::with_ocr_deadline(
-                    serialize_response(lab.navigate(request, &mut ledger)?)?,
-                    ocr_deadline_max,
-                )?,
+                super::offline_ocr::with_ocr_deadline(answer, ocr_deadline_max)?,
                 template_allowance,
             )?,
             template_variants.as_deref(),

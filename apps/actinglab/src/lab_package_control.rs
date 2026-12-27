@@ -120,7 +120,8 @@ pub(crate) const PACKAGE_RUN_READS: crate::flag_args::reads::FlagReads =
 
 /// Workflow #434 LAB-5B4: the flags of `package <sub>`: `validate`'s, `inspect`'s and `bundle`'s
 /// parsed by their read lists (`FlagArgs::parse_reading`), which refuse a word the list does not
-/// hold; `fmt`'s and `loading`'s with their switches taking no value from the next word but `true`
+/// hold; `fmt`'s and `loading`'s (since 0.12.199 `list-check`'s and `dry-run`'s too) with their
+/// switches taking no value from the next word but `true`
 /// or `false` (they check their flags against their own lists); every other subcommand's as
 /// before. A function of its own, not a match in `run_package`: the command inventory guard
 /// (`command_inventory_matches_checked_in_snapshot`) takes the first match on the subcommand in a
@@ -134,6 +135,8 @@ fn package_flags(sub: &str, args: &[String]) -> CliOutcome<FlagArgs> {
         "run" => FlagArgs::parse_reading(args, &PACKAGE_RUN_READS)?,
         "fmt" => FlagArgs::parse_switches(args, &crate::package_tool::FMT_SWITCHES),
         "loading" => FlagArgs::parse_switches(args, &package_build::LOADING_SWITCHES),
+        "list-check" => FlagArgs::parse_switches(args, &crate::list_check_cli::LIST_CHECK_SWITCHES),
+        "dry-run" => FlagArgs::parse_switches(args, &[crate::offline_rule::SMOOTHED_RETRY_FLAG]),
         _ => FlagArgs::parse(args)?,
     })
 }

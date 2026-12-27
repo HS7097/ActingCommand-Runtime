@@ -86,7 +86,10 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
             )
         })?;
     let loaded = validate_lab_package_path("contained-package.zip", &package, deadline)?;
-    // Workflow #396 LAB-3: the replay evaluates OCR targets with the Runtime's OCR provider.
+    // Workflow #396 LAB-3: the replay evaluates OCR targets with the Runtime's OCR provider. Since
+    // 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled frame"): it
+    // compares a template short of its bar once, as the Runtime ships, and a second time only with
+    // `--smoothed-retry`.
     let prepared = PreparedContainedTask::load_path(
         "offline.simulation",
         &package,
@@ -101,7 +104,8 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
                 .map(str::to_string)
                 .unwrap_or_else(|| error.to_string()),
         )
-    })?;
+    })?
+    .with_smoothed_retry(args.smoothed_retry);
     let package_label = prepared.package_label().to_owned();
     // Workflow #455 TK-1 (register §1.532): the package's parameters and variables at their
     // defaults, each `--variable` replacing its variable's (the replay's one reading of the flag),
@@ -158,6 +162,7 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
             "fixture_sequence_sha256": record.fixture_sequence_sha256,
             "result_zip": args.out.display().to_string(),
             "result_zip_sha256": bundle_sha256,
+            "smoothed_retry": args.smoothed_retry,
             "decision": record.simulation.decision,
             "post_admission_ocr": record.simulation.post_admission_ocr,
             "ocr": crate::offline_ocr::status(),
@@ -180,6 +185,7 @@ pub(super) fn run_dry_run(global: &GlobalOptions, flags: &FlagArgs) -> CliOutcom
         "fixture_sequence_sha256": record.fixture_sequence_sha256.as_str(),
         "result_zip": args.out.display().to_string(),
         "result_zip_sha256": bundle_sha256,
+        "smoothed_retry": args.smoothed_retry,
         "decision": record.simulation.decision,
         "recognition": record.simulation.recognition,
         "post_admission_ocr": record.simulation.post_admission_ocr,
@@ -215,6 +221,9 @@ struct PackageDryRunArgs {
     /// Workflow #455 TK-1: the `--variable <name>=<json>` given, in order, read with the replay's
     /// one parser.
     variables: Vec<(String, serde_json::Value)>,
+    /// Since 0.12.199: whether a template short of its bar on a frame brought to the package's base
+    /// is compared a second time (`--smoothed-retry`).
+    smoothed_retry: bool,
 }
 
 impl PackageDryRunArgs {
@@ -258,6 +267,7 @@ impl PackageDryRunArgs {
                         | "--seed"
                         | "--variable"
                         | crate::lab_tables::STANDARD_PACK_ROOT_FLAG
+                        | crate::offline_rule::SMOOTHED_RETRY_FLAG
                 )
             })
             .cloned()
@@ -325,6 +335,7 @@ impl PackageDryRunArgs {
             out,
             seed: crate::lab_draw::seed_flag(flags)?,
             variables: crate::replay_cli::given_variables(flags, "package dry-run")?,
+            smoothed_retry: crate::offline_rule::smoothed_retry_once(flags)?,
         })
     }
 }

@@ -10,6 +10,11 @@
 //! read every frame under it; their answers then name it (`display_rule`). `layout probe` takes it
 //! too, and the sweep of the factor ([`SWEEP_READS`]). Without the options every reading and every
 //! answer is as before. Each option is refused before the package is loaded or the scene read.
+//!
+//! Since 0.12.198 and 0.12.199 (`contracts/runtime-config.md`, "A second comparison on a resampled
+//! frame"): the switch `--smoothed-retry` (MCP `smoothed_retry`) of every offline command that judges
+//! a saved frame: whether a template short of its bar is compared a second time ([`smoothed_retry`]),
+//! which the answer says ([`stating_smoothed_retry`]).
 
 use super::{CliError, CliOutcome, FlagArgs};
 use crate::flag_args::reads::ReadPart;
@@ -51,8 +56,28 @@ pub(super) const DISPLAY_RULE_READS: ReadPart = ReadPart {
 pub(super) const SWEEP_FLAG: &str = "--sweep";
 pub(super) const CALIBRATION_ROOT_FLAG: &str = "--calibration-root";
 /// Since 0.12.198: the switch that has a calibration's page check compare a template short of its
-/// bar a second time, as a Runtime whose `execution.smoothed_retry.enabled` is on does.
+/// bar a second time, as a Runtime whose `execution.smoothed_retry.enabled` is on does. Since
+/// 0.12.199 every offline command that judges a saved frame the frame gate brought to its package's
+/// base takes it: the six readers (`recognize`, `detect-page`, `current-page`, `is-visible`,
+/// `tap-target`, `navigate`), the `--scene` paths of `observe`, `do`, `ensure` and `wait`,
+/// `unknown-screen probe`, `resource regression`, `replay`, `package list-check` and `package
+/// dry-run`. Without it each compares once, as the Runtime ships.
 pub(super) const SMOOTHED_RETRY_FLAG: &str = "--smoothed-retry";
+/// The member of the answers of the commands that take [`SMOOTHED_RETRY_FLAG`], and of the details
+/// of a refusal their reading decided ([`JUDGED_REFUSALS`]): whether it compared a second time.
+pub(super) const SMOOTHED_RETRY_MEMBER: &str = "smoothed_retry";
+/// The refusals of an offline reading of a saved frame that what it recognised there decides, but
+/// for a run's, whose details hold its whole answer: two pages matched, no page matched, the page of
+/// no guard of the target, a target that did not pass, and a wait that did not see what it waited
+/// for.
+const JUDGED_REFUSALS: [&str; 6] = [
+    "page_recognition_conflict",
+    "current_page_unknown",
+    "contained_task_guard_refused",
+    "target_not_visible",
+    "stable_target_not_visible",
+    "wait_timeout",
+];
 /// The sweep's options: its range, its steps, its marks and its time limit.
 pub(super) const SWEEP_FROM_FLAG: &str = "--sweep-from-milli";
 pub(super) const SWEEP_TO_FLAG: &str = "--sweep-to-milli";
@@ -456,6 +481,72 @@ fn sweep_marks(flags: &FlagArgs) -> CliOutcome<Option<Vec<String>>> {
         }
     }
     Ok(Some(names))
+}
+
+/// Since 0.12.199: whether an offline reading of a saved frame compares a template short of its bar
+/// a second time: [`SMOOTHED_RETRY_FLAG`], for a command whose read list holds it. `judged` is
+/// whether the line has a saved frame judged; where it has none the switch says nothing and is
+/// refused before anything is loaded or read, as [`probe_mode`] refuses it: `validation_failed`
+/// naming it, `conflicting`.
+pub(super) fn smoothed_retry(flags: &FlagArgs, judged: bool) -> CliOutcome<bool> {
+    let given = flags.bool(SMOOTHED_RETRY_FLAG);
+    if given && !judged {
+        return Err(refused(
+            SMOOTHED_RETRY_FLAG,
+            "conflicting",
+            format!(
+                "{SMOOTHED_RETRY_FLAG} says how the templates of a saved frame are compared: give it \
+                 with the frame that is judged (--scene, without --capture or --check-pages)"
+            ),
+            None,
+        ));
+    }
+    Ok(given)
+}
+
+/// [`smoothed_retry`] of a command that always judges saved frames and checks its flags against its
+/// own list: the switch given once, `repeated` otherwise.
+pub(super) fn smoothed_retry_once(flags: &FlagArgs) -> CliOutcome<bool> {
+    if flags.count(SMOOTHED_RETRY_FLAG) > 1 {
+        return Err(refused(
+            SMOOTHED_RETRY_FLAG,
+            "repeated",
+            format!("{SMOOTHED_RETRY_FLAG} is given once"),
+            None,
+        ));
+    }
+    Ok(flags.bool(SMOOTHED_RETRY_FLAG))
+}
+
+/// `result`, what an offline reading of a saved frame answered, saying how it compared: an answer
+/// with [`SMOOTHED_RETRY_MEMBER`] `compared`, and a refusal the reading decided
+/// ([`JUDGED_REFUSALS`]) with it in its details; every other refusal is unchanged. An answer the
+/// member cannot go into, one that is no JSON object, is refused, never answered without it.
+pub(super) fn stating_smoothed_retry(
+    result: CliOutcome<Value>,
+    compared: bool,
+) -> CliOutcome<Value> {
+    match result {
+        Ok(Value::Object(mut members)) => {
+            members.insert(SMOOTHED_RETRY_MEMBER.to_owned(), json!(compared));
+            Ok(Value::Object(members))
+        }
+        Ok(_) => Err(CliError::device(format!(
+            "an answer that is no JSON object cannot carry {SMOOTHED_RETRY_MEMBER}"
+        ))),
+        Err(refusal) => Err(refusal_stating_smoothed_retry(refusal, compared)),
+    }
+}
+
+/// `refusal` with [`SMOOTHED_RETRY_MEMBER`] `compared` in its details when the reading decided it
+/// ([`JUDGED_REFUSALS`]); unchanged otherwise.
+pub(super) fn refusal_stating_smoothed_retry(mut refusal: CliError, compared: bool) -> CliError {
+    if JUDGED_REFUSALS.contains(&refusal.code.as_str())
+        && let Value::Object(details) = refusal.details.get_or_insert_with(|| json!({}))
+    {
+        details.insert(SMOOTHED_RETRY_MEMBER.to_owned(), json!(compared));
+    }
+    refusal
 }
 
 /// `answer` with [`DISPLAY_RULE_MEMBER`], the rule it was read under, when one was given; unchanged

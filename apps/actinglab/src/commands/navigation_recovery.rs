@@ -202,7 +202,9 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
     // Workflow #392 (`contracts/runtime-config.md`, "Template variants", "Live"): and each template
     // is read for the instance's template variants in effect, read with the allowance; none for a
     // saved scene. Workflow #392 RM-1: and the Runtime's switch of the second comparison on a
-    // resampled frame, read with them; a saved scene keeps the evaluator's own.
+    // resampled frame, read with them. Since 0.12.199 a saved scene is compared once, as the Runtime
+    // ships; it has no switch to say otherwise, since `load_scene_from_flags` reads a frame as it is,
+    // never brought to a base by the frame gate, and so none is ever compared a second time.
     let (live_allowance, live_variants, live_smoothed_retry) =
         if flags.optional_path("--scene").is_none() && flags.bool("--capture") {
             crate::session_backend::instance_templates(&crate::resolve_instance_id(
@@ -212,7 +214,7 @@ pub(crate) fn run_session_recover(global: &GlobalOptions, args: &[String]) -> Cl
             (
                 actingcommand_recognition_pack::TemplateAllowance::NONE,
                 Vec::new(),
-                evaluator.smoothed_retry(),
+                false,
             )
         };
     let evaluator = evaluator

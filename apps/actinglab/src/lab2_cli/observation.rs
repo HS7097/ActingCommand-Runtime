@@ -17,14 +17,21 @@ use sha2::{Digest, Sha256};
 /// The page offline `observe` detects, as `current-page` detects it. #411 Lab B-2: over the frame
 /// set `frames`, oldest first, the last the current frame. #479 TPL-OFFLINE: under the template
 /// allowance `--template-allowance-milli` gave, as `current-page` judges under it; none without
-/// the option.
+/// the option. Since 0.12.199: comparing a second time when `smoothed_retry`, as `current-page`
+/// does; a frame the frame gate brought to the base keeps its mark (`Scene::resampled_from`) in the
+/// copy judged, without which it was compared once whatever was asked.
 pub(super) fn detect(
     resources: std::sync::Arc<actingcommand_lab::ExternallyVerifiedBundle>,
     frames: &[&Scene],
     template_allowance: Option<actingcommand_recognition_pack::TemplateAllowance>,
+    smoothed_retry: bool,
 ) -> CliOutcome<(PageDetectionOutcome, Option<RecoveryHintResponse>)> {
     let copy = |scene: &Scene| {
         Scene::from_rgb8(scene.width(), scene.height(), scene.rgb8_pixels())
+            .map(|copied| match scene.resampled_from() {
+                Some(size) => copied.with_resampled_from(size),
+                None => copied,
+            })
             .map_err(|error| CliError::device(error.to_string()))
     };
     let Some((&current, earlier)) = frames.split_last() else {
@@ -48,6 +55,7 @@ pub(super) fn detect(
                 .unwrap_or(actingcommand_recognition_pack::TemplateAllowance::NONE),
             // Workflow #522 S2: offline `observe` takes no display rule; its frames as before.
             display_rule: None,
+            smoothed_retry,
         },
     })?;
     let evaluations = response

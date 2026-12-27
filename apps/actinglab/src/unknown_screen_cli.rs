@@ -42,13 +42,14 @@ pub(crate) const ANSWER_MAX_BYTES: usize = 16 * 1024;
 
 /// The flags `unknown-screen probe` reads: the saved frame and the game root, and what the frame's
 /// instance has of its own as `layout probe` takes it: the template allowance, the template variants
-/// and the display rule. The server is actinglab's global `--server`. It takes no positional word.
+/// and the display rule; and, since 0.12.199, `--smoothed-retry` (`offline_rule::smoothed_retry`).
+/// The server is actinglab's global `--server`. It takes no positional word.
 pub(super) const UNKNOWN_SCREEN_PROBE_READS: FlagReads = FlagReads {
     row: PROBE,
     parts: &[
         &ReadPart {
             options: &[SCENE_FLAG, ROOT_FLAG],
-            switches: &[],
+            switches: &[super::offline_rule::SMOOTHED_RETRY_FLAG],
             refused: &[],
         },
         &super::readonly_cli::TEMPLATE_ALLOWANCE_READS,
@@ -75,10 +76,11 @@ pub(super) fn run_unknown_screen(
 /// `unknown-screen probe --scene <png> --root <game root> --server <server>
 /// [--template-allowance-milli <n>] [--template-variants <name>[,<name>...]] [--factor-milli <n>]
 /// [--anchor-area screen|safe_area] [--inset-left-px <n>] [--inset-top-px <n>]
-/// [--inset-right-px <n>] [--inset-bottom-px <n>]`: every option given once, the first three
-/// required (`required`; written without a value `value_missing`), the others as the offline readers
-/// take them. The answer names the allowance and the variants when given. `ocr` is asked for the
-/// provider once every argument is taken.
+/// [--inset-right-px <n>] [--inset-bottom-px <n>] [--smoothed-retry]`: every option given once, the
+/// first three required (`required`; written without a value `value_missing`), the others as the
+/// offline readers take them. The answer names the allowance and the variants when given, and says how
+/// the trial compared (`smoothed_retry`). `ocr` is asked for the provider once every argument is
+/// taken.
 pub(crate) fn probe<'ocr>(
     global: &GlobalOptions,
     args: &[String],
@@ -104,6 +106,8 @@ pub(crate) fn probe<'ocr>(
     let allowance = super::readonly_cli::template_allowance_option(&flags)?;
     let variants = super::offline_variants::template_variants_option(&flags)?;
     let (rule, rule_parts) = super::offline_rule::trial_rule(&flags)?;
+    // The frame is required above, so there is always one to judge.
+    let smoothed_retry = super::offline_rule::smoothed_retry(&flags, true)?;
     let answer = probe_unknown_screen(
         &UnknownScreenProbeRequest {
             scene: PathBuf::from(scene),
@@ -113,11 +117,13 @@ pub(crate) fn probe<'ocr>(
             rule_parts,
             template_allowance: allowance.unwrap_or(TemplateAllowance::NONE),
             template_variants: variants.clone().unwrap_or_default(),
+            smoothed_retry,
         },
         ocr(),
     )?;
     let answer = serde_json::to_value(answer)
         .map_err(|error| CliError::device(format!("failed to serialize the trial: {error}")))?;
+    let answer = super::offline_rule::stating_smoothed_retry(Ok(answer), smoothed_retry)?;
     within_bound(super::offline_variants::answer_with_variants(
         super::readonly_cli::with_template_allowance(answer, allowance)?,
         variants.as_deref(),

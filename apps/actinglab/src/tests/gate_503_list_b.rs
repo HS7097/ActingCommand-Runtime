@@ -499,6 +499,7 @@ fn list_b_the_list_check_answers_the_pictures_evidence_of_each_kind_of_position(
         &fixture.frames,
         Some("read_members"),
         &LabOcr::with_provider(Arc::new(NoText)),
+        false,
     )
     .expect_err("the list is not whole");
     assert_eq!(refused.code, "package_list_check_not_whole", "{refused:?}");
