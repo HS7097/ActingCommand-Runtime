@@ -634,12 +634,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The stored planning rows were not the ones the state store had read before its write, or a replay page did not begin at the stored checkpoint. The write was not kept. A running Runtime halts; at start the Runtime does not start.",
-      "common_causes": "Normal operation does not reach it: the policy lock covers a signal from read to append, and the start replay runs on one thread. The one known way is an earlier planning append that ran past ledger_observer.writer_reply_timeout_ms, which halts the Runtime, and committed only after this signal had read the rows.",
-      "handling": "If host_halted is true, check whether writer_response_timeout halted the Runtime first. If it did, this signal and its rows were rolled back together while the earlier signal is in the ledger: treat the timeout as the cause. After the restart look for this signal's event in the ledger: if it is not there, a request that only records a signal, such as lifting a task pause, can be sent again; do not run a task again to raise its signal. Otherwise, and at start, an internal rule broke or the state database was changed from outside: keep the evidence and report a defect."
+      "common_causes": "Normal operation does not reach it: the policy lock covers a signal from read to append, and the start replay runs on one thread. Before 0.12.193 the one known way was an earlier planning append that ran past ledger_observer.writer_reply_timeout_ms, which halted the Runtime, and committed only after this signal had read the rows; since then an append waits until it is written.",
+      "handling": "If host_halted is true on a build before 0.12.193, check whether writer_response_timeout halted the Runtime first. If it did, this signal and its rows were rolled back together while the earlier signal is in the ledger: treat the timeout as the cause. After the restart look for this signal's event in the ledger: if it is not there, a request that only records a signal, such as lifting a task pause, can be sent again; do not run a task again to raise its signal. Otherwise, and at start, an internal rule broke or the state database was changed from outside: keep the evidence and report a defect."
     },
     "policy_planning_projection_fact_mismatch": {
       "category": "error",

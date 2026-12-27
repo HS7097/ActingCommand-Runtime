@@ -10,6 +10,7 @@ use super::projection::{LabKeys, is_lab_anchor, query_matches_fields};
 use super::read_work::ReadWork;
 use super::retention::RetentionIndex;
 use super::storage::{DurableStorage, EventStore};
+use super::write_failure::WriteFailureState;
 use super::{GlobalLedgerResult, projection::EventIndexes};
 use crate::PersistedEvent;
 use crate::codes::LedgerLocation;
@@ -400,6 +401,8 @@ pub(super) struct WriterHistory<'a, B> {
     page_rows: usize,
     /// LN-8d (#422): the open's deadline, checked before each page a read of the open reads.
     deadline: Option<Instant>,
+    /// Incident 12-27: where a read of many pages says it moved; `None` for an offline writer.
+    progress: Option<&'a WriteFailureState>,
     /// #463 S1-10, tests: counts the reads of every Lab relation (`lab_relations`).
     #[cfg(test)]
     lab_relations_reads: Option<&'a std::sync::Arc<std::sync::atomic::AtomicU64>>,
@@ -451,6 +454,11 @@ impl<B: DurableStorage> WriterHistory<'_, B> {
                 break;
             }
             going_on(after);
+            // Incident 12-27: each page is a step of its own, for the probe that looks for a stuck
+            // writer: this read has no work budget, and a long history has many pages.
+            if let Some(progress) = self.progress {
+                progress.moved();
+            }
         }
         events.extend(
             self.staged
@@ -553,14 +561,21 @@ impl<B: DurableStorage> EventStore<B> {
 
     /// LN-8d (#422): the writer's history read before `deadline`: a read that has a page left to
     /// read when the deadline is reached fails `ledger_read_budget_exceeded`, as the open's other
-    /// phases do (`ledger_observer.open_timeout_ms`).
+    /// phases do (`ledger_observer.open_timeout_ms`). Incident 12-27: each read of it is a step of
+    /// the command or flush the writer has in hand, for the probe that looks for a stuck writer
+    /// (`WriteFailureState::moved`), and so is each page of it (`select_where`).
     pub(super) fn history_until(&self, deadline: Option<Instant>) -> WriterHistory<'_, B> {
+        let progress = self.write_failure.as_deref();
+        if let Some(progress) = progress {
+            progress.moved();
+        }
         WriterHistory {
             backend: &self.backend,
             staged: &self.staged,
             retention: &self.retention,
             page_rows: self.history_page_rows,
             deadline,
+            progress,
             #[cfg(test)]
             lab_relations_reads: self.lab_relations_reads.as_ref(),
         }

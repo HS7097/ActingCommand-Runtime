@@ -466,8 +466,8 @@ use policy_outcome::{PolicyOutcomeCacheUpdate, validate_policy_run_admission_req
 pub(crate) use planning::{AROUND_VERIFIED_READ, verified_reference_sequences};
 #[cfg(test)]
 pub(crate) use policy_outcome::{
-    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_UNSETTLED_RECORD_READ, SettlementRead,
-    policy_dispatch_intent, policy_dispatch_intents,
+    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_START_SETTLEMENT,
+    AROUND_UNSETTLED_RECORD_READ, SettlementRead, policy_dispatch_intent, policy_dispatch_intents,
 };
 use policy_outcome::{
     completed_run_matches_outcome, reconcile_policy_dispatches,
@@ -1491,8 +1491,8 @@ impl RuntimeHostConfig {
     }
 
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §9.1, §9.2 step 4): where the ledger
-    /// reports a retried write (`ledger_write_retried`) and the fatal stop after its dump
-    /// (`ledger_write_failed`, `ledger_dump_failed`).
+    /// reports a retried write (`ledger_write_retried`) and the stop after its dump
+    /// (`ledger_write_failed`, `ledger_dump_failed`; `ledger_writer_stuck`, no fatal one, §8.2).
     pub fn with_ledger_failure_sink(
         mut self,
         sink: Arc<dyn actingcommand_ledger::LedgerFailureSink>,
@@ -2147,6 +2147,13 @@ impl RuntimeHost {
             ))
         })?;
         stages.end(StartStage::LedgerOpen);
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from the open until this start
+        // returns, every read of the ledger's writer waits for a busy writer, however long, as the
+        // start's writes do: nearly every read that fails here fails the start, and the start after
+        // it reads more. The probe still ends a writer that is stuck, and with it the start. One
+        // read keeps the limit, whose failure the start takes for an answer
+        // (`hold_unsettled_dispatches`).
+        let start_waiver = ledger.waive_reply_limit();
         // #422 LN-7c O: the open read every owner record of the history, not those of the two
         // latest owner epochs: it could not tell that it had reached a retained owner's first
         // record (`owner_in_no_start_epoch`), or a dump an earlier run left was present
@@ -3059,6 +3066,8 @@ impl RuntimeHost {
                 };
                 let unsettled_dispatches =
                     timed(&mut startup_recovery.policy_dispatches_ms, || {
+                        #[cfg(test)]
+                        let _around = around_read_for_test(&AROUND_START_SETTLEMENT);
                         // Workflow #369 E3 (#670 review H-1): a cut run gets its missing release
                         // before the reconciliation settles it; a run whose lease already ended
                         // gets none and is settled from that end.
@@ -3178,6 +3187,8 @@ impl RuntimeHost {
             )?;
             append_instance_binding_events(&shared.ledger, &shared.events, &registered_instances)?;
             stages.end(StartStage::StartEvent);
+            #[cfg(test)]
+            let _around = around_read_for_test(&AROUND_START_CONFIGURE);
             if tagged_start == TaggedStart::Seed {
                 seed_tagged_state(&shared, &mut policy, &mut monitor_registry, earlier_start)?;
             }
@@ -3321,8 +3332,12 @@ impl RuntimeHost {
             shared.restore_agent_wake()?;
             // Workflow #369 E3 (coordinator ruling on #670, safety net): each dispatch the start
             // could not settle is recorded and its instance paused, after the persisted pauses
-            // are restored and before any instance is prepared.
+            // are restored and before any instance is prepared. Incident 12-27: it waives the reply
+            // limit itself, but for one read: a run's earlier record not read in time holds the
+            // instance and says why (UNSET-1), which is no failed start.
+            drop(start_waiver);
             shared.hold_unsettled_dispatches(&unsettled_dispatches)?;
+            let _start_waiver = shared.ledger.waive_reply_limit();
             // ISO-START-1 (#419; register §1.301): each instance whose pair's settlement facts the
             // start refused for another reason than a stale record is held as those are.
             shared.hold_skipped_settlement_fact_instances(&skipped_settlement_facts)?;
@@ -9823,7 +9838,11 @@ fn seed_tagged_state(
 
 /// #411 A65 (R2): [`ledger_error`] of `operation` with the ledger's own failure as its outcome's
 /// `caused_by` link: the ledger's code with the values the ledger attached and its operation
-/// (`ledger_read_budget_exceeded` of `query_event_page`, for example).
+/// (`ledger_read_budget_exceeded` of `query_event_page`, for example). Incident 12-27
+/// (`contracts/ledger-observer.md` §9.5): no append of the Runtime reaches it with
+/// `writer_response_timeout` any more: an append waits until it is written, and fails only when the
+/// writer gave up, was found stalled or ended, which stops the Runtime as before. A read may: one
+/// whose failure is fatal here (`SettlementRead::Fatal` online, after a commit) keeps its limit.
 fn ledger_error_caused_by(
     operation: impl Into<Location>,
     error: &actingcommand_ledger::GlobalLedgerError,
@@ -9950,6 +9969,14 @@ pub(crate) fn around_read_for_test(
 ) -> Option<Box<dyn std::any::Any>> {
     hook.with(|around| around.borrow_mut().take())
         .map(|around| around())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook in the next start on this thread right after its recovery and
+    /// its start records, before it configures itself (`RuntimeHost::start_with_provider`).
+    pub(crate) static AROUND_START_CONFIGURE: AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Workflow #378 A6a (model section 7.4, N1): `code` (`ledger_opened` or, as a note link of a

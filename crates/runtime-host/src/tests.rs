@@ -1180,9 +1180,12 @@ mod gate_wal_1227;
 // #422 LN-VERIFY: `ledger-maintenance verify` without flags is the start's bounded check; the
 // complete read moved behind `--full`.
 mod gate_ln_verify;
-// #422 LN-WS: the incident's reads answer while an append commits behind them, and an append the
-// writer does not answer in time fails naming the ledger's code.
+// #422 LN-WS: the incident's reads answer while an append commits behind them, and an append behind
+// a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;
+// The production stop of 2026-12-27: a commit held 30 s stops nothing, and one start settles every
+// open scheduled dispatch, however long the ledger's writer is busy and the policy history is.
+mod gate_incident_1227;
 // #419 DIAG-RUN: a task diagnostic's read the writer does not answer in time fails only its run;
 // a fatal ledger failure of that read still stops the Runtime.
 mod gate_diag_run;

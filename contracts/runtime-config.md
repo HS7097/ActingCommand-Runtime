@@ -992,7 +992,9 @@ when the ledger opens (not settable); a value outside `1..=4096` is `config_valu
 for one reply of the ledger writer (until LN-TUNE the ledger's fixed 10 s): every writer command,
 a subscription's replay page, the close's confirmation of deferred appends and the host's
 boundaries that confirm them wait it; one that runs out is `writer_response_timeout`
-([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)). It is read
+([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)). Since
+0.12.193 an append, a scheduled settlement and the reads of a start do not: they wait until the
+writer answers or is judged stuck, in a write or in anything else (`flush_attempt_stall_ms`). It is read
 when the ledger opens (not settable); a value outside `1000..=600000` is `config_value_invalid`
 (`out_of_range`), and a `read_budget_ms` not below it is `config_value_invalid`
 (`section_check`) for `read_budget_ms`.

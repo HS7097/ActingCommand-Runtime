@@ -508,9 +508,9 @@ impl super::super::GlobalLedger {
                 },
                 LedgerLocation::ReconcilePriorEpochCloses.location(),
             )?;
-            let remaining = deadline
-                .saturating_duration_since(Instant::now())
-                .min(self.reply_timeout);
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.5): a page of closes is a write; it
+            // is waited for within the start's deadline, not within the reply limit.
+            let remaining = deadline.saturating_duration_since(Instant::now());
             let next = receiver.recv_timeout(remaining).map_err(|error| {
                 invalid(match error {
                     std::sync::mpsc::RecvTimeoutError::Timeout => {

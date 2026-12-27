@@ -1355,12 +1355,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The ledger writer's command queue was full, so it did not take this command and the command never ran. Ordinary appends are not refused this way; they pass a separate capture queue. The later settlement of a scheduled run that was left unsettled, a Lab pin release, an eviction outcome and the start's closes of earlier owner epochs are written by such commands, so a refused one leaves its records unwritten.",
       "common_causes": "One long write or read held the writer while reads and other commands kept arriving. Commands whose callers stopped waiting stay in the queue and may fill it.",
-      "handling": "A running Runtime halts on it (host_halted true), and the receipt often shows only ledger_failure. After the restart, find out what held the ledger writer: look for earlier ledger_write_retried or writer_response_timeout and check the disk. The queue size is fixed in the program, so there is no setting to raise. Then check operation. After release_lab_pin the request is recorded but the pin is still held, so ask for the release again. A refused later settlement of a scheduled run shows only ledger_failure (reconcile_policy_settlements or reconcile_policy_outcomes while the Runtime runs): it is not recorded, and the next start tries to record it, so do not run the task again for that. After finish_artifact_eviction, which runs only while the Runtime starts, the start failed after the step that removes the file; do not remove or restore the file by hand, because the next start completes that eviction. With any other operation this command changed nothing."
+      "handling": "A running Runtime halts on it (host_halted true), and the receipt often shows only ledger_failure. After the restart, find out what held the ledger writer: look for earlier ledger_write_retried or writer_response_timeout and check the disk. The queue size is fixed in the program, so there is no setting to raise. Then check operation. After release_lab_pin the request is recorded but the pin is still held, so ask for the release again. A refused later settlement of a scheduled run shows as ledger_failure (reconcile_policy_settlements or reconcile_policy_outcomes while the Runtime runs) with this code as its cause since 0.12.193: it is not recorded, and the next start tries to record it, so do not run the task again for that. After finish_artifact_eviction, which runs only while the Runtime starts, the start failed after the step that removes the file; do not remove or restore the file by hand, because the next start completes that eviction. With any other operation this command changed nothing."
     },
     "invalid_artifact_record": {
       "category": "error",
@@ -2010,11 +2010,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.9",
-      "description": "Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit. With stage ledger_wal_checkpoint (since 0.12.193) it is not the writer but the background copy of the database's write-ahead log that had not ended: the close left it behind, which fails no close.",
-      "common_causes": "The command queue, shutdown reply or writer termination remained pending within the shared close budget. With stage ledger_wal_checkpoint, a disk that did not answer a read, a write or a sync of the copy.",
+      "description": "Ledger close exhausted its shared timeout in milliseconds while submitting shutdown, waiting for a reply or waiting for writer exit, or (since 0.12.193) while a writer found stuck still had its dump to write. With stage ledger_wal_checkpoint (since 0.12.193) it is not the writer but the background copy of the database's write-ahead log that had not ended: the close left it behind, which fails no close.",
+      "common_causes": "The command queue, shutdown reply or writer termination remained pending within the shared close budget. With stage write_ledger_dump the dump was not done: the disk is slow, or a write to the dump file does not end. With stage ledger_wal_checkpoint, a disk that did not answer a read, a write or a sync of the copy.",
       "handling": "Check timeout_ms and any stage and elapsed_ms. Verify writer exit and ownership before reopening. After restart reconcile pending event IDs and any dump; do not replay unconfirmed writes. With stage ledger_wal_checkpoint nothing is lost and nothing is to be reconciled: every record is in the log, which the next start reads and copies. Check the disk's health, and do not delete the log's file."
     },
     "ledger_database_root_mismatch": {
@@ -3049,6 +3049,8 @@
         "io_kind": "optional",
         "io_op": "optional",
         "timeout_ms": "optional",
+        "stage": "optional",
+        "elapsed_ms": "optional",
         "path": "optional",
         "operation": "optional",
         "runtime_code": "optional",
@@ -3056,12 +3058,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. Write attempts ran out, an attempt stalled, an integrity check failed on the write path, or the queue in memory hit its limit or could not spill. A start that meets this while opening the ledger is refused instead and writes no dump.",
-      "common_causes": "A full or read-only disk, a file system error, a database file another program holds, or storage that stalled past timeout_ms (ledger_observer.flush_attempt_stall_ms). attempts is 0 when no write was running: the queue in memory reached its limit or a spill to the dump file failed. The linked cause names the last failure, an integrity failure included.",
-      "handling": "Read the daemon's last OUTCOME line for attempts, io_kind, timeout_ms, path and the linked cause; an earlier receipt or a refusal while opening the ledger carries none of these values, though the refusal's raw text names the last failure. Fix the disk or the file before another start. If the linked cause is an integrity code rather than a write failure, run ledger-maintenance verify --full first and report it. Leave the dump where it is: the next start imports it before any new record and skips records that had been committed after all. If ledger_dump_failed heads the line, the dump could not be completed and path is absent. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one; a record written together with a state change is never in the dump."
+      "description": "The Runtime's ledger writer gave up and takes no further record; it writes the records it still held to the dump at path and the daemon exits. Write attempts ran out, an attempt stalled, an integrity check failed on the write path, or the queue in memory hit its limit or could not spill. A writer stuck in something other than a write stops the daemon as ledger_writer_stuck instead (since 0.12.193); the appends that waited for it still end in this code. A start that meets this while opening the ledger is refused instead and writes no dump.",
+      "common_causes": "A full or read-only disk, a file system error, a database file another program holds, or storage that stalled past timeout_ms (ledger_observer.flush_attempt_stall_ms). With timeout_ms a write attempt was found stuck: stage is commit_sqlite_event and elapsed_ms how long the attempt had run. attempts is 0 when no write was running: the queue in memory reached its limit or a spill to the dump file failed. The linked cause names the last failure, an integrity failure included.",
+      "handling": "Read the daemon's last OUTCOME line for attempts, io_kind, timeout_ms, stage, path and the linked cause; since 0.12.193 a stuck writer is also said by an earlier line without a path, before the dump is written, and that line may be the only one when the dump cannot be written; an earlier receipt or a refusal while opening the ledger carries none of these values, though the refusal's raw text names the last failure. Fix the disk or the file before another start. If the linked cause is an integrity code rather than a write failure, run ledger-maintenance verify --full first and report it. Leave the dump where it is: the next start imports it before any new record and skips records that had been committed after all. If ledger_dump_failed heads the line, the dump could not be completed and path is absent. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one; a record written together with a state change is never in the dump."
     },
     "ledger_write_retried": {
       "category": "warning",
@@ -3085,6 +3087,30 @@
       "description": "The ledger confirmed a batch after earlier attempts failed, either by reading it back or by completing a later write.",
       "common_causes": "A retryable failure led to readback or another write. The attempts value counts preceding failed iterations, not the successful one.",
       "handling": "Do not resubmit the batch. Check elapsed_ms and any io_kind for recurring storage pressure, and verify subsequent writer progress."
+    },
+    "ledger_writer_stuck": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "ledger",
+      "layer": "store",
+      "uncertain": false,
+      "values": {
+        "timeout_ms": "required",
+        "stage": "required",
+        "elapsed_ms": "required",
+        "path": "optional",
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.193",
+      "description": "The Runtime's ledger writer was stuck in something other than a write and takes no further record. No write failed: the ledger writes the records it still held to the dump at path, the daemon exits with 1, and an installed watchdog considers a restart within its budget. The appends that waited end in ledger_write_failed.",
+      "common_causes": "What the writer was in had not moved for elapsed_ms, past timeout_ms (ledger_observer.flush_attempt_stall_ms). stage names it: ledger_flush_captured is the checks around a write, which wait for the shared database connection; ledger_spill_records is the wait for the dump file's thread; any other stage is that command, mostly a read. A disk that does not answer for a while, a statement that does not end or another holder of the connection does it, and so can a machine that slept in the middle of one.",
+      "handling": "A restart most often clears it, and the watchdog makes one by itself; without a watchdog, start the Runtime. The next start imports the dump before any new record. The daemon says this outcome twice, first without path, before the dump is written; when no line with path follows, the process ended before the dump was done and the next start records a gap. After the start, check ledger.dump_imported and any ledger.gap_recorded, and settle unfinished actions from the ledger before repeating one. If it comes back in the same stage, or the watchdog answers watchdog_budget_exhausted, check the disk and report the stage."
     },
     "malformed_owner_metadata": {
       "category": "error",
@@ -5961,10 +5987,10 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger did not answer within the reply policy. An optional read may fail alone; a critical policy read or append timeout can halt the host. A queued write can still commit.",
+      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a critical policy read can halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written.",
       "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
       "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },

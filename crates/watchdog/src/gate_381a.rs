@@ -280,6 +280,16 @@ fn gate_fatal_line_formats_class_by_the_registered_top_code_only() {
             stopped_by(&envelope("usage_invalid", "error", json!({}))),
             start_due,
         ),
+        // A ledger writer stuck outside a write (`contracts/ledger-observer.md` §8.2); one stuck in
+        // a write is `ledger_write_failed`, below.
+        (
+            stopped_by(&envelope(
+                "ledger_writer_stuck",
+                "error",
+                json!({"stage": "query_events"}),
+            )),
+            start_due,
+        ),
         (
             stopped_by(&envelope("ledger_write_failed", "fatal", json!({}))),
             fatal_hold,

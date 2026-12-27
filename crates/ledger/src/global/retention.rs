@@ -1914,11 +1914,7 @@ impl super::GlobalLedger {
             super::WriterCommand::RetentionCandidates { after, response },
             LedgerLocation::RetentionCandidates.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::RetentionCandidates.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::RetentionCandidates.location())?
     }
 
     /// #422 LN-7c Q (final-query §2): the frame cleaner, at each pass start, hands the writer its
@@ -1976,11 +1972,7 @@ impl super::GlobalLedger {
             },
             LedgerLocation::AdmitArtifactEviction.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::AdmitArtifactEviction.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::AdmitArtifactEviction.location())?
     }
 
     pub fn finish_artifact_eviction(
@@ -2004,11 +1996,7 @@ impl super::GlobalLedger {
             },
             LedgerLocation::FinishArtifactEviction.location(),
         )?;
-        super::receive_response(
-            receiver,
-            LedgerLocation::FinishArtifactEviction.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::FinishArtifactEviction.location())?
     }
 }
 

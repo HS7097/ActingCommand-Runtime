@@ -21,9 +21,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 
 | Status | Codes |
 |---|---:|
-| active | 4115 |
+| active | 4116 |
 | retired | 168 |
-| all | 4283 |
+| all | 4284 |
 
 ## Active codes by category
 
@@ -32,19 +32,19 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | success | 127 |
 | info | 277 |
 | warning | 260 |
-| error | 3380 |
+| error | 3381 |
 | fatal | 71 |
 
 ## Text and review of the active codes
 
 | Active codes | Codes |
 |---|---:|
-| `common_causes` and `handling` both written | 4065 |
+| `common_causes` and `handling` both written | 4066 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 50 |
-| `settled` | 3995 |
-| `pending` | 120 |
-| all active codes | 4115 |
+| `settled` | 3990 |
+| `pending` | 126 |
+| all active codes | 4116 |
 
 ## By owner
 
@@ -62,7 +62,7 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [execution-kernel](execution-kernel.md) | 227 | 224 | 224 | 220 |
 | [host-metrics](host-metrics.md) | 17 | 17 | 17 | 17 |
 | [lab](lab.md) | 37 | 37 | 37 | 36 |
-| [ledger](ledger.md) | 297 | 296 | 293 | 285 |
+| [ledger](ledger.md) | 298 | 297 | 294 | 281 |
 | [ledger-forensics](ledger-forensics.md) | 52 | 52 | 52 | 52 |
 | [mcp-entry-g2](mcp-entry-g2.md) | 6 | 3 | 3 | 3 |
 | [pack-containment](pack-containment.md) | 41 | 41 | 40 | 40 |
@@ -75,8 +75,8 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-config](runtime-config.md) | 13 | 13 | 13 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
 | [runtime-host](runtime-host.md) | 1309 | 1223 | 1190 | 1154 |
-| [runtime-state](runtime-state.md) | 176 | 176 | 172 | 172 |
+| [runtime-state](runtime-state.md) | 176 | 176 | 172 | 171 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4283 | 4115 | 4065 | 3995 |
+| all | 4284 | 4116 | 4066 | 3990 |

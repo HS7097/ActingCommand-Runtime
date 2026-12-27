@@ -253,10 +253,18 @@ fn main() -> ExitCode {
 /// and the process exits by that condition's category: 2, as `ledger_write_failed` and
 /// `ledger_dump_failed` are fatal (model section 7.6). The watchdog does not restart a fatal
 /// stop; a person repairs the disk or file, and the next start imports the dump.
+/// Incident 12-27: a ledger writer found stuck is said at once, as its daemon lines with what it
+/// was stuck in (`stage`) and for how long, before the dump that the stop waits for. One stuck in
+/// anything but a write is `ledger_writer_stuck`, an error: the process exits with 1 and the
+/// watchdog considers a restart within its budget (`contracts/ledger-observer.md` §8.2).
 struct DaemonLedgerFailure;
 
 impl LedgerFailureSink for DaemonLedgerFailure {
     fn write_retried(&self, outcome: &Outcome) {
+        write_stderr(&daemon_lines(outcome, None));
+    }
+
+    fn stalled(&self, outcome: &Outcome) {
         write_stderr(&daemon_lines(outcome, None));
     }
 

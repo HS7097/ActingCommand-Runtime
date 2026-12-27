@@ -130,6 +130,19 @@ fn idle_writer_health_reports_exit_without_business_commands() {
     );
 }
 
+/// Waits for `ready`, for what has no barrier of its own (a thread's return, what the writer says it
+/// is in); whether it came. `BARRIER_WAIT` only ends a broken run.
+fn wait_until(ready: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + BARRIER_WAIT;
+    while !ready() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::yield_now();
+    }
+    true
+}
+
 fn identifiers() -> IdentifierIssuer {
     IdentifierIssuer::new().expect("identifier issuer")
 }
@@ -1203,7 +1216,7 @@ fn reconcile_scheduled_settlement(
     ledger: &GlobalLedger,
     draft: &actingcommand_contract::SanitizedEventDraft,
 ) -> GlobalLedgerResult<PersistedEvent> {
-    ledger.reconcile_scheduled_policy_settlement(recovery_execution_data(draft))
+    ledger.reconcile_scheduled_policy_settlement(recovery_execution_data(draft), None)
 }
 
 fn recovered_execution_fact(
@@ -2955,6 +2968,8 @@ fn shutdown_waits_for_a_full_ingress_queue_to_drain() {
         commit_statistics: Arc::new(CommitStatistics::new(0).expect("statistics")),
         deferred: Mutex::new(Vec::new()),
         reply_timeout: GlobalLedger::REPLY_TIMEOUT,
+        // Incident 12-27: no read of it waives the reply limit.
+        reply_limit_waivers: Arc::default(),
         probe: None,
         queue,
         spill: None,
@@ -3250,6 +3265,10 @@ mod gate_ln7c_r;
 // behind it commits.
 #[path = "tests/gate_ln_ws.rs"]
 mod gate_ln_ws;
+// The production stop of 2026-12-27: an append waits until it is written or the probe judged its
+// writer stalled, and a scheduled settlement reads its decision from its dispatch intent on.
+#[path = "tests/gate_incident_1227.rs"]
+mod gate_incident_1227;
 // #422 LN-7c O: the open reads the owner records of the two latest owner epochs (and of the older
 // owners a start may still close) and keeps the owner state, the frame cleaner's decisions and the
 // startup closes of the read of every owner record; a dump present at the open makes it read every

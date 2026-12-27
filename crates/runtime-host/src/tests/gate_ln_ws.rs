@@ -18,15 +18,16 @@
 //!   twenty, three seconds between records, one inverted record), the shipped read limits, a
 //!   writer clock that moves 1 ms each time it is read and a 600 s reply limit, so no real wait
 //!   can matter;
-//! - T7 (R4): an append the writer does not answer within its reply limit (the writer held in a
-//!   read by the read hold gate, a 3 s reply limit) fails with `ledger_failure` whose cause names
-//!   `writer_response_timeout`.
+//! - T7 (incident 12-27, `contracts/ledger-observer.md` §9.5; it replaces R4's, by which such an
+//!   append failed, fatal, naming `writer_response_timeout`): an append behind a writer held in a
+//!   read past a 3 s reply limit waits for it and commits; the read itself, and one sent while the
+//!   append waits, end at the limit; nothing latches and no stop is requested.
 
 use super::lean_scale::{formal_root, scale_instance_id};
 use super::*;
-use actingcommand_contract::{LedgerPageLimit, LedgerView, outcome::Outcome};
+use actingcommand_contract::{LedgerPageLimit, LedgerView};
 use actingcommand_ledger::{
-    LedgerCode, LedgerMonotonicClock, SyntheticInstance, SyntheticInversion, SyntheticLedgerSpec,
+    LedgerMonotonicClock, SyntheticInstance, SyntheticInversion, SyntheticLedgerSpec,
     WriterReadHoldGate, write_synthetic_ledger,
 };
 use actingcommand_runtime_database::RuntimeDatabase;
@@ -44,7 +45,7 @@ const INSTANCE_TURNS: &str = "abcadbacdabcadbacdab";
 /// `ledger_observer.read_budget_ms`.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(600);
 const READ_BUDGET: Duration = Duration::from_millis(1_000);
-/// T7: the reply limit the held writer makes the append wait out.
+/// T7: the reply limit the held writer makes the reads wait out, and the append wait past.
 const T7_REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 /// The bound of the test's waits for the read hold; it only ends a broken run.
 const GATE_WAIT: Duration = Duration::from_secs(30);
@@ -268,7 +269,7 @@ fn ln_ws_t6_the_incident_reads_answer_while_an_append_commits_and_the_runtime_ru
 }
 
 #[test]
-fn ln_ws_t7_an_append_not_answered_in_time_fails_naming_writer_response_timeout() {
+fn ln_ws_t7_an_append_behind_a_writer_held_past_the_reply_limit_waits_and_commits() {
     let root = TempDir::new().expect("tempdir");
     let host = RuntimeHost::start(
         config(&root)
@@ -282,26 +283,47 @@ fn ln_ws_t7_an_append_not_answered_in_time_fails_naming_writer_response_timeout(
     )
     .expect("runtime host");
     let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
-    let appended = thread::scope(|scope| {
+    let (held, read, waiting, appended) = thread::scope(|scope| {
         let host = &host;
         // The writer is held in a read of the ledger's head on the writer, a whole-history read's
         // first (#422 W1-8, P30: a status no longer reads its head on the writer); the append is
-        // captured behind it. That read's own answer is not this test's subject.
+        // captured behind it.
         let held = scope.spawn(move || host.query_persisted_events_for_test(EventQuery::default()));
         assert!(hold.wait_held(GATE_WAIT), "the writer is in a read");
-        let appended = append_approval(host, 0);
+        let appending = scope.spawn(move || append_approval(host, 0));
+        // A second read, sent once the append was, waits out the whole limit: the test's only real
+        // wait.
+        let read = host.query_persisted_events_for_test(EventQuery::default());
+        let waiting = !appending.is_finished();
         hold.release();
-        let _read = held.join().expect("the read's thread");
-        appended
+        (
+            held.join().expect("the held read's thread"),
+            read,
+            waiting,
+            appending.join().expect("the append's thread"),
+        )
     });
-    let error = appended.expect_err("the append's reply did not come in time");
-    assert_eq!(error.code(), "ledger_failure", "{error:?}");
-    let outcome: Outcome = error.outcome();
+    held.expect_err("the held read was not answered in time");
+    read.expect_err("a read behind the held writer was not answered in time");
     assert!(
-        outcome.causes().iter().any(
-            |link| link.outcome().code().as_str() == LedgerCode::WriterResponseTimeout.as_str()
-        ),
-        "the failure names the ledger's code: {outcome:?}"
+        waiting,
+        "the append still waited once the reply limit passed"
+    );
+    appended.expect("the append waited for the writer and committed");
+    let approvals = host
+        .query_persisted_events_for_test(EventQuery {
+            event_type: Some(EventType::ApprovalDecision),
+            ..EventQuery::default()
+        })
+        .expect("the approvals");
+    assert_eq!(approvals.len(), 1, "written once: {approvals:?}");
+    assert!(
+        host.fatal_error().expect("health").is_none(),
+        "nothing latched"
+    );
+    assert!(
+        !host.is_shutdown_requested().expect("shutdown flag"),
+        "no stop requested"
     );
     host.close().expect("close host");
 }

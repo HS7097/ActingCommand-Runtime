@@ -99,10 +99,12 @@ pub(super) trait LedgerStore: Send + 'static {
     fn committed_sequence(&self, event_id: &EventId) -> GlobalLedgerResult<Option<u64>>;
 
     /// Revalidates persisted admission/effect/release facts. Returns the existing
-    /// or new completion, plus only newly appended events in sequence order.
+    /// or new completion, plus only newly appended events in sequence order. Incident 12-27: the
+    /// decision's records are read from its dispatch intent's sequence on, when it is given.
     fn reconcile_scheduled_policy_settlement(
         &mut self,
         execution: PolicyExecutionEventData,
+        intent_sequence: Option<u64>,
     ) -> GlobalLedgerResult<(PersistedEvent, Vec<PersistedEvent>)>;
 
     /// #411 A51 (R2): every read below stops where `work`'s budget runs out; a page answers
@@ -295,8 +297,9 @@ impl<B: DurableStorage> LedgerStore for EventStore<B> {
     fn reconcile_scheduled_policy_settlement(
         &mut self,
         execution: PolicyExecutionEventData,
+        intent_sequence: Option<u64>,
     ) -> GlobalLedgerResult<(PersistedEvent, Vec<PersistedEvent>)> {
-        Self::reconcile_scheduled_policy_settlement(self, execution)
+        Self::reconcile_scheduled_policy_settlement(self, execution, intent_sequence)
     }
 
     fn query_within(

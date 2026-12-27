@@ -17,7 +17,7 @@ use super::{
 use crate::PersistedEvent;
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::DumpedDraft;
-use actingcommand_contract::outcome::{CauseRelation, CodeStr, IoKind, IoOp, Outcome};
+use actingcommand_contract::outcome::{CauseRelation, CodeStr, IoKind, IoOp, Location, Outcome};
 use actingcommand_contract::{
     AuditInput, DiagnosticCode, DiagnosticDetailDraft, EffectDisposition, EventActor, EventDraft,
     EventId, EventLinksDraft, EventOrigin, EventPayloadDraft, EventSeverity, EventSource,
@@ -91,7 +91,8 @@ impl LedgerWritePolicy {
         &self.write_retry_backoff_ms
     }
 
-    /// How long one attempt may run before the probe stops it (`flush_attempt_stall_ms`).
+    /// How long one attempt may run before the probe stops it (`flush_attempt_stall_ms`); since
+    /// 0.12.193 also how long anything else the writer has in hand may not move.
     pub const fn flush_attempt_stall_ms(&self) -> u64 {
         self.flush_attempt_stall_ms
     }
@@ -112,8 +113,16 @@ impl LedgerWritePolicy {
 pub trait LedgerFailureSink: Send + Sync {
     /// `ledger_write_retried`: a write failed, was read back and tried again, and committed.
     fn write_retried(&self, outcome: &Outcome);
+    /// Incident 12-27 (§9.1): the probe found the writer stuck and seals it: `outcome` is
+    /// `ledger_write_failed` (stuck in a write attempt) or `ledger_writer_stuck` (in anything else)
+    /// with what the writer was in (`stage`), for how long (`elapsed_ms`) and the limit
+    /// (`timeout_ms`). Said before the dump is written, which can wait for what holds the writer;
+    /// `stop` follows once the dump is there, or could not be.
+    fn stalled(&self, outcome: &Outcome);
     /// The writer wrote its dump, or could not, and the Runtime must stop now: `outcome` is
-    /// `ledger_write_failed` (with the dump's `path`) or `ledger_dump_failed`.
+    /// `ledger_write_failed` or `ledger_writer_stuck` (with the dump's `path`), or
+    /// `ledger_dump_failed`. The process exits by its category, which the watchdog reads too: only
+    /// `ledger_writer_stuck` is no fatal one, so only after it is a restart considered (§8.2).
     fn stop(&self, outcome: &Outcome);
 }
 
@@ -437,6 +446,8 @@ pub(crate) struct WriteStop {
     attempts: u32,
     io_kind: Option<IoKind>,
     timeout_ms: Option<u64>,
+    /// Incident 12-27: what the writer was stuck in and for how long, when the probe found it so.
+    stuck: Option<(Location, u64)>,
     cause: Option<Outcome>,
 }
 
@@ -447,6 +458,7 @@ impl WriteStop {
             attempts,
             io_kind: last.write_failure_kind(),
             timeout_ms: None,
+            stuck: None,
             cause: Some(Outcome::relayed(last.code())),
         }
     }
@@ -458,6 +470,7 @@ impl WriteStop {
             attempts,
             io_kind: None,
             timeout_ms: None,
+            stuck: None,
             cause: None,
         }
     }
@@ -472,6 +485,7 @@ impl WriteStop {
                 DumpFailure::Full => None,
             },
             timeout_ms: None,
+            stuck: None,
             cause: match failed {
                 DumpFailure::Io(..) => Some(Outcome::new(LedgerCode::LedgerIo)),
                 DumpFailure::Full => None,
@@ -479,14 +493,24 @@ impl WriteStop {
         }
     }
 
-    /// `ledger_write_failed` with this stop's values, and the dump's `path` once it is written.
-    fn write_failed(&self, path: Option<&Path>) -> Outcome {
-        let mut outcome = Outcome::new(LedgerCode::LedgerWriteFailed).attempts(self.attempts);
+    /// This stop as its outcome, with the dump's `path` once it is written. Incident 12-27 (§8.2):
+    /// a writer stuck while no attempt was in progress is `ledger_writer_stuck`, an error: no write
+    /// failed, and a restart most often clears it. Every other stop is `ledger_write_failed`, fatal:
+    /// the ledger could not be written, and a person sees to the disk or the file first.
+    fn outcome(&self, path: Option<&Path>) -> Outcome {
+        let mut outcome = if self.stuck.is_some() && self.attempts == 0 {
+            Outcome::new(LedgerCode::LedgerWriterStuck)
+        } else {
+            Outcome::new(LedgerCode::LedgerWriteFailed).attempts(self.attempts)
+        };
         if let Some(kind) = self.io_kind {
             outcome = outcome.io_kind(kind);
         }
         if let Some(timeout_ms) = self.timeout_ms {
             outcome = outcome.timeout_ms(timeout_ms);
+        }
+        if let Some((stage, elapsed_ms)) = self.stuck {
+            outcome = outcome.stage(stage).elapsed_ms(elapsed_ms);
         }
         if let Some(path) = path {
             outcome = outcome.path(path);
@@ -506,6 +530,8 @@ struct Watch {
     sealed: bool,
     /// The attempt in progress: its number and when it started (the plan's clock).
     attempt: Option<(u32, u64)>,
+    /// Incident 12-27: when the writer's work in hand last moved (`WriteFailureState::moved`).
+    moved_ms: u64,
     /// The records the writer itself writes, kept until they commit (§9.1 "the batch in flight
     /// is still in memory"); a joint record is never kept, its transaction rolls back whole. The
     /// capture queue keeps the batches it hands to the writer itself.
@@ -596,15 +622,28 @@ impl WriteFailureState {
         self.watch().in_flight.clear();
     }
 
-    /// Waits the configured time before attempt `attempt` (1-based).
+    /// Waits the configured time before attempt `attempt` (1-based). Incident 12-27: the writer
+    /// moves on when the wait is over, so the wait itself, however long it is configured, is not
+    /// the writer stuck.
     pub(crate) fn wait_before(&self, attempt: u32) {
         let wait = usize::try_from(attempt.saturating_sub(1))
             .ok()
             .and_then(|index| self.plan.policy.write_retry_backoff_ms.get(index).copied())
             .unwrap_or(0);
         if wait > 0 {
+            let until = (self.plan.clock)().saturating_add(wait);
+            self.watch().moved_ms = until;
             thread::sleep(Duration::from_millis(wait));
         }
+    }
+
+    /// Incident 12-27 (§9.1): the writer's work in hand moved. The writer says so itself at each
+    /// step of a command or a flush: an attempt that ended (`end_attempt`), a read of its history
+    /// it begins (`EventStore::history`), each page of that read before the next
+    /// (`WriterHistory::select_where`). A command of many steps is stuck only when one of them is.
+    pub(crate) fn moved(&self) {
+        let now = (self.plan.clock)();
+        self.watch().moved_ms = now;
     }
 
     /// Attempt `attempt` starts now; a sealed writer starts none.
@@ -620,8 +659,10 @@ impl WriteFailureState {
 
     /// The attempt ended; true when the probe sealed the writer while it ran.
     pub(crate) fn end_attempt(&self) -> bool {
+        let now = (self.plan.clock)();
         let mut watch = self.watch();
         watch.attempt = None;
+        watch.moved_ms = now;
         watch.sealed
     }
 
@@ -666,24 +707,54 @@ impl WriteFailureState {
     }
 
     /// T8: seals the writer when the attempt in progress started more than
-    /// `flush_attempt_stall_ms` ago, with the record in flight and the stop to report.
-    pub(crate) fn seal_if_stalled(&self) -> Option<(Vec<HeldRecord>, WriteStop)> {
+    /// `flush_attempt_stall_ms` ago, with the record in flight and the stop to report. Incident
+    /// 12-27: with no attempt in progress, `in_hand`, what the writer has in hand and when it
+    /// began, is judged by the same limit from then or from when it last moved, the later; its
+    /// stop has 0 attempts, which is what makes it `ledger_writer_stuck` (`WriteStop::outcome`). An
+    /// attempt is judged by its own start alone, as before: a commit is one thing, slow or stuck.
+    pub(crate) fn seal_if_stalled(
+        &self,
+        in_hand: Option<(Location, u64)>,
+    ) -> Option<(Vec<HeldRecord>, WriteStop)> {
         let now = (self.plan.clock)();
+        let limit_ms = self.plan.policy.flush_attempt_stall_ms;
         let mut watch = self.watch();
-        let (attempt, started) = watch.attempt?;
-        if watch.sealed || now.saturating_sub(started) <= self.plan.policy.flush_attempt_stall_ms {
+        if watch.sealed {
+            return None;
+        }
+        let (attempts, stage, since) = match watch.attempt {
+            Some((attempt, started)) => (
+                attempt,
+                LedgerLocation::CommitSqliteEvent.location(),
+                started,
+            ),
+            None => {
+                let (operation, started) = in_hand?;
+                (0, operation, started.max(watch.moved_ms))
+            }
+        };
+        let still_ms = now.saturating_sub(since);
+        if still_ms <= limit_ms {
             return None;
         }
         watch.sealed = true;
         Some((
             std::mem::take(&mut watch.in_flight),
             WriteStop {
-                attempts: attempt,
+                attempts,
                 io_kind: None,
-                timeout_ms: Some(self.plan.policy.flush_attempt_stall_ms),
+                timeout_ms: Some(limit_ms),
+                stuck: Some((stage, still_ms)),
                 cause: None,
             },
         ))
+    }
+
+    /// Incident 12-27: the probe's verdict, before the dump (`LedgerFailureSink::stalled`).
+    pub(crate) fn report_stalled(&self, stop: &WriteStop) {
+        if let Some(sink) = &self.plan.sink {
+            sink.stalled(&stop.outcome(None));
+        }
     }
 
     /// `ledger_write_retried` after a write that failed `failures` times committed.
@@ -713,7 +784,9 @@ impl WriteFailureState {
         stop: &WriteStop,
     ) {
         records.sort_by_key(|record| record.capture_seq.unwrap_or(fatal_seq));
-        let fatal = fatal_record(stop.write_failed(None));
+        let sealed_by = stop.outcome(None);
+        let reason_code = sealed_by.code().clone();
+        let fatal = fatal_record(sealed_by);
         if let Ok(draft) = &fatal {
             records.push(HeldRecord::captured(
                 fatal_seq,
@@ -726,15 +799,12 @@ impl WriteFailureState {
         }
         .and_then(|mut file| {
             if file.append_fitting(&records, self.plan.policy.dump_max_bytes)? {
-                file.seal(
-                    CodeStr::from(LedgerCode::LedgerWriteFailed.code()),
-                    self.plan.policy.dump_max_bytes,
-                )?;
+                file.seal(reason_code, self.plan.policy.dump_max_bytes)?;
             }
             Ok(file.path)
         });
         let mut outcome = match written {
-            Ok(path) => stop.write_failed(Some(&path)),
+            Ok(path) => stop.outcome(Some(&path)),
             Err(failure) => {
                 let mut outcome = Outcome::new(LedgerCode::LedgerDumpFailed).paths(
                     [
@@ -747,7 +817,7 @@ impl WriteFailureState {
                 if let DumpFailure::Io(operation, kind) = failure {
                     outcome = outcome.io_kind(kind).io_op(operation);
                 }
-                outcome.caused_by(stop.write_failed(None))
+                outcome.caused_by(stop.outcome(None))
             }
         };
         // The ledger's own record could not be drafted (it has a fixed, neutral shape): the
