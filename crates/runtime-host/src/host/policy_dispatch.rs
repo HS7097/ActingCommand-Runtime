@@ -458,7 +458,8 @@ impl HostShared {
     }
 
     /// #480 PG-2c fix round 2 (item 4), test builds: runs, once, the hook a test set for a `stand`
-    /// pause's request that finds its instance's admission guard taken.
+    /// pause's request that finds its instance's admission guard taken (Workflow #513 hot slice 4 fix
+    /// round 1: or for a changed entry's apply that does, [`Self::admission_within`]).
     #[cfg(test)]
     fn pause_request_meets_taken_guard_for_test(&self) -> RuntimeHostResult<()> {
         let hook = lock(
@@ -6020,8 +6021,9 @@ impl HostShared {
     /// wait). A poisoned guard is fatal. Fix round 2 (item 4): with `watched`, a `stand` pause's
     /// alias and revision, the wait also ends (`None`) once a person's resume lifted that pause.
     /// PAUSE-EXPIRY fix round 1: a `quiet_or_lift` pause's too, once a person's pause displaced it
-    /// or its deadline lifted it.
-    fn admission_within<'a>(
+    /// or its deadline lifted it. Workflow #513 hot slice 4 fix round 1: a changed entry's apply waits
+    /// for it here too, with nothing watched (`instance_edit.rs`).
+    pub(super) fn admission_within<'a>(
         &self,
         guard: &'a Mutex<()>,
         until: Instant,
@@ -6038,13 +6040,13 @@ impl HostShared {
             if Instant::now() >= until || self.fatal.is_shutdown_requested() {
                 return Ok(None);
             }
-            if let Some((alias, revision)) = watched {
-                // Tests: a request with time left found the guard taken.
-                #[cfg(test)]
-                self.pause_request_meets_taken_guard_for_test()?;
-                if !self.instance_pause_held(alias, revision)? {
-                    return Ok(None);
-                }
+            // Tests: a request with time left found the guard taken.
+            #[cfg(test)]
+            self.pause_request_meets_taken_guard_for_test()?;
+            if let Some((alias, revision)) = watched
+                && !self.instance_pause_held(alias, revision)?
+            {
+                return Ok(None);
             }
             thread::sleep(SCHEDULING_PAUSE_DRAIN_POLL_INTERVAL);
         }

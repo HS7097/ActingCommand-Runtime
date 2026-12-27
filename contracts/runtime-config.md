@@ -2894,7 +2894,9 @@ clean-up changes nothing else on the device.
 A `ConfigureSettings` whose changes name an instance's backend keys (only that instance's, one or
 both: `backend_switch_not_alone` otherwise) and leave its backends in effect other than they are
 switches the instance's device backends before it commits. One that leaves both as they are (a
-clear back to the same values) commits at once, as any other change.
+clear back to the same values) commits at once, as any other change. A configuration file that
+changes them is another way (since 0.12.197): it needs the instance paused, not its emulator running,
+and opens nothing ([runtime-interface.md](runtime-interface.md), "A change of an entry").
 
 **The boundary.** Only a free instance switches. The switch is an operator claim of its own kind,
 `backend_switch` (`vocab:claim_kind`), in the instance's one queue: it waits at most

@@ -65,17 +65,25 @@ const IN_PLACE_MEMBERS: [&str; 11] = [
 /// session closed first.
 pub const APPLICATION_ID_MEMBER: &str = "application_id";
 
+/// Workflow #513 hot slice 4 (since 0.12.197): the members of an entry that name its touch and its
+/// capture backend, which a change takes with the instance's session closed first, as its application:
+/// nothing opens the new ones before the instance's next preparation.
+pub const BACKEND_MEMBERS: [&str; 2] = ["touch_backend", "capture_backend"];
+
 /// The members of an entry a running Runtime takes only while the instance is quiet.
-const QUIET_MEMBERS: [&str; 3] = [
+const QUIET_MEMBERS: [&str; 5] = [
     APPLICATION_ID_MEMBER,
+    BACKEND_MEMBERS[0],
+    BACKEND_MEMBERS[1],
     "recognition_package",
     "startup_package",
 ];
 
 /// Workflow #513 B1-4: how a running Runtime takes a change of the member `member` of an instance's
 /// part of the configuration file; `None` for one only a restart takes: every other member of its
-/// entry (its id, its device and its emulator, its device group, its two backends, its adb and tool
-/// settings among them) and its row of `policy.facts.instances`.
+/// entry (its id, its device and its emulator, its device group, its adb and tool settings among them)
+/// and its row of `policy.facts.instances`. Its two backends are taken since 0.12.197
+/// ([`BACKEND_MEMBERS`]).
 pub fn instance_member_change(member: &str) -> Option<InstanceMemberChange> {
     if IN_PLACE_MEMBERS.contains(&member) {
         Some(InstanceMemberChange::InPlace)

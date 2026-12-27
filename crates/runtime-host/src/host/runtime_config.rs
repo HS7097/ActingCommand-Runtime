@@ -277,6 +277,14 @@ impl HostShared {
         instance_alias: &str,
     ) -> RuntimeHostResult<()> {
         self.take_applied_config_of_no_instance(applied)?;
+        self.take_backends_in_effect(instance_alias)
+    }
+
+    /// Workflow #513 hot slice 4: the instance `instance_alias` takes its backends in effect when its
+    /// registration names others, by the start's step for one instance (`apply_restored_backends_of`):
+    /// one an apply adds ([`Self::take_applied_config`]) and one whose entry changed a backend
+    /// (`instance_edit.rs`), whose session was closed before. Nothing is opened.
+    pub(super) fn take_backends_in_effect(&self, instance_alias: &str) -> RuntimeHostResult<()> {
         for (alias, backends) in self.backends_in_effect()? {
             if alias == instance_alias {
                 self.apply_restored_backends_of(&alias, &backends)?;
@@ -307,8 +315,8 @@ impl HostShared {
     /// changed: the configuration over the applied file in effect as an instruction puts one in
     /// effect ([`Self::put_config_in_effect`], a resource book switch it turns noted with it), its
     /// facts recorded first ([`Self::record_applied_config`]) and its readers told; the caller holds
-    /// `config_override_gate`. The instance's backends in effect are those before (the change is
-    /// refused otherwise), so none is touched.
+    /// `config_override_gate`. No backend is touched here: a change of the instance's own takes them
+    /// next ([`Self::take_backends_in_effect`]), and any other leaves those in effect as they were.
     pub(super) fn take_applied_config_of_change(
         &self,
         applied: EffectiveConfig,
@@ -743,26 +751,9 @@ impl HostShared {
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?.clone();
         let mut backends = Vec::new();
         for (instance_id, instance_alias) in registered {
-            let instance = identity_text(&instance_id, ConfigHostLocation::ReadRuntimeConfig)?;
-            let name = |member: &str| match config.value(&instance_key(&instance, member)) {
-                Some(FactScalar::String(name)) => Some(name.clone()),
-                _ => None,
-            };
-            let (Some(touch), Some(capture)) = (
-                name(actingcommand_runtime_config::TOUCH_BACKEND),
-                name(actingcommand_runtime_config::CAPTURE_BACKEND),
-            ) else {
-                continue;
-            };
-            backends.push((
-                instance_alias,
-                SwitchBackends {
-                    touch: actingcommand_device::TouchBackendChoice::parse(&touch)
-                        .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
-                    capture: actingcommand_device::CaptureBackendChoice::parse(&capture)
-                        .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
-                },
-            ));
+            if let Some(named) = backends_named(&config, instance_id)? {
+                backends.push((instance_alias, named));
+            }
         }
         Ok(backends)
     }
@@ -2626,6 +2617,32 @@ impl InstanceTemplates {
             .with_template_variants(&self.variants)
             .with_smoothed_retry(self.smoothed_retry)
     }
+}
+
+/// The backends `config` has in effect for `instance_id`; `None` when it does not name both. Workflow
+/// #513 hot slice 4 fix round 1: of the configuration in use (`backends_in_effect`) and of the one over
+/// a changed file (`instance_edit.rs`) alike.
+pub(super) fn backends_named(
+    config: &EffectiveConfig,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<Option<SwitchBackends>> {
+    let instance = identity_text(&instance_id, ConfigHostLocation::ReadRuntimeConfig)?;
+    let name = |member: &str| match config.value(&instance_key(&instance, member)) {
+        Some(FactScalar::String(name)) => Some(name.clone()),
+        _ => None,
+    };
+    let (Some(touch), Some(capture)) = (
+        name(actingcommand_runtime_config::TOUCH_BACKEND),
+        name(actingcommand_runtime_config::CAPTURE_BACKEND),
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(SwitchBackends {
+        touch: actingcommand_device::TouchBackendChoice::parse(&touch)
+            .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
+        capture: actingcommand_device::CaptureBackendChoice::parse(&capture)
+            .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
+    }))
 }
 
 /// The canonical text of an opaque identifier (an owner epoch, a request or instance id).

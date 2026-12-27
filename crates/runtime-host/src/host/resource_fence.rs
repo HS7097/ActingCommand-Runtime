@@ -790,7 +790,9 @@ impl HostShared {
     /// The lease sweep's step: hands each fence not handed on yet to a recovery ladder, or to a
     /// person when none may start. A ladder that already holds or waits for the instance decides
     /// at its end. Otherwise a `resource_fence` ladder is admitted as every ladder is, and its
-    /// claim waits for the instance's key.
+    /// claim waits for the instance's key. Workflow #513 hot slice 4 fix round 1: none is while the
+    /// instance awaits the first open of backends a changed file gave it (`awaits_first_backend_open`):
+    /// its fence waits for a person, with its rechecks.
     pub(super) fn hand_resource_fences_to_ladders(&self) -> RuntimeHostResult<()> {
         let pending = lock(
             &self.resource_fences,
@@ -810,7 +812,12 @@ impl HostShared {
                 self.set_resource_fence_stage(instance_id, FenceStage::Ladder)?;
                 continue;
             }
-            match self.resource_fence_ladder(instance_id, cause)? {
+            let ladder = if self.awaits_first_backend_open(instance_id)? {
+                None
+            } else {
+                self.resource_fence_ladder(instance_id, cause)?
+            };
+            match ladder {
                 Some(ladder) => {
                     self.set_resource_fence_stage(instance_id, FenceStage::Ladder)?;
                     self.enqueue_ladder_claim(ladder)?;

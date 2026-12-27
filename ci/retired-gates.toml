@@ -4887,3 +4887,17 @@ test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a3
 ruling = "The coordinator's rulings of 12-27 on Workflow #513, the handsets removed and added without a restart (contracts/runtime-interface.md, \"Changing one instance while the Runtime runs\")"
 reason = "The behaviour is gone: an iOS handset joins the group of its phone without a restart since 0.12.197, as an Android one does."
 covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a2_a_handset_joins_its_phones_group_under_a_larger_id_alone, in the apps.toml row of Workflow #513, the applications of one phone."
+
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::handset::hot3_h4_a_handsets_application_device_and_backend_and_an_unbound_one_take_the_restart"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a handset's backend no longer takes the restart; its application and its device still do, a backend beside them not named."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::edit::handset::hot3_h4_a_handsets_application_and_device_and_an_unbound_one_take_the_restart, in the same host.toml row, and hot4_h1 and hot4_h2 of the same module, in the row after it."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_device_and_backends_take_the_restart"
+ruling = "The coordinator's ruling of 12-27 on Workflow #513 hot slice 4 (a changed touch or capture backend is applied without a restart; contracts/runtime-interface.md, \"A change of an entry\")"
+reason = "Renamed: a handset's two backends no longer take the restart; its application, its device and its Android user still do, a backend beside them not named."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot3_b_a_handsets_application_and_device_take_the_restart, in the same apps.toml row; the two backends taken are in hot3_a_a_bound_handsets_entry_is_its_change_in_each_member_taken_so of that row."

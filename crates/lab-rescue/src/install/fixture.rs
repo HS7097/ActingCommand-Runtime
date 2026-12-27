@@ -16,6 +16,7 @@ use crate::watchdog::start::{StartedProcess, StartedState, Target};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
     InstanceChange, InstanceChangeKind, RunnerPausedTask, SchedulingPauseReason,
+    SchedulingResumeSelfCheck,
 };
 use actingcommand_lab_ops::devices::{AcibCall, AcibRun, AdbRun};
 use actingcommand_lab_ops::initiator;
@@ -1371,6 +1372,9 @@ pub(super) struct FakeRuntime {
     /// again with `instance.added` at the next revision, as a Runtime with Workflow #453 S2 answers
     /// for an entry its start left unapplied; none by default.
     pub(super) holds_at_release: RefCell<Vec<String>>,
+    /// Workflow #513 hot slice 4: by alias, the self-check the next resume of the instance answers;
+    /// none by default.
+    pub(super) selfchecks_at_release: RefCell<BTreeMap<String, SchedulingResumeSelfCheck>>,
     /// Workflow #513 B1-2: the root whose files `ApplyInstanceChange` reads (none by default: every
     /// one is refused `unsupported_change`, as by a Runtime that applies no change), how the next
     /// ones are answered, one per request in order (none left: [`FakeChange::Judged`] with nothing
@@ -1504,6 +1508,9 @@ pub(super) enum FakeChange {
     /// Workflow #513 B1-4 fix round 1: Denied `instance_not_quiet` naming this instance and, as its
     /// `hold_reason`, this hold of the realtime takeover in the way.
     HeldBy(&'static str, &'static str),
+    /// Workflow #513 hot slice 4 fix round 1: Denied `instance_not_quiet` naming this instance, caused by
+    /// its resource fence.
+    Fenced(&'static str),
     /// Workflow #513 B1-4 fix round 1: answered as a change of this kind other than of an entry:
     /// `external_runners` of no instance, any other of the first instance registered.
     Answered(InstanceChangeKind),
@@ -1618,6 +1625,7 @@ impl FakeRuntime {
             lifts_at_deadline: Cell::new(false),
             lifted_when_ready: RefCell::new(Vec::new()),
             holds_at_release: RefCell::new(Vec::new()),
+            selfchecks_at_release: RefCell::new(BTreeMap::new()),
             change_root: RefCell::new(None),
             changes: RefCell::new(VecDeque::new()),
             selection: RefCell::new(None),
@@ -2385,7 +2393,9 @@ impl RuntimeLink for FakeRuntime {
             return Ok(Resumed::HeldAgain { revision });
         }
         instance.pause = None;
-        Ok(Resumed::Lifted)
+        Ok(Resumed::Lifted(
+            self.selfchecks_at_release.borrow_mut().remove(alias),
+        ))
     }
 
     /// Workflow #421 INST-5b: a global pause already in effect refuses, as the Runtime's
@@ -2707,6 +2717,15 @@ impl RuntimeLink for FakeRuntime {
                     "alias": alias,
                     "hold_reason": hold,
                 })),
+                dry_run,
+            )),
+            FakeChange::Fenced(alias) => Err(ChangeFailed::of(
+                true,
+                change_refused_with(json!({
+                    "instance_change_problem": "instance_not_quiet",
+                    "alias": alias,
+                }))
+                .caused_by(Outcome::relayed("instance_resources_fenced")),
                 dry_run,
             )),
             FakeChange::Answered(kind) => {

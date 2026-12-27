@@ -1378,7 +1378,8 @@ groups:
   realtime at the very moment of such a change may load the settings of before too). Once it is
   normal, handed back or past its deadline they are taken as ever;
 - taken only while the instance is quiet: `application_id`, `recognition_package`,
-  `startup_package`. Quiet is a removal's quiet: paused at `released`, no client's reset owed, no
+  `startup_package` and, since 0.12.197, `touch_backend` and `capture_backend`. Quiet is a removal's
+  quiet: paused at `released`, no client's reset owed, no
   contained run, no policy run registered, no lease of it and nothing of it waiting in its device's
   queue but the Runtime's own routine entries its pause holds back (a ladder, a startup package).
   A waiting startup package keeps its place and, once the pause ends, is the one the entry names then;
@@ -1394,8 +1395,8 @@ groups:
   does. Otherwise the apply is `instance_not_quiet` naming it, nothing waited for and nothing
   changed. A dry run never judges quiet, nor whether a takeover is realtime;
 - taken by a restart alone, `unsupported_change` naming the instance and each such member by path
-  (`keys`), in a dry run and an apply alike: every other member (`instance_index`, `device`,
-  `device_group`, `touch_backend`, `capture_backend`, `nemu_app_index`, the adb and tool members), the
+  (`keys`), in a dry run and an apply alike, whatever else the file changes with it: every other member
+  (`instance_index`, `device`, `device_group`, `nemu_app_index`, the adb and tool members), the
   instance's `policy.facts.instances` row, `application_id` of a handset or of a
   member of a device group, any member of a handset the private binding file binds no device to, and `start_paused` named `true` while the first-start rule was never
   applied to the instance (a start of the file would pause it). A file that leaves its two backends as
@@ -1404,13 +1405,14 @@ groups:
 A bound handset's entry, an Android or an iOS one's alike (since 0.12.196; before, any change of it
 took a restart), is changed as an emulator's in every member of the first two groups but
 `application_id`, which a start checks with the handset's own members (an Android one's launch
-component); its `device`, its two backends (an iOS one names none) and its private binding row must
-be as they were. Its link, its device state and its session are not touched, and the quiet is that
-instance's own: what another member of its device runs or waits for neither refuses the change nor
-ends for it.
+component); its `device` and its private binding row must be as they were (an iOS one names no
+backend). Its link and its device state are not touched, nor its session but by a changed backend, and
+the quiet is that instance's own: what another member of its device runs or waits for neither refuses
+the change nor ends for it.
 
-A changed `application_id` takes the instance's admission guard, without waiting
-(`instance_not_quiet`), and closes the session the instance still holds, on a dedicated close lease,
+A changed `application_id` takes the instance's admission guard, which is its device's, waiting 2 s
+at most for a device step under way, another member's too (`instance_not_quiet` when it is not free by
+then), and closes the session the instance still holds, on a dedicated close lease,
 as a pause's hand-back does: the one step of a change that reaches a device, after every other
 refusal and before any record; an entry the pause holds back is not ahead of that lease. A lease
 refused (nothing closed, no fence), and a close that leaves its resources unconfirmed (recorded, the
@@ -1424,6 +1426,44 @@ instance's `runtime.instance_bound` for a changed application, then the configur
 file that changed; then memory, the file in use, and `command.validated`. From the first record on a
 failure is the Runtime's own and stops it, and its next start of the file reaches the state the apply
 would have left.
+
+A changed `touch_backend` or `capture_backend` (Workflow #513 hot slice 4, since 0.12.197) goes the
+application's way: the admission guard, the session closed, then the registration takes the backends in
+effect over the file; nothing is opened, so the emulator may be stopped. **Its price**: whether the new
+backends open is known only at the instance's next preparation, the reconnect of its pause's end or,
+with the emulator stopped then, that of its next start, and the file is in place by then. A preparation
+that fails leaves the instance unavailable with its code (`capture_backend_open_failed` for one), the
+resume's `selfcheck` saying so: the pause stays lifted and nothing puts
+the old backend back; changing the file back, the same way, does, to the values that file names (an
+instruction the change superseded is not back with it). Until the new backends opened once, in a
+preparation that passed or in a run, an input or an observation that opened both, no preparation that
+fails starts a recovery ladder, as a switch's candidate that fails starts none; no failure counts toward
+a `stability_warnings` trigger, and those counted before the change are dropped with it; and a resource
+fence of the instance waits for a person with its rechecks: restarting an application mends no backend,
+and on a phone it would stop the application in front, which may be another member's. **On a phone with
+several applications** such a fence, of new backends whose close was not confirmed, holds the whole phone
+while it waits: no other member gets it either until a recheck or a person's self-check of the instance
+passes, or the Runtime is started again. Once the new backends opened, a later failure
+starts the recovery it always does, the count beginning anew; a ladder already waiting behind the pause
+keeps its place, and a
+Runtime started again on the file prepares the instance as any start does, its ladder with it. Until then
+nothing
+says the instance is checked: the self-check facts of the backends before are dropped. (A
+`ConfigureSettings` of the two keys opens and checks the new ones first and needs the emulator running,
+[runtime-config.md](runtime-config.md), "Switching an instance's backends".) An instruction in effect on
+a changed key follows the rule of every restore: the file changing the value it was set over supersedes
+it (`config_override_superseded`) and the file's is in effect; an instruction on the backend the file
+leaves as it was stays, unless the two then break the backends' pairing, which drops both. A backend
+that ends the same closes nothing. A fence other backends do not remedy (there, "A fence a switch
+remedies") refuses the change `instance_not_quiet` caused by `instance_resources_fenced`. When it came of
+the backends in use, which cannot pass the self-check that would end it, no change of them goes through
+while the Runtime runs, the change back neither: stop the Runtime, put the file in place, start it again
+(a fence ends with the process). On a device of
+several this member's session and registration alone are touched: with a session of it still open,
+another member that holds the device or waits for it first refuses the change `instance_not_quiet`, as
+does a device step of another member that goes on past those 2 s. The last question before anything is
+recorded is whether a session of the instance is still open, which the registration would be changed
+under: `instance_not_quiet` caused by `execution_endpoint_rebind_session_open`.
 
 Every refusal is Denied `instance_change_refused` with `instance_change_problem`
 (`candidate_name_invalid`, `candidate_unreadable`, `config_changed`, `candidate_invalid`,

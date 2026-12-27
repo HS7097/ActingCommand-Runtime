@@ -20,7 +20,7 @@ use actingcommand_contract::{
     MAX_QUERY_RUNS_ROWS, OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow,
     RequestId, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
     ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
-    SchedulingPauseReason, SchedulingPauseScope,
+    SchedulingPauseReason, SchedulingPauseScope, SchedulingResumeSelfCheck,
 };
 use actingcommand_lab_ops::initiator::Initiator;
 use actingcommand_runtime_client::{
@@ -436,10 +436,11 @@ impl PlanSeen {
 /// `instance.added` at the new pause's `revision`, which a Runtime with Workflow #453 S2 answers
 /// for an entry that declares `start_paused` and that its start left unapplied (the answer
 /// `SchedulingResumed` whose self-check's `failure_code` is the instance's control gate,
-/// `dispatch_paused_instance`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `dispatch_paused_instance`). Workflow #513 hot slice 4: a lifted one with the self-check of its
+/// reconnect, when the answer has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Resumed {
-    Lifted,
+    Lifted(Option<SchedulingResumeSelfCheck>),
     HeldAgain { revision: u64 },
 }
 
@@ -494,7 +495,8 @@ fn resumed_of(answered: &RuntimeResult) -> Resumed {
                 revision: *revision,
             }
         }
-        _ => Resumed::Lifted,
+        RuntimeResult::SchedulingResumed { selfcheck, .. } => Resumed::Lifted(selfcheck.clone()),
+        _ => Resumed::Lifted(None),
     }
 }
 
