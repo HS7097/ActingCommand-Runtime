@@ -3,8 +3,9 @@
 use super::*;
 use crate::owner_journal::{OwnerEpochBlock, RuntimeOwnerJournal};
 use actingcommand_contract::{
-    OwnerResourceDisposition, PriorEpochCloseBasis, PriorEpochCloseFact, PriorEpochOwnerImport,
-    PriorEpochScope, PriorEpochScopeClose, UnprovenReason,
+    CommandPayload, EventQuery, OwnerResourceDisposition, PriorEpochCloseBasis,
+    PriorEpochCloseFact, PriorEpochOwnerImport, PriorEpochScope, PriorEpochScopeClose,
+    UnprovenReason,
 };
 use std::{sync::Arc, time::Instant};
 
@@ -266,6 +267,16 @@ fn classify_unproven(block: Option<&OwnerEpochBlock>) -> GlobalLedgerResult<Unpr
     }
 }
 
+/// Whether `event` is one of the two records of a live view (`contracts/live-view.md`, "The two
+/// records of a view"): its open, the one `command.received` that names a view, or its end.
+fn live_view_record(event: &PersistedEvent) -> bool {
+    match event.payload() {
+        EventPayload::Command(CommandPayload::Received(received)) => received.view_id().is_some(),
+        EventPayload::Runtime(RuntimePayload::LiveViewEnded(_)) => true,
+        _ => false,
+    }
+}
+
 /// LN-7 (#422, LEAN-L §3.5): what the start knows of one prior owner's import, checked against
 /// the native read once per owner and page, not once per scope.
 enum PriorOwner {
@@ -311,7 +322,8 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
             let completed = self.retention.prior_epoch_closes.contains_key(&scope);
             if !completed
                 && (self.retention.ordinary_close(&scope).is_some()
-                    || self.client_action_scope(&scope_source, last)?)
+                    || self.client_action_scope(&scope_source, last)?
+                    || self.live_view_scope(&scope, &scope_source, last)?)
             {
                 continue;
             }
@@ -387,6 +399,40 @@ impl<B: super::super::storage::DurableStorage> super::super::storage::EventStore
             .history()
             .record_at(source)?
             .is_some_and(|event| event.event_type() == EventType::ClientAction))
+    }
+
+    /// The console's live view, S5 (after #411 P51): whether `scope`, whose first record is
+    /// `source` and whose last record is at `last`, holds the records of a view and nothing else:
+    /// its open, and its end when it has one ([`live_view_record`]). A view holds no resource, no
+    /// lease and no capture of its request, so no start closes such a scope. The first record is
+    /// read; only when it is a view's are the request's records through `last` read too, by the
+    /// request's link index, and one that is no view's leaves the scope to be closed as before. The
+    /// scope stays among the scope sources.
+    fn live_view_scope(
+        &self,
+        scope: &ClosureScope,
+        source: &TerminalEvent,
+        last: u64,
+    ) -> GlobalLedgerResult<bool> {
+        let (Some(request), None) = (scope.request, scope.lease) else {
+            return Ok(false);
+        };
+        if !self
+            .history()
+            .record_at(source)?
+            .is_some_and(|event| live_view_record(&event))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .lookup(&EventQuery {
+                request_id: Some(request),
+                from_sequence: Some(source.sequence),
+                to_sequence: Some(last),
+                ..EventQuery::default()
+            })?
+            .iter()
+            .all(live_view_record))
     }
 
     /// LN-7: the import of prior owner `owner`, checked once: a sealed import must still be

@@ -2023,6 +2023,16 @@ impl HostShared {
 
 #[cfg(test)]
 impl RuntimeHost {
+    /// The console's live view, S5, test only: whether the fact write gate is held now, as an
+    /// append holds it until the ledger's writer answered.
+    pub(crate) fn fact_write_gate_held_for_test(&self) -> RuntimeHostResult<bool> {
+        let shared = self.shared_ref(HostLocation::AppendRuntimeEvent)?;
+        Ok(matches!(
+            shared.fact_write_gate.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ))
+    }
+
     /// Workflow #428 S168-LB1a, test only: publishes `record` as a list reading's record is
     /// published at a run's end (the one purpose that writes under `inventory.list.`).
     pub(crate) fn publish_list_reading_for_test(

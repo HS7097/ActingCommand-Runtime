@@ -972,8 +972,9 @@ mod gate_live_view_s2;
 mod gate_live_view_s3;
 // The console's live view, S5 (`ledger` 20): the two records of a view on a fake device (Windows
 // only, as the surface): each way a view ends recorded once after its open, the end's counts, a
-// refused open recording nothing, a ledger that answers nothing holding up no view, and an open
-// whose Runtime ended before its end.
+// refused open recording nothing, a ledger that answers nothing holding up no view, an open whose
+// Runtime ended before its end, and the next start closing no scope that holds a view's records
+// alone.
 #[cfg(windows)]
 mod gate_live_view_s5;
 // The console's live view, S6: the stream the Runtime manages for a device's views, on a fake

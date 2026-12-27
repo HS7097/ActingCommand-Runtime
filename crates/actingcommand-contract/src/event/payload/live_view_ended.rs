@@ -20,10 +20,14 @@ pub struct LiveViewEnded {
     /// The frames the view wrote and those it left out, as `CloseLiveView` answers them.
     pub frames_delivered: u64,
     pub frames_dropped: u64,
-    /// The frames taken for the view while no work held the device, and how many of those tries
-    /// failed. No Runtime takes such frames yet, so none writes either member; the slice that does
-    /// raises no revision for them.
+    /// The tries, while no work held the device, to take a frame of it for its views alone, made
+    /// while this view was open: every try, whether it gave a frame or failed. One try counts once
+    /// on each view of the device open at the time, so the counts of several views name the same
+    /// tries and are never added up. No Runtime takes such frames yet, so none writes this member
+    /// or the next; the slice that does raises no revision for them, so both mean this from the
+    /// start.
     pub idle_captures: Option<u64>,
+    /// Those of the `idle_captures` tries that failed: never more than `idle_captures`.
     pub captures_failed: Option<u64>,
 }
 

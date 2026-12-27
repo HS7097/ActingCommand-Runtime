@@ -300,9 +300,13 @@ name.
   was removed), `geometry_outgrew`, `runtime_stopping` (the shutdown, before the connections end)
   or `internal_failure` (its mailbox, its spares, its buffer, its writer or its thread failed, or a
   lock of the tap was poisoned); the failure of one view ends that view alone. A stream that is
-  withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is used by
-  no slice yet. An ended view is told to `LiveViewStatus` until the connection
-  that opened it closes.
+  withdrawn or ends ends no view, the managed one neither (S6, item 5); `stream_failed` is
+  **reserved**: nothing ends a view with it yet. An ended view is told to `LiveViewStatus` until the
+  connection that opened it closes.
+- **A word added to `end` raises two interfaces in the same change** (since `ledger` 20):
+  `runtime-client`, whose status answers it, and `ledger`, whose record of a view's end holds it
+  (below). `ledger` is one way. The surface's list has the word too
+  ([live-view-surface.md](live-view-surface.md), "Words").
 
 ## Lease and heartbeat
 
@@ -338,7 +342,14 @@ receipt. While no view is opened the ledger is byte for byte what it was.
 - **Every way to end a view is recorded**, once, with its word: a close, a lease that ran out, the
   connection that ended, the application removed, a frame that outgrew the surface, a failure of the
   view, the shutdown. They all pass the hub's one end of a view. No view replaces another, so there
-  is no word for that, and `stream_failed` is still used by no slice.
+  is no word for that, and `stream_failed` is reserved (above).
+- **The two counts nothing writes yet** mean this from the start, since the slice that writes them
+  raises no revision. `idle_captures`: the tries, while no work held the device, to take a frame of
+  it for its views alone, made while this view was open; every try counts, whether it gave a frame
+  or failed. `captures_failed`: those of them that failed, so never more than `idle_captures`. One
+  try counts once on each view of the device open at the time: each view says how many happened
+  while it was open, the counts of several views name the same tries, and **they are never added
+  up**.
 - **Neither record is waited for.** The Runtime hands them to the ledger's capture queue
   ([ledger-observer.md](ledger-observer.md) sections 2 and 7), which numbers them and returns; the
   open is answered, and a view ends, without a commit or the ledger's reply. A ledger that is slow or
@@ -350,13 +361,11 @@ receipt. While no view is opened the ledger is byte for byte what it was.
 - **An open without an end.** A Runtime that died, or was killed, before a view ended leaves the open
   alone. Read an open that no `live_view_ended` follows under its `request_id` before the next
   `runtime.started` or `runtime.takeover` as a view that ended with its Runtime, at a time and with
-  counts not known; after the latest start, as a view still open. The next start makes up no end. It
-  treats the open as it treats every command such a Runtime left without its end
-  ([ledger-store.md](ledger-store.md), "Prior-epoch scope close"): it closes the scope of the open's
-  request, one `prior_epoch_scope_closed` whose `subject` names that `request` and whose
-  `scope_source` is the open, unless a session of the application whose close was confirmed in that
-  epoch closed the scope already. That record alone does not say that the end is missing: the scope
-  of a view that did end is closed the same way, as every recorded request's is.
+  counts not known; after the latest start, as a view still open. The next start makes up no end and
+  writes nothing else for the view, whether it ended or not: the scope of its request holds the
+  view's own records alone, no resource and no capture, so it gets no `prior_epoch_scope_closed`
+  ([ledger-store.md](ledger-store.md), "Prior-epoch scope close"), and the start's closes do not
+  grow with the views opened before it.
 - **Reading them.** A `forensic` page carries both whole (the Lab's `events` reads so); `lab` and
   `verbose` carry the open whole and of the end the event type and the action alone, as of every
   `runtime.lifecycle_observed`; `ui` and `normal` carry the event type and the action of both

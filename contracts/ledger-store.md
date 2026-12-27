@@ -451,6 +451,11 @@ else, so the scope holds no resource and no capture) gets no close. The start re
 that one record and passes over the scope, so the closes it writes do not grow with
 the client actions of the epoch. The scope stays among the scope sources, so the
 closes an earlier start wrote for such scopes still check on replay.
+Since 0.12.193 the same holds of a scope whose records are all a live view's own
+([live-view.md](live-view.md), "The two records of a view"): its open, and its end
+when it has one. The start reads the scope's first record and, only when that is a
+view's, the records of its request through the scope's last; one record among them
+that is no view's, wherever it stands, and the scope is closed as any other.
 
 These facts close only Runtime-owned sessions and cached Unconfirmed resources
 covered by the native positive evidence. They add no task terminal, LeaseReleased,
