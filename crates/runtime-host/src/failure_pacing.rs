@@ -17,7 +17,9 @@
 //!   a failure with no `condition` and whose disposition leaves the pair unpaused
 //!   (`retry_scheduled` or `continue`). A stop, a failure a condition settled (a configured one or
 //!   one at the entry, each with its own pacing), a reconciled or interrupted settlement leave the
-//!   pair as it is; a store update package's task is neither counted nor held.
+//!   pair as it is; a store update package's task is neither counted nor held. Since 0.12.195 a run
+//!   that ended because its external runner was not registered, settled once it is, leaves the pair as
+//!   it is too (`host/failure_pairs.rs`).
 //! - **The count in a row and the wait.** A failure is one more in a row when the pair's previous
 //!   one was in the same activity window and named the same packages (SETASIDE-KEEP), else the
 //!   first. After the first nothing is added (R22:
@@ -57,7 +59,9 @@
 //!   registered or a file of it was not the registered one ([`unusable_runner`],
 //!   [`FailurePairs::release_of_runners`]), and no other; External runners R2: this very runner is the
 //!   one of its kind attached to the pair's own instance, so another instance's pairs over the same
-//!   kind stay as they are.
+//!   kind stay as they are. Since 0.12.195 a pair released so whose failures in a row all ended over
+//!   that runner ([`FailurePair::runner_alone`]) counts none of them any more: what they told of was
+//!   the runner's absence, which has ended. One other failure among them keeps them all.
 //! - **A failure that met the recovery ladder** (#503 LADDER-HOLD). A counted failure whose lease
 //!   end started a ladder, or had it suppressed by the instance's cool-down window, keeps the pair
 //!   off its instance until that window ends (`FailurePair::ladder_until_unix_ms`), the first
@@ -182,6 +186,17 @@ pub(crate) fn unusable_runner(outcome: &Outcome) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
+/// Since 0.12.195: the external runner a run that failed with `outcome` found not registered
+/// (`external_runner_unknown`); `None` for every other failure, a file that was not the registered one
+/// included.
+pub(crate) fn unregistered_runner(outcome: &Outcome) -> Option<&str> {
+    if outcome.is(SharedCode::ExternalRunnerUnknown) {
+        unusable_runner(outcome)
+    } else {
+        None
+    }
+}
+
 /// One pair whose latest scheduled runs failed, as the host keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FailurePair {
@@ -196,8 +211,10 @@ pub(crate) struct FailurePair {
     pub(crate) observed_at_unix_ms: u64,
     /// External runners E4: the external runner the latest failure ended over ([`unusable_runner`]).
     pub(crate) runner: Option<String>,
-    /// Its failures in a row in the window, and the time before which it is not dispatched on its
-    /// instance (`0` after the first).
+    /// Since 0.12.195: every one of its failures in a row ended over `runner`.
+    pub(crate) runner_alone: bool,
+    /// Its failures in a row in the window (`0` once [`Self::release_of_runner`] counts them no
+    /// more), and the time before which it is not dispatched on its instance (`0` after the first).
     pub(crate) in_a_row: u32,
     pub(crate) until_unix_ms: u64,
     /// The scheduled runs that had succeeded on its instance when the latest failure settled, and
@@ -240,6 +257,19 @@ impl FailurePair {
         self.until_unix_ms = 0;
         self.set_aside = false;
         self.succeeded_at_release = Some(succeeded);
+    }
+
+    /// Since 0.12.195: [`Self::release`] over the external runner its latest failure ended over,
+    /// registered now. When every failure in a row ended over it, none of them counts any more, in a
+    /// row or against the pair: its next failure is a first, as after a restart. Its wait for the
+    /// ladder stays, as in every release. With another failure among them its evidence stays whole.
+    fn release_of_runner(&mut self, succeeded: u64) {
+        self.release(succeeded);
+        if self.runner_alone {
+            self.in_a_row = 0;
+            self.against = 0;
+            self.succeeded_at_release = None;
+        }
     }
 }
 
@@ -361,6 +391,10 @@ impl FailurePairs {
                     .get(&key)
                     .filter(|pair| pair.window_end == rule.window_end && pair.packages == packages);
                 let in_a_row = previous.map_or(1, |pair| pair.in_a_row.saturating_add(1));
+                let runner_alone = runner.is_some()
+                    && previous.is_none_or(|pair| {
+                        pair.in_a_row == 0 || (pair.runner_alone && pair.runner == runner)
+                    });
                 // Fix round 2 (F1): only a failure whose wait is the longest interval can count
                 // against the pair, so the evidence spans every shorter wait.
                 let counts = !exempt && !after_end && sets_longest_wait(config, in_a_row);
@@ -395,6 +429,7 @@ impl FailurePairs {
                     failure_code,
                     observed_at_unix_ms,
                     runner,
+                    runner_alone,
                     in_a_row,
                     until_unix_ms,
                     succeeded,
@@ -493,8 +528,9 @@ impl FailurePairs {
     /// External runners E4: the external runners `runners` were registered, new or with another
     /// entry (External runners R2: each the instance it is attached to and the kind that instance's
     /// packages name it by): each pair of that instance that waits or is set aside and whose latest
-    /// failure ended over that kind is released with its evidence ([`FailurePair::release`]), one
-    /// whose wait has just run out as well; every other pair stays as it is.
+    /// failure ended over that kind is released ([`FailurePair::release_of_runner`]: with its
+    /// evidence, but for failures in a row that all ended over it), one whose wait has just run out as
+    /// well; every other pair stays as it is.
     pub(crate) fn release_of_runners(&mut self, runners: &BTreeSet<(InstanceId, String)>) {
         let succeeded = &self.succeeded;
         for ((instance_id, _), pair) in &mut self.pairs {
@@ -505,7 +541,7 @@ impl FailurePairs {
                     .as_ref()
                     .is_some_and(|runner| runners.contains(&(*instance_id, runner.clone())))
             {
-                pair.release(succeeded.get(instance_id).copied().unwrap_or(0));
+                pair.release_of_runner(succeeded.get(instance_id).copied().unwrap_or(0));
             }
         }
     }

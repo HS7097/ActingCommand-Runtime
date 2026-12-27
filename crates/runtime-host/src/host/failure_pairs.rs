@@ -13,20 +13,23 @@
 //! task is gone, at the places that do so to ENTRY-A's ([`HostShared::change_failure_pairs`]); a
 //! released pair keeps its evidence. External runners E4: a change of the external runners that
 //! registers one, new or with another entry, releases the pairs that failed for want of it
-//! ([`HostShared::release_pairs_of_runners`]). The owner's ruling on this slice: the situation has its
+//! ([`HostShared::release_pairs_of_runners`]); since 0.12.195 with failures in a row all for want of it
+//! counted no more. The owner's ruling on this slice: the situation has its
 //! code, which says the result and the operation that follows. So each failure that sets a wait
 //! (the second in a row and every later one) writes one record under the instance, with the wait's
 //! code and values (`instance_task_failure_waiting`), at that settlement; a failure that sets the
 //! pair aside writes, in its place, `instance_task_failure_set_aside_reported`, once per pair and
 //! window. Both are `runtime.failed` records handed to the daemon's log, as ENTRY-A's set-aside
 //! report; no evaluation writes either, and no replay reads them. Memory only: a restart starts
-//! with no pair. A leaf lock.
+//! with no pair. A leaf lock, but for the configuration's, itself a leaf, which the settlement of a
+//! run that found its external runner not registered takes under it
+//! ([`HostShared::runner_registered_since`]).
 
 use super::*;
 use crate::codes::{HostCode, HostLocation};
 use crate::failure_pacing::{
     FailurePacingGate, FailurePacingGates, FailurePair, LadderInstanceGate, PacedRecord,
-    PacedSettlement, PacingRule, PairChange,
+    PacedSettlement, PacingRule, PairChange, unregistered_runner,
 };
 use actingcommand_contract::outcome::Outcome;
 
@@ -43,7 +46,9 @@ impl HostShared {
     /// of the cool-down window the run's failure started a ladder in or was suppressed by, as its
     /// lease end noted it: a failure the pair counts keeps the pair off the instance until then,
     /// or until the instance's window in force now ends when that is later (a ladder that got the
-    /// key since opened it), and its record names that end.
+    /// key since opened it), and its record names that end. Since 0.12.195: a failure for want of an
+    /// external runner that is registered now ([`Self::runner_registered_since`]) leaves the pair as
+    /// it is and writes nothing, unless it met the ladder.
     pub(super) fn settle_failure_pacing(
         &self,
         data: &PolicyExecutionEventData,
@@ -66,6 +71,16 @@ impl HostShared {
         };
         let record = {
             let mut pairs = lock(&self.failure_pairs, HostLocation::InstanceTaskFailurePacing)?;
+            // Under the pairs' lock: a change that registers the runner takes it once it is in effect,
+            // to release what waits, so this failure either finds the runner here or is let go there.
+            let settlement = if held.is_none()
+                && matches!(settlement, PacedSettlement::Failed { .. })
+                && self.runner_registered_since(data)?
+            {
+                PacedSettlement::Untouched
+            } else {
+                settlement
+            };
             let record = pairs.settle(instance_id, &data.task_id, settlement, rule, config);
             match held {
                 Some(until_unix_ms) => {
@@ -89,6 +104,27 @@ impl HostShared {
             None => return Ok(()),
         };
         self.record_failure_pacing(instance_id, outcome)
+    }
+
+    /// Since 0.12.195 (`runner_change.rs`, *The pairs that waited for a runner*): whether `data` is the
+    /// failure of a run that found the external runner its package names not registered, and its
+    /// application has one of that kind now: a change registered it between the run's question and this
+    /// settlement, so the failure says nothing of the runs to come. A file that was not the registered
+    /// one does not tell whether the entry it was read against is the one in effect: never so. A
+    /// section the configuration refuses names no runner here; the policy cycle, which reads it too,
+    /// says that refusal.
+    fn runner_registered_since(&self, data: &PolicyExecutionEventData) -> RuntimeHostResult<bool> {
+        let PolicyExecutionOutcome::Failed { failure } = &data.outcome else {
+            return Ok(false);
+        };
+        let Some(kind) = unregistered_runner(&failure.outcome) else {
+            return Ok(false);
+        };
+        match self.external_runners_in_effect() {
+            Ok(runners) => Ok(runners.attached(kind, data.instance_id.as_str()).is_some()),
+            Err(error) if error.is_fatal() => Err(error),
+            Err(_) => Ok(false),
+        }
     }
 
     /// #503 PACE: the pairs whose scheduled runs keep failing, by alias, as the evaluation reads
@@ -188,8 +224,9 @@ impl HostShared {
     /// External runners E4 (`runner_change.rs`): the external runners `runners` were registered, new
     /// or with another entry (External runners R2: each the alias of the application it is attached to
     /// and the kind that application's packages name it by): the pairs of that application that wait,
-    /// or are set aside, over a run that ended for want of that kind are released with their evidence,
-    /// as a changed package releases its game's, and as there nothing is recorded of it; no other pair
+    /// or are set aside, over a run that ended for want of that kind are released with their evidence
+    /// as a changed package releases its game's (since 0.12.195 without it when every failure in a row
+    /// was for want of it), and as there nothing is recorded of it; no other pair
     /// is touched, another application's over the same kind included. No pair of ENTRY-A's waits over
     /// such a failure, whose code's class (`declaration_error`) is none of an entry's.
     pub(super) fn release_pairs_of_runners(
@@ -301,6 +338,7 @@ impl HostShared {
                 )),
                 observed_at_unix_ms: latest_unix_ms,
                 runner: None,
+                runner_alone: false,
                 in_a_row,
                 until_unix_ms,
                 succeeded: 0,

@@ -3816,7 +3816,7 @@
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "#463 S3-18: only for a pack_place operation (another kind is refused unusable): the refusals the undo gives before its first write, then what it would reverse (reverses) and the packages it makes enter or leave scheduling (schedule_changes) with its warnings; nothing written, no writer lock taken"}
       ],
       "help": "Undoes one installer operation of this root by its journal.",
-      "output": "the undo's steps; of a pack_place operation also schedule_changes, and with plan only what it would reverse and schedule_changes",
+      "output": "the undo's steps; of a pack_place operation also schedule_changes, and with plan only what it would reverse and schedule_changes; of an external runner's change external_runner {runner, undone, applied, also_takes_effect, paused_tasks}, applied whether a running Runtime took the file from before (null: an apply of the undo got no answer and it is not known)",
       "writes": true,
       "irreversible": true,
       "runtime": "offline",
@@ -3852,7 +3852,7 @@
         {"name": "op", "form": "positional", "type": "operation_id", "required": true}
       ],
       "help": "Resumes an interrupted installer operation of this root from its journal.",
-      "output": "the resumed operation's steps",
+      "output": "the resumed operation's steps; of an external runner's change also paused_tasks, the tasks their own rule keeps paused over the runner registered, when there are any (null: the change took effect and its answer was lost, so they are not known: read schedule)",
       "writes": true,
       "irreversible": false,
       "runtime": "offline",
@@ -4478,7 +4478,7 @@
         {"name": "id", "form": "option", "type": "string", "required": false, "note": "the identifier to register it by; absent: its kind, or that word with the first free number after it (_2 on), which the answer's runner says"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
         {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (every add), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held); a copy beside either is one, whatever runs"}
       ],
       "help": "Registers an external runner and attaches it to one application, without a restart; --plan answers the digest --expect takes.",
       "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, kind, home, instance, label and describe when written, declared_id, matched {files, exclude}, exclude_unmatched, passed_over and outside when there are any, also_takes_effect; with plan: plan, unchanged and config {path, sha256, in_effect}; else backup, runtime_running, applied, paused_tasks (the tasks their own rule keeps paused over a runner registered, when there are any) and the steps check_config, dry_run, apply (or swap)",
@@ -4498,7 +4498,7 @@
       "params": [
         {"name": "runner", "form": "positional", "type": "string", "required": true, "note": "the runner's identifier"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held); a copy beside either is one, whatever runs"}
       ],
       "help": "Takes an external runner and its attachment out of this root's configuration without a restart; its working folder stays and is named.",
       "output": "action, runner, entry_sha256 null, replaced_entry_sha256, kind, home and instance as they were, work_dir {path, exists}, named_by {packages, unread}, also_takes_effect; with plan: plan, unchanged and config; else backup, runtime_running, applied, paused_tasks (the tasks their own rule keeps paused over a runner registered, when there are any) and the steps check_config, dry_run, apply (or swap)",
@@ -4523,7 +4523,7 @@
         {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>, once for each folder the declaration names; only with declaration, which it is required beside"},
         {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only what the change would be, nothing written"},
         {"name": "expect", "form": "option", "type": "sha256", "required": false, "note": "the entry_sha256 --plan answered, with or without sha256: before it; required for a change of the entry (an update that changes nothing needs none), else runner_entry_changed when it is not the entry composed now; not with plan (conflicting)"},
-        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held)"}
+        {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, changed in place of the root's own: no install root is needed, no Runtime is asked, no operation is journalled, and the version before is kept beside it (backup); for a file no Runtime was started with: the root's own configuration is no candidate (unusable), nor another root's while its Runtime runs (owner_lock_held); a copy beside either is one, whatever runs"}
       ],
       "help": "Replaces an external runner's entry without a restart: another application, another folder, or its declaration again with its files' digests as they are now.",
       "output": "action, runner, entry_sha256, program, program_sha256_written, args, files, files_sha256_written, bytes, file_list, device_access, max_ms, kind, home, instance, label and describe when written, replaced_entry_sha256, changes {changed, added, removed}, with a declaration declared_id, matched {files, exclude}, exclude_unmatched, passed_over and outside when there are any, also_takes_effect; with plan: plan, unchanged and config; else backup, runtime_running, applied, paused_tasks (the tasks their own rule keeps paused over a runner registered, when there are any) and the steps check_config, dry_run, apply (or swap); unchanged true and config when the entry stays as it is",

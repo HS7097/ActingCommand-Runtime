@@ -52,6 +52,9 @@
 // - u4: the kept copy copied back by hand keeps nothing from ending: `undo` is refused while the runner
 //   is in use, the operation as it was, and passes once the run ended; `op resume` of an apply with no
 //   answer ends too.
+// - u5 (since 0.12.195): an undo whose own apply got no answer, run again, says that the Runtime took
+//   the file from before when it had used the change, by the lost apply or by this one, and that it is
+//   not known (`null`) when the Runtime did not show the change then, or is gone since.
 // - s1: a Runtime that declares 37, and one whose configuration differs elsewhere too, stop the
 //   command: nothing swapped, nothing restarted, `next` naming `config replace` of the candidate.
 // - c1: with no Runtime running the file alone is swapped, under the stopped rule.
@@ -61,6 +64,9 @@
 // - e4 (External runners E4): the tasks a pause still holds over a runner a change registers are asked
 //   of a Runtime that declares `runtime-client` 40 and named by the finished `add` and by the undo of a
 //   removal; of one that declares 39 they are neither asked nor named.
+// - e4_r1 (since 0.12.195): `op resume` of an apply with no answer names them when it sends the apply
+//   again, and answers `null` when the Runtime uses the change already; nothing of a removal, nor of a
+//   Runtime that declares 39.
 // External runners L1: every `add` here attaches the runner to the emulator's application by the
 // engine's folder, which its arguments then name `{home}` (`registered`); what the rows make of the
 // application and the folder is `gate_external_l1`'s, which uses this file's bench.
@@ -1659,6 +1665,70 @@ fn external_e3_u4_the_kept_copy_copied_back_by_hand_keeps_nothing_from_ending() 
 }
 
 #[test]
+fn external_e3_u5_an_undo_whose_own_apply_got_no_answer_says_what_is_known_of_it() {
+    const JUDGED: FakeChange = FakeChange::Judged(Skip::Nothing);
+    const TAKEN: FakeChange = FakeChange::Lost { applied: true };
+    const NOT_TAKEN: FakeChange = FakeChange::Lost { applied: false };
+    // What became of the change's own apply (none: it was made while no Runtime ran) and of the
+    // undo's first, whether the Runtime is gone after it, and what the undo run again answers.
+    for (change, undo, gone, applied) in [
+        (Some(JUDGED), TAKEN, false, json!(true)),
+        (Some(JUDGED), NOT_TAKEN, false, json!(true)),
+        (None, TAKEN, false, json!(true)),
+        (Some(FakeChange::Late), TAKEN, false, Value::Null),
+        (Some(NOT_TAKEN), NOT_TAKEN, false, Value::Null),
+        (Some(JUDGED), TAKEN, true, Value::Null),
+    ] {
+        let case = format!("{change:?}, {undo:?}, gone {gone}");
+        let bench = if change.is_some() {
+            Bench::running(APPLIES, None)
+        } else {
+            Bench::stopped(APPLIES, None)
+        };
+        let before = bench.bytes();
+        let changes = &bench.host.runtime.changes;
+        if let Some(change) = change {
+            changes.borrow_mut().extend([JUDGED, change]);
+        }
+        bench.confirmed(ADD, &bench.declared(json!({})));
+        if change.is_none() {
+            bench.start();
+        }
+        bench.asked();
+        changes.borrow_mut().extend([undo]);
+        let operation = bench.operation();
+        let (line, exit) = bench.row("undo", json!({"op": operation}));
+        assert_ne!(exit, 0, "{case}: {line}");
+        assert_eq!(
+            line["outcome"]["code"], "install_operation_interrupted",
+            "{case}: {line}"
+        );
+        assert_eq!(bench.asked(), ["apply"], "{case}");
+        assert!(bench.unfinished(), "{case}");
+
+        if gone {
+            bench.host.runtime.running.set(false);
+        }
+        let (line, exit) = bench.row("undo", json!({"op": operation}));
+        assert_eq!(exit, 0, "{case}: {line}");
+        let sent: &[&str] = if gone { &[] } else { &["apply"] };
+        assert_eq!(bench.asked(), sent, "{case}");
+        assert_eq!(
+            line["external_runner"],
+            json!({"runner": ENGINE, "undone": "add", "applied": applied}),
+            "{case}: {line}"
+        );
+        assert_eq!(bench.bytes(), before, "{case}");
+        assert_eq!(
+            bench.host.runtime.in_use.borrow().as_ref(),
+            Some(&bench.document()),
+            "{case}: the file and the one in use are the same"
+        );
+        assert!(!bench.unfinished(), "{case}");
+    }
+}
+
+#[test]
 fn external_e3_s1_what_only_a_restart_takes_stops_and_names_config_replace() {
     // A Runtime of before the change is not asked.
     let bench = Bench::running(BEFORE, None);
@@ -1847,5 +1917,46 @@ fn external_e4_the_tasks_a_pause_still_holds_are_named_by_the_runtime_that_answe
             expected,
             "{client:?}: {undone}"
         );
+    }
+}
+
+#[test]
+fn external_e4_r1_op_resume_names_the_tasks_a_pause_still_holds_or_says_they_are_not_known() {
+    let named = json!([{
+        "instance_alias": "neutral.a", "task_id": "neutral.task", "external_runner": ENGINE,
+    }]);
+    // The change whose apply got no answer, whether the Runtime made it, and what the resume names.
+    for (client, name, applied, expected) in [
+        ([18, 40], ADD, false, Some(named.clone())),
+        ([18, 40], ADD, true, Some(Value::Null)),
+        ([18, 40], REMOVE, true, None),
+        ([18, 39], ADD, false, None),
+        ([18, 39], ADD, true, None),
+    ] {
+        let case = format!("{client:?}, {name}, applied {applied}");
+        let bench = Bench::running(client, None);
+        if name == REMOVE {
+            bench.added();
+        }
+        *bench.host.runtime.paused_tasks.borrow_mut() =
+            serde_json::from_value(named.clone()).expect("the tasks");
+        bench.host.runtime.changes.borrow_mut().extend([
+            FakeChange::Judged(Skip::Nothing),
+            FakeChange::Lost { applied },
+        ]);
+        let (line, exit) = if name == REMOVE {
+            bench.row(REMOVE, json!({"runner": ENGINE}))
+        } else {
+            bench.confirmed(ADD, &bench.declared(json!({})))
+        };
+        assert_ne!(exit, 0, "{case}: {line}");
+        let (line, exit) = bench.row("op resume", json!({"op": bench.operation()}));
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(
+            line.get("paused_tasks"),
+            expected.as_ref(),
+            "{case}: {line}"
+        );
+        assert!(!bench.unfinished(), "{case}");
     }
 }
