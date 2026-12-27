@@ -964,7 +964,11 @@ without spaces or control characters; `read_budget_ms` lies below the writer's r
 P0-LO (Runtime v0.12.11, `actingd-config` revision 10): `open_timeout_ms` is the deadline of the
 start's ledger open (it was a fixed 120 s): the host's own open takes it as its maintenance
 deadline, in whole seconds rounded up, and so does the frame retention recovery right after the
-open; the offline `ledger-maintenance` and `unlock-owner` keep their own 120 s.
+open; the offline `ledger-maintenance` and `unlock-owner` keep their own 120 s. Since 0.12.193
+one read of the open is not held to it: the read of every owner record, made only when the open
+cannot bound its owner read, has no fixed limit, ends with the history and says how far it is in
+the daemon's log ([ledger-store.md](ledger-store.md), "Open, ownership and append durability");
+the time it takes still counts in the measured time below.
 `ledger_opened` and `ledger_open_measured` report it as `timeout_ms`. When the open's measured
 time (the sum of the phases `ledger_opened` reports) exceeds `open_timeout_ms` ×
 `open_warn_ratio_milli` / 1000, actingd writes one warning `ledger_open_slow` (`elapsed_ms`,

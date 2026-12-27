@@ -2131,9 +2131,9 @@ impl RuntimeHost {
         })?;
         stages.end(StartStage::LedgerOpen);
         // #422 LN-7c O: the open read every owner record of the history, not those of the two
-        // latest owner epochs: it could not place a retained owner in a start's epoch
-        // (`owner_in_no_start_epoch`), or a dump an earlier run left was present
-        // (`dump_present`).
+        // latest owner epochs: it could not tell that it had reached a retained owner's first
+        // record (`owner_in_no_start_epoch`), or a dump an earlier run left was present
+        // (`dump_present`). The lines the read said as it went (`ledger_failure_plan`) came first.
         if let Some(full) = timing.owner_read_full {
             println!(
                 "actingd ledger_open owner_read=full reason={}",
@@ -10167,6 +10167,13 @@ fn ledger_failure_plan(
     if let Some(sink) = &config.ledger_failure_sink {
         plan = plan.with_sink(Arc::clone(sink));
     }
+    // #422 LN-7c O: an open that reads every owner record of the history, which no deadline
+    // holds, says so in the daemon's log as it starts and again as it goes on.
+    plan = plan.with_owner_read_report(Arc::new(
+        |read: &actingcommand_ledger::LedgerOwnerReadLine| {
+            println!("actingd ledger_open {}", read.line());
+        },
+    ));
     // #411 A51: a read on the writer stops at its budget, and the close waits at most its bound
     // (`ledger_observer.read_budget_ms`, `close_timeout_ms`); both on the plan's clock.
     plan = plan

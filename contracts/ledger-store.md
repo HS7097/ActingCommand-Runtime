@@ -192,26 +192,44 @@ back from there, in chunks that are forward reads of the same index (the first o
 first record of that owner, and keeps the owner record right before it. A retained owner
 whose records precede that point (the owner it ended, when a start still closes its
 scopes, or when it is the owner before the latest) is read back the same way, from its
-last record to its first. Reading an owner back never passes the start before its own.
-Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
+last record to its first. So is an owner further back whose closes a failed start began and
+the start after it went on with. Each retained owner then has its epochs, end, reopening, import, the closes of its scopes
 and their writer, its quiescences, scope sources and releases as the read of every owner
 record gives them. An owner change older than that read is not resident (#422 LN-7c Q:
 the open reads no frame record, which until then could bring an older one), so `owner_at`
 names no owner for an older sequence and never a wrong one. Only the
 eviction admission and candidates outside recovery read the owners the bounded read does
 not reach; today their one caller (`EvictionRecovery::round`) runs only at startup
-recovery, from the eviction proofs. When a retained owner's first block holds no start
-record (an owner in no start's epoch: a start that stopped before its start record) or
-reading it back reaches the start before its own, the open reads every owner record, as
-before, and actingd prints
+recovery, from the eviction proofs.
+The bounded read must have reached each retained owner's first record of the whole history.
+Two things show it: the owner's first block in the read holds its start record, or, since
+0.12.193, the owner's first record in the read is the first its writer captured (capture
+number 1, [ledger-observer.md §8.1](ledger-observer.md#81-order-and-sync)). The second is how
+the owner of a start that stopped before its start record is told: its first record is its
+capacity sample. Such an owner is retained by the opens after it until neither of the two
+latest owners is it or wrote its closes, as any owner is, and costs them nothing more; until
+0.12.192 each of those opens read every owner record. When neither shows it (records of an
+owner a later start imported from a dump after another start's, or a first record without a
+capture number), or no owner record follows the start before the latest one, the open reads
+every owner record, and actingd prints
 `actingd ledger_open owner_read=full reason=owner_in_no_start_epoch`
 (`LedgerOpenTiming::owner_read_full`). When a ledger dump an earlier run left is at the
 dump path or the fallback path, the open imports it after this read and its owner may
 precede the bounded read, so the open reads every owner record and actingd prints
 `actingd ledger_open owner_read=full reason=dump_present`. Dumps follow only a failed
-write, so this costs one full read on those starts. An open with fewer than two starts
-reads every owner record. Nothing is written: an older build opens the same root
-unchanged.
+write, so this costs one full read on those starts. The read of every owner record is not
+held to `ledger_observer.open_timeout_ms` (since 0.12.193): its work grows with the history,
+so a fixed deadline would in time refuse every start that needs it. It ends with the
+history, and the open's later reads have the time that was left before it; the open's phases
+and `ledger_open_slow` still report how long it took. The two lines above come once the
+ledger is open; the read itself says how it goes, so that a long one is told from a start
+that stands still. As it starts, and then when 30 s passed since the last line, looked at
+after each page, actingd prints
+`actingd ledger_open owner_read=full reason=<reason> state=started head_sequence=<head>` and
+`actingd ledger_open owner_read=full reason=<reason> state=reading through_sequence=<…> head_sequence=<head>`.
+An open with fewer than two starts
+reads every owner record, within the deadline. Nothing is written: an older build opens the
+same root unchanged.
 
 The runs of a range (Workflow #485 START-1, 0.12.75, register §1.489):
 `GlobalLedger::run_starts_between(after, through)` answers the runs that have a record with

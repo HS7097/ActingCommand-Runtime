@@ -7,8 +7,8 @@
 //   each retained owner its epochs, end, reopening, import, the closes of its scopes, their writer,
 //   its quiescences, scope sources and releases) equals the state of the read of every owner record
 //   (the open's read before O) on synthetic roots with many starts, a takeover, a dump import of
-//   the previous owner, a reopened owner and a prior-epoch close; a root whose latest owner wrote
-//   no start record is read whole, and the open says why.
+//   the previous owner, a reopened owner, a prior-epoch close and a latest owner that wrote no
+//   start record.
 // - O2: the owner rows the open reads lie in the two latest owner epochs (with the short read back
 //   to the first record of the epoch before the latest) and are the same on histories of 3 000,
 //   12 000 and 30 000 records (`LedgerReadCounts`), while the read of every owner record grows
@@ -17,11 +17,35 @@
 //   production-shaped root (live frames in four epochs, lease releases and run terminals, a
 //   takeover, a dump import of the previous owner), the frame cleaner's decisions after the
 //   bounded open and the records a real startup reconcile then writes are those of the read of
-//   every owner record; a dump present at the open, the previous owner in no start's epoch and an
-//   epoch with no owner record after its start make the open read every owner record and say why.
+//   every owner record; a dump present at the open and a previous owner whose first record nothing
+//   shows make the open read every owner record and say why; an epoch with no owner record after
+//   its start does not.
 //   #422 LN-7c Q removed LN-7b's frame view, which O3 compared at the open and at a sweep start:
 //   O3 compares the query's answers for the live frames at the open instead (the cleaner decides
 //   by them, and they read no owner state).
+// Since 0.12.193 (the production starts of 2026-12-27: two starts failed before their start
+// record, and every open after them read every owner record, 280 to 390 s of the 600 s it may
+// take):
+// - O4: on a root whose last two starts the real writer ended before their start record, that open
+//   and the ones after each of the next three starts read no more of a history four times as long
+//   (at most 1.5 times the rows), and each keeps the owner state of the read of every owner
+//   record. Red before: the first three of the four opens read every owner record.
+// - O5: the owners such starts leave are placed too when a dump of theirs was imported, and when
+//   the next start went on with the closes they had begun; an owner whose dump was imported only
+//   after two other starts still makes the open read every owner record, and that read ends however
+//   long past the open's deadline it takes. Red before: each of the three.
+// - O6: after a failed start on O3's root, the frame cleaner's decisions and the records the next
+//   start's reconcile writes are those after the read of every owner record. Red before: its open
+//   is not bounded.
+// Fix round 1 of 0.12.193 (the independent review of that change):
+// - O7: an open that reads every owner record says so with the reason before it reads a page, then
+//   how far it is once 30 s passed since its last line, looked at after each page; a bounded open
+//   says nothing. Red before: only actingd's line after the open.
+// - O8: a start of the real writer that ended after its first owner record alone, before its
+//   reconcile, leaves an owner that is placed: the open after it, and after the next two starts, is
+//   bounded and keeps the owner state of the read of every owner record.
+// - O9: so do the opens after three starts in turn that ended before their start record, and after
+//   each of the next three starts.
 //
 // An owner epoch here is laid out as a start writes it: its first owner record (as the start's
 // capacity sample), its prior-epoch imports and closes, its start record, its records, and its last
@@ -32,12 +56,13 @@
 use super::missing_material::material_store;
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::global::retention::{
-    OwnerState, read_every_owner_record_for_test, take_opened_owner_state_for_test,
+    OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
+    take_opened_owner_state_for_test,
 };
 use crate::global::{
     FrameQueryAction, FrameQueryOutcome, FrameQuerySettings, FrameRetentionSwitches, GlobalLedger,
-    LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerWritePolicy, LiveFrameAnswer,
-    OwnerReadFull, Sha256SecretFingerprinter, SyntheticAppender,
+    LedgerFailurePlan, LedgerMaintenance, LedgerOpenTiming, LedgerOwnerReadLine, LedgerWritePolicy,
+    LiveFrameAnswer, OwnerReadFull, Sha256SecretFingerprinter, SyntheticAppender,
 };
 use crate::owner_journal::RuntimeOwnerJournal;
 use crate::{LedgerReadCounter, PersistedEvent};
@@ -59,7 +84,7 @@ use actingcommand_contract::{
     OriginModule, OwnerEpoch, OwnerEpochCloseEvidence, OwnerResourceDisposition,
     PriorEpochCloseBasis, PriorEpochCloseFact, PriorEpochOwnerImport, PriorEpochScope,
     PriorEpochScopeClose, ProjectedArtifactReference, RESOURCE_READING_DETECTOR_PREFIX,
-    ResourceQuiescence, RetentionClass, RuntimeLifecyclePhase, RuntimePayloadDraft,
+    RecordCapture, ResourceQuiescence, RetentionClass, RuntimeLifecyclePhase, RuntimePayloadDraft,
     SanitizedEventDraft, TaskOutcome, TaskPayloadDraft, TaskSemanticFact, TerminalEvent,
     UnprovenReason, resource_reading_snapshot_id,
 };
@@ -67,7 +92,8 @@ use actingcommand_runtime_database::{MaintenanceLimits, RuntimeDatabase};
 use actingcommand_runtime_state::RuntimeStateStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tempfile::TempDir;
 
 // The State key (a bootstrap seed of at least 16 bytes), the writer's owner id and the fingerprint
@@ -92,6 +118,11 @@ const PAGE_ROWS: usize = 16;
 const STALL_MS: u64 = 120_000;
 const PROBE_MS: u64 = 1_000;
 const DUMP_MAX_BYTES: u64 = 1_073_741_824;
+// O4: the records of each older epoch in the shorter history; in the longer one, four times as
+// many.
+const OLDER_RECORDS: u64 = 500;
+// O5: how long the read of every owner record takes there, far past the open's 120 s.
+const FULL_READ_SECONDS: u64 = 3_600;
 
 fn runtime() -> EventOrigin {
     EventOrigin::new(
@@ -99,6 +130,16 @@ fn runtime() -> EventOrigin {
         OriginModule::Runtime,
         EventActor::Runtime,
     )
+}
+
+// A lifecycle observation of `owner` (as a capacity sample or a shutdown names its owner).
+fn observation(owner: OwnerEpoch) -> EventPayloadDraft {
+    RuntimePayloadDraft::lifecycle_observed(
+        owner,
+        RuntimeLifecyclePhase::ShutdownRequested,
+        AuditInput::new(),
+    )
+    .into()
 }
 
 // The types whose records can name an owner epoch (the open's `OWNER_TYPES`).
@@ -150,6 +191,25 @@ impl History {
         self.first + self.events.len() as u64
     }
 
+    // The draft of this history's next record.
+    fn draft(
+        &self,
+        origin: EventOrigin,
+        links: EventLinksDraft,
+        payload: EventPayloadDraft,
+    ) -> SanitizedEventDraft {
+        EventDraft::new(
+            self.ids.mint_event_id().expect("event id"),
+            AT_MS + self.next(),
+            EventSeverity::Info,
+            origin,
+            links,
+            payload,
+        )
+        .sanitize(&self.fingerprinter)
+        .expect("a fixture record")
+    }
+
     fn push(
         &mut self,
         origin: EventOrigin,
@@ -157,16 +217,7 @@ impl History {
         payload: EventPayloadDraft,
     ) -> TerminalEvent {
         let sequence = self.next();
-        let draft = EventDraft::new(
-            self.ids.mint_event_id().expect("event id"),
-            AT_MS + sequence,
-            EventSeverity::Info,
-            origin,
-            links,
-            payload,
-        )
-        .sanitize(&self.fingerprinter)
-        .expect("a fixture record");
+        let draft = self.draft(origin, links, payload);
         let event = PersistedEvent::from_sanitized(sequence, draft).expect("a record at its place");
         let terminal = TerminalEvent {
             sequence,
@@ -176,19 +227,25 @@ impl History {
         terminal
     }
 
-    // A lifecycle observation of `owner` (as a capacity sample or a shutdown names its owner).
+    // An observation of `owner` without a capture, as the ledger's writers before #383 AO-2 wrote
+    // every record.
     fn owner(&mut self, owner: OwnerEpoch) -> u64 {
-        self.push(
-            runtime(),
-            EventLinksDraft::default(),
-            RuntimePayloadDraft::lifecycle_observed(
-                owner,
-                RuntimeLifecyclePhase::ShutdownRequested,
-                AuditInput::new(),
-            )
-            .into(),
-        )
-        .sequence
+        self.push(runtime(), EventLinksDraft::default(), observation(owner))
+            .sequence
+    }
+
+    // An observation of `owner`, the `capture_seq`-th record its writer captured.
+    fn captured(&mut self, owner: OwnerEpoch, capture_seq: u64) -> u64 {
+        let sequence = self.owner(owner);
+        let event = self.events.pop().expect("the observation");
+        let capture = RecordCapture {
+            capture_seq,
+            captured_at_unix_ms: event.timestamp_unix_ms(),
+            source: None,
+        };
+        self.events
+            .push(event.with_capture(capture).expect("the record's capture"));
+        sequence
     }
 
     // A confirmed resource quiescence of the fixture instance in `owner`'s epoch, in a request
@@ -272,16 +329,22 @@ impl History {
         first
     }
 
-    // A run's first record in `owner`'s epoch, the source of its scope; nothing closes it.
-    fn open_run(&mut self, owner: OwnerEpoch) -> (PriorEpochScope, TerminalEvent) {
-        let instance = self.instance;
+    // A new run of the fixture instance, and the links of its records.
+    fn run_links(&self) -> (IssuedRunId, EventLinksDraft) {
         let run = self.ids.mint_run_id().expect("run");
         let links = EventLinksDraft::default()
-            .with_instance_id(instance)
+            .with_instance_id(self.instance)
             .with_request_id(self.ids.mint_request_id().expect("request"))
             .with_correlation_id(self.ids.mint_correlation_id().expect("correlation"))
             .with_task_id(self.ids.mint_task_id().expect("task"))
             .with_run_id(run);
+        (run, links)
+    }
+
+    // A run's first record in `owner`'s epoch, the source of its scope; nothing closes it.
+    fn open_run(&mut self, owner: OwnerEpoch) -> (PriorEpochScope, TerminalEvent) {
+        let instance = self.instance;
+        let (run, links) = self.run_links();
         let source = self.push(
             runtime(),
             links,
@@ -646,30 +709,34 @@ fn ln7c_o1_the_open_keeps_the_owner_state_of_the_read_of_every_owner_record() {
     }
 
     // An owner in no start's epoch: the latest owner's start stopped before its start record.
-    let (root, ()) = Root::write(|history| {
+    let (root, stopped) = Root::write(|history| {
         for _ in 0..5 {
             let owner = history.owner_epoch();
             history.epoch(owner, BODY_RECORDS + 3);
         }
         let stopped = history.owner_epoch();
-        history.owner(stopped);
+        history.captured(stopped, 1);
         history.body(stopped, 4);
+        stopped
     });
-    let (_, full) = compared("an owner in no start's epoch", &root);
-    assert!(full, "the open reads every owner record and says so");
+    let (state, full) = compared("an owner in no start's epoch", &root);
+    assert!(
+        !full,
+        "an owner in no start's epoch: the owner read is bounded"
+    );
+    assert!(state.retained.contains(&stopped));
 }
 
-// A start's writer open of `root` with a tail of `TAIL` records and pages of `PAGE_ROWS` rows,
-// counted on this thread: the sequences of the owner-type rows it read before its tail, and the
-// first sequence of that tail. With `every`, the open reads every owner record (the reference).
-fn owner_rows_read(root: &Root, every: bool) -> (BTreeSet<u64>, u64) {
+// The plan of a start's writer open of `root` with a tail of `TAIL` records and pages of
+// `PAGE_ROWS` rows.
+fn short_plan(root: &Root) -> LedgerFailurePlan {
     let state_root = root.dir.path().canonicalize().expect("state root");
     let epoch = *IdentifierIssuer::new()
         .expect("identifier issuer")
         .mint_owner_epoch()
         .expect("owner epoch")
         .transport();
-    let plan = LedgerFailurePlan::new(
+    LedgerFailurePlan::new(
         LedgerWritePolicy::new(1, vec![0], STALL_MS, PROBE_MS, DUMP_MAX_BYTES)
             .expect("write policy"),
         &state_root,
@@ -678,7 +745,14 @@ fn owner_rows_read(root: &Root, every: bool) -> (BTreeSet<u64>, u64) {
         AT_MS,
     )
     .with_open_verify_tail_records(TAIL)
-    .with_history_page_rows(PAGE_ROWS);
+    .with_history_page_rows(PAGE_ROWS)
+}
+
+// A start's writer open of `root` by `short_plan`, counted on this thread: the sequences of the
+// owner-type rows it read before its tail, and the first sequence of that tail. With `every`, the
+// open reads every owner record (the reference).
+fn owner_rows_read(root: &Root, every: bool) -> (BTreeSet<u64>, u64) {
+    let plan = short_plan(root);
     read_every_owner_record_for_test(every);
     let counter = LedgerReadCounter::start();
     let opened: Result<GlobalLedger, _> = LedgerMaintenance::acquire(
@@ -771,6 +845,364 @@ fn ln7c_o2_the_owner_rows_read_at_open_stay_in_the_two_latest_epochs_whatever_th
         bounded.windows(2).all(|pair| pair[0].2 < pair[1].2),
         "the reference's owner rows grow with the history: {bounded:?}"
     );
+}
+
+// The event and link rows a start's writer open of `root` by `short_plan` reads.
+fn rows_read(root: &Root) -> u64 {
+    let plan = short_plan(root);
+    let limits = MaintenanceLimits::default();
+    let maintenance = LedgerMaintenance::acquire(
+        root.dir.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("maintenance owner");
+    let counter = LedgerReadCounter::start();
+    let opened = maintenance.open_writer_timed(
+        Arc::clone(&root.database),
+        OWNER.into(),
+        Some(plan),
+        &mut LedgerOpenTiming::default(),
+    );
+    let counts = counter.counts();
+    drop(counter);
+    let ledger = opened.expect("the writer opens");
+    let _ = take_opened_owner_state_for_test();
+    ledger.close().expect("close the writer");
+    counts.events.rows + counts.links.rows
+}
+
+// How far a start by the real writer comes (`real_start`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartEnd {
+    // Its first owner record alone: it ends before its reconcile.
+    FirstRecord,
+    // Its reconcile and a run it leaves open: it ends before its start record.
+    NoStartRecord,
+    // Its start record and its last owner record too.
+    Whole,
+}
+
+// A start on `root` by the real writer, as the Runtime writes one, as far as `end`: its open, its
+// first owner record, its startup reconcile (with the empty native journal), a run it leaves open,
+// its start record and its last owner record. Returns its owner.
+fn real_start(root: &Root, end: StartEnd) -> OwnerEpoch {
+    let limits = MaintenanceLimits::default();
+    let ledger = LedgerMaintenance::acquire(
+        root.dir.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("maintenance owner")
+    .open_writer(Arc::clone(&root.database), OWNER.into())
+    .expect("the writer opens");
+    let _ = take_opened_owner_state_for_test();
+    let drafts = History::new(ledger.latest_sequence().expect("head") + 1);
+    let owner = drafts.owner_epoch();
+    let append = |links: EventLinksDraft, payload: EventPayloadDraft| {
+        ledger
+            .append(drafts.draft(runtime(), links, payload))
+            .expect("a record of the start");
+    };
+    append(EventLinksDraft::default(), observation(owner));
+    if end != StartEnd::FirstRecord {
+        ledger
+            .reconcile_prior_epoch_closes(
+                owner,
+                empty_journal(),
+                limits.deadline().expect("the reconcile's deadline"),
+            )
+            .expect("the startup reconcile");
+        append(
+            drafts.run_links().1,
+            TaskPayloadDraft::started(EventAction::RuntimeTaskRun, AuditInput::new()).into(),
+        );
+    }
+    if end == StartEnd::Whole {
+        append(
+            EventLinksDraft::default(),
+            RuntimePayloadDraft::started(EventAction::RuntimeStart, AuditInput::new()).into(),
+        );
+        append(EventLinksDraft::default(), observation(owner));
+    }
+    ledger.close().expect("close the writer");
+    owner
+}
+
+// A root with six epochs of `older` records, one of `EPOCH_RECORDS`, then the latest one, which
+// leaves a run open; and the latest owner.
+fn running_root(older: u64) -> (Root, OwnerEpoch) {
+    Root::write(|history| {
+        for _ in 0..6 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, older);
+        }
+        let previous = history.owner_epoch();
+        history.epoch(previous, EPOCH_RECORDS);
+        let latest = history.owner_epoch();
+        history.owner(latest);
+        history.start(false);
+        history.open_run(latest);
+        history.body(latest, BODY_RECORDS);
+        history.owner(latest);
+        latest
+    })
+}
+
+#[test]
+fn ln7c_o4_failed_starts_make_no_open_read_more_of_a_longer_history() {
+    let mut read = Vec::new();
+    for older in [OLDER_RECORDS, 4 * OLDER_RECORDS] {
+        let (root, latest) = running_root(older);
+        // Two starts in turn fail before their start record. The first closes the latest epoch's
+        // open run, the second the first's.
+        let failed = [(); 2].map(|()| real_start(&root, StartEnd::NoStartRecord));
+        let (state, full) = compared("after two failed starts", &root);
+        assert!(
+            !full,
+            "{older}: after two failed starts the read is bounded"
+        );
+        assert_eq!(
+            state.retained,
+            BTreeSet::from([latest, failed[0], failed[1]])
+        );
+        let mut rows = vec![rows_read(&root)];
+        // The starts after them write their start records. The second failed owner is the one
+        // before the latest, then one whose closes the owner before the latest wrote, then
+        // neither.
+        for start in 1..=3 {
+            real_start(&root, StartEnd::Whole);
+            let (state, full) = compared("a start after the failed ones", &root);
+            assert!(!full, "{older}: after start {start} the read is bounded");
+            assert_eq!(
+                state.retained.contains(&failed[1]),
+                start < 3,
+                "{older}: after start {start}: {:?}",
+                state.retained
+            );
+            rows.push(rows_read(&root));
+        }
+        read.push(rows);
+    }
+    for (open, (short, long)) in read[0].iter().zip(&read[1]).enumerate() {
+        assert!(
+            long * 2 <= short * 3,
+            "open {open}: {short} rows read, {long} of the history four times as long"
+        );
+    }
+}
+
+#[test]
+fn ln7c_o5_an_owner_without_a_start_record_is_placed_or_the_full_read_ends_past_the_deadline() {
+    // A failed start whose writer left a dump, which the next start imported right after the
+    // failed one's own records.
+    let (root, dumped) = Root::write(|history| {
+        for _ in 0..4 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, BODY_RECORDS + 3);
+        }
+        let dumped = history.owner_epoch();
+        history.captured(dumped, 1);
+        history.plain();
+        history.captured(dumped, 3);
+        history.dump_imported(1);
+        let latest = history.owner_epoch();
+        history.epoch(latest, BODY_RECORDS + 3);
+        dumped
+    });
+    let (state, full) = compared("a failed start's dump", &root);
+    assert!(!full, "a failed start's dump: the owner read is bounded");
+    assert!(state.retained.contains(&dumped));
+
+    // A failed start began the closes of the owner before it and the next start went on with
+    // them: that owner is retained through the next start's close, two owners further back, and
+    // the failed one between them is not.
+    let (root, [closed, resumed, latest]) = Root::write(|history| {
+        for _ in 0..4 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, BODY_RECORDS + 3);
+        }
+        let closed = history.owner_epoch();
+        history.owner(closed);
+        history.start(false);
+        let runs = [history.open_run(closed), history.open_run(closed)];
+        history.body(closed, BODY_RECORDS);
+        let failed = history.owner_epoch();
+        let upper = history.captured(failed, 1) - 1;
+        let import = history.import(failed, closed, upper);
+        history.close(failed, runs[0], import, upper);
+        let resumed = history.owner_epoch();
+        history.captured(resumed, 1);
+        history.close(resumed, runs[1], import, upper);
+        history.start(false);
+        history.body(resumed, BODY_RECORDS);
+        let latest = history.owner_epoch();
+        history.epoch(latest, BODY_RECORDS + 3);
+        [closed, resumed, latest]
+    });
+    let (state, full) = compared("closes a failed start began", &root);
+    assert!(
+        !full,
+        "closes a failed start began: the owner read is bounded"
+    );
+    assert_eq!(state.retained, BTreeSet::from([closed, resumed, latest]));
+    assert_eq!(state.owners[&closed].closes.len(), 2);
+
+    // A failed start whose dump was imported only after two other starts: the bounded read meets
+    // the imported records, and nothing in them tells of the owner's own before those starts.
+    let (root, dumped) = Root::write(|history| {
+        for _ in 0..4 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, BODY_RECORDS + 3);
+        }
+        let dumped = history.owner_epoch();
+        history.captured(dumped, 1);
+        history.plain();
+        for _ in 0..2 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, BODY_RECORDS + 3);
+        }
+        history.captured(dumped, 2);
+        history.dump_imported(1);
+        let latest = history.owner_epoch();
+        history.epoch(latest, BODY_RECORDS + 3);
+        dumped
+    });
+    let (state, full) = compared("a dump imported two starts later", &root);
+    assert!(full, "the open reads every owner record and says so");
+    assert!(
+        state.owners[&dumped].reopened,
+        "the owner's own records are found"
+    );
+    assert_eq!(
+        owner_read_reason(&root, false),
+        Some(OwnerReadFull::OwnerInNoStartEpoch)
+    );
+    // That read takes an hour on this thread's clock, and the open 120 s at most: it is read to
+    // its end, and the open's reads after it have the time they had before it.
+    full_owner_read_takes_for_test(Duration::from_secs(FULL_READ_SECONDS));
+    let late = opened(&root, false);
+    full_owner_read_takes_for_test(Duration::ZERO);
+    assert!(late.1, "the open read every owner record");
+    assert_eq!(late.0, state, "the late read keeps the same owner state");
+}
+
+// The lines a start's writer open of `root` by `short_plan` says of its read of every owner
+// record, and why it made that read. The read's first page takes `takes` on this thread's clock.
+fn owner_read_lines(root: &Root, takes: Duration) -> (Vec<String>, Option<OwnerReadFull>) {
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let lines = Arc::clone(&said);
+    let plan =
+        short_plan(root).with_owner_read_report(Arc::new(move |read: &LedgerOwnerReadLine| {
+            lines.lock().expect("the lines").push(read.line());
+        }));
+    let limits = MaintenanceLimits::default();
+    let maintenance = LedgerMaintenance::acquire(
+        root.dir.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("maintenance owner");
+    let mut timing = LedgerOpenTiming::default();
+    full_owner_read_takes_for_test(takes);
+    let opened = maintenance.open_writer_timed(
+        Arc::clone(&root.database),
+        OWNER.into(),
+        Some(plan),
+        &mut timing,
+    );
+    full_owner_read_takes_for_test(Duration::ZERO);
+    let ledger = opened.expect("the writer opens");
+    let _ = take_opened_owner_state_for_test();
+    ledger.close().expect("close the writer");
+    let said = said.lock().expect("the lines").clone();
+    (said, timing.owner_read_full)
+}
+
+#[test]
+fn ln7c_o7_the_read_of_every_owner_record_says_that_it_starts_and_how_far_it_is() {
+    // The owner before the latest wrote one record, without a capture and without a start record:
+    // the open reads every owner record, some six pages of them.
+    let (root, ()) = Root::write(|history| {
+        for _ in 0..4 {
+            let owner = history.owner_epoch();
+            history.epoch(owner, BODY_RECORDS + 3);
+        }
+        let stopped = history.owner_epoch();
+        history.owner(stopped);
+        let latest = history.owner_epoch();
+        history.epoch(latest, BODY_RECORDS + 3);
+    });
+    let mut rows = root.owner_rows.iter();
+    let first_page = rows.nth(PAGE_ROWS - 1).expect("a first page");
+    let head = rows.next_back().expect("the latest owner's last record");
+    // 30 s passed at the end of the first page, and next to none at each page after it.
+    let (lines, reason) = owner_read_lines(&root, Duration::from_secs(30));
+    assert_eq!(reason, Some(OwnerReadFull::OwnerInNoStartEpoch));
+    let read = "owner_read=full reason=owner_in_no_start_epoch";
+    assert_eq!(
+        lines,
+        [
+            format!("{read} state=started head_sequence={head}"),
+            format!("{read} state=reading through_sequence={first_page} head_sequence={head}"),
+        ]
+    );
+    // A read that ends within 30 s says only that it starts.
+    let (lines, _) = owner_read_lines(&root, Duration::ZERO);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(" state=started "), "{lines:?}");
+
+    // A bounded read says nothing.
+    let (root, _) = running_root(EPOCH_RECORDS);
+    assert_eq!(
+        owner_read_lines(&root, Duration::ZERO),
+        (Vec::new(), None),
+        "a bounded read"
+    );
+}
+
+#[test]
+fn ln7c_o8_a_start_that_wrote_its_first_owner_record_alone_is_placed() {
+    let (root, latest) = running_root(EPOCH_RECORDS);
+    let failed = real_start(&root, StartEnd::FirstRecord);
+    let (state, full) = compared("after a first owner record alone", &root);
+    assert!(!full, "after a first owner record alone: a bounded read");
+    assert!(
+        state
+            .retained
+            .is_superset(&BTreeSet::from([latest, failed])),
+        "{:?}",
+        state.retained
+    );
+    for start in 1..=2 {
+        real_start(&root, StartEnd::Whole);
+        let (_, full) = compared("a start after a first owner record alone", &root);
+        assert!(!full, "after start {start} the read is bounded");
+    }
+}
+
+#[test]
+fn ln7c_o9_three_failed_starts_in_turn_are_placed() {
+    let (root, _) = running_root(EPOCH_RECORDS);
+    let failed = [(); 3].map(|()| real_start(&root, StartEnd::NoStartRecord));
+    let (state, full) = compared("after three failed starts", &root);
+    assert!(!full, "after three failed starts the read is bounded");
+    // The last two, and the first, whose closes the second wrote.
+    assert_eq!(state.retained, BTreeSet::from(failed));
+    for start in 1..=3 {
+        real_start(&root, StartEnd::Whole);
+        let (state, full) = compared("a start after three failed ones", &root);
+        assert!(!full, "after start {start} the read is bounded");
+        assert_eq!(
+            state.retained.contains(&failed[2]),
+            start < 3,
+            "after start {start}: {:?}",
+            state.retained
+        );
+    }
 }
 
 // O3's root is production-shaped: its records carry their own times, one second apart within a
@@ -1601,11 +2033,13 @@ impl EmptyRoot {
 }
 
 // The drafts of the new start's own records, the same for both roots: its first owner record (the
-// instance's quiescence, standing for its capacity sample) and its start record.
+// instance's quiescence, standing for its capacity sample), its start record and, for a start that
+// fails before that one (O6), the first record of a run it leaves open.
 struct NewStart {
     writer: OwnerEpoch,
     first: SanitizedEventDraft,
     start: SanitizedEventDraft,
+    run: SanitizedEventDraft,
 }
 
 impl NewStart {
@@ -1647,10 +2081,25 @@ impl NewStart {
         )
         .sanitize(&shaped.fingerprinter)
         .expect("the start record");
+        let (request, correlation) = shaped.scope_ids();
+        let run = EventDraft::new(
+            shaped.ids.mint_event_id().expect("event id"),
+            at + SECOND,
+            EventSeverity::Info,
+            runtime(),
+            shaped
+                .scoped(request, correlation)
+                .with_task_id(shaped.ids.mint_task_id().expect("task"))
+                .with_run_id(shaped.ids.mint_run_id().expect("run")),
+            TaskPayloadDraft::started(EventAction::RuntimeTaskRun, AuditInput::new()).into(),
+        )
+        .sanitize(&shaped.fingerprinter)
+        .expect("a run's first record");
         Self {
             writer,
             first,
             start,
+            run,
         }
     }
 }
@@ -1757,6 +2206,42 @@ fn frame_answers(
         .collect()
 }
 
+// A deadline of `RECONCILE_MS` for a start's reconcile.
+fn reconcile_deadline() -> std::time::Instant {
+    MaintenanceLimits {
+        timeout_seconds: RECONCILE_MS / 1000,
+        ..MaintenanceLimits::default()
+    }
+    .deadline()
+    .expect("the reconcile's deadline")
+}
+
+// A start on an O3 root that fails before its start record: the writer open, its first owner
+// record, its real startup reconcile and the first record of a run it leaves open.
+fn fail_start(root: &Root, new: &NewStart) {
+    let limits = MaintenanceLimits::default();
+    let ledger = LedgerMaintenance::acquire(
+        root.dir.path(),
+        false,
+        limits,
+        limits.deadline().expect("deadline"),
+    )
+    .expect("maintenance owner")
+    .open_writer(Arc::clone(&root.database), OWNER.into())
+    .expect("the writer opens");
+    let _ = take_opened_owner_state_for_test();
+    ledger
+        .append(new.first.clone())
+        .expect("the failed start's first owner record");
+    ledger
+        .reconcile_prior_epoch_closes(new.writer, empty_journal(), reconcile_deadline())
+        .expect("the failed start's reconcile");
+    ledger
+        .append(new.run.clone())
+        .expect("the failed start's open run");
+    ledger.close().expect("close the writer");
+}
+
 // A start on an O3 root: the writer open (with `every`, the reference's read of every owner
 // record), its owner state and the frame cleaner's answers for `live`; then its first owner
 // record, its real startup reconcile (`reconcile_prior_epoch_closes` with the empty native
@@ -1780,16 +2265,7 @@ fn started(root: &Root, every: bool, new: &NewStart, live: &BTreeSet<ArtifactId>
         .append(new.first.clone())
         .expect("the start's first owner record");
     ledger
-        .reconcile_prior_epoch_closes(
-            new.writer,
-            empty_journal(),
-            MaintenanceLimits {
-                timeout_seconds: RECONCILE_MS / 1000,
-                ..MaintenanceLimits::default()
-            }
-            .deadline()
-            .expect("the reconcile's deadline"),
-        )
+        .reconcile_prior_epoch_closes(new.writer, empty_journal(), reconcile_deadline())
         .expect("the startup reconcile");
     let reconciled = decided(&after(&ledger, first.sequence()));
     ledger.append(new.start.clone()).expect("the start record");
@@ -1924,7 +2400,8 @@ fn ln7c_o3_the_bounded_open_keeps_the_frame_view_and_the_startup_closes_of_the_f
     );
 
     // The previous owner in no start's epoch: its start stopped after its first owner record,
-    // before its start record, and the latest start followed.
+    // before its start record, and the latest start followed. That record has no capture, so
+    // nothing shows that it is the owner's first.
     let (root, ()) = Root::write(|history| {
         for _ in 0..4 {
             let owner = history.owner_epoch();
@@ -1947,7 +2424,7 @@ fn ln7c_o3_the_bounded_open_keeps_the_frame_view_and_the_startup_closes_of_the_f
     );
 
     // An epoch with no owner record after its start record (a start whose process died at
-    // once): reading the next owner back reaches the start before its own.
+    // once): the next owner is read back past that start, to the record before it.
     let (root, ()) = Root::write(|history| {
         for _ in 0..3 {
             let owner = history.owner_epoch();
@@ -1965,11 +2442,58 @@ fn ln7c_o3_the_bounded_open_keeps_the_frame_view_and_the_startup_closes_of_the_f
     });
     let (_, full) = compared("an epoch with no owner record after its start", &root);
     assert!(
-        full,
-        "an epoch with no owner record after its start: the open reads every owner record"
+        !full,
+        "an epoch with no owner record after its start: the owner read is bounded"
+    );
+    assert_eq!(owner_read_reason(&root, false), None);
+}
+
+#[test]
+fn ln7c_o6_after_a_failed_start_the_frame_decisions_and_the_closes_are_the_full_reads() {
+    // O3's root twice, and on each the same start that fails before its start record: it closes
+    // the latest epoch's open run and leaves a run of its own open.
+    let empty = EmptyRoot::new();
+    let (shaped, [_, _, _, latest]) = Shaped::production(empty.next_sequence());
+    let reference_root = empty.fill(&shaped);
+    let bounded_root = EmptyRoot::new().fill(&shaped);
+    let failed = NewStart::new(&shaped);
+    fail_start(&reference_root, &failed);
+    fail_start(&bounded_root, &failed);
+    let (state, full) = compared("after a failed start", &bounded_root);
+    assert!(!full, "after a failed start: the owner read is bounded");
+    assert!(
+        state
+            .retained
+            .is_superset(&BTreeSet::from([latest, failed.writer]))
+    );
+
+    // The next start: the reference opens with the read of every owner record.
+    let new = NewStart::new(&shaped);
+    let live = shaped.live.keys().copied().collect::<BTreeSet<_>>();
+    let reference = started(&reference_root, true, &new, &live);
+    let bounded = started(&bounded_root, false, &new, &live);
+    assert!(!bounded.state.1, "the next start's owner read is bounded");
+    assert_eq!(
+        bounded.decided, reference.decided,
+        "the frame cleaner decides as after the full read"
+    );
+    assert!(
+        reference
+            .decided
+            .values()
+            .any(|answer| answer.action.moves()),
+        "the root has frames the cleaner moves out of the live store"
+    );
+    assert!(
+        !reference.reconciled.is_empty(),
+        "the next start imports the failed one's owner and closes its open run"
     );
     assert_eq!(
-        owner_read_reason(&root, false),
-        Some(OwnerReadFull::OwnerInNoStartEpoch)
+        bounded.reconciled, reference.reconciled,
+        "the startup reconcile writes the full read's records"
     );
+    // The start after it reads as after any other.
+    let (state, full) = compared("after the next start", &bounded_root);
+    assert!(!full, "after the next start: the owner read is bounded");
+    assert!(state.retained.contains(&failed.writer));
 }

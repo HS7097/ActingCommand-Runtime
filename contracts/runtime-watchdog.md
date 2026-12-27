@@ -411,7 +411,11 @@ A single-location root has no generation: its lines and its start records carry 
 take is `watchdog.start_window_ms` of the configuration the tick already reads for the state
 root: the file's value, else the defaults file's, 900 000 ms (15 minutes; a start's ledger
 open alone may take up to `ledger_observer.open_timeout_ms`, 600 s, and a whole start took 4
-to 6 minutes on the 10-24 ledger). It lies in `60000..=3600000`; a value outside it or no
+to 6 minutes on the 10-24 ledger). Since 0.12.193 an open that reads every owner record of the
+history has no such bound: it reads to the history's end and says in the start log how far it
+is ([ledger-store.md](ledger-store.md), "Open, ownership and append durability"), so it may
+outlast the window; such a start is `start_timeout` and its process is left running. The window
+lies in `60000..=3600000`; a value outside it or no
 integer is `config_value_invalid` (`config_key`, `config_value_problem`, `range_min`,
 `range_max`), and the tick is `watchdog_misconfigured` with it as the cause (row 1). Every
 wait for a start uses the same window: the readiness above (`start_timeout` carries it as

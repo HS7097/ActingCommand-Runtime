@@ -18,8 +18,8 @@ mod retention;
 pub use retention::{
     ArtifactEvictionAdmission, ArtifactEvictionPermit, ArtifactRetentionCandidates,
     FrameErrorPoint, FrameRetentionClass, FrameRetentionFrame, FrameRetentionSwitches,
-    FrameRetentionView, KeptFrameFolder, LedgerOpenTiming, LiveFramesChunk, LiveFramesCursor,
-    OwnerReadFull, live_frame_ids,
+    FrameRetentionView, KeptFrameFolder, LedgerOpenTiming, LedgerOwnerReadLine, LiveFramesChunk,
+    LiveFramesCursor, OwnerReadFull, live_frame_ids,
 };
 // #422 QR-1: the reader pool that answers view pages on read-only connections of its own.
 mod reader_pool;
@@ -81,7 +81,7 @@ pub use sqlite::{
 };
 pub use write_failure::{
     LEDGER_DUMP_FILE_NAME, LEDGER_DUMP_VERSION, LedgerFailurePlan, LedgerFailureSink,
-    LedgerMonotonicClock, LedgerWritePolicy, fallback_dump_path,
+    LedgerMonotonicClock, LedgerOwnerReadReport, LedgerWritePolicy, fallback_dump_path,
 };
 
 pub(crate) use projection::query_matches;

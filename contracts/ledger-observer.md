@@ -1400,7 +1400,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
 | `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`; below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
 | `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end; then `ledger_close_timeout` (#411 A51) | A51, 0.12.9 |
-| `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
+| `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
 | `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for one reply of the ledger writer (was a fixed 10 s); one that runs out is `writer_response_timeout`; `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
@@ -1516,6 +1516,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   `history_page_rows` is the rows of their pages too. A link-set page picks its rows in each link
   dimension's own index, ordered and limited there, so its work does not grow with the linked
   records after it (ledger-store.md, "Open, ownership and append durability"). No key is added.
+  Since 0.12.193 one read is not held to it: the read of every owner record, which an open makes
+  only when it cannot bound its owner read (`ledger_open owner_read=full`, same section); the time
+  it takes is not counted, so such an open can take longer than `open_timeout_ms`.
 - #422 P32 A-1 (since 0.12.26): a history page with an equality on a per-run link (every link
   but the instance, whose index drives the statement since #419 DIAG-RUN) is ordered by the link
   row's sequence, which that index gives, so the statement stops at the page's limit; ordered by

@@ -586,13 +586,14 @@ impl<B: DurableStorage> EventStore<B> {
     /// LN-8d (#422): its reads stop at `deadline`, the open's, and read pages of `page_rows`
     /// rows (`ledger_observer.history_page_rows`, as every later history read does).
     /// #422 LN-7c O: `dump_present`, a dump the open imports after this, makes it read every owner
-    /// record.
+    /// record; `report` hears of such a read as it goes on.
     pub(super) fn recovered(
         mut backend: B,
         next_sequence: u64,
         deadline: Option<std::time::Instant>,
         page_rows: usize,
         dump_present: bool,
+        report: Option<&super::LedgerOwnerReadReport>,
     ) -> GlobalLedgerResult<Self> {
         let commit_statistics = match CommitStatistics::new(backend.head()) {
             Ok(statistics) => Arc::new(statistics),
@@ -618,7 +619,7 @@ impl<B: DurableStorage> EventStore<B> {
             index_policy: IndexPolicy::default(),
             revisions: BTreeMap::new(),
         };
-        if let Err(error) = store.open_retention(dump_present, deadline) {
+        if let Err(error) = store.open_retention(dump_present, deadline, report) {
             return Err(error.with_close_result(store.backend.close()));
         }
         Ok(store)

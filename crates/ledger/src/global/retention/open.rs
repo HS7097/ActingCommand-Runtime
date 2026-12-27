@@ -6,6 +6,7 @@
 //! cleaner decides by ledger query.
 
 use super::*;
+use crate::global::LedgerOwnerReadReport;
 use crate::global::history::{HistorySelection, check_deadline};
 use crate::global::storage::{DurableStorage, EventStore};
 use actingcommand_contract::EventQuery;
@@ -71,14 +72,17 @@ impl<B: DurableStorage> EventStore<B> {
     /// closes a start may still write. The records are applied in ledger order without `validate`
     /// (each was checked when it was written and is authenticated when it is read). LN-8d (#422):
     /// every read stops at `deadline` (the open's, `ledger_observer.open_timeout_ms`) with
-    /// `ledger_read_budget_exceeded`. #422 LN-7c O: `dump_present`, a dump this open imports,
-    /// makes it read every owner record. #422 LN-7c Q: no frame is read (the frame cleaner
-    /// decides by ledger query); a sealed eviction intent brings its own object, so the proof set
-    /// stays resident, and a record of a run or a frame loads them when it is appended.
+    /// `ledger_read_budget_exceeded`, except the read of every owner record, which the deadline
+    /// does not count (`owner_read`). #422 LN-7c O: `dump_present`, a dump this open imports,
+    /// makes it read every owner record; `report` hears of such a read as it goes on. #422 LN-7c
+    /// Q: no frame is read (the frame cleaner decides by ledger query); a sealed eviction intent
+    /// brings its own object, so the proof set stays resident, and a record of a run or a frame
+    /// loads them when it is appended.
     pub(in crate::global) fn open_retention(
         &mut self,
         dump_present: bool,
         deadline: Option<Instant>,
+        report: Option<&LedgerOwnerReadReport>,
     ) -> GlobalLedgerResult<()> {
         let head = self.backend.head();
         // #422 LN-7c O: the starts are read first; the owner records are those of the two
@@ -99,7 +103,12 @@ impl<B: DurableStorage> EventStore<B> {
         let super::owner_read::OwnerRead {
             records: owner_records,
             full,
-        } = self.owner_records(&starts, dump_present, deadline)?;
+            beyond_deadline,
+        } = self.owner_records(&starts, dump_present, deadline, report)?;
+        // The read of every owner record is not held to the deadline, so the reads after it get
+        // back the time it took.
+        let deadline =
+            deadline.map(|deadline| deadline.checked_add(beyond_deadline).unwrap_or(deadline));
         let owners = RetentionIndex::scratch(&RetentionIndex::default(), owner_records.clone());
         let mut selected = Selected::new();
         keep(&mut selected, owner_records);
