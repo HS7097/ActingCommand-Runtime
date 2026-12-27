@@ -944,7 +944,10 @@ naming this file.
   `scene`. The template options, anchor area, insets and `sweep_limit_s` apply; omit `page`,
   `tolerance_px`, `factor_milli`, `sweep` and the other sweep options. The run's three-step
   search and full page checks give only a `first_frame_candidate` with the rule, marks, range,
-  lowest score and worst residual. A timeout or no match fails. No input or fact is written;
+  lowest score and worst residual. A timeout or no match fails. Since 0.12.197 a refusal
+  `display_map_unresolved` at `display_calibration` names in `details.outcome.values` what it
+  measured: `page_id`, `factor_milli`, `score_milli`, `misplaced_px`, `target_id` (the mark that
+  far off) and, when the pages did not verify, `page_ids`. No input or fact is written;
   the Runtime must still verify a second frame.
 - **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
   "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`

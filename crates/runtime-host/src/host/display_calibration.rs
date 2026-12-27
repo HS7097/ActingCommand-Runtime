@@ -18,14 +18,15 @@ use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::{
     CaptureGeometryObservation, CaptureInsets, CaptureRotation, CaptureRotationObservation,
-    DisplayArea, DisplayScaleBy, FactObservation, StandardPackDisplayCalibration,
-    StandardPackDisplayLayout, StandardPackPages, StandardPackRootIssue,
-    check_standard_pack_display_calibration_references, parse_standard_pack_display_calibration,
+    DisplayArea, DisplayCalibrationPage, DisplayScaleBy, FactObservation,
+    StandardPackDisplayCalibration, StandardPackDisplayLayout, StandardPackPages,
+    StandardPackRootIssue, check_standard_pack_display_calibration_references,
+    parse_standard_pack_display_calibration,
 };
 use actingcommand_display_adapter::{DisplayCode, DisplayLocation, DisplayProblem};
 use actingcommand_execution_kernel::{
     CalibrationDecision, CalibrationImage, CalibrationPlan, CalibrationPoint, CalibrationProbe,
-    ContainedTaskError, RunTables,
+    CalibrationRefusal, ContainedTaskError, RunTables,
 };
 use actingcommand_runtime_config::{InstanceCalibratedRule, InstanceDisplayRule};
 
@@ -254,12 +255,26 @@ impl Features {
         }
     }
 
+    /// A measurement on `frame` that placed nothing to store: its word, the sizes and what was
+    /// measured, the one writing of the three failures (`calibration_unmatched`,
+    /// `calibration_misplaced`, `calibration_unverified`).
+    fn failed(&self, frame: &Frame, refusal: &CalibrationRefusal<'_>) -> RequestFailure {
+        refused(
+            unresolved(
+                Some((frame.width, frame.height)),
+                self.package.resolution(),
+                refusal.problem,
+            )
+            .with_more_outcome_values(|outcome| refusal.measured(outcome)),
+        )
+    }
+
     fn measure(
         &self,
         frame: &Frame,
         shape: &Shape,
         active: impl FnMut() -> Result<(), RequestFailure>,
-    ) -> Result<(&str, CalibrationPoint), RequestFailure> {
+    ) -> Result<(&DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
         let plan = self.plan(shape)?;
         let rule = layout(self.package.game(), shape.anchor_area, plan.range().0);
         match self.probe(frame).first_frame(
@@ -269,12 +284,8 @@ impl Features {
             active,
             analysis_failed,
         )? {
-            CalibrationDecision::Candidate { page, point, .. } => Ok((&page.page, point)),
-            CalibrationDecision::Refused(problem) => Err(refused(unresolved(
-                Some((frame.width, frame.height)),
-                self.package.resolution(),
-                problem,
-            ))),
+            CalibrationDecision::Candidate { page, point, .. } => Ok((page, point)),
+            CalibrationDecision::Refused(refusal) => Err(self.failed(frame, &refusal)),
             CalibrationDecision::Unfinished => Err(refused(RuntimeHostError::request(
                 RuntimeErrorCode::ContainedTaskDeadlineExceeded,
                 HostLocation::ObserveTaskGeometry,
@@ -711,7 +722,7 @@ impl RuntimeContainedTask<'_> {
         &self,
         pending: &'a PendingCalibration,
         frame: &Frame,
-    ) -> Result<(&'a str, CalibrationPoint), RequestFailure> {
+    ) -> Result<(&'a DisplayCalibrationPage, CalibrationPoint), RequestFailure> {
         pending
             .features
             .measure(frame, &pending.shape, || self.check_calibration_time())
@@ -721,7 +732,7 @@ impl RuntimeContainedTask<'_> {
         &mut self,
         pending: &PendingCalibration,
         verify: &Frame,
-        page: &str,
+        page: &DisplayCalibrationPage,
         point: CalibrationPoint,
     ) -> Result<(), RequestFailure> {
         let PendingCalibration {
@@ -734,31 +745,40 @@ impl RuntimeContainedTask<'_> {
             shape.anchor_area,
             point.factor_milli,
         );
-        if features.shape(verify, *rule) != *shape
-            || !features
-                .probe(verify)
-                .verify(&mapped, page)
-                .map_err(analysis_failed)?
-        {
-            return Err(refused(unresolved(
-                Some((verify.width, verify.height)),
-                features.package.resolution(),
+        let refusal = |problem, recognised| {
+            features.failed(
+                verify,
+                &CalibrationRefusal {
+                    problem,
+                    page: Some(page),
+                    point: Some(point),
+                    recognised,
+                },
+            )
+        };
+        // No page is judged on a frame of another shape, so none is named as recognised.
+        if features.shape(verify, *rule) != *shape {
+            return Err(refusal(DisplayProblem::CalibrationUnverified, None));
+        }
+        let verified = features
+            .probe(verify)
+            .verify(&mapped, &page.page)
+            .map_err(analysis_failed)?;
+        if !verified.holds {
+            return Err(refusal(
                 DisplayProblem::CalibrationUnverified,
-            )));
+                Some(verified.recognised),
+            ));
         }
         self.ensure_active()?;
         let measurement = Measurement {
             shape: shape.clone(),
             factor_milli: point.factor_milli,
             score_milli: (point.score.clamp(0.0, 1.0) * 1_000.0).round() as u32,
-            misplaced_px: point.misplaced_px.ok_or_else(|| {
-                refused(unresolved(
-                    Some((verify.width, verify.height)),
-                    features.package.resolution(),
-                    DisplayProblem::CalibrationMisplaced,
-                ))
-            })?,
-            page: page.into(),
+            misplaced_px: point
+                .misplaced_px
+                .ok_or_else(|| refusal(DisplayProblem::CalibrationMisplaced, None))?,
+            page: page.page.clone(),
             run: super::resource_book::book_identifier_text(self.run_id.transport())
                 .ok_or_else(encode_error)?,
             measured_at_unix_ms: self.host.clock.sample()?.unix_ms,

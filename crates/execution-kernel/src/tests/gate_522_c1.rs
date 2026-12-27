@@ -57,6 +57,7 @@ fn point(factor: u32, score: f64, qualified: bool, misplaced_px: Option<u32>) ->
         score: score as f32,
         qualified,
         misplaced_px,
+        misplaced_mark: misplaced_px.map(|_| 0),
     }
 }
 
