@@ -1248,6 +1248,20 @@ naming this file.
   folder, or which of `declarations` is meant. With `instance`, `registration.entry_sha256` is the
   `expect` of the `ac_external_runner_add` with the same words, once the person agreed. Without it
   `add_refused` `null` does not say that the add would pass: look again with `instance` first.
+  Since 0.12.198 a host placed in the root goes first (`declaration.source` `installed`); one beside the
+  program is taken only where its kind is not placed, and `declaration.skipped` names one that knows the
+  program and was not asked: tell the person.
+- **The hosts placed in the root** (External runners L3, 0.12.198; on Windows;
+  `contracts/install-cli.md`, "The hosts placed in the root"). `ac_external_runner_host_place` puts one
+  version of a host in the root from an attachment the person has on this machine (`zip`, and `sums`, the
+  `SHA256SUMS` that lists it): call it only when the person gave it and asked, with `plan` true first, and
+  show what is in it. It downloads nothing, restarts nothing and changes no registration: a version that is
+  there is refused `runner_host_version_exists`, never replaced (`compared.whole` `true`: it is the very
+  attachment and nothing is to be done; else `compared` names the files that differ), and a runner takes
+  the new one by `ac_external_runner_update` with its `declaration`. `runner_host_attachment_invalid` is the attachment's
+  fault (`runner_host_problem`): never repack it, ask for another. `ac_external_runner_host_list` says
+  which versions are there and which runner uses each; with `verify` true it reads each version again and
+  names the files that went missing or changed since it was placed (`verified`).
 - **Changing one external runner** (External runners E3, 0.12.191; on Windows;
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its

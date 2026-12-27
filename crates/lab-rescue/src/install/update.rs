@@ -327,8 +327,9 @@ pub(crate) fn live_changes(
             | OperationKind::ReleaseHold
             | OperationKind::ConfigReplace
             | OperationKind::PackPlace
-            // Workflow #453 S9: nor does `vision place`.
-            | OperationKind::VisionPlace => {}
+            // Workflow #453 S9: nor does `vision place`; External runners L3: nor a host's placement.
+            | OperationKind::VisionPlace
+            | OperationKind::RunnerHostPlace => {}
         }
     }
     changes.sort_by_key(|(since, _)| *since);

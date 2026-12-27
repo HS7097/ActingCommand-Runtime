@@ -3433,6 +3433,10 @@
     "capacity_purposes": {
       "type": "list<vocab:capacity_purpose>",
       "description": "What the volume that closed the disk capacity gate is used for, on capacity_gate_closed; the capacity sample of the perf.summary beside it names the volume by the same words (contracts/capacity-admission.md \"While the gate is closed\", since 0.12.198)."
+    },
+    "runner_host_problem": {
+      "type": "vocab:runner_host_problem",
+      "description": "What is wrong with the attachment (a zip and the SHA256SUMS that lists it) a host of external runners is placed from, on install_command_refused with install_refusal runner_host_attachment_invalid (External runners L3, contracts/install-cli.md \"The hosts placed in the root\", since 0.12.198)."
     }
   },
   "vocabularies": {
@@ -10768,13 +10772,22 @@
           "description": "An external-runner update with --home and without a declaration follows a program (external_runner) that was moved, and an argument of its entry (json_pointer, /args/<n> counted from 0) still names the folder the program was in (path), in a spelling the Lab does not write {home} for because it would not fill back to the same text (contracts/install-cli.md, \"Changing one external runner\", Attached to an application): the program would be told of two folders. Result: nothing written. Operation: give the update the declaration and its folders, which writes every argument again. (External runners L1, since 0.12.194)"
         },
         "runner_not_recognised": {
-          "description": "No declaration that was looked at knows the program in the folder given (path): one of the second version knows it by the files its detect names, and none has all of them there; one of the first version does not say how to (contracts/external-runner-declaration.md, \"The second version\"). count is how many were looked at: the one the caller named, with json_pointer the item of its detect that is not there, or, without one, every declaration in the places contracts/install-cli.md names (\"Knowing a program by its folder\"), 0 when there is none; each that does not read is a related link. Asked by external-runner inspect, by external-runner add, and by external-runner update with a declaration of the second version. Result: nothing written, and nothing guessed. Operation: give the program's own folder, not the one its host or its resources are in; or put the host with its declaration beside it, or name the declaration (--declaration). (External runners L2, since 0.12.196)"
+          "description": "No declaration that was looked at knows the program in the folder given (path): one of the second version knows it by the files its detect names, and none has all of them there; one of the first version does not say how to (contracts/external-runner-declaration.md, \"The second version\"). count is how many were looked at: the one the caller named, with json_pointer the item of its detect that is not there, or, without one, every declaration in the places contracts/install-cli.md names (\"Knowing a program by its folder\"), 0 when there is none, one beside the program that knows it and is not asked because its kind is placed in the root among them (since 0.12.198; external-runner inspect marks it skipped); each that does not read is a related link. Asked by external-runner inspect, by external-runner add, and by external-runner update with a declaration of the second version. Result: nothing written, and nothing guessed. Operation: give the program's own folder, not the one its host or its resources are in; or put the host with its declaration beside it, or name the declaration (--declaration). (External runners L2, since 0.12.196)"
         },
         "runner_kind_ambiguous": {
           "description": "More than one declaration (count) knows the program in the folder given (path), and none was named, so nothing says which host is to run it (contracts/install-cli.md, \"Knowing a program by its folder\"): two kinds that ask for the same files, or one kind's host there twice. Asked by external-runner inspect, whose declarations names each, and by external-runner add. Result: nothing written, and nothing guessed. Operation: name the one meant (--declaration). (External runners L2, since 0.12.196)"
         },
         "runner_home_of_host": {
           "description": "The folder a declaration of the second version takes for the program's own (path) is the folder the declaration itself is in, which is its host's, or one of the two lies in the other, however each is written or linked (contracts/external-runner-declaration.md, \"The second version\"); json_pointer is the declaration's home. One copy of a program is compared by that folder, so by its host's folder one program could be given to two applications, each by a host of its own, and the host's files would be taken for files that are updated freely. Answered by external-runner add and external-runner update, and by external-runner inspect as its add_refused. Result: nothing written. Operation: give the program's own folder; keep the host and its declaration in a folder beside it, never in it or around it; and correct a declaration whose home names its host's folder. (External runners L2 fix round 1, since 0.12.196)"
+        },
+        "runner_host_attachment_invalid": {
+          "description": "The attachment external-runner host place was given is not one a host can be placed from: runner_host_problem says why, path what of it (the zip, the SHA256SUMS or a member below the zip), beside it json_pointer, count, limit_count, limit_bytes, expected_sha256 and actual_sha256 where the problem has them (contracts/external-runner-declaration.md, \"The attachment of a host\"). Result: refused before anything is written, but for written_differs, which sets what it wrote aside and names it (abandoned); no version folder is made either way. Operation: get the attachment again, or have whoever packs it correct it. (External runners L3, since 0.12.198)"
+        },
+        "runner_host_version_exists": {
+          "description": "The root holds the version of the host external-runner host place was given already (path its folder), whatever is in it (contracts/install-cli.md, \"The hosts placed in the root\"). A version is placed once: runners are registered with its files' digests, so it is never replaced. The answer's compared says whether what is there is the attachment, every file read. Result: nothing of it is changed. Operation: with compared.whole true, none: it is the same attachment and it is whole. Else compared.files and compared.extra name what differs. Where the attachment is another host under the same version, have it packed under another version. Where it is the one that was placed and a file went missing or changed since, a virus scanner for one, undo that placement while it is the newest operation, or else move the version's folder out of runner-hosts by hand, and place the attachment again: the files a runner was registered with are then there again. (External runners L3, since 0.12.198)"
+        },
+        "runner_host_version_in_use": {
+          "description": "The undo of an external-runner host place would take away the folder (path) a registered external runner (external_runner; alias the application it is attached to, left out for one attached to none) runs its program or reads a file from (contracts/install-cli.md, \"The hosts placed in the root\"). Result: nothing moved, the placement as it was. Operation: external-runner update of that runner with another declaration, or its removal. (External runners L3, since 0.12.198)"
         }
       }
     },
@@ -11017,6 +11030,9 @@
         },
         "vision_place": {
           "description": "The Lab's rescue module's vision place: the files of the configured vision root's manifest it lacks or holds wrong, placed from a folder a person gives while the Runtime is stopped; off the watchdog's pass list. (Workflow #453 S9, since 0.12.60)"
+        },
+        "runner_host_place": {
+          "description": "The Lab's rescue module's external-runner host place: one version of a host of external runners placed in a new folder of the root, whether or not a Runtime runs; no program file, configuration or registration is changed, so it is on the watchdog's pass list. (External runners L3, since 0.12.198)"
         }
       }
     },
@@ -11090,6 +11106,9 @@
         },
         "prune": {
           "description": "Clean up surplus kept builds and old program files after a successful update, preserving protected builds and rollback targets."
+        },
+        "place_host": {
+          "description": "Move the unpacked and checked files of one version of an external runner's host, whole, into its new folder of the root."
         }
       }
     },
@@ -13852,6 +13871,58 @@
         },
         "artifact_staging": {
           "description": "Where an artifact is written before it is stored."
+        }
+      }
+    },
+    "runner_host_problem": {
+      "description": "What is wrong with the attachment a host of external runners is placed from, the value runner_host_problem of install_command_refused with install_refusal runner_host_attachment_invalid; path names what of it (External runners L3, contracts/external-runner-declaration.md \"The attachment of a host\", since 0.12.198).",
+      "review": "pending",
+      "source": {
+        "file": "crates/lab-ops/src/codes.rs",
+        "enum": "RunnerHostProblem"
+      },
+      "tokens": {
+        "zip_unreadable": {
+          "description": "The zip does not open as one, or a file in it does not unpack to the bytes it was packed from (path the zip or that file); the reader's failure is the caused_by link."
+        },
+        "sums_missing": {
+          "description": "The SHA256SUMS given (path) is not text, or does not list the zip by its file name with a SHA-256."
+        },
+        "sums_mismatch": {
+          "description": "The zip (path) is another file than the one meant: its SHA-256 (actual_sha256) is not the one the SHA256SUMS lists for it or, for op resume, the one the placement began with (expected_sha256)."
+        },
+        "member_path": {
+          "description": "An entry of the zip (path) has a name that is not a plain relative path: absolute, with a drive, a backslash, an empty, . or .. component, a character or an ending no file name of this system has, or a device's reserved name."
+        },
+        "member_link": {
+          "description": "An entry of the zip (path) is a link, or another thing than a file or a folder."
+        },
+        "member_repeated": {
+          "description": "Two entries of the zip lead to one place (path), whatever their case, one is a file where another needs a folder, or one writes a folder in another case than an entry before it: this system would make one folder of the two."
+        },
+        "files_too_many": {
+          "description": "The zip (path) has more files (count) than a host may (limit_count), the most a runner registers."
+        },
+        "bytes_too_many": {
+          "description": "The zip (path) is larger than an attachment may be, or its files unpack to more (limit_bytes)."
+        },
+        "file_missing": {
+          "description": "A file every attachment has, or one its declaration names (json_pointer the item), is not in the zip; path is the place it would be at."
+        },
+        "declaration_unfit": {
+          "description": "The declaration (path) reads and is not one of a host in an attachment: it is of the first version, or its program or its describe names no file of the folder the declaration is in, or an item names no declared folder; json_pointer is the member at fault."
+        },
+        "about_unread": {
+          "description": "The file the declaration's describe names (path) does not say the host's name or its version: it is not JSON (the reader's failure the caused_by link), or nothing to show is where json_pointer, a member of describe, leads in it."
+        },
+        "name_invalid": {
+          "description": "The declaration's identifier (json_pointer /id) or the host's version (/describe/version) names no folder: 1 to 64 of a-z, 0-9 and ._-, begun with none of . and -, not ended with a . and no device's reserved name. path is the file that says it."
+        },
+        "executable_unnamed": {
+          "description": "A program, a library, a script, a .pth file or a zip in the zip (path the first, count how many) is named neither by the declaration's program nor by its files, less exclude: no digest of it would be registered."
+        },
+        "written_differs": {
+          "description": "What was unpacked into the root is not what the zip holds: the file at path is missing, another one, or one too many. Something else on the machine changed it, a virus scanner for one. No version folder was made; the folder unpacked into is kept aside and named (abandoned)."
         }
       }
     }

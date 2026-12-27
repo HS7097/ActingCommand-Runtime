@@ -51,6 +51,10 @@ pub enum OperationKind {
     // files while the Runtime is stopped. Not on row 7a″'s pass list either: while one is
     // unfinished the watchdog stands aside.
     VisionPlace,
+    // External runners L3 (since 0.12.198): the Lab's rescue module's `external-runner host place`,
+    // which adds one folder below `<root>\runner-hosts\` whether or not a Runtime runs, and changes
+    // nothing a start reads. On row 7a″'s pass list.
+    RunnerHostPlace,
 }
 
 /// `install\current.json`: the one unfinished operation.
@@ -86,7 +90,7 @@ pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
     }
     match read_json::<Current>(&path) {
         // Workflow #421 INST-2: a standalone stop, start or release of a hold swaps no program
-        // file either.
+        // file either. External runners L3: nor does the placement of a runner's host.
         Some(current)
             if matches!(
                 current.kind,
@@ -95,6 +99,7 @@ pub fn unfinished_operation(root: &Path) -> Option<Option<String>> {
                     | OperationKind::Stop
                     | OperationKind::Start
                     | OperationKind::ReleaseHold
+                    | OperationKind::RunnerHostPlace
             ) =>
         {
             None

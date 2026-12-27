@@ -342,6 +342,10 @@ pub(crate) fn undo(words: &[&str], host: &dyn Host, face: super::Face) -> Result
             };
         }
     };
+    // External runners L3: so does a placed host a registered runner uses.
+    if kind == OperationKind::RunnerHostPlace {
+        super::runner_host::refuse_in_use(&operation)?;
+    }
     // Workflow #463 S3-18: what the undo of a placement changes of its game's scheduling, read
     // before its first step and recorded with its start; fix round 1: an undo run again after it
     // stopped answers what its record holds.
@@ -593,6 +597,8 @@ pub(crate) fn reverse_step(
         }
         // Workflow #453 S9: a file of the rescue module's `vision place`, reversed as a swap.
         StepKind::VisionFile => super::vision::reverse_file(step, ms2)?,
+        // External runners L3: a version of a runner's host the rescue module placed.
+        StepKind::PlaceHost => super::runner_host::reverse(operation, step, ms2)?,
         // Workflow #421 INST-2: the hold, the close, the start, the checks, the release and
         // a rollback's reversal change no file; a pause stays until `release-hold`. Workflow #513
         // B1-2: an apply changes no file (an undo after it was sent is judged before this). #503

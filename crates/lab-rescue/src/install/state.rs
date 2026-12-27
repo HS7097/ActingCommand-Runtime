@@ -69,6 +69,12 @@ impl Paths {
         self.install().join("ui-builds").join(commit)
     }
 
+    /// External runners L3: `install\runner-hosts`, where a version of a runner's host is unpacked
+    /// before it is placed, and where one that was given up or taken back is kept.
+    pub(crate) fn hosts_aside(&self) -> PathBuf {
+        self.install().join("runner-hosts")
+    }
+
     pub(crate) fn selection(&self) -> PathBuf {
         self.install().join(SELECTION_FILE)
     }
@@ -263,6 +269,8 @@ impl KindLocation for OperationKind {
             Self::New => InstallLocation::New,
             // Workflow #453 S9: the rescue module's `vision place`.
             Self::VisionPlace => InstallLocation::VisionPlace,
+            // External runners L3: the rescue module's `external-runner host place`.
+            Self::RunnerHostPlace => InstallLocation::ExternalRunnerHostPlace,
         }
     }
 }

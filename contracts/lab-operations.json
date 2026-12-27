@@ -3884,7 +3884,7 @@
       "requests": [],
       "slice": "LAB-3",
       "status": "planned",
-      "notes": "LAB-3: install leftovers. #503 INST-KEEP (0.12.133): it deletes nothing; it lists every kept name the installer reads (.old-, .rolledback-, .abandoned-, .prev-, .finished-, .part, and a build folder an update's prune set aside, <commit>.pruning-<ms>, whatever their stamp) below the program folders, directly in the root, install\\ and install\\builds\\, and in the state root's private folder; after an update that is what that update's step prune kept or left (held, failed, linked)"
+      "notes": "LAB-3: install leftovers. #503 INST-KEEP (0.12.133): it deletes nothing; it lists every kept name the installer reads (.old-, .rolledback-, .abandoned-, .prev-, .finished-, .part, and a build folder an update's prune set aside, <commit>.pruning-<ms>, whatever their stamp) below the program folders, directly in the root, install\\, install\\builds\\ and (0.12.198) install\\runner-hosts\\, and in the state root's private folder; after an update that is what that update's step prune kept or left (held, failed, linked)"
     },
     {
       "name": "guards",
@@ -4484,13 +4484,13 @@
       "params": [
         {"name": "home", "form": "positional", "type": "dir", "required": true, "note": "the program's own folder, on a drive of this machine"},
         {"name": "instance", "form": "option", "type": "string", "required": false, "note": "the alias of the application it would be attached to; one the configuration has. With it registration is the whole entry and entry_sha256 what external-runner add's expect takes"},
-        {"name": "declaration", "form": "option", "type": "file", "required": false, "note": "the declaration to know the program by; absent: every one beside the program's folder, runner-hosts\\<any>\\external-runner.json there"},
+        {"name": "declaration", "form": "option", "type": "file", "required": false, "note": "the declaration to know the program by; absent: the newest of each kind external-runner host place put in this root (0.12.198) and every one beside the program's folder, runner-hosts\\<any>\\external-runner.json there; one beside it is asked only where its kind is not placed in this root and no placed one knows the program"},
         {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>, once for each folder the declaration leaves to the caller, an optional one or none"},
         {"name": "kind", "form": "option", "type": "string", "required": false, "note": "what a package's external step would name it by; absent: the declaration's own identifier"},
         {"name": "config", "form": "option", "type": "file", "required": false, "note": "a candidate configuration, read in place of the root's own: no install root is needed, no Runtime is asked, and in_effect answers not_applicable"}
       ],
       "help": "Says which program is in a folder, its version, who has that copy already, and what registering it would write; nothing is written.",
-      "output": "home, in_use (path, external_runner and alias of the runner whose copy the folder is, alias null for one attached to none; or null), declarations (each looked at: path, source given or beside_program, id, state recognised, file_missing, no_detect or unread, missing, cause), searched, config {path, sha256, in_effect}, warnings when the Runtime could not be read; and, not beside a refusal, kind, label or null, declaration {path, source}, version {min, max, file, version, read, in_range, cause} or null, adb_server, folders (each name, from caller or declaration, optional, path or null), registration (what external-runner add --plan answers of the entry; entry_sha256 null without instance; null when none can be composed) and add_refused (the outcome that add would be refused with over the entry, or null; without instance null does not say that add would pass)",
+      "output": "home, in_use (path, external_runner and alias of the runner whose copy the folder is, alias null for one attached to none; or null), declarations (each looked at: path, source given, installed or beside_program, skipped true for one beside the program that knows it and was not asked, id, state recognised, file_missing, no_detect or unread, missing, cause), searched, config {path, sha256, in_effect}, warnings when the Runtime could not be read; and, not beside a refusal, kind, label or null, declaration {path, source}, version {min, max, file, version, read, in_range, cause} or null, adb_server, folders (each name, from caller or declaration, optional, path or null), registration (what external-runner add --plan answers of the entry; entry_sha256 null without instance; null when none can be composed) and add_refused (the outcome that add would be refused with over the entry, or null; without instance null does not say that add would pass)",
       "writes": false,
       "irreversible": false,
       "runtime": "optional",
@@ -4507,7 +4507,7 @@
       "params": [
         {"name": "instance", "form": "option", "type": "string", "required": true, "note": "the alias of the application it is attached to, the only one that may use it; one the configuration has"},
         {"name": "home", "form": "option", "type": "dir", "required": true, "note": "the program's own folder, on a drive of this machine: the copy that application gets. A folder another runner has is refused runner_home_in_use: put a copy of the program in another folder and name that one"},
-        {"name": "declaration", "form": "option", "type": "file", "required": false, "note": "the runner's declaration file (contracts/external-runner-declaration.md); absent: the one beside the program's folder that knows it, runner-hosts\\<any>\\external-runner.json there, else runner_not_recognised or runner_kind_ambiguous"},
+        {"name": "declaration", "form": "option", "type": "file", "required": false, "note": "the runner's declaration file (contracts/external-runner-declaration.md); absent: the newest of a kind placed in this root (external-runner host place, 0.12.198) that knows the program, or, where none does and its kind is not placed, the one beside the program's folder that knows it, runner-hosts\\<any>\\external-runner.json there; declaration says which, and skipped in it names those beside the program that know it too; else runner_not_recognised or runner_kind_ambiguous"},
         {"name": "dir", "form": "option", "type": "key_value", "required": false, "repeat": true, "note": "<name>=<absolute path>: of a declaration of the first version once for each folder it names; of the second once for each its folders leave to the caller, an optional one or none"},
         {"name": "kind", "form": "option", "type": "string", "required": false, "note": "what a package's external step names it by; absent: the declaration's own identifier"},
         {"name": "id", "form": "option", "type": "string", "required": false, "note": "the identifier to register it by; absent: its kind, or that word with the first free number after it (_2 on), which the answer's runner says"},
@@ -4571,6 +4571,44 @@
       "slice": "EXTERNAL-E3",
       "status": "planned",
       "notes": "External runners E3 (contracts/install-cli.md, Changing one external runner): as external-runner add, the entry replaced. Without declaration file_list kept: its files and digests as registered, none computed again (since 0.12.194); with it file_list listed, and changes.changed names each file whose digest is another. The entry goes by runner whatever identifier the declaration has (declared_id). runner alone, and dir without declaration, are --declaration required: the configuration keeps no folder's name. External runners L1 (0.12.194): instance and home as external-runner add's, with its refusals; what is not given stays, an entry attached to none stays so while neither is given, and one of the two alone for such an entry is the other required. An entry of before 0.12.194 is attached by both, without its declaration: its arguments that name home or a place in it say {home} from then on, where that fills back to the same text, and a home none of them names and its program does not lie in is runner_home_unrelated. home without declaration for a runner that has one follows a program that was moved: a file not at its place there is runner_file_unmatched, one that is not the file registered runner_file_changed (path, expected_sha256, actual_sha256), and an argument that still names the folder it had runner_home_left_named (path, json_pointer). External runners L2 (0.12.196): a declaration of the second version needs no dir and no home: the program's folder is the one given, else the one the runner has, and must be that program's (runner_not_recognised) and not the declaration's own (runner_home_of_host). It is never looked for here: without declaration the entry's files are kept, and an attached runner whose folder and arguments stay goes to another application whatever other folder they name"
+    },
+    {
+      "name": "external-runner host place",
+      "module": "rescue",
+      "params": [
+        {"name": "zip", "form": "positional", "type": "file", "required": true, "note": "the attachment of one version of a host, on a drive of this machine; nothing is downloaded"},
+        {"name": "sums", "form": "option", "type": "file", "required": true, "note": "the SHA256SUMS that lists the zip by its file name"},
+        {"name": "plan", "form": "switch", "type": "boolean", "required": false, "note": "only where it would be placed and what is in it, nothing written"}
+      ],
+      "help": "Places one version of an external runner's host in a new folder of this root from a zip on this machine; no registration changes.",
+      "output": "kind, label or null, name and version (the host's own), folder, declaration and program (where they are, or would be), files, bytes, unnamed (files the declaration does not name, beside itself and the notices; none runs), beside (the kind's other versions here, newest first), newest (whether it is the newest of its kind here, the one inspect and add ask, before any beside the program), zip, zip_sha256; with plan: plan and contents (each file: path, bytes); else operation_id and next (undo); a placement that failed after it began: left (the folder it unpacked into), operation_id and next (resume, undo); one refused after it unpacked: abandoned (that folder, set aside); one refused runner_host_version_exists: compared (what is there beside the attachment, null when it could not be listed: whole, files each file, state missing, sha256_mismatch or unreadable, and cause; extra, files that were not packed)",
+      "writes": true,
+      "irreversible": false,
+      "runtime": "offline",
+      "entries": ["lab"],
+      "requests": [],
+      "new": "External runners L3 (the host that runs an external program comes with the installation, so that a person gives the program's own folder and nothing else)",
+      "slice": "EXTERNAL-L3",
+      "status": "planned",
+      "notes": "External runners L3 (0.12.198; contracts/install-cli.md, The hosts placed in the root; contracts/external-runner-declaration.md, The attachment of a host): placed at runner-hosts\\<kind>\\<version> of the root, the kind the declaration's identifier, the version what the host says of itself. A version that is there already is runner_host_version_exists (path), never replaced, compared saying whether it is the very attachment, file by file; none is ever removed. The whole zip is judged before anything is written: runner_host_attachment_invalid with runner_host_problem (zip_unreadable, sums_missing, sums_mismatch, member_path, member_link, member_repeated, files_too_many, bytes_too_many, file_missing, declaration_unfit, about_unread, name_invalid, executable_unnamed) and path what of it; a declaration that does not read is runner_declaration_invalid. One journalled operation runner_host_place, on the watchdog's pass list: extract below install\\runner-hosts, verify_tree (what was written read again: written_differs, the folder set aside and named), place_host, one rename, so a version's folder is whole or not there. A Runtime may run or not and nothing restarts; no configuration and no registration changes: a runner goes on with the version it was registered with until external-runner update gives it the new one's declaration. op resume goes on from the same zip; undo, as long as it is the newest operation, moves the version's folder to install\\runner-hosts, but not one a registered runner uses (runner_host_version_in_use: path, external_runner, alias)"
+    },
+    {
+      "name": "external-runner host list",
+      "module": "rescue",
+      "params": [
+        {"name": "verify", "form": "switch", "type": "boolean", "required": false, "note": "every file of every version read again beside the digests its placement journalled; without it no file is read but the declarations"}
+      ],
+      "help": "Lists the hosts of external runners placed in this root, each kind's versions and which registered runner uses each.",
+      "output": "folder, hosts (each kind, newest, versions: each version, folder, label or null, used_by: each external_runner and instance, cause when its declaration does not read), others (what else is in the folder), with verify: verified (each version, one that lost its declaration too: kind, version, operation_id of its placement and compared {whole, files each file, state missing, sha256_mismatch or unreadable, and cause, extra}, both null for one no journal here says was placed), config {path, sha256, in_effect} and warnings when the Runtime could not be read",
+      "writes": false,
+      "irreversible": false,
+      "runtime": "optional",
+      "entries": ["lab"],
+      "requests": ["Status", "RuntimeFactSnapshot"],
+      "new": "External runners L3 (which hosts are there and which one each registered runner runs)",
+      "slice": "EXTERNAL-L3",
+      "status": "planned",
+      "notes": "External runners L3 (0.12.198; contracts/install-cli.md, The hosts placed in the root): read only, with or without a running Runtime. A version is used by a runner whose program or one of whose files lies in its folder, by the root's configuration as it is now; in_effect says whether a running Runtime uses that file. The versions of a kind are listed newest first, by the numbers of the version; inspect and add look at the first of each kind alone. verify mends nothing: a version that lost a file is refused by host place too, whose compared names the same"
     },
     {
       "name": "watchdog install",

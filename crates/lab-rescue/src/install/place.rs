@@ -844,18 +844,21 @@ pub(crate) fn packs_root(paths: &Paths, config: &Value) -> Result<PathBuf, Outco
 /// its own digest, else `pack_invalid`.
 fn check_sums(zip: &Path, zip_sha256: &str, sums: &Path) -> Result<(), Outcome> {
     let text = String::from_utf8(files::read_all(sums)?).map_err(|_| invalid(sums))?;
-    let name = zip
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let listed = text.lines().find_map(|line| {
-        let (digest, file) = line.trim().split_once(char::is_whitespace)?;
-        (file.trim().trim_start_matches('*') == name).then(|| digest.to_ascii_lowercase())
-    });
-    match listed {
+    match listed_digest(&text, zip) {
         Some(digest) if digest == zip_sha256 => Ok(()),
         _ => Err(invalid(zip).path(sums)),
     }
+}
+
+/// The digest the `SHA256SUMS` `text` lists for the file `zip` by its name, in lowercase as it is
+/// written there; `None` when it does not list it. External runners L3: the attachment of a host is
+/// checked by it too.
+pub(crate) fn listed_digest(text: &str, zip: &Path) -> Option<String> {
+    let name = zip.file_name()?.to_string_lossy().into_owned();
+    text.lines().find_map(|line| {
+        let (digest, file) = line.trim().split_once(char::is_whitespace)?;
+        (file.trim().trim_start_matches('*') == name).then(|| digest.to_ascii_lowercase())
+    })
 }
 
 /// One item of the plan: its new content from the zip, and what its place holds now.
@@ -2997,7 +3000,7 @@ fn placed_and_checked(journal: &super::journal::Journal) -> Map<String, Value> {
 }
 
 /// Writes `bytes` to `path` (its parent created), flushed to disk.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Outcome> {
     if let Some(parent) = path.parent() {
         files::create_dir_all(parent)?;
     }

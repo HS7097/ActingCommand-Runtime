@@ -1204,4 +1204,8 @@ outcome_keys! {
     // volume that closed the disk capacity gate is used for, beside its `free_bytes` and the line
     // `limit_bytes` (`capacity_gate_closed`). ----
     capacity_purposes: list(vocab(capacity_purpose)),
+    // ---- External runners L3 (since 0.12.198; contracts/install-cli.md, "The hosts placed in the
+    // root"): what is wrong with the attachment a host is placed from, beside `install_refusal`
+    // `runner_host_attachment_invalid` (`install_command_refused`). ----
+    runner_host_problem: vocab(runner_host_problem),
 }

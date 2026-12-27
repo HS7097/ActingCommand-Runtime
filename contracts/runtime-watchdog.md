@@ -157,7 +157,8 @@ the root's configuration there.
      be read or names no operation id is `watchdog_installer_unfinished` too, without the
      id: the watchdog never starts a root whose installer state it cannot read.
      **The pass list**: the code lists the kinds that are *no* U, `release_stage`, `adopt`,
-     `stop`, `start` and `release_hold`, and every other kind is a U. A kind this build does
+     `stop`, `start`, `release_hold` and (External runners L3, since 0.12.198)
+     `runner_host_place`, and every other kind is a U. A kind this build does
      not know is unreadable and stands aside. C3 fix round 1: a `pack_place` whose journal
      (`install\operations\<id>.json`) says it placed and checked every item and owes only the
      release of its hold is no U either; a journal that cannot be read or is of any other shape
