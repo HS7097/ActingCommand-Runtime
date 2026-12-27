@@ -54,7 +54,9 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 /// cmd metacharacters that a quoted path still cannot carry safely.
 const CMD_UNSAFE: &[char] = &['&', '|', '<', '>', '^', '%', '!', '"'];
 
-/// One start: the method it used and the answering owner, or the start's failure.
+/// One start: the method it used and the answering owner, or the start's failure. Since 0.12.193 a
+/// task tick that stopped waiting before the start ended gets `watchdog_start_pending` there: the
+/// process runs on and a later tick sees how the start ended (`decide::open_start_end`).
 pub struct Attempt {
     pub method: &'static str,
     pub result: Result<LiveOwner, Outcome>,
@@ -285,12 +287,15 @@ pub fn preflight(target: &Target<'_>) -> Result<(), Outcome> {
     }
 }
 
+/// A tick's start. `wait_until`, on the seams' monotonic clock, is when a task tick stops waiting
+/// for it (`decide::TICK_WAIT_MS`); without one it is waited for through its whole window.
 pub fn start(
     seams: &dyn TickSeams,
     installation: &Installation,
     log: &Path,
     spawn_at_unix_ms: u64,
     from_task: bool,
+    wait_until: Option<Duration>,
 ) -> Attempt {
     start_with(
         seams,
@@ -298,6 +303,7 @@ pub fn start(
         log,
         spawn_at_unix_ms,
         from_task,
+        wait_until,
     )
 }
 // --- Workflow #389 MCP-10 (end). ---
@@ -317,6 +323,7 @@ pub fn start_target(
         log,
         spawn_at_unix_ms,
         from_task,
+        None,
     )
 }
 
@@ -326,6 +333,7 @@ fn start_with(
     log: &Path,
     spawn_at_unix_ms: u64,
     from_task: bool,
+    wait_until: Option<Duration>,
 ) -> Attempt {
     let entry = installation.entry();
     let method = if from_task { "breakaway" } else { "wmi" };
@@ -350,7 +358,14 @@ fn start_with(
     };
     Attempt {
         method,
-        result: wait_ready(seams, installation, started, log, spawn_at_unix_ms),
+        result: wait_ready(
+            seams,
+            installation,
+            started,
+            log,
+            spawn_at_unix_ms,
+            wait_until,
+        ),
         spawned: true,
     }
 }
@@ -429,13 +444,15 @@ fn spawn_wmi(installation: &Target<'_>, entry: &Path, log: &Path) -> Result<u32,
 /// spawn and answers. The process is never terminated here, like acsetup's own start. A start
 /// that ends first is `exited_during_startup` (`log`, the child's `exit_code` or the cmd's
 /// `pid`); one that does not answer in time is `start_timeout` (`log`, `timeout_ms`; the
-/// process is left running).
+/// process is left running). Past `wait_until` a start that is still going on is left so, too:
+/// `watchdog_start_pending`, after at least one look at it.
 fn wait_ready(
     seams: &dyn TickSeams,
     installation: &Target<'_>,
     mut started: Box<dyn StartedProcess>,
     log: &Path,
     spawn_at_unix_ms: u64,
+    wait_until: Option<Duration>,
 ) -> Result<LiveOwner, Outcome> {
     let deadline = seams.monotonic().saturating_add(installation.ready_timeout);
     let exited = || Outcome::new(ActingctlCode::ExitedDuringStartup).log(log);
@@ -458,10 +475,14 @@ fn wait_ready(
         if let Some(ended) = ended {
             return Err(ended);
         }
-        if seams.monotonic() >= deadline {
+        let now = seams.monotonic();
+        if now >= deadline {
             return Err(Outcome::new(ActingctlCode::StartTimeout)
                 .log(log)
                 .timeout_ms(installation.ready_timeout));
+        }
+        if wait_until.is_some_and(|until| now >= until) {
+            return Err(Outcome::new(ActingctlCode::WatchdogStartPending));
         }
         seams.pause(POLL_INTERVAL);
     }

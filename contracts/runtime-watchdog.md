@@ -170,7 +170,7 @@ the root's configuration there.
      operating system's process list (`CreateToolhelp32Snapshot`: names and pids, and the image
      path where a limited query can read it); a process with the daemon's name whose path
      cannot be read counts as under the root. The second way reads no boot time, so that tick's
-     gap grace opens on the gap alone. P is unknown (`process_probe_failed`) only when both ways
+     gap grace opens on the gap alone ("Gap grace"). P is unknown (`process_probe_failed`) only when both ways
      fail.
 
 ## Decision
@@ -200,7 +200,7 @@ Each decision is one registered code; its category sets the exit (Workflow #378 
 | 7c | exhaustion recorded | `watchdog_budget_exhausted` or `panic_unrecovered` (see "Budget") | 1 or 2 | ERROR |
 | 7d | task tick inside the gap grace | `watchdog_grace` | 0 | INFO |
 | 7e | 3 starts in the last 30 minutes, each of which spawned a process (see "Budget") | as row 7c, recorded | 1 or 2 | ERROR |
-| 7f | otherwise (J active: a crash, a closed window, Task Manager, a reboot), P read by either way and empty | start: `watchdog_started_runtime` or `watchdog_start_failed` | 0 or 1 | WARN `watchdog_started_runtime` or ERROR `watchdog_start_failed`, every attempt, and every tick whose P is unknown (both ways failed) |
+| 7f | otherwise (J active: a crash, a closed window, Task Manager, a reboot), P read by either way and empty | start: `watchdog_started_runtime`, `watchdog_start_failed` or, still going on when the tick's wait ends ("Start"), `watchdog_start_pending` | 1 when it failed, else 0 | WARN `watchdog_started_runtime`, ERROR `watchdog_start_failed` or INFO `watchdog_start_pending`, every attempt, and ERROR every tick whose P is unknown (both ways failed) |
 
 Row 5 precedes row 6 because a stop by a condition also writes `active=false`. A
 refusal before the owner lock was taken leaves J untouched and is still newer than it.
@@ -302,6 +302,19 @@ link (Workflow #378 A6a). `status` answers `watchdog_budget_exhausted` in both c
 `watchdog_fatal_hold` starts nothing, so a fatal terminal outcome never uses the
 budget.
 
+The line of a run-out budget is written once, when it runs out, and (since 0.12.193) says what a
+person needs: `starts`, how many ran it out; `ended`, for each of them when it was made, its result
+and the terminal outcome of its own log; `next`, that nothing starts any more until someone starts
+the Runtime. After it the hold shows where the watchdog is asked: in `status` (the Lab's `alive`)
+and the overview's `watchdog` block as the decision, with the attention `watchdog_last_start_failed`
+when the last start failed, and as the task's last result. Nothing is sent to anyone.
+
+The count is the same for starts that fail alike and for starts that each get further, because
+nothing outside the ledger tells the two apart: not a start's result, nor its log's terminal
+outcome, nor the recovery step its log's `startup_recovery` line stops at. On 12-27 two starts in a
+row were refused with the same outcome at the same step, and each had settled one run more than the
+one before; only the ledger, which the watchdog never reads, held that.
+
 **A start counts only when it spawned a process** (#503 HALT-1, 0.12.87). A start whose method
 failed before any process existed (the fixed entry missing, the start log not created, the
 breakaway refused and WMI failing or timing out, any other failure to launch) writes its ERROR
@@ -323,6 +336,14 @@ the same hidden query as P (none when P was read the second way, #503 HALT-1: th
 then opens on the gap alone). The first tick ever has no grace, and a manual `run-once`
 has none. In grace the watchdog still observes, and a Runtime process under the root
 (row 7b) or an owner lock (row 2) keeps it standing aside after the grace too.
+
+**A tick ended in the middle of its start** (since 0.12.193). A start's record is saved before the
+spawn, a task tick's end only when the tick ends by itself. So a tick that was ended while it
+waited (Task Scheduler's time limit, "Task") leaves a last start that is still
+`watchdog_start_pending` and later than the last tick end the state knows. The gap after such a
+tick is its own start's length, not a logon's, and opens no grace; only a boot after that start
+does (none is known when P was read the second way, and then no grace opens). On 12-27 such a gap
+held the next start back for five minutes.
 
 ## Start
 
@@ -354,6 +375,29 @@ first is `exited_during_startup` (`log`, and the child's `exit_code` or the `cmd
 `pid`). No answer in time is `start_timeout` (`log`, `timeout_ms`); the process is
 left running.
 
+**A start that outlives its tick** (since 0.12.193). Task Scheduler ends a tick after five minutes
+("Task"), and a start may take the start window, fifteen by default. So a task tick waits for its
+start only until four minutes after the tick began. A start still going on then keeps its record
+open: the tick is `watchdog_start_pending` (exit 0), writes `INFO watchdog_start_pending` with
+`generation`, `method`, `previous_epoch`, `previous_pid`, `log`, `waited_ms` and `last_line`, and
+ends by itself. The ticks after it stand aside as before while the start goes on (rows 2′ and 7b),
+and the first that can tell how it ended writes that, in its record and as its line, before it
+starts anything else. The same holds for the open start of a tick that was ended:
+
+- the live owner is the one the start brought up ("Formal starts"): `watchdog_started_runtime`;
+- P was read and is empty (rows 7c to 7f), or the start's own log holds the fatal outcome of row 5′:
+  `watchdog_start_failed`, `exited_during_startup` without an exit code;
+- row 2′, 7b or 7b′ with the start window over since the start was made: `watchdog_start_failed`,
+  `start_timeout`.
+
+Any other decision (a held writer lock, an unknown P, a formal close) leaves it open for the next
+tick. Such a line carries `start_at_unix_ms`, the start it is about, instead of `previous_epoch` and
+`previous_pid`; a success carries `ready_within_ms`, from the start to the tick that saw it answer,
+instead of `ready_ms`. In the record of a tick that was ended, `method` is the one it tried first.
+Between the tick's end and the start's, `run.lock` and the shared `install\writer.lock` are free, as
+they were once Task Scheduler had ended the tick. A run by hand has no time limit and waits for the
+whole window.
+
 The start record is saved before the spawn, so a crash mid-start still counts. The
 tick keeps it only when the start spawned a process ("Budget": a start that spawned none
 leaves no record). The line on success:
@@ -371,7 +415,7 @@ to 6 minutes on the 10-24 ledger). It lies in `60000..=3600000`; a value outside
 integer is `config_value_invalid` (`config_key`, `config_value_problem`, `range_min`,
 `range_max`), and the tick is `watchdog_misconfigured` with it as the cause (row 1). Every
 wait for a start uses the same window: the readiness above (`start_timeout` carries it as
-`timeout_ms`), the formal-start test (`[at − 2 s, at + start window]`), the manual start of the
+`timeout_ms`; a task tick's share of the wait is shorter, its successors do the rest), the formal-start test (`[at − 2 s, at + start window]`), the manual start of the
 Lab's `restart` and `up` (its readiness and its wait for `run.lock`, the window plus 20 s) and `uninstall`'s wait for `run.lock` (the
 window plus 20 s; the defaults file's window when the root no longer resolves). The key is
 read from the file at every tick and command, never from the Runtime's configuration in
@@ -444,7 +488,9 @@ COM access: unsafe code is forbidden there).
 - **Definition**, written to `<root>\watchdog\task.xml` as UTF-16LE with a BOM and
   `encoding="UTF-16"`: a `TimeTrigger` from the install time (UTC) repeating every
   `PT1M` with no duration; `IgnoreNew`; no battery conditions; `StartWhenAvailable`
-  false; `ExecutionTimeLimit` `PT5M` with hard termination allowed; not hidden;
+  false; `ExecutionTimeLimit` `PT5M` with hard termination allowed (with `IgnoreNew`, a tick that
+  hangs keeps the next ones away for that long, so it stays shorter than the start window and a
+  tick does not wait past it: "A start that outlives its tick"); not hidden;
   priority 7; no `RestartOnFailure` (a failure stays visible, and the next minute
   retries anyway); action `<root>\tools\actingwatch.exe` with the working directory
   `<root>` and no arguments. The description names the root and how to remove it.
@@ -489,7 +535,7 @@ Without the product, a registered task fails every minute (the launcher is gone,
 | File | Content |
 |---|---|
 | `watchdog.log` | UTF-8 lines `<RFC3339 UTC> <unix_ms> <LEVEL> <code> key=value…`, written on a decision change, a start, an error; a decision line's fields are its outcome's values and one `cause` field per link, then developer fields (Workflow #378 A5). The launcher's own failures and the tick's stderr land here too; a task tick prints no per-tick summary there, and repeats a misconfiguration only when the last structured line is a different one; a tick whose process probe failed (`watchdog_start_failed` caused by `process_probe_failed`) writes its line every time (#503 HALT-1). A quiet day writes nothing. |
-| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms` and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until the start ends, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
+| `state.json` | Operational memory across ticks, schema `actingcommand.runtime-watchdog-state.v2` (Workflow #378 A5): `root`, the last tick and task tick, `grace_until_unix_ms`, `last_decision` (`{code, values}`, the log-on-change key), `decision_since_unix_ms`, `exhausted_since_unix_ms`, `formal_start_at_unix_ms`, `process_present_since_unix_ms` and the last 10 `starts` (`at_unix_ms`, `method`, `log`, `start_result` `{code, values}`: `watchdog_start_pending` until a tick has seen the start end, then `watchdog_started_runtime`, `start_timeout` or the failure's code; `generation`, absent for a single-location root; `actingd_pid`, `owner_epoch`), each of a start that spawned a process (#503 HALT-1: a start that spawned none leaves no record once its tick ends). Written to a temporary file, flushed to disk and renamed. Readers ignore unknown fields. `run-once` and `install` rename a document of another schema version (version 1 included) `state.json.other-schema-<ms>` with a WARN `watchdog_state_reset` line and replace it by a fresh state, so the budget restarts; a corrupt document is `watchdog_state_unreadable` (row 1). |
 | `actingd-<unix_ms>.log` | stdout and stderr of each start; created before the spawn (a start whose method then spawned no process leaves it empty). |
 | `run.lock` | Held exclusively by a tick; a second concurrent tick answers `watchdog_run_in_progress` (exit 0). The manual start (the Lab's `restart`, and `up` on an A/B root) holds it through its start (Workflow #389 MCP-10). |
 | `task.xml` | The definition `install` registered last. |
@@ -536,7 +582,7 @@ the launcher's 20–23; their conditions are outcome codes now.
 
 | Exit | `run-once` and `status` |
 |---|---|
-| 0 | healthy or a deliberate stand-aside: `watchdog_alive`, `watchdog_owner_lock_held`, `watchdog_never_started`, `watchdog_formal_close`, `watchdog_installer_busy`, `watchdog_selection_changed`, `watchdog_installer_unfinished` (a warning: the installer must `resume` or `undo`), `watchdog_runtime_process_present`, `watchdog_grace`; `run-once` also `watchdog_run_in_progress` and `watchdog_started_runtime`; `status` also `watchdog_start_due` (gone without a formal close, the next tick starts it) |
+| 0 | healthy or a deliberate stand-aside: `watchdog_alive`, `watchdog_owner_lock_held`, `watchdog_never_started`, `watchdog_formal_close`, `watchdog_installer_busy`, `watchdog_selection_changed`, `watchdog_installer_unfinished` (a warning: the installer must `resume` or `undo`), `watchdog_runtime_process_present`, `watchdog_grace`; `run-once` also `watchdog_run_in_progress`, `watchdog_started_runtime` and `watchdog_start_pending`; `status` also `watchdog_start_due` (gone without a formal close, the next tick starts it) |
 | 1 | `watchdog_misconfigured`, `watchdog_owner_retained_unconfirmed`, `watchdog_runtime_process_without_owner`, `watchdog_budget_exhausted`, `watchdog_start_failed` |
 | 2 | `watchdog_fatal_hold`; `run-once` also `panic_unrecovered` |
 

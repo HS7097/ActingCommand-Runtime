@@ -44,6 +44,10 @@ mod gate_434_lab6s2b1;
 // probe's line on every tick).
 #[cfg(test)]
 mod gate_503_halt1;
+// Test-only: since 0.12.193, a start that outlives the tick that made it, the gap that tick leaves
+// and what a run-out budget says.
+#[cfg(test)]
+mod gate_open_start;
 // Test-only: who asked for the shutdown a formal close followed (`status`'s `last_shutdown`).
 #[cfg(test)]
 mod gate_sd_watch;
@@ -620,11 +624,7 @@ fn status(root: &Path, initiator: Option<Initiator>) -> Report {
         Stage::ConsiderStart => match tick.probe_start(&start::system()) {
             Ok((probes, guard)) => {
                 drop(guard);
-                if let Some(until) = decide::grace_after_gap(
-                    state.last_task_tick_end_unix_ms,
-                    now,
-                    probes.boot_unix_ms,
-                ) {
+                if let Some(until) = decide::grace_of_tick(&state, now, probes.boot_unix_ms) {
                     state.grace_until_unix_ms = Some(until);
                 }
                 decide::decide_start(&probes, &state, now, true)
@@ -795,6 +795,13 @@ pub fn tick_for_test(seams: &dyn TickSeams, root: &Path) -> Outcome {
 /// One tick on `seams` (Workflow #382 A-4, test plan v2.2 APPS-I3).
 fn run_once_with(seams: &dyn TickSeams, root: &Path, from_task: bool) -> Report {
     let now = seams.now_unix_ms();
+    // Since 0.12.193: Task Scheduler ends a tick at its time limit, so what a task tick waits for a
+    // start is counted from here. A manual run has no such limit.
+    let wait_until = from_task.then(|| {
+        seams
+            .monotonic()
+            .saturating_add(Duration::from_millis(decide::TICK_WAIT_MS))
+    });
     let (root, directory) = match watchdog_dir(root) {
         Ok(paths) => paths,
         Err(failure) => return misconfigured_report(None, failure, true, from_task),
@@ -862,7 +869,9 @@ fn run_once_with(seams: &dyn TickSeams, root: &Path, from_task: bool) -> Report 
     let previous = state.last_decision.clone();
     state.root = plain_root;
     state.last_tick_unix_ms = Some(now);
-    let (decision, tick, logged) = tick_once(seams, &root, &directory, &mut state, now, from_task);
+    let (decision, tick, logged) = tick_once(
+        seams, &root, &directory, &mut state, now, from_task, wait_until,
+    );
     if let Err(failure) = record_decision(&directory, &mut state, &decision, previous, logged, now)
     {
         return misconfigured_report(Some(&directory), failure, true, from_task);
@@ -881,7 +890,8 @@ fn run_once_with(seams: &dyn TickSeams, root: &Path, from_task: bool) -> Report 
 }
 
 /// The decision of one tick, the start included. The bool says whether the start already
-/// wrote its log line.
+/// wrote its log line. Before anything else is started, and whatever was decided, the tick records
+/// how the start an earlier tick left open ended, when it can tell ([`settle_open_start`]).
 fn tick_once(
     seams: &dyn TickSeams,
     root: &Path,
@@ -889,6 +899,7 @@ fn tick_once(
     state: &mut WatchdogState,
     now: u64,
     from_task: bool,
+    wait_until: Option<Duration>,
 ) -> (Decision, Option<Tick>, bool) {
     let mut tick = match Tick::observe(root, directory, seams.initiator()) {
         Ok(tick) => tick,
@@ -907,12 +918,7 @@ fn tick_once(
                 Some(state.process_present_since_unix_ms.unwrap_or(now))
             };
             // The gap grace: a task tick after a logon, reboot or resume.
-            if from_task
-                && let Some(until) = decide::grace_after_gap(
-                    state.last_task_tick_end_unix_ms,
-                    now,
-                    probes.boot_unix_ms,
-                )
+            if from_task && let Some(until) = decide::grace_of_tick(state, now, probes.boot_unix_ms)
             {
                 state.grace_until_unix_ms = Some(until);
             }
@@ -931,7 +937,12 @@ fn tick_once(
                 decision => decision,
             };
             if decision == Decision::Start {
-                let started = start_runtime(seams, &tick, directory, state, now, from_task);
+                let started = match settle_open_start(&tick, directory, state, &decision, now) {
+                    Ok(()) => {
+                        start_runtime(seams, &tick, directory, state, now, from_task, wait_until)
+                    }
+                    Err(failure) => Err(failure),
+                };
                 drop(guard);
                 return match started {
                     Ok(decision) => (decision, Some(tick), true),
@@ -942,6 +953,9 @@ fn tick_once(
             decision
         }
     };
+    if let Err(failure) = settle_open_start(&tick, directory, state, &decision, now) {
+        return (Decision::Misconfigured(failure), Some(tick), false);
+    }
     if !matches!(decision, Decision::RuntimeProcessPresent { .. })
         && !matches!(decision, Decision::RuntimeProcessWithoutOwner { .. })
     {
@@ -979,6 +993,8 @@ fn tick_once(
 /// each with its values (state.json v2). #503 HALT-1: the tick keeps the record only when the
 /// start spawned a process; a start that failed before any process existed writes its line and
 /// leaves the state as the tick found it, so nothing of it counts against the budget (row 7e).
+/// Since 0.12.193 a start still going on at `wait_until` keeps its open record and writes the line
+/// `watchdog_start_pending`; a later tick writes how it ended ([`settle_open_start`]).
 fn start_runtime(
     seams: &dyn TickSeams,
     tick: &Tick,
@@ -986,6 +1002,7 @@ fn start_runtime(
     state: &mut WatchdogState,
     now: u64,
     from_task: bool,
+    wait_until: Option<Duration>,
 ) -> Result<Decision, Outcome> {
     let installation = &tick.installation;
     let start_log = directory.join(format!("actingd-{now}.log"));
@@ -1000,8 +1017,9 @@ fn start_runtime(
         ..StartRecord::default()
     });
     state::save(directory, &with_start)?;
-    let attempt = start::start(seams, installation, &start_log, now, from_task);
+    let attempt = start::start(seams, installation, &start_log, now, from_task, wait_until);
     let finished = seams.now_unix_ms();
+    let took_ms = finished.saturating_sub(now).to_string();
     // The record saved above; were it gone, the state is not what this tick wrote.
     let record = with_start
         .starts
@@ -1015,7 +1033,7 @@ fn start_runtime(
     let previous = tick.record();
     let previous_epoch = previous.map_or_else(String::new, |record| record.owner_epoch.clone());
     let previous_pid = previous.map_or_else(String::new, |record| record.pid.to_string());
-    let (level, code, decision, last_line) = match attempt.result {
+    let (level, code, decision, end) = match attempt.result {
         Ok(owner) => {
             record.actingd_pid = Some(owner.pid);
             record.owner_epoch = Some(owner.owner_epoch.clone());
@@ -1029,16 +1047,26 @@ fn start_runtime(
                 Level::Warn,
                 ActingctlCode::WatchdogStartedRuntime,
                 decision,
-                None,
+                vec![("ready_ms", took_ms)],
             )
         }
+        Err(open) if open.is(ActingctlCode::WatchdogStartPending) => (
+            Level::Info,
+            ActingctlCode::WatchdogStartPending,
+            Decision::StartPending,
+            vec![
+                ("log", log_plain),
+                ("waited_ms", took_ms),
+                ("last_line", start::last_log_line(&start_log)),
+            ],
+        ),
         Err(failure) => {
             record.start_result = Recorded::of(&failure);
             (
                 Level::Error,
                 ActingctlCode::WatchdogStartFailed,
                 Decision::StartFailed(failure),
-                Some(start::last_log_line(&start_log)),
+                vec![("last_line", start::last_log_line(&start_log))],
             )
         }
     };
@@ -1056,12 +1084,71 @@ fn start_runtime(
     fields.extend(log::outcome_fields(&outcome));
     fields.push(("previous_epoch", previous_epoch));
     fields.push(("previous_pid", previous_pid));
-    match last_line {
-        Some(line) => fields.push(("last_line", line)),
-        None => fields.push(("ready_ms", finished.saturating_sub(now).to_string())),
-    }
+    fields.extend(end);
     log::append(directory, finished, level, code, &fields)?;
     Ok(decision)
+}
+
+/// Since 0.12.193: records how the start an earlier tick left open ended, when this tick's
+/// `decision` tells it (`decide::open_start_end`): its result in its record, as the tick that made
+/// it would have, and its line in `watchdog.log`, `watchdog_started_runtime` or
+/// `watchdog_start_failed`, with `start_at_unix_ms`, the start it is about. That tick stopped
+/// waiting before the start ended, or was itself ended in the middle of it (its record then still
+/// names the method it tried first), and wrote neither.
+fn settle_open_start(
+    tick: &Tick,
+    directory: &Path,
+    state: &mut WatchdogState,
+    decision: &Decision,
+    now: u64,
+) -> Result<(), Outcome> {
+    let window_ms = tick.installation.start_window_ms;
+    let Some(end) = decide::open_start_end(decision, state, now, window_ms) else {
+        return Ok(());
+    };
+    // The open start is the last record (`WatchdogState::open_start`).
+    let Some(record) = state.starts.last_mut() else {
+        return Ok(());
+    };
+    let (level, code, ended, text) = match end {
+        Ok(owner) => {
+            record.actingd_pid = Some(owner.pid);
+            record.owner_epoch = Some(owner.owner_epoch.clone());
+            let started = Decision::Started {
+                method: record.method.clone(),
+                owner,
+                log: record.log.clone(),
+            }
+            .outcome();
+            record.start_result = Recorded::of(&started);
+            // When it answered is known only to the tick: at the latest now.
+            let within_ms = now.saturating_sub(record.at_unix_ms).to_string();
+            (
+                Level::Warn,
+                ActingctlCode::WatchdogStartedRuntime,
+                started,
+                ("ready_within_ms", within_ms),
+            )
+        }
+        Err(failure) => {
+            record.start_result = Recorded::of(&failure);
+            (
+                Level::Error,
+                ActingctlCode::WatchdogStartFailed,
+                Decision::StartFailed(failure).outcome(),
+                ("last_line", start::last_log_line(Path::new(&record.log))),
+            )
+        }
+    };
+    let mut fields = Vec::new();
+    if let Some(generation) = record.generation {
+        fields.push(("generation", generation.to_string()));
+    }
+    fields.push(("method", record.method.clone()));
+    fields.extend(log::outcome_fields(&ended));
+    fields.push(("start_at_unix_ms", record.at_unix_ms.to_string()));
+    fields.push(text);
+    log::append(directory, now, level, code, &fields)
 }
 
 /// Log on change: one line when the decision's code or values differ from the last tick's. #503
@@ -1091,7 +1178,10 @@ fn record_decision(
         .as_ref()
         .is_some_and(|previous| previous.is(ActingctlCode::WatchdogStartedRuntime));
     let (level, code, text): (Level, Code, Vec<(&str, String)>) = match decision {
-        Decision::RunInProgress | Decision::Start | Decision::Started { .. } => return Ok(()),
+        Decision::RunInProgress
+        | Decision::Start
+        | Decision::Started { .. }
+        | Decision::StartPending => return Ok(()),
         Decision::StartFailed(_) => (
             Level::Error,
             ActingctlCode::WatchdogStartFailed.code(),
@@ -1170,22 +1260,55 @@ fn record_decision(
             ActingctlCode::WatchdogRuntimeProcessWithoutOwner.code(),
             vec![("pids", pids(processes))],
         ),
-        Decision::BudgetExhausted { .. } => (
+        Decision::BudgetExhausted { since_unix_ms, .. } => (
             Level::Error,
             ActingctlCode::WatchdogBudgetExhausted.code(),
-            vec![("starts", state.starts.len().to_string())],
+            exhausted_text(state, *since_unix_ms),
         ),
         // Workflow #378 A6a: every start in the window ended in `runtime_restart_required`.
-        Decision::PanicUnrecovered { .. } => (
+        Decision::PanicUnrecovered { since_unix_ms, .. } => (
             Level::Error,
             ContractCode::PanicUnrecovered.code(),
-            vec![("starts", state.starts.len().to_string())],
+            exhausted_text(state, *since_unix_ms),
         ),
         Decision::Grace { .. } => (Level::Info, ActingctlCode::WatchdogGrace.code(), Vec::new()),
     };
     let mut fields = log::outcome_fields(&outcome);
     fields.extend(text);
     log::append(directory, now, level, code, &fields)
+}
+
+/// The developer text of a run-out budget's line: how many starts ran it out (until 0.12.193 every
+/// start the state kept, older ones too), when each was made, its result and the terminal outcome
+/// its own log ends in, and what ends the hold. The line is written once, so it says all of it.
+fn exhausted_text(state: &WatchdogState, since_unix_ms: u64) -> Vec<(&'static str, String)> {
+    let starts = decide::budget_starts(state, since_unix_ms);
+    let ended = starts
+        .iter()
+        .zip(observe::start_terminals(state, since_unix_ms))
+        .map(|(start, terminal)| {
+            format!(
+                "{} {} ({})",
+                log::rfc3339_utc(start.at_unix_ms),
+                start.start_result.code,
+                terminal.map_or_else(
+                    || "no terminal outcome".to_owned(),
+                    |terminal| terminal.code().to_string()
+                )
+            )
+        })
+        .collect::<Vec<_>>();
+    vec![
+        ("starts", starts.len().to_string()),
+        ("ended", ended.join("; ")),
+        (
+            "next",
+            "the watchdog starts nothing more, however long it waits, until someone starts the \
+             Runtime (the Lab's up or restart, a logon script); read these starts' own logs, \
+             watchdog\\actingd-<ms>.log, first"
+                .to_owned(),
+        ),
+    ]
 }
 
 fn pids(processes: &[decide::RuntimeProcess]) -> String {
