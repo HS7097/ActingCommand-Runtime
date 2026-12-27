@@ -15,7 +15,7 @@
 //   by a package that books, through a chain and by one that reads the balance back (e2), and so is one
 //   that comes back meanwhile (e7); a drift takes the trust away and a match gives it back (e3); either
 //   switch turned off reads the key once (e4); a start proves again (e5); a price that rose is found at
-//   the last run its package allows, before the reserve is spent (e8). (An admission after the trust was
+//   the last run its package allows, and takes the trust away (e8). (An admission after the trust was
 //   taken back, e6: `gate_522_book_b4b4b_refusal`.)
 // - End to end, what marks no row though everything else holds: a head no reading matched, and a select
 //   step (n1); a package that booked on a row another read back (n2); a last run that changed nothing
@@ -1210,10 +1210,11 @@ fn book_b4b4b_e7_a_proved_pool_that_comes_back_is_spent_to_its_reserve() {
 // A package that books 30 up to five runs on a row, proved, and then each run takes 50, which its content
 // does not say. The fifth run is the last that goes on by the row: the key is read while the row stands,
 // 100 below what it holds, well before the reading expired. One drift, and the package is proved no more. From
-// there each run waits for its reading, and the instance stops at its reserve. (What it truly holds is
-// never below that: [`Account::looks`].)
+// there each run waits for its reading. That is what is kept: the key read at the row's last run, and the
+// trust gone with the drift. That the instance stays above its reserve all along ([`Account::looks`]) is of
+// the amounts chosen here: with less above it, five runs of 20 too much would go below.
 #[test]
-fn book_b4b4b_e8_a_price_that_rose_is_found_before_the_reserve_is_spent() {
+fn book_b4b4b_e8_a_price_that_rose_is_found_at_the_row_s_last_run() {
     let account = Account::new(Takes::UpToFive, &BOTH, 480);
     assert_eq!(account.goes(4), [READS, HEAD, READS]);
     assert_eq!(account.bench.proved(), 1);

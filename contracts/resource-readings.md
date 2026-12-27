@@ -915,13 +915,17 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   that said nothing would leave what there was before the run spent to be spent again; as the run's own
   it leaves the key not known until it is read. The ended row a run leaves on its own reading, so that no
   other run opens one there ("Opening a row" above), stays with `runs` 0, and an evaluation reads that
-  reading as it is. **It may be of before the run spent**: a step of a chain that reads the key on its way,
-  then takes some of it and ends on an outcome its booking does not list, or with turns that cannot be
-  counted, leaves the amount from before what it took, and no dispatch is counted against it (the head's
-  own came before that reading), whichever switch is on. The next round of the chain may be judged by it
-  once, and is told its turns, so the key is read after it. So a step that reads a key and books it lists
-  every outcome it may end on after it spent, or reads the key again after its last press. (A run that was
-  told its turns itself leaves the pool unread, as ever.)
+  reading as it is. **It may be of before the run spent**: a run that was not told its turns (a step of a
+  chain after its head, and just as much a task of its own that writes no reserve on the pool and is under
+  no line of it), that reads the key on its way, then takes some of it and ends on an outcome its booking
+  does not list, or with turns that cannot be counted, leaves the amount from before what it took. No
+  dispatch is counted against that reading, whichever switch is on, so what is dispatched next is judged by
+  it, once: until the key is read again. (A run that was told its turns itself leaves the pool unread, as
+  ever.) Two things keep a package out of it, and they are not alike:
+  - *to list every outcome it may end on after it spent* helps against an outcome not listed, and against
+    nothing else;
+  - *to read the key again after its last press* helps against both. Where its turns may be such that they
+    cannot be counted ("Counting" above) only this does: the row ends whatever outcomes are listed.
 
   A run that ends without a terminal (Workflow #522 BOOK-B4b-4a, since 0.12.198). The book is written
   beside the run's terminal ("Writes" below), so such a run would leave every row as it was, whatever it
@@ -1050,20 +1054,32 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
     booked yet leaves its key not known either: that run may be the step that takes it.
 
   *What it costs.* A package content has to be proved for each key by one reading, the one after its next
-  run, whenever nothing of it is proved: after a start, after its content changed, after a drift, and after
-  a row it was on that no reading was compared with ("Reconciliation" below, *Proved*). Where the row ended
-  too, as a start ends every one, the key is read once before that run as well: two readings before the
-  first row stands. Each key is read once whenever a catalog of another content is put in force; and every
-  `max_runs` runs, or as its reading expires, at the latest.
+  run, whenever nothing of it is proved: after a start, after its content changed, after a row it was on that
+  no reading was compared with, and after a match in a range too wide to prove it, which of a key that is
+  full again whenever it is read is every round ("Reconciliation" below, *Proved*). Where the row ended too,
+  as a start ends every one, the key is read once before that run as well: two readings before the first row
+  stands. After a drift it is the reading after its **second** run: no row opens on the reading that
+  drifted, so the first run books nothing and the reading after it is compared with nothing. Each key is
+  read once whenever a catalog of another content is put in force; and every `max_runs` runs, or as its
+  reading expires, at the latest.
+
+  *How far it can go wrong.* Between one reading of a key and the next that is compared with its row, the
+  instance can at worst have spent more than the row says by **`max_runs` times what one run takes more than
+  it declared** (a run of several turns: all of them). The gates hold the row to the reserve or the line,
+  not what there truly is: so the true amount can lie that much below it, where without the switch it is
+  what one run takes too much. Of a chain in which S steps book the same key (its head among them where it
+  books it too) it is `max_runs` − 1 + S runs: a chain is judged once, at its head, which may go on by a row
+  one run short of its last, and each of the S then runs. The step past the bound ends the row, so the next
+  reading is compared with nothing and only the row after it shows the error ("Reconciliation" below, *A row
+  no reading was compared with*).
 
   *What it does not see.* The declared amounts are the package's word, and these hold only by the next
   match, `max_runs` and the reading's expiry: a price the game changed (an event that doubles what a turn
-  takes, an update), since the package's content, by which it is proved, stays the same: up to `max_runs`
-  runs are booked at the old one before the reading that drifts, and what they took too much may lie below
-  a line; an amount declared too small, of a key that regenerates,
-  where all of it on a row is less than the smallest change there, which a match may not show
-  ("Reconciliation" below, *Proved*), so that each later turn leaves the row that much too high until the
-  key is read; a package that takes some of a key and declares nothing of it; a balance read back from a
+  takes, an update), since the package's content, by which it is proved, stays the same: the runs until the
+  next reading that is compared are booked at the old one (*How far it can go wrong*, above); an amount
+  declared too small, of a key that regenerates, where all of it on a row is less than the smallest change
+  there, which a match may not show ("Reconciliation" below, *Proved*), so that each later turn leaves the
+  row that much too high until the key is read; a package that takes some of a key and declares nothing of it; a balance read back from a
   page that had not refreshed; an operation booked per confirmation that ends the run on an ending page
   `on_outcomes` lists, which books 0 of it ("Not confirmed" above); how many at once a page remembers from
   the last time; an amount that differs by a value the package is given, a stage or an item chosen by a

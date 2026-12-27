@@ -3482,11 +3482,11 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b-4b"]
 
-# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Reconciliation", Proved, A row no reading was compared with): a price that rose since a package was proved is found by a reading compared with the row at the last run its max_runs allows, before the reserve is spent, and takes the proof back (e8, on a manual Runtime clock beside what the instance truly holds); what was proved of the packages on a row that stopped, or whose record something else replaced, before a reading was compared with it goes once another row takes its place (p5, and through the host n10), and so does what a match in a range as wide as its change would not have shown wrong (p6); each is proved again by the next reading that matches
+# Workflow #522 BOOK-B4b-4b (contracts/resource-readings.md, "Reconciliation", Proved, A row no reading was compared with): a price that rose since a package was proved: at the last run its max_runs allows the row stands for no more, the key is read and compared with it, and the drift takes the proof back (e8, on a manual Runtime clock beside what the instance truly holds, which stays above the reserve by the amounts chosen there, not by any rule); what was proved of the packages on a row that stopped, or whose record something else replaced, before a reading was compared with it goes once another row takes its place (p5, and through the host n10), and so does what a match in a range as wide as its change would not have shown wrong (p6); each is proved again by the next reading that matches
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e8_a_price_that_rose_is_found_before_the_reserve_is_spent",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_e8_a_price_that_rose_is_found_at_the_row_s_last_run",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p5_a_row_no_reading_was_compared_with_takes_its_proofs_along",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_n10_a_row_no_reading_was_compared_with_leaves_nothing_proved",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_b4b4a::gate_522_book_b4b4b::book_b4b4b_p6_a_match_that_would_not_show_a_wrong_price_takes_the_proof_back",
