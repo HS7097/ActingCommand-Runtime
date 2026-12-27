@@ -140,7 +140,7 @@ impl Device<'_> {
             .collect::<Vec<_>>();
         if let Some(first) = declared.first() {
             realtime_hand_over_served(root)
-                .map_err(|refusal| self.kept(first, refusal, NOTE_UNSERVED))?;
+                .map_err(|refusal| self.kept(first, refusal, NOTE_UNSERVED, None))?;
         }
         for alias in declared {
             let holder = issued_holder()?;
@@ -179,7 +179,8 @@ impl Device<'_> {
                 } else {
                     NOTE_KEPT
                 };
-                return Err(self.kept(alias, Refusal::runtime(&error), note));
+                let judged = handed.judged.remove(alias);
+                return Err(self.kept(alias, Refusal::runtime(&error), note, judged));
             }
             handed.warnings.push(cli_line::warning(&error.outcome()));
             if let Some(deadline) = shown.and_then(running_out_until) {
@@ -295,8 +296,9 @@ impl Device<'_> {
     /// stands and what may follow, `next` the ways on, each a command line's words (the shape of the
     /// rescue module's `next`): the mode switched to normal, after which a hand-back leaves the game's
     /// own pause as it is; where the declaration's package changed the takeover declared realtime
-    /// again; and the hand-back once more.
-    fn kept(&self, asked: &str, refusal: Refusal, note: &str) -> Refusal {
+    /// again; and the hand-back once more. `judged` is what the Runtime pressed before it failed,
+    /// where it said so: on the row of `asked`.
+    fn kept(&self, asked: &str, refusal: Refusal, note: &str, judged: Option<Value>) -> Refusal {
         let rows = self.members.iter().map(|member| {
             let alias = member.instance_alias();
             let mut row = match member.pause() {
@@ -305,6 +307,9 @@ impl Device<'_> {
             };
             if alias == asked {
                 row.insert("outcome".to_owned(), outcome_value(&refusal.outcome));
+                if let Some(judged) = &judged {
+                    row.insert(REALTIME.to_owned(), judged.clone());
+                }
             }
             Value::Object(row)
         });
@@ -380,10 +385,10 @@ impl Device<'_> {
 }
 
 /// Why nothing was released, for the caller to go on by (`note`).
-const NOTE_KEPT: &str = "nothing was released: the takeover still holds the device, and the game is \
-     left as it is. At the takeover's deadline the Runtime hands it over by itself. To end it sooner, \
-     hand back again once what the outcome names is over, or switch the takeover to normal first, \
-     which leaves the game's own pause as it is.";
+const NOTE_KEPT: &str = "nothing was released: the takeover still holds the device. The Runtime may \
+     have resumed the game before it failed: look before you press. At the takeover's deadline the \
+     Runtime hands it over by itself. To end it sooner, hand back again once what the outcome names \
+     is over, or switch the takeover to normal first, which leaves the game's own pause as it is.";
 const NOTE_PACKAGE_CHANGED: &str = "nothing was released: the takeover still holds the device. The \
      game's realtime declaration or its package changed since the takeover was declared realtime, so \
      the Runtime no longer judges its battle: declare it realtime again and hand back, or switch it to \

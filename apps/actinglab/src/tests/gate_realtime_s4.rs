@@ -41,16 +41,17 @@ use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     ArtifactKind, ArtifactProducer, ArtifactRedactionState, ConfigParameterSource, FactScalar,
     FactValue, InstancePauseStage, InstancePauseState, LabOperationFrame, OriginModule, OwnerEpoch,
-    ProjectedArtifactReference, RUNTIME_FACT_SCHEMA_VERSION, ReadonlyObservation, RealtimeAction,
-    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeEvidence, RealtimeFrame,
-    RealtimeJudgement, RealtimeLimit, RealtimeMode, RealtimePress, RealtimeSetView,
-    RealtimeShortfall, RealtimeVerdict, RecognitionVerdict, RetentionClass, RuntimeCaptureBackend,
-    RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeErrorProjection, RuntimeFactRecord,
-    RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeOperation, RuntimeReceipt,
-    RuntimeReceiptState, RuntimeRequest, RuntimeResult, RuntimeStateSource, SchedulingDrainSummary,
-    SchedulingPauseExpectation, SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope,
-    SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
-    TerminalEvent, config_instance_parameters_fact_key,
+    ProjectedArtifactReference, REALTIME_HOLDS_FACT_KEY, RUNTIME_FACT_SCHEMA_VERSION,
+    ReadonlyObservation, RealtimeAction, RealtimeControlAnswer, RealtimeDeclarationView,
+    RealtimeEvidence, RealtimeFrame, RealtimeJudgement, RealtimeLimit, RealtimeMode, RealtimePress,
+    RealtimeSetView, RealtimeShortfall, RealtimeVerdict, RecognitionVerdict, RetentionClass,
+    RuntimeCaptureBackend, RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeErrorProjection,
+    RuntimeFactRecord, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
+    RuntimeOperation, RuntimeReceipt, RuntimeReceiptState, RuntimeRequest, RuntimeResult,
+    RuntimeStateSource, SchedulingDrainSummary, SchedulingPauseExpectation, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope, SchedulingResumeCaptureCheck,
+    SchedulingResumeSelfCheck, SchedulingResumeTouchCheck, TerminalEvent,
+    config_instance_parameters_fact_key,
 };
 use actingcommand_lab_ops::core_ops::{self, Caller, Place};
 use actingcommand_lab_ops::events::CursorBinding;
@@ -64,43 +65,43 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 /// Two applications of one device.
-const A: &str = "neutral.a";
-const B: &str = "neutral.b";
-const GROUP: &str = "device.one";
+pub(super) const A: &str = "neutral.a";
+pub(super) const B: &str = "neutral.b";
+pub(super) const GROUP: &str = "device.one";
 /// A person's pause's reason, and the beginning of every takeover id.
-const PERSON: &str = "operator";
+pub(super) const PERSON: &str = "operator";
 const TAKEOVER_PREFIX: &str = "lab-takeover-";
 /// The Runtime's clock when it sampled the first status.
-const NOW: u64 = 1_700_000_000_000;
-const MINUTE: u64 = 60_000;
+pub(super) const NOW: u64 = 1_700_000_000_000;
+pub(super) const MINUTE: u64 = 60_000;
 /// The requests of every connection's handshake, and the others as the wire spells them.
 const HANDSHAKE: [&str; 2] = ["health", "bind_channel"];
-const STATUS: &str = "status";
-const FACTS: &str = "runtime_fact_snapshot";
-const PAUSE: &str = "pause_scheduling";
-const RESUME: &str = "resume_scheduling";
-const REALTIME: &str = "realtime_control";
+pub(super) const STATUS: &str = "status";
+pub(super) const FACTS: &str = "runtime_fact_snapshot";
+pub(super) const PAUSE: &str = "pause_scheduling";
+pub(super) const RESUME: &str = "resume_scheduling";
+pub(super) const REALTIME: &str = "realtime_control";
 /// The schema of a component interface declaration.
 const SCHEMA: &str = "actingcommand.component-interfaces.v1";
 /// The realtime declaration the Runtime answers: a neutral game, its one set and its pages.
 const GAME: &str = "neutral";
 const SERVER: &str = "test";
 const PACKAGE: &str = "neutral.test.realtime";
-const SET: &str = "field";
-const BATTLE_PAGE: &str = "battle_field";
-const PAUSED_PAGE: &str = "battle_paused";
+pub(super) const SET: &str = "field";
+pub(super) const BATTLE_PAGE: &str = "battle_field";
+pub(super) const PAUSED_PAGE: &str = "battle_paused";
 
 /// One application of the scripted Runtime: its alias, its registry id and the device group its
 /// configuration row names (none: no row).
 #[derive(Clone, Copy)]
-struct App {
+pub(super) struct App {
     alias: &'static str,
     id: InstanceId,
     group: Option<&'static str>,
 }
 
 impl App {
-    fn new(alias: &'static str, group: Option<&'static str>) -> Self {
+    pub(super) fn new(alias: &'static str, group: Option<&'static str>) -> Self {
         let id = *IdentifierIssuer::new()
             .expect("identifier issuer")
             .mint_instance_id()
@@ -118,7 +119,7 @@ impl App {
     }
 
     /// Its status, holding `pause` when given.
-    fn status(&self, pause: Option<InstancePauseState>) -> RuntimeInstanceStatus {
+    pub(super) fn status(&self, pause: Option<InstancePauseState>) -> RuntimeInstanceStatus {
         RuntimeInstanceStatus::new(self.alias, self.id, false, 0, false, false, false)
             .expect("instance status")
             .with_pause(pause)
@@ -126,17 +127,17 @@ impl App {
     }
 }
 
-fn reason(text: &str) -> SchedulingPauseReason {
+pub(super) fn reason(text: &str) -> SchedulingPauseReason {
     SchedulingPauseReason::new(text).expect("a pause reason")
 }
 
 /// The takeover id of the takeover whose deadline is `deadline`.
-fn id_of(deadline: u64) -> String {
+pub(super) fn id_of(deadline: u64) -> String {
     format!("{TAKEOVER_PREFIX}{deadline}")
 }
 
 /// A takeover's hold at `revision`, released, until `deadline`, under that deadline's takeover id.
-fn takeover_hold(revision: u64, deadline: u64) -> Option<InstancePauseState> {
+pub(super) fn takeover_hold(revision: u64, deadline: u64) -> Option<InstancePauseState> {
     Some(InstancePauseState {
         revision,
         pause_reason: reason(&id_of(deadline)),
@@ -149,7 +150,7 @@ fn takeover_hold(revision: u64, deadline: u64) -> Option<InstancePauseState> {
 }
 
 /// A person's pause at `revision`, which has no deadline.
-fn persons_pause(revision: u64) -> Option<InstancePauseState> {
+pub(super) fn persons_pause(revision: u64) -> Option<InstancePauseState> {
     Some(InstancePauseState {
         revision,
         pause_reason: reason(PERSON),
@@ -162,7 +163,7 @@ fn persons_pause(revision: u64) -> Option<InstancePauseState> {
 }
 
 /// The answer to a `Status`: `instances` in `owner_epoch`, sampled by the Runtime's clock at `at`.
-fn status_at(
+pub(super) fn status_at(
     owner_epoch: OwnerEpoch,
     at: u64,
     instances: Vec<RuntimeInstanceStatus>,
@@ -185,14 +186,22 @@ fn status_at(
 /// The answer to a read of the Runtime's facts: for each of `apps` its own
 /// `config.parameters.instance.<instance id>`, holding its device group row when it names one,
 /// by prefix or whole as asked.
-fn configuration(
+pub(super) fn configuration(
     apps: Vec<App>,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+    configuration_and_holds(apps, Vec::new())
+}
+
+/// [`configuration`], and after it, when there are any, the rows `holds` of `host.realtime_holds`.
+pub(super) fn configuration_and_holds(
+    apps: Vec<App>,
+    holds: Vec<BTreeMap<String, FactScalar>>,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         let RuntimeOperation::RuntimeFactSnapshot { key_prefixes } = request.operation() else {
             panic!("a read of the Runtime's facts: {:?}", request.operation());
         };
-        let records = apps
+        let mut records = apps
             .iter()
             .map(|app| {
                 let rows = app
@@ -228,6 +237,16 @@ fn configuration(
                 }
             })
             .collect::<Vec<_>>();
+        if !holds.is_empty() {
+            records.push(RuntimeFactRecord {
+                scope: RuntimeFactScope::Runtime,
+                key: REALTIME_HOLDS_FACT_KEY.to_owned(),
+                value: FactValue::RecordList(holds),
+                observed_at_unix_ms: 1,
+                source: OriginModule::Runtime,
+                ttl_ms: None,
+            });
+        }
         let total = u32::try_from(records.len()).expect("a few records");
         let snapshot = RuntimeFactSnapshot {
             schema_version: RUNTIME_FACT_SCHEMA_VERSION.to_owned(),
@@ -250,7 +269,9 @@ fn configuration(
 }
 
 /// The answer to a tool's hold: held at `revision`, nothing drained, quiet.
-fn paused_at(revision: u64) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+pub(super) fn paused_at(
+    revision: u64,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         let RuntimeOperation::PauseScheduling { scope, .. } = request.operation() else {
             panic!("a pause: {:?}", request.operation());
@@ -270,7 +291,7 @@ fn paused_at(revision: u64) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + 
 }
 
 /// The answer to a resume: resumed, its self-check passed.
-fn resumed(request: &RuntimeRequest) -> ScriptedAnswer {
+pub(super) fn resumed(request: &RuntimeRequest) -> ScriptedAnswer {
     let RuntimeOperation::ResumeScheduling { scope, .. } = request.operation() else {
         panic!("a resume: {:?}", request.operation());
     };
@@ -302,7 +323,9 @@ fn resumed(request: &RuntimeRequest) -> ScriptedAnswer {
 /// The Runtime's refusal of a request with its own `code` (Denied, `invalid_request`), no answer
 /// on the receipt. The code is relayed by its spelling, as the Runtime's receipt carries it: its
 /// values are the Runtime's to give, and none is made up here.
-fn denied(code: &'static str) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
+pub(super) fn denied(
+    code: &'static str,
+) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
         ScriptedAnswer::failed(
             request,
@@ -314,7 +337,7 @@ fn denied(code: &'static str) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer 
 }
 
 /// One frame a judgement read, captured `at_ms` after it began and showing `pages`.
-fn frame(pages: &[&str], at_ms: u64) -> RealtimeFrame {
+pub(super) fn frame(pages: &[&str], at_ms: u64) -> RealtimeFrame {
     let ids = IdentifierIssuer::new().expect("identifier issuer");
     let artifact_id = *ids.mint_artifact_id().expect("artifact id").transport();
     let artifact_text = serde_json::to_value(artifact_id)
@@ -363,7 +386,7 @@ fn frame(pages: &[&str], at_ms: u64) -> RealtimeFrame {
 }
 
 /// A judgement that found the battle paused already: nothing pressed.
-fn already_paused() -> RealtimeJudgement {
+pub(super) fn already_paused() -> RealtimeJudgement {
     RealtimeJudgement {
         press: RealtimePress::Pause,
         verdict: Some(RealtimeVerdict::AlreadyPaused),
@@ -411,7 +434,7 @@ fn not_pressed() -> RealtimeJudgement {
 }
 
 /// The Runtime's answer to a realtime declaration of `alias` judged as `judgement`.
-fn realtime_answer(alias: &str, judgement: RealtimeJudgement) -> RealtimeControlAnswer {
+pub(super) fn realtime_answer(alias: &str, judgement: RealtimeJudgement) -> RealtimeControlAnswer {
     RealtimeControlAnswer {
         instance_alias: alias.to_owned(),
         mode: RealtimeMode::Realtime,
@@ -434,7 +457,7 @@ fn realtime_answer(alias: &str, judgement: RealtimeJudgement) -> RealtimeControl
 }
 
 /// The Runtime's answer to a normal declaration of `alias`.
-fn normal_answer(alias: &str) -> RealtimeControlAnswer {
+pub(super) fn normal_answer(alias: &str) -> RealtimeControlAnswer {
     RealtimeControlAnswer {
         instance_alias: alias.to_owned(),
         mode: RealtimeMode::Normal,
@@ -448,7 +471,7 @@ fn normal_answer(alias: &str) -> RealtimeControlAnswer {
 }
 
 /// A completed `RealtimeControl` answered `answer`.
-fn realtime_completed(
+pub(super) fn realtime_completed(
     answer: RealtimeControlAnswer,
 ) -> impl FnOnce(&RuntimeRequest) -> ScriptedAnswer + Send + 'static {
     move |request| {
@@ -487,7 +510,7 @@ fn realtime_fell_short(
 
 /// A program root below `base` whose `runtime\BUILD-MANIFEST.json` is `manifest` (none when
 /// `None`).
-fn program_root(base: &Path, name: &str, manifest: Option<&[u8]>) -> PathBuf {
+pub(super) fn program_root(base: &Path, name: &str, manifest: Option<&[u8]>) -> PathBuf {
     let root = base.join(name);
     fs::create_dir_all(root.join("runtime")).expect("the runtime folder");
     if let Some(bytes) = manifest {
@@ -497,7 +520,7 @@ fn program_root(base: &Path, name: &str, manifest: Option<&[u8]>) -> PathBuf {
 }
 
 /// A manifest that declares `runtime-client` [18, `max`].
-fn declaring(max: u64) -> Vec<u8> {
+pub(super) fn declaring(max: u64) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "interfaces": {
             "schema_version": SCHEMA,
@@ -508,7 +531,7 @@ fn declaring(max: u64) -> Vec<u8> {
 }
 
 /// A temporary state root the CLI module's code reaches, and the guard of its variable.
-fn state_root() -> (TempDir, PathBuf, RuntimeStateEnvGuard) {
+pub(super) fn state_root() -> (TempDir, PathBuf, RuntimeStateEnvGuard) {
     let temp = TempDir::new().expect("tempdir");
     let state = temp.path().join("state");
     fs::create_dir_all(&state).expect("the state root");
@@ -545,7 +568,7 @@ fn served_from(
 }
 
 /// The line the command line `line_words` answers from `root` and `state`, and its exit code.
-fn answered_from(root: Option<&Path>, state: &Path, line_words: &[&str]) -> (u8, Value) {
+pub(super) fn answered_from(root: Option<&Path>, state: &Path, line_words: &[&str]) -> (u8, Value) {
     let table = cli_module::table().expect("the operation table");
     let line = line_words
         .iter()
@@ -566,7 +589,7 @@ fn row(name: &str) -> &'static Operation {
 }
 
 /// The operation of each request a connection received, as the wire spells it.
-fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
+pub(super) fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
     record
         .requests
         .iter()
@@ -580,7 +603,7 @@ fn operations(record: &ScriptedConnectionRecord) -> Vec<String> {
 }
 
 /// The handshake, then `then`.
-fn wire(then: &[&str]) -> Vec<String> {
+pub(super) fn wire(then: &[&str]) -> Vec<String> {
     HANDSHAKE
         .iter()
         .chain(then)
@@ -590,7 +613,9 @@ fn wire(then: &[&str]) -> Vec<String> {
 
 /// Every `RealtimeControl` a connection received: its application, its hold's reason and its
 /// action.
-fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, RealtimeAction)> {
+pub(super) fn realtime_asked(
+    record: &ScriptedConnectionRecord,
+) -> Vec<(String, String, RealtimeAction)> {
     record
         .requests
         .iter()
@@ -611,7 +636,7 @@ fn realtime_asked(record: &ScriptedConnectionRecord) -> Vec<(String, String, Rea
 }
 
 /// A declaration of `mode` of `alias` under the takeover whose deadline is `deadline`.
-fn declaration_of(
+pub(super) fn declaration_of(
     alias: &str,
     deadline: u64,
     mode: RealtimeMode,
@@ -624,7 +649,7 @@ fn declaration_of(
 }
 
 /// Every resume a connection asked for: its application and the pause it expected.
-fn resumes_asked(
+pub(super) fn resumes_asked(
     record: &ScriptedConnectionRecord,
 ) -> Vec<(SchedulingPauseScope, Option<SchedulingPauseExpectation>)> {
     record
@@ -640,7 +665,7 @@ fn resumes_asked(
 }
 
 /// The resume of `alias` expecting the pause at `revision` in `owner_epoch`.
-fn resume_of(
+pub(super) fn resume_of(
     alias: &str,
     owner_epoch: OwnerEpoch,
     revision: u64,
@@ -657,7 +682,7 @@ fn resume_of(
 }
 
 /// A takeover's row in the answer: held now, at `revision`, until `deadline`.
-fn held(alias: &str, revision: u64, deadline: u64) -> Value {
+pub(super) fn held(alias: &str, revision: u64, deadline: u64) -> Value {
     json!({"alias": alias, "hold": "taken", "revision": revision, "expires_at_unix_ms": deadline})
 }
 
@@ -673,7 +698,7 @@ fn realtime_member(judgement: Value) -> Value {
 }
 
 /// The members of a line, in its order.
-fn members_of(line: &Value) -> Vec<String> {
+pub(super) fn members_of(line: &Value) -> Vec<String> {
     line.as_object()
         .expect("a line is an object")
         .keys()

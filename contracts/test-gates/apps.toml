@@ -4386,3 +4386,23 @@ tests = [
     "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_resume_first::resume_first_m1_the_four_presses_take_resume_first_and_run_ms",
 ]
 incident = ["REALTIME-RESUME-FIRST"]
+
+# The hand-back of a realtime takeover (since 0.12.197; the owner's direction that an application handed back while its battle still runs is resumed and marked as being operated; the coordinator's rulings of 12-28 on it; contracts/lab-two-entries.md section 9.3, "Taking an application over"): on the runtime client's scripted Runtime, from a made-up install root whose manifest declares runtime-client 44, handback sends the application declared realtime, after one status read and the one read of the facts, one hand_over under the takeover id: with the battle resumed or running every member the Runtime's pause holds answers running_out beside run_out as the Runtime gave it, nothing released (a); with no battle on, or answered normal, every hold is released by the owner epoch and the revision the status shows (b); the application declared realtime is asked, alone, before any hold of the device is released, the one named being another (c); the Runtime's three warnings come with their causes, watched false too (d); a failure without an answer and a connection that ended before the receipt are read from the application's pause on a connection of its own: takeover.running_out is handed over, run_out without watched and the failure a warning, nothing sent again (e), the takeover's hold fails the row, every hold kept, note and next saying the way on (f); refused package_changed, next declares it realtime again or switches it to normal, and hands back (g); a takeover without a realtime application sends the requests it always sent and answers byte for byte as before, from a Runtime of 34 too (h); a Runtime of 43 is not asked, and an unread status after a failure is result_unknown (i); an application whose place a person's pause took is already_gone, the refusal a warning, the other released (j); takeover of a device under takeover.running_out holds each member, normal and realtime, its row naming the pause replaced (k), and undone keeps that hold (l); ac_handback answers these members in structuredContent, and the instructions and the manual name run_out (m1)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_a_a_battle_still_on_runs_out_and_no_hold_is_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_b_with_no_battle_on_every_hold_is_released_by_its_revision",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_c_the_application_declared_realtime_is_asked_before_any_other_is_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_d_the_runtimes_warnings_come_as_it_gave_them",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_e_a_hand_over_without_an_answer_is_read_from_the_pause",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_f_a_failure_that_left_the_takeovers_hold_keeps_the_takeover",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_g_a_changed_package_names_the_two_ways_on",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_h_a_normal_takeovers_is_as_before_byte_for_byte",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_i_an_old_runtime_is_not_asked_and_an_unread_status_says_so",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_j_an_application_no_longer_held_is_gone_and_the_others_are_released",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_k_a_takeover_takes_the_place_of_a_pause_a_battle_runs_out_under",
+    "actingcommand-actinglab::bin:actinglab::tests::gate_realtime_hand_back::hand_back_l_an_undone_takeover_keeps_the_hold_over_a_battle_that_may_run",
+    "actingcommand-actinglab-mcp::bin:actinglab-mcp::gate_realtime_hand_back::hand_back_m1_ac_handback_answers_what_runs_out_and_the_ways_on",
+]
+incident = ["Realtime hand-over"]

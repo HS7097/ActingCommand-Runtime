@@ -1470,7 +1470,11 @@ restore` ([lab-operations.json](lab-operations.json)).
     <id>`; absent for another tool's hold, which ends at its deadline), then `config_replace`, the
     command again. The same two are named when the Runtime refuses the apply because the takeover is
     realtime (`instance_not_quiet` with `hold_reason`: `execution`, `display_layout` or
-    `display_safe_area` changed), the file put back. **Every other answer**, an instance
+    `display_safe_area` changed), the file put back. Where that hold is `takeover.running_out`
+    ([scheduling-pause.md](scheduling-pause.md), "A battle that runs out") the takeover was handed
+    back already and there is none to hand back: `next` names `config_replace` alone, for once the
+    battle is over or its deadline came, or sooner after a person resumed the application's
+    scheduling. **Every other answer**, an instance
     added or removed so, `external_runners` (which the rows of "Changing one external runner" change
     without one), no change, a refusal and no answer among them, takes the path with a restart as
     "The Lab's rescue module" says it; the step `dry_run` carries the Runtime's answer, or its

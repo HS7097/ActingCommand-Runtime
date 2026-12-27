@@ -38,13 +38,14 @@
 //!   is held as a free member is, the Runtime putting the takeover's hold in that pause's place, and
 //!   its row says so (`replaced`). The Runtime looks at that battle no longer. An undo keeps such a
 //!   member's hold (`kept`): released, it would be given a task while its battle may still run.
-//! - **Hand back** ([`hand_back`], its own module): for each member, only a pause with exactly the
-//!   takeover id and exactly its deadline is resumed, by the pause the status shows then (that owner
-//!   epoch, that revision); a member that shows none, or another pause, is `already_gone`, which is no
-//!   failure. A resume the Runtime denies is read again: a member that shows the takeover's pause no
-//!   more (it ended, or another hand changed it, after the read) is `already_gone` too; one that still
-//!   shows it fails the row. Nothing goes back to a home page. Since 0.12.197 an application declared
-//!   realtime is handed over first (`RealtimeControl` `hand_over`).
+//! - **Hand back** ([`hand_back()`], in a module of its own): for each member, only a pause with
+//!   exactly the takeover id and exactly its deadline is resumed, by the pause the status shows then
+//!   (that owner epoch, that revision); a member that shows none, or another pause, is
+//!   `already_gone`, which is no failure. A resume the Runtime denies is read again: a member that
+//!   shows the takeover's pause no more (it ended, or another hand changed it, after the read) is
+//!   `already_gone` too; one that still shows it fails the row. Nothing goes back to a home page.
+//!   Since 0.12.197 an application declared realtime is handed over first (`RealtimeControl`
+//!   `hand_over`).
 //!
 //! Realtime S4 (since 0.12.182; the owner's direction that a takeover is normal or realtime, the
 //! agent declaring which; the coordinator's rulings of 12-20): a takeover's mode.
