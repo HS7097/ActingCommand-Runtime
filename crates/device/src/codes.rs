@@ -746,6 +746,9 @@ actingcommand_contract::outcome_locations! {
         /// Workflow #515 T3: an Android handset's `am start` of the launcher activity reported an
         /// error on its output.
         AdbLaunchActivityStart => "adb_launch_activity_start",
+        /// Workflow #515 S2d: the whole of what one capture of an Android handset's stream of
+        /// frames through ACIPB waits for, over every stream it started.
+        CaptureAcipbStreamCaptureWait => "capture_acipb_stream_capture_wait",
         /// Workflow #515 S2c: an Android handset's stream of frames through ACIPB: ending its adb.
         CaptureAcipbStreamClose => "capture_acipb_stream_close",
         /// Workflow #515 S2c: the wait for a stream's first frame.

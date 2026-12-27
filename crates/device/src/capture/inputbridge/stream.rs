@@ -2,8 +2,8 @@
 
 //! Workflow #515 S2c (since 0.12.193; the coordinator's rulings of 12-20 on the kept session, 4 to
 //! 6 and 11, and of 12-26 on the stream of frames): an Android handset's frames as one stream
-//! instead of one command each ([`AcipbFrameStream`]). Wired into no backend yet: the capture
-//! `acipb` still takes each frame by its own command.
+//! instead of one command each ([`AcipbFrameStream`]). Workflow #515 S2d (since 0.12.195): it is the
+//! capture `acipb` ([`super::acipb::acipb_capture_backend`]), and there is no other way to a frame.
 //!
 //! - **One adb child** runs the module's stream ([`InputBridgeCommand::Stream`]) from the first
 //!   capture on. Three threads serve it, each ending with it: one reads its output and keeps the
@@ -20,7 +20,14 @@
 //!   [`STREAM_FRAME_MAX_AGE`] before the capture was asked. A frame that is none of that is waited
 //!   out; when none comes the capture fails `capture_frame_stale`. The Runtime numbers the frames
 //!   itself, over every stream of the process, so a number a caller holds stays a number below
-//!   the ones to come.
+//!   the ones to come. How many frames a second the phone gives is nowhere counted on: a phone
+//!   that encodes fewer than were asked for is waited for longer, which is no failure.
+//! - **How long a capture takes** (S2d; the coordinator's ruling of 12-27): at most
+//!   [`INPUTBRIDGE_STREAM_CAPTURE_WAIT_MS`], whatever its streams met. Each wait below has a time of
+//!   its own, and one after the other they would add up to half a minute, in which nothing else is
+//!   done on the instance. At that limit the capture fails `capture_frame_stale` too, at a step of
+//!   its own, with the report of the stream it started again. The ending of a stream it had to end
+//!   is not cut short by it (3 s at most), as an end not waited for could not be confirmed.
 //! - **How a stream ends** ([`InputBridgeStreamEnd`]). Nobody asked for a frame for ten seconds; it
 //!   gave all its frames; or it broke: its output ended before that, a header is none (the place
 //!   in the stream is lost), three pictures in a row cannot be used, or no whole frame came in
@@ -33,7 +40,7 @@
 //!   the capture's failure (`not_ended`) and the close's, for the Runtime's fence, and no other
 //!   stream is started after it. A stream dropped without its close is ended too.
 
-use super::acipb::{AcipbCaptureBackend, acipb_error, acipb_frame_geometry};
+use super::acipb::{acipb_error, acipb_frame_error, acipb_frame_geometry};
 use super::clock::InputBridgePhoneClock;
 use super::command::{INPUTBRIDGE_STREAM_FRAMES, InputBridgeCommand};
 use super::frame::{
@@ -42,17 +49,17 @@ use super::frame::{
 };
 use super::run::unconfirmed_readers;
 use super::{
-    INPUTBRIDGE_BACKEND, INPUTBRIDGE_CLOSE_WAIT_MS, INPUTBRIDGE_END_WAIT,
-    INPUTBRIDGE_FRAME_WAIT_MS, InputBridgeProcess, InputBridgeSource,
+    INPUTBRIDGE_BACKEND, INPUTBRIDGE_CLOSE_WAIT_MS, INPUTBRIDGE_END_WAIT, InputBridgeProcess,
+    InputBridgeSource,
 };
 use crate::codes::DeviceStage;
 use crate::{
     AcipbFailure, AcipbFrameSizes, AcipbProblem, BackendOpenObservation, CaptureBackend,
     CaptureBackendName, CaptureExtent, CaptureFloor, CaptureGeometry, CaptureGeometryObservation,
     CaptureGeometryUnknownReason, DeviceCloseAuthority, DeviceError, DeviceErrorCategory,
-    DeviceResourceCloseOutcome, DeviceResourceClosePhase, DeviceResourceKind,
-    DeviceResourceQuiescence, DeviceResult, Frame, FrameStreamStamp, STREAM_FRAME_MAX_AGE,
-    StreamCaptureCode,
+    DeviceErrorSensitivity, DeviceResourceCloseOutcome, DeviceResourceClosePhase,
+    DeviceResourceKind, DeviceResourceQuiescence, DeviceResult, Frame, FrameStreamStamp,
+    STREAM_FRAME_MAX_AGE, StreamCaptureCode,
 };
 use actingcommand_contract::{
     ACIPB_BACKEND, BackendObservationStatus, BackendOpenEntry, BackendOpenReport,
@@ -67,6 +74,8 @@ use std::time::{Duration, Instant};
 
 /// How often the watch looks at its stream.
 pub const INPUTBRIDGE_STREAM_LOOK_MS: u64 = 100;
+/// How long a stream's first whole frame may take, from the start of its adb.
+pub const INPUTBRIDGE_STREAM_FIRST_FRAME_MS: u64 = 10_000;
 /// How long a stream that gives frames may go without a whole one before it counts as stuck.
 pub const INPUTBRIDGE_STREAM_STUCK_MS: u64 = 3_000;
 /// How long a stream nobody asks a frame of goes on: starting another costs what a frame by its
@@ -79,6 +88,10 @@ pub const INPUTBRIDGE_STREAM_BAD_PICTURES: u32 = 3;
 pub const INPUTBRIDGE_STREAM_MARGIN_MS: u64 = 50;
 /// How long a capture waits, on a stream that gives frames, for one new enough.
 pub const INPUTBRIDGE_STREAM_FRESH_WAIT_MS: u64 = 5_000;
+/// Workflow #515 S2d: how long one capture may take, whatever its streams met: long enough for a
+/// stream that got stuck ([`INPUTBRIDGE_STREAM_STUCK_MS`]), its ending (about 1 s) and the first
+/// frame of the one started after it ([`INPUTBRIDGE_STREAM_FIRST_FRAME_MS`]).
+pub const INPUTBRIDGE_STREAM_CAPTURE_WAIT_MS: u64 = 14_000;
 /// The break within [`INPUTBRIDGE_STREAM_BREAKS_WITHIN_MS`] that is a capture's failure, whatever
 /// starting again would give.
 pub const INPUTBRIDGE_STREAM_BREAKS: usize = 3;
@@ -110,6 +123,8 @@ pub struct InputBridgeStreamBounds {
     pub max_age: Duration,
     /// For a frame new enough, on a stream that gives frames.
     pub fresh_wait: Duration,
+    /// For one capture, over every stream it waits on.
+    pub capture_wait: Duration,
     pub breaks: usize,
     pub breaks_within: Duration,
     /// How long a capture or a close waits for the stream it ended to be over.
@@ -121,7 +136,7 @@ impl InputBridgeStreamBounds {
     pub const fn runtime() -> Self {
         Self {
             look: Duration::from_millis(INPUTBRIDGE_STREAM_LOOK_MS),
-            first_frame: Duration::from_millis(INPUTBRIDGE_FRAME_WAIT_MS),
+            first_frame: Duration::from_millis(INPUTBRIDGE_STREAM_FIRST_FRAME_MS),
             next_frame: Duration::from_millis(INPUTBRIDGE_STREAM_STUCK_MS),
             idle: Duration::from_millis(INPUTBRIDGE_STREAM_IDLE_MS),
             frames: INPUTBRIDGE_STREAM_FRAMES,
@@ -129,6 +144,7 @@ impl InputBridgeStreamBounds {
             margin: Duration::from_millis(INPUTBRIDGE_STREAM_MARGIN_MS),
             max_age: STREAM_FRAME_MAX_AGE,
             fresh_wait: Duration::from_millis(INPUTBRIDGE_STREAM_FRESH_WAIT_MS),
+            capture_wait: Duration::from_millis(INPUTBRIDGE_STREAM_CAPTURE_WAIT_MS),
             breaks: INPUTBRIDGE_STREAM_BREAKS,
             breaks_within: Duration::from_millis(INPUTBRIDGE_STREAM_BREAKS_WITHIN_MS),
             over_wait: Duration::from_millis(INPUTBRIDGE_CLOSE_WAIT_MS),
@@ -632,6 +648,8 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
 struct Wanted {
     /// When it was asked.
     called: Instant,
+    /// Until when it waits, whatever its streams meet.
+    until: Instant,
     /// The floor's: when the last input completed, and the number of the frame given last.
     after: Option<Instant>,
     after_sequence: Option<u64>,
@@ -643,6 +661,8 @@ enum Missed {
     Ended(InputBridgeStreamEnd),
     /// It gives frames, and none new enough came in time.
     Stale,
+    /// The capture's own time passed, on this stream or on this one and the one before it.
+    OutOfTime,
 }
 
 /// Workflow #515 S2c: an Android handset's frames through one stream of its InputBridge module, a
@@ -725,7 +745,7 @@ impl AcipbFrameStream {
             };
             let mut failure = AcipbFailure::of(problem, self.label.as_str());
             failure.sizes = sizes;
-            AcipbCaptureBackend::frame_error(failure)
+            acipb_frame_error(failure)
         };
         match end {
             InputBridgeStreamEnd::NoFirstFrame => {
@@ -746,18 +766,39 @@ impl AcipbFrameStream {
         }
     }
 
-    /// The failure of a capture whose stream gives frames, none of them new enough.
-    fn stale(&self) -> DeviceError {
+    /// The failure of a capture that got no frame new enough within `waited`, its wait at `stage`.
+    /// No [`AcipbProblem`] says that, so what the failure's record keeps of it is where it arose,
+    /// for which the record needs the backend and the operation too, and this text (S2d).
+    fn no_fresh_frame(waited: Duration, stage: DeviceStage) -> DeviceError {
         let code = StreamCaptureCode::CaptureFrameStale;
         DeviceError::transient(format!(
             "{}: the stream gave no frame taken late enough within {} ms",
             code.as_str(),
-            self.bounds.fresh_wait.as_millis()
+            waited.as_millis()
         ))
         .with_stream_capture_code(code)
-        .with_diagnostic(
-            DeviceErrorCategory::Response,
-            DeviceStage::CaptureAcipbStreamFreshWait.location(),
+        .with_diagnostic(DeviceErrorCategory::Response, stage.location())
+        .with_diagnostic_context(
+            ACIPB_BACKEND,
+            DeviceStage::CaptureAcipbStreamRead.location(),
+            DeviceErrorSensitivity::Internal,
+        )
+    }
+
+    /// The failure of a capture whose stream gives frames, none of them new enough.
+    fn stale(&self) -> DeviceError {
+        Self::no_fresh_frame(
+            self.bounds.fresh_wait,
+            DeviceStage::CaptureAcipbStreamFreshWait,
+        )
+    }
+
+    /// Workflow #515 S2d: the failure of a capture whose own time passed, over every stream it
+    /// waited on, before one of them gave a frame new enough.
+    fn out_of_time(&self) -> DeviceError {
+        Self::no_fresh_frame(
+            self.bounds.capture_wait,
+            DeviceStage::CaptureAcipbStreamCaptureWait,
         )
     }
 
@@ -937,7 +978,8 @@ impl AcipbFrameStream {
 
     /// Waits on the stream of `slot` for a frame `wanted` takes. A frame it holds is taken whether
     /// or not the stream has ended since. While it gave no frame yet, how long to wait is the
-    /// watch's to say; past that time and the watch's own it is taken for one that gives none.
+    /// watch's to say; past that time and the watch's own it is taken for one that gives none. The
+    /// capture's own time (S2d) ends every wait.
     fn wait_for(&self, slot: &InputBridgeStreamSlot, wanted: &Wanted) -> Result<Frame, Missed> {
         loop {
             let now = self.source.clock.now();
@@ -964,6 +1006,11 @@ impl AcipbFrameStream {
                     slot.launched_at + self.bounds.first_frame + self.bounds.over_wait,
                     Missed::Ended(InputBridgeStreamEnd::NoFirstFrame),
                 ),
+            };
+            let (until, missed) = if wanted.until < until {
+                (wanted.until, Missed::OutOfTime)
+            } else {
+                (until, missed)
             };
             if now >= until {
                 return Err(missed);
@@ -1021,6 +1068,7 @@ impl AcipbFrameStream {
             let end = match waited {
                 Ok(frame) => return Ok(frame),
                 Err(Missed::Stale) => return Err(self.stale()),
+                Err(Missed::OutOfTime) => return Err(self.out_of_time()),
                 Err(Missed::Ended(end)) => end,
             };
             self.stop();
@@ -1032,6 +1080,10 @@ impl AcipbFrameStream {
                     return Err(self.broken(end));
                 }
                 broke = true;
+            }
+            // No time is left for another stream to give anything.
+            if self.source.clock.now() >= wanted.until {
+                return Err(self.out_of_time());
             }
             before = Some(end);
         }
@@ -1072,8 +1124,8 @@ impl CaptureBackend for AcipbFrameStream {
     }
 
     /// A frame that meets `floor`, or none: `capture_frame_stale` when the stream gives frames and
-    /// none is new enough. The streams started again for it are reported on the frame, or on the
-    /// failure.
+    /// none is new enough, and when the capture's own time passed. The streams started again for it
+    /// are reported on the frame, or on the failure.
     fn capture_fresh(&mut self, floor: Option<CaptureFloor>) -> DeviceResult<Frame> {
         if self.unconfirmed.is_some() {
             return Err(self.not_ended());
@@ -1081,8 +1133,10 @@ impl CaptureBackend for AcipbFrameStream {
         if self.close_result.is_some() {
             return Err(self.broken(InputBridgeStreamEnd::Stopped));
         }
+        let called = self.source.clock.now();
         let wanted = Wanted {
-            called: self.source.clock.now(),
+            called,
+            until: called + self.bounds.capture_wait,
             after: floor.and_then(|floor| floor.after),
             after_sequence: floor.and_then(|floor| floor.after_sequence),
         };

@@ -2,19 +2,19 @@
 
 //! The closed command set (the coordinator's rulings of 12-06, 2): the only commands the Runtime
 //! sends an Android handset's InputBridge module. Each is one adb child: `adb -s <serial> shell -T
-//! '<command>; echo ac_inputbridge_rc=$?'`, or, for the frame, `adb -s <serial> exec-out
+//! '<command>; echo ac_inputbridge_rc=$?'`, or, for the frames, `adb -s <serial> exec-out
 //! '<command> 2>/dev/null'` with its arguments fixed. No other InputBridge command line can be
 //! built: the runner and the session take a command of this set and nothing else.
 //!
 //! Workflow #515 ACIPB-T4: `exec-out` gives the command's standard error on the same output as its
-//! standard output (a driver's line before the frame, the module's summary after it), so the frame's
-//! command is one string whose redirection the phone's shell carries out: what comes back is the
-//! command's standard output alone.
+//! standard output (a driver's line before the frames, the module's summary after them), so the
+//! frames' command is one string whose redirection the phone's shell carries out: what comes back is
+//! the command's standard output alone.
 //!
-//! Workflow #515 S2c (the coordinator's rulings of 12-20 on the kept session, 4): the seventh
-//! command is the frame's without its one frame: a stream of them, five a second, that ends by
-//! itself after its count, so that whatever happens to the Runtime or its adb none is left running
-//! on the phone for long. It goes the frame's way, its standard error dropped on the phone.
+//! Workflow #515 S2c (the coordinator's rulings of 12-20 on the kept session, 4): the frames'
+//! command is a stream of them, five a second at most, that ends by itself after its count, so that
+//! whatever happens to the Runtime or its adb none is left running on the phone for long. Workflow
+//! #515 S2d: it is the one command for frames; the command for a single frame is gone.
 //!
 //! Never sent: a change of the policy, adb-root other than its status, the root wrapper, `touch
 //! reset-quarantine`, `touch release` (it lifts every software contact, another party's too),
@@ -28,7 +28,7 @@ use crate::DeviceSerial;
 /// status, echoed after it and read back from the output, so that it never depends on adb passing
 /// it on (the foreground query's own marker is the precedent).
 pub const INPUTBRIDGE_EXIT_MARKER: &str = "ac_inputbridge_rc=";
-/// Workflow #515 ACIPB-T4: what follows the frame's command in its one string: the phone's shell
+/// Workflow #515 ACIPB-T4: what follows the frames' command in its one string: the phone's shell
 /// drops its standard error.
 pub const INPUTBRIDGE_DROP_ERRORS: &str = "2>/dev/null";
 
@@ -43,10 +43,12 @@ pub enum InputBridgeWay {
 }
 
 /// Workflow #515 S2c: how many frames a stream gives before it ends by itself, as its command says:
-/// some ten minutes of them. A constant of this build.
+/// ten minutes of them at five a second, longer on a phone that encodes fewer. A constant of this
+/// build.
 pub const INPUTBRIDGE_STREAM_FRAMES: u64 = 3_000;
 
-/// The seven commands of the closed set (six before Workflow #515 S2c).
+/// The six commands of the closed set (Workflow #515 S2d: the stream of frames in the place of the
+/// one frame).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeCommand {
     /// `/system/bin/inputbridge`: the JSONL session, one request line and one answer line at a
@@ -60,9 +62,6 @@ pub enum InputBridgeCommand {
     TouchStatus,
     /// `/system/bin/inputbridge-ctl display-stream --status`.
     DisplayStatus,
-    /// `/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png`: one frame,
-    /// its standard error dropped on the phone.
-    OneFrame,
     /// Workflow #515 S2c: `/system/bin/inputbridge-ctl display-stream --stream --frames 3000 --fps 5
     /// --format <format>`: a stream of frames, its standard error dropped on the phone.
     Stream { format: InputBridgeFrameFormat },
@@ -70,13 +69,12 @@ pub enum InputBridgeCommand {
 
 impl InputBridgeCommand {
     /// Every command of the set, in declaration order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Session,
         Self::PolicyStatus,
         Self::AdbRootStatus,
         Self::TouchStatus,
         Self::DisplayStatus,
-        Self::OneFrame,
         Self::Stream {
             format: InputBridgeFrameFormat::Png,
         },
@@ -90,7 +88,7 @@ impl InputBridgeCommand {
             | Self::AdbRootStatus
             | Self::TouchStatus
             | Self::DisplayStatus => InputBridgeWay::Shell,
-            Self::OneFrame | Self::Stream { .. } => InputBridgeWay::ExecOut,
+            Self::Stream { .. } => InputBridgeWay::ExecOut,
         }
     }
 
@@ -107,15 +105,6 @@ impl InputBridgeCommand {
             Self::AdbRootStatus => &["/system/bin/inputbridge-ctl", "adb-root", "status"],
             Self::TouchStatus => &["/system/bin/inputbridge-ctl", "touch", "status"],
             Self::DisplayStatus => &["/system/bin/inputbridge-ctl", "display-stream", "--status"],
-            Self::OneFrame => &[
-                "/system/bin/inputbridge-ctl",
-                "display-stream",
-                "--stream",
-                "--frames",
-                "1",
-                "--format",
-                "png",
-            ],
             Self::Stream {
                 format: InputBridgeFrameFormat::Png,
             } => &[

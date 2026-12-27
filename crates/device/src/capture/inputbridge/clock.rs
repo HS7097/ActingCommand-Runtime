@@ -2,8 +2,17 @@
 
 //! Workflow #515 S2b (since 0.12.193): what the Runtime knows of an Android handset's monotonic
 //! clock, so that the capture time a frame's header gives ([`super::frame`]) can be told on the
-//! host's clock. One per application, shared by its touch and (a later slice) its stream of frames,
-//! in memory only.
+//! host's clock. In memory only. Made to be one per application, shared by its touch and its stream
+//! of frames; Workflow #515 S2d: the capture keeps one of its own instead, which only its stream's
+//! start tells, for the touch's samples stand on two premises nobody measured yet:
+//!
+//! - **One clock.** The touch's answers and the frames' headers are on one clock of the phone. The
+//!   check below catches two that differ by more than the shortest way of a frame alone.
+//! - **The header's time is the picture's.** It is at most the stream's margin (50 ms) later than the
+//!   moment the picture was taken. A header stamped once its picture was encoded, a quarter of a
+//!   second and more later, would pass a frame of before an input for one of after it, and the check
+//!   would not see it. The stream's own sample does not need this: its first frame is as late as
+//!   the others.
 //!
 //! - **Never late.** A frame's time told too late would pass a frame of before an input for one of
 //!   after it, so every time told here is the earliest the frame can have been taken at, never an

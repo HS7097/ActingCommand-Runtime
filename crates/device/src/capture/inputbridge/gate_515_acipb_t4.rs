@@ -18,7 +18,10 @@ use super::check::{
     InputBridgeCheckNote, InputBridgeCheckProblem, InputBridgeReady, inputbridge_self_check,
 };
 use super::command::InputBridgeCommand;
-use super::frame::{INPUTBRIDGE_FRAME_MAGIC, InputBridgeFrameProblem, read_inputbridge_frame};
+use super::frame::{
+    INPUTBRIDGE_FRAME_MAGIC, InputBridgeFrameFormat, InputBridgeFrameProblem,
+    InputBridgeFrameReader,
+};
 use super::run::{InputBridgeChildProblem, InputBridgeProblem};
 use super::{
     INPUTBRIDGE_PICTURE_LIMIT_BYTES, InputBridgeInvocation, InputBridgeLauncher, InputBridgeLine,
@@ -853,54 +856,64 @@ fn acipb_t4_4_a_child_whose_end_cannot_be_confirmed_ends_the_self_check_there() 
     }
 }
 
-/// The frame's command is one `exec-out` string that ends with the redirection of its standard
-/// error, so that the phone's shell drops it: its arguments are pinned word for word, the runner
-/// starts adb with exactly them and the frame it prints is read whole. The reading is not loosened:
-/// bytes after the payload (a summary that would follow it) are still `TrailingBytes`, and a line
-/// before the header (a driver's) `MagicWrong`.
+/// The frames' command is one `exec-out` string that ends with the redirection of its standard
+/// error, so that the phone's shell drops it: its arguments are pinned word for word (Workflow #515
+/// S2d: the stream's, in the place of the one frame's; that adb is started with exactly them is S2d's
+/// gate). What comes back is frames alone, and the reading is not loosened: a line after a frame (a
+/// summary) and one before the first header (a driver's) are both `MagicWrong`, the frame before
+/// that line read whole.
 #[test]
-fn acipb_t4_5_the_one_frame_is_one_exec_out_string_whose_errors_the_phone_drops() {
-    let expected = [
-        "-s",
-        SERIAL,
-        "exec-out",
-        "/system/bin/inputbridge-ctl display-stream --stream --frames 1 --format png 2>/dev/null",
-    ]
-    .map(str::to_owned)
-    .to_vec();
+fn acipb_t4_5_the_frames_command_is_one_exec_out_string_whose_errors_the_phone_drops() {
+    let command = InputBridgeCommand::Stream {
+        format: InputBridgeFrameFormat::Png,
+    };
     assert_eq!(
-        InputBridgeCommand::OneFrame.adb_arguments(&serial()),
-        expected
+        command.adb_arguments(&serial()),
+        [
+            "-s",
+            SERIAL,
+            "exec-out",
+            "/system/bin/inputbridge-ctl display-stream --stream --frames 3000 --fps 5 --format png 2>/dev/null",
+        ]
     );
 
-    let launcher = ScriptedLauncher::with(vec![Script::printed(frame())]);
-    let taken = source(&launcher)
-        .run_once(InputBridgeCommand::OneFrame)
-        .expect("the frame");
-    assert_eq!(launcher.launched(), [expected]);
-    assert_eq!(taken.output, frame());
-    let read =
-        read_inputbridge_frame(&taken.output, INPUTBRIDGE_PICTURE_LIMIT_BYTES).expect("a frame");
-    assert_eq!(
-        (
-            read.header.width,
-            read.header.height,
-            read.header.rotation,
-            read.header.payload_len
-        ),
-        (4, 3, 1, 33)
-    );
+    let read = |mut output: &[u8]| {
+        let mut frames = InputBridgeFrameReader::new(
+            InputBridgeFrameFormat::Png,
+            INPUTBRIDGE_PICTURE_LIMIT_BYTES,
+        );
+        let mut read = Vec::new();
+        loop {
+            match frames.take(&mut output) {
+                Ok(Some(frame)) => {
+                    assert_eq!(frame.picture, Ok(()));
+                    let header = frame.header;
+                    read.push((
+                        header.width,
+                        header.height,
+                        header.rotation,
+                        header.payload_len,
+                    ));
+                }
+                Ok(None) => return (read, None),
+                Err(problem) => return (read, Some(problem)),
+            }
+        }
+    };
+    let whole = (4, 3, 1, 33);
+    assert_eq!(read(&frame()), (vec![whole], None));
 
     let mut trailing = frame();
-    trailing.extend_from_slice(br#"{"neutral_summary":true}"#);
+    trailing
+        .extend_from_slice(br#"{"neutral_summary":true,"neutral_frames":1,"neutral_dropped":0}"#);
     assert_eq!(
-        read_inputbridge_frame(&trailing, INPUTBRIDGE_PICTURE_LIMIT_BYTES),
-        Err(InputBridgeFrameProblem::TrailingBytes)
+        read(&trailing),
+        (vec![whole], Some(InputBridgeFrameProblem::MagicWrong))
     );
     let mut led = b"neutral driver line\n".to_vec();
     led.extend_from_slice(&frame());
     assert_eq!(
-        read_inputbridge_frame(&led, INPUTBRIDGE_PICTURE_LIMIT_BYTES),
-        Err(InputBridgeFrameProblem::MagicWrong)
+        read(&led),
+        (Vec::new(), Some(InputBridgeFrameProblem::MagicWrong))
     );
 }

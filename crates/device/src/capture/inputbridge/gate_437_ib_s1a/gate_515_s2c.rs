@@ -9,7 +9,11 @@
 // that happens. So no clock is read but for one instant to count from, and nothing sleeps; the
 // last test alone runs the system's threads, on an output it sends itself. Every time below is the
 // stage's, in milliseconds. A frame is told from another by the shade of its picture. No device is
-// reached; the serial is a neutral fake.
+// reached; the serial is a neutral fake. Workflow #515 S2d: the capture `acipb` on such a stream has
+// its own gate on this stage.
+
+// Workflow #515 S2d: the gate of the stream as the capture `acipb` (exec gate map row "#515 S2d").
+mod gate_515_s2d;
 
 use super::super::clock::InputBridgePhoneClock;
 use super::super::command::InputBridgeCommand;
@@ -444,11 +448,8 @@ impl InputBridgeStreamHost for Stage {
     }
 }
 
-/// A stream of frames on a stage whose children do what `scripts` say, in turn, within `bounds`.
-fn streaming_within(
-    bounds: InputBridgeStreamBounds,
-    scripts: Vec<Option<Script>>,
-) -> (Arc<Stage>, AcipbFrameStream) {
+/// A stage whose children do what `scripts` say, in turn, and the phone reached through it.
+fn staged(scripts: Vec<Option<Script>>) -> (Arc<Stage>, InputBridgeSource) {
     let time = Arc::new(AtomicU64::new(0));
     let read = Arc::clone(&time);
     let clock = Arc::new(InputBridgePhoneClock::on(Box::new(move || {
@@ -464,6 +465,15 @@ fn streaming_within(
     let source = InputBridgeSource::new(ADB, serial())
         .with_launcher(Arc::clone(&stage) as Arc<dyn InputBridgeLauncher>)
         .with_clock(clock);
+    (stage, source)
+}
+
+/// A stream of frames on a stage whose children do what `scripts` say, in turn, within `bounds`.
+fn streaming_within(
+    bounds: InputBridgeStreamBounds,
+    scripts: Vec<Option<Script>>,
+) -> (Arc<Stage>, AcipbFrameStream) {
+    let (stage, source) = staged(scripts);
     let stream = AcipbFrameStream::new(source, InputBridgeFrameFormat::Png)
         .on(Arc::clone(&stage) as Arc<dyn InputBridgeStreamHost>)
         .within(bounds);
@@ -1046,7 +1056,8 @@ fn s2c_8_the_third_break_in_a_minute_is_a_failure() {
 
 /// A stream that gave a frame and then none for 3 s is stuck: its child is ended and another is
 /// started, reported as stuck. One that gives no first frame is given 10 s; the second in a capture
-/// is its failure, `no_answer`. A stream that goes on giving frames, all of them taken long ago, is
+/// is its failure, `no_answer` (the capture given longer here than the Runtime gives one, whose own
+/// limit is S2d's gate). A stream that goes on giving frames, all of them taken long ago, is
 /// not broken: the capture waits 5 s for one new enough and fails `capture_frame_stale`, the stream
 /// going on.
 #[test]
@@ -1068,8 +1079,12 @@ fn s2c_9_a_stream_that_gives_nothing_is_stuck_and_one_that_gives_old_frames_is_s
         &["stream_reopened stuck"],
     );
 
-    let silent = || Script::giving(Vec::new());
-    let (stage, mut stream) = streaming(vec![silent(), silent()]);
+    let silent = || Some(Script::giving(Vec::new()));
+    let patient = InputBridgeStreamBounds {
+        capture_wait: ms(60_000),
+        ..InputBridgeStreamBounds::runtime()
+    };
+    let (stage, mut stream) = streaming_within(patient, vec![silent(), silent()]);
     let error = stream.capture().expect_err("no frame");
     assert_eq!(cause(&error), Some(AcipbProblem::NoAnswer));
     assert_eq!(step_of(&error), Some("capture_acipb_stream_first_frame"));

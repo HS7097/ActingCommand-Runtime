@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The frame of `display-stream --stream --frames 1 --format png` (the coordinator's rulings of
-//! 12-06, 11): a 40-byte big-endian header (magic, version, format, sequence, capture time, width,
-//! height, rotation, payload length), then exactly the payload's bytes, a PNG picture. Each way a
-//! frame is not that is one cause ([`InputBridgeFrameProblem`]): a header cut short, another
-//! magic, another version, a format other than PNG, a size or a rotation out of range, a payload
-//! length out of range, fewer or more bytes than the header announces, a payload that is no PNG,
-//! a PNG of another size than the header's.
+//! A frame of `display-stream --stream` (the coordinator's rulings of 12-06, 11): a 40-byte
+//! big-endian header (magic, version, format, sequence, capture time, width, height, rotation,
+//! payload length), then exactly the payload's bytes, a PNG picture. Each way a frame is not that is
+//! one cause ([`InputBridgeFrameProblem`]): another magic, another version, a format other than PNG,
+//! a size or a rotation out of range, a payload length out of range, a payload that is no PNG, a PNG
+//! of another size than the header's.
 //!
 //! Workflow #515 ACIPB-T4: the module's closing summary goes to its standard error, which the
-//! phone's shell drops ([`super::command`]): nothing follows the frame on the output, and bytes
-//! after the payload stay a cause of their own. Whether a landscape frame's header gives the
+//! phone's shell drops ([`super::command`]): nothing but frames is on the output, and any other
+//! bytes where a header belongs are none. Whether a landscape frame's header gives the
 //! picture already turned upright is still not checked on this version of the phones: the rotation
 //! is only read, never applied. The picture itself is not decoded here.
 //!
 //! Workflow #515 S2c: a stream gives one such frame after the other with nothing between them.
 //! [`InputBridgeFrameReader`] reads them out of an output that comes in any pieces. A header that
 //! is none loses the place in the stream, so nothing after it can be read; a payload that is no
-//! picture of its header's size is a whole frame all the same, and the next one begins after it.
+//! picture of its header's size is a whole frame all the same, and the next one begins after it. A
+//! frame cut short is none yet; whoever reads the output knows that it ended there
+//! ([`InputBridgeFrameReader::between_frames`]).
 
 /// The header's length in bytes.
 pub const INPUTBRIDGE_FRAME_HEADER_BYTES: usize = 40;
@@ -69,18 +70,9 @@ impl InputBridgeFrameHeader {
     }
 }
 
-/// A frame read whole: its header and its PNG picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InputBridgeFrame<'a> {
-    pub header: InputBridgeFrameHeader,
-    pub png: &'a [u8],
-}
-
 /// Why bytes are no frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputBridgeFrameProblem {
-    /// Fewer than 40 bytes.
-    HeaderTruncated,
     /// The magic is not `IBDF`.
     MagicWrong,
     /// A header version other than 1.
@@ -93,10 +85,6 @@ pub enum InputBridgeFrameProblem {
     RotationUnknown,
     /// A payload length that is negative or over the picture cap.
     PayloadLengthInvalid,
-    /// Fewer bytes after the header than its payload length.
-    PayloadTruncated,
-    /// More bytes after the header than its payload length.
-    TrailingBytes,
     /// The payload does not begin as a PNG picture does.
     PictureUnreadable,
     /// The PNG picture's size is not the header's. Workflow #515 ACIPB-WIRE: with both sizes,
@@ -176,29 +164,6 @@ fn check_picture(
             picture,
         })
     }
-}
-
-/// The frame `bytes` hold, its payload at most `picture_limit` bytes, or the one cause why they
-/// hold none.
-pub fn read_inputbridge_frame(
-    bytes: &[u8],
-    picture_limit: usize,
-) -> Result<InputBridgeFrame<'_>, InputBridgeFrameProblem> {
-    let Some((header, payload)) = bytes.split_first_chunk::<INPUTBRIDGE_FRAME_HEADER_BYTES>()
-    else {
-        return Err(InputBridgeFrameProblem::HeaderTruncated);
-    };
-    let header = read_inputbridge_frame_header(header, InputBridgeFrameFormat::Png, picture_limit)?;
-    match payload.len().cmp(&header.announced()) {
-        std::cmp::Ordering::Less => return Err(InputBridgeFrameProblem::PayloadTruncated),
-        std::cmp::Ordering::Greater => return Err(InputBridgeFrameProblem::TrailingBytes),
-        std::cmp::Ordering::Equal => {}
-    }
-    check_picture(&header, payload)?;
-    Ok(InputBridgeFrame {
-        header,
-        png: payload,
-    })
 }
 
 /// Workflow #515 S2c: a frame of a stream, every byte its header announces read.
