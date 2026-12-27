@@ -68,12 +68,22 @@ impl RecognitionEvaluator {
     }
 
     /// A template: its score first, as the search judges it, then what else it must hold.
+    ///
+    /// At its bar and found once, it did not pass for its colour or its floor alone. One that
+    /// declares neither passes there: its region and its mask only place and score it, and a
+    /// second comparison is answered only where a match of it reached the bar, by the same rules,
+    /// the first one otherwise, short of the bar. With either the best place itself was refused, so
+    /// what was measured there tells which. The floor is read, not taken for what is left: an
+    /// evaluation that fits none of these is told by no word rather than by a wrong one.
     fn unmet_template(&self, evaluation: &TargetEvaluation) -> Option<Told> {
         let matched = evaluation.template?;
-        let has_color = matches!(
-            self.target(&evaluation.id),
-            Ok(RecognitionTarget::Template(target)) if target.color_check.is_some()
-        );
+        let Ok(RecognitionTarget::Template(target)) = self.target(&evaluation.id) else {
+            return None;
+        };
+        let below_floor = target
+            .luma_floor
+            .zip(matched.luma)
+            .is_some_and(|(floor, luma)| !floor.admits(luma));
         let problem = if !self
             .template_allowance
             .admits(matched.score, matched.threshold)
@@ -86,8 +96,9 @@ impl RecognitionEvaluator {
                 Some(color) if color.distance > color.max_distance => {
                     UnmetTargetProblem::ColorMismatch
                 }
-                None if has_color => UnmetTargetProblem::ColorUnplaced,
-                _ => UnmetTargetProblem::LumaBelowFloor,
+                None if target.color_check.is_some() => UnmetTargetProblem::ColorUnplaced,
+                _ if below_floor => UnmetTargetProblem::LumaBelowFloor,
+                _ => return None,
             }
         };
         Some((problem, Some(score_milli(matched.score))))

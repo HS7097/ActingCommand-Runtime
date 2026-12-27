@@ -2047,12 +2047,13 @@ What became of it is one record of the run, a `runtime.lifecycle_observed` of th
 `display_calibration_refined` where it was taken, `display_calibration_refinement_refused` where it
 was not, whose `display_problem` says why (`calibration_unmatched`, with no `refined_misplaced_px`;
 `calibration_misplaced`; `calibration_unverified`, with the target that kept the page from being
-recognised, as in a failure below). A run records the same one once. Of such a record a page shows
-the ids and the numbers in its `forensic` profile alone, every other one the code,
-`display_problem` and `unmet_target_problem`; the line of it in the daemon's log has them all. The
-stored row keeps its members, its `factor_milli` the factor taken. The algorithm version in the key
-is as it was: a row stored before 0.12.198 is used as it is, and an instance measures anew when its
-generation is raised.
+recognised, as in a failure below). A run records the same one once; one alike in all but
+`unmet_target_score_milli`, which a moving picture changes from frame to frame, is the same, and the
+record has the first frame's. Of such a record a page shows the ids and the numbers in its
+`forensic` profile alone, every other one the code, `display_problem` and `unmet_target_problem`;
+the line of it in the daemon's log has them all. The stored row keeps its members, its
+`factor_milli` the factor taken. The algorithm version in the key is as it was: a row stored before
+0.12.198 is used as it is, and an instance measures anew when its generation is raised.
 
 Under the candidate's ordinary `factor` rule, the feature package must recognise the
 declared page and no other whole page (overlays may coexist), on this frame and on a

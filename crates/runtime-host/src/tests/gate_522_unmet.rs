@@ -13,12 +13,16 @@
 //! (`gate_392_rm1`) as a resampled frame softens it. The template `grain` is the texture as it is,
 //! at a threshold of 0.75: worked out off the repository it scores 0.6109 there and 0.8997 when
 //! both sides are smoothed. `caption` is a text at a fixed place, `hung` one beside `grain`.
+//!
+//! The record of a refused factor of the marks' places names the target too; its gate is on the
+//! game root and the frames of `gate_522_refine`, whose marks give such a factor.
 
 use super::gate_392_da2a::{HOME, TERMINAL, package_at};
 use super::gate_392_da2b_b::{configure_key, failed_terminals};
 use super::gate_392_da3::InputRun;
 use super::gate_392_rm1::{SIDE, SOFTENED, SWITCH, template_png};
 use super::gate_522_c3::{FEATURES, Fixture, cell, root, write_json};
+use super::gate_522_refine as refine;
 use super::*;
 use actingcommand_contract::outcome::Outcome;
 use serde_json::{Value, json};
@@ -31,17 +35,27 @@ const MODEL_SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const EXPECTED: &str = "expected caption";
 const OTHER: &str = "somebody's own words";
 
-/// What the fake provider answers to every read.
+/// What the fake provider answers to a read.
 #[derive(Debug, Clone, Copy)]
 enum Answer {
     Reads(&'static str, Option<f32>),
     Fails(VisionProviderErrorCode),
 }
 
+/// The fake provider: its reads are answered in turn, the last answer to every one after it.
 #[derive(Debug)]
 struct Reader {
-    answer: Answer,
+    answers: Vec<Answer>,
     reads: AtomicUsize,
+}
+
+impl Reader {
+    fn answering(answers: &[Answer]) -> Arc<Self> {
+        Arc::new(Self {
+            answers: answers.to_vec(),
+            reads: AtomicUsize::new(0),
+        })
+    }
 }
 
 fn no_nn_model() -> VisionProviderError {
@@ -72,8 +86,8 @@ impl VisionProvider for Reader {
         &self,
         _request: OcrProviderRequest<'_>,
     ) -> Result<OcrProviderResult, VisionProviderError> {
-        self.reads.fetch_add(1, Ordering::AcqRel);
-        match self.answer {
+        let earlier = self.reads.fetch_add(1, Ordering::AcqRel);
+        match self.answers[earlier.min(self.answers.len() - 1)] {
             Answer::Reads(text, confidence) => Ok(OcrProviderResult {
                 ppocr_diagnostics: Vec::new(),
                 text: text.to_owned(),
@@ -93,18 +107,36 @@ impl VisionProvider for Reader {
     }
 }
 
+/// The directory of the feature package's one task in the game root of `packages`.
+fn task_directory(packages: &Path) -> PathBuf {
+    packages
+        .join("neutral")
+        .join(FEATURES)
+        .join("resources/operations/task")
+}
+
+fn read_task(directory: &Path) -> Value {
+    let bytes = fs::read(directory.join("task.json")).expect("the feature package's task");
+    serde_json::from_slice(&bytes).expect("task JSON")
+}
+
+/// The text target `id`, which expects [`EXPECTED`] in `region` with a confidence of 0.5.
+fn text(id: &str, region: Value) -> Value {
+    json!({
+        "id": id, "region": region, "languages": ["en"], "timeout_ms": 1000,
+        "match_mode": "exact", "expected": [EXPECTED], "case_sensitive": false,
+        "minimum_confidence": 0.5, "model_ref": "neutral-ocr-model",
+        "model_sha256": MODEL_SHA256
+    })
+}
+
 /// C3's game root whose `home` asks `target` too.
 fn asking(target: &'static str) -> impl FnOnce(&TempDir) -> PathBuf {
     move |temp| {
         let packages = root(temp);
-        let directory = packages
-            .join("neutral")
-            .join(FEATURES)
-            .join("resources/operations/task");
+        let directory = task_directory(&packages);
         fs::write(directory.join("assets/grain.png"), template_png()).expect("the grain");
-        let path = directory.join("task.json");
-        let mut task: Value =
-            serde_json::from_slice(&fs::read(&path).expect("C3's task")).expect("task JSON");
+        let mut task = read_task(&directory);
         task["defaults"]["match_metric"] = json!("ccoeff_normed");
         task["verify_templates"]
             .as_array_mut()
@@ -125,17 +157,71 @@ fn asking(target: &'static str) -> impl FnOnce(&TempDir) -> PathBuf {
             _ => None,
         };
         if let Some(region) = region {
-            task["ocr_targets"] = json!([{
-                "id": target, "region": region, "languages": ["en"], "timeout_ms": 1000,
-                "match_mode": "exact", "expected": [EXPECTED], "case_sensitive": false,
-                "minimum_confidence": 0.5, "model_ref": "neutral-ocr-model",
-                "model_sha256": MODEL_SHA256
-            }]);
+            task["ocr_targets"] = json!([text(target, region)]);
         }
         task["page_rules"]["home"]["required"] = json!(["home_light", target]);
-        write_json(&path, task);
+        write_json(&directory.join("task.json"), task);
         packages
     }
+}
+
+/// `gate_522_refine`'s game root whose `home` asks the text `caption` too.
+fn asking_a_caption_of_the_refined(temp: &TempDir) -> PathBuf {
+    let packages = refine::root(temp);
+    let directory = task_directory(&packages);
+    let mut task = read_task(&directory);
+    let region = json!({"mode": "rect", "rect": {"x": 60, "y": 20, "width": 40, "height": 8}});
+    task["ocr_targets"] = json!([text("caption", region)]);
+    task["page_rules"]["home"]["required"] = json!(["home_light", "caption"]);
+    write_json(&directory.join("task.json"), task);
+    packages
+}
+
+/// A step plan of `base` whose one step restarts the application from any screen and awaits `home`
+/// for 400 ms, a frame each 200: its run takes its first frame after the restart, and three that
+/// show no home.
+fn restarting(base: (u32, u32)) -> Vec<u8> {
+    let space = json!({"width": base.0, "height": base.1});
+    let files = [
+        (
+            "control.json",
+            json!({
+                "schema_version": "Lab-1y.control.v2", "package_id": "neutral.test.restart",
+                "execution_mode": "linear_steps", "game": "neutral", "server": "test",
+                "resolution": space, "entry_task_id": "task", "capture_interval_ms": 200,
+                "step_timeout_ms": 400, "timeout_ms": 8000, "max_steps": 1
+            }),
+        ),
+        (
+            "resources/operations/resources.json",
+            json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+        ),
+        (
+            "resources/operations/task/task.json",
+            json!({
+                "schema_version": "0.9", "task_id": "task", "game": "neutral",
+                "server_scope": ["test"], "locale": "en-US", "goal": "restart the application",
+                "coordinate_space": space,
+                "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+                "color_probes": [{
+                    "id": "home_light", "expected": HOME,
+                    "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}}
+                }],
+                "page_rules": {"home": {"required": ["home_light"]}},
+                "entry_page": "any", "target_page": "home", "max_steps": 1,
+                "operations": [{"id": "restart", "from": "any", "to": "home",
+                                "application": {"action": "restart"}}]
+            }),
+        ),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (path, value) in files {
+        zip.start_file(path, options).expect("package entry");
+        zip.write_all(&serde_json::to_vec(&value).expect("package JSON"))
+            .expect("package content");
+    }
+    zip.finish().expect("finish package").into_inner()
 }
 
 /// The module header's frame, which shows `home` until the first input.
@@ -284,10 +370,7 @@ fn unmet_a_text_is_told_by_its_word_and_confidence_and_never_by_what_was_read() 
             1,
         ),
     ] {
-        let reader = Arc::new(Reader {
-            answer,
-            reads: AtomicUsize::new(0),
-        });
+        let reader = Reader::answering(&[answer]);
         let fixture = Fixture::on_root_read_by(asking(target), reader.clone());
         let run = run(&fixture);
         for outcome in failed(&fixture, &run) {
@@ -302,6 +385,63 @@ fn unmet_a_text_is_told_by_its_word_and_confidence_and_never_by_what_was_read() 
     }
 }
 
+/// After the application's restart a run measures one frame after another until its step's time is
+/// up, here the same picture each time, whose text alone is read otherwise. The factor of the marks'
+/// places is refused on each. The second frame differs in the read's confidence alone and is not
+/// recorded again; the third, on which nothing is read, is. Each record has the confidence of the
+/// frame it was made of.
+#[test]
+fn unmet_a_run_records_a_refused_factor_again_for_another_word_and_not_for_another_score() {
+    let reader = Reader::answering(&[
+        Answer::Reads(OTHER, Some(0.75)),
+        Answer::Reads(OTHER, Some(0.5)),
+        Answer::Reads("", None),
+    ]);
+    let fixture = Fixture::on_root_read_by(asking_a_caption_of_the_refined, reader.clone());
+    let run = fixture.run_drawn(refine::FRAME, &restarting(refine::BASE), |_, _| {
+        refine::drawn(refine::LAID_OUT, HOME)
+    });
+    assert_eq!(
+        run.receipt.state(),
+        RuntimeReceiptState::Failed,
+        "{:?}",
+        run.receipt
+    );
+    fixture.assert_no_input_or_write(&run);
+    let reads = reader.reads.load(Ordering::Acquire);
+    assert!(reads >= 3, "three frames were measured: {reads}");
+    let records = refine::records(&fixture);
+    let told = records
+        .iter()
+        .map(|record| {
+            [
+                "display_problem",
+                "unmet_target_id",
+                "unmet_target_problem",
+                "unmet_target_score_milli",
+            ]
+            .map(|key| record.value(key).cloned())
+        })
+        .collect::<Vec<_>>();
+    let refused = |problem: &str, score: Option<u32>| {
+        [
+            Some(json!("calibration_unverified")),
+            Some(json!("caption")),
+            Some(json!(problem)),
+            score.map(|score| json!(score)),
+        ]
+    };
+    assert_eq!(
+        told,
+        [
+            refused("text_mismatch", Some(750)),
+            refused("text_not_read", None),
+        ],
+        "{records:?}"
+    );
+    fixture.host.close().expect("close");
+}
+
 /// A provider that is not there or runs out of its time gives no answer, so no page was judged:
 /// the run ends as any page recognition whose provider failed, not `calibration_unverified`, and
 /// names no target.
@@ -311,10 +451,7 @@ fn unmet_a_provider_that_is_unavailable_or_out_of_time_is_a_recognition_failure(
         VisionProviderErrorCode::Unavailable,
         VisionProviderErrorCode::Timeout,
     ] {
-        let reader = Arc::new(Reader {
-            answer: Answer::Fails(code),
-            reads: AtomicUsize::new(0),
-        });
+        let reader = Reader::answering(&[Answer::Fails(code)]);
         let fixture = Fixture::on_root_read_by(asking("caption"), reader.clone());
         let run = run(&fixture);
         for outcome in failed(&fixture, &run) {
