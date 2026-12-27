@@ -15,9 +15,14 @@
 //! registers, a rule that runs it as business, each of the package and of every package that runs
 //! before it; and a page it may end on that no work gets home from. A package that only walks may
 //! be refused so: it is written another way, and nothing that spends or claims gets by.
+//!
+//! The Lab's list (since 0.12.193, its row `standby`) has no Runtime to ask and asks the same
+//! judgement offline ([`PreparedContainedTask::judge_standby_offline`]), on the packages the host
+//! would read, by the metadata reader.
 
-use super::{PreparedContainedTask, linear};
+use super::{ContainedTaskError, PreparedContainedTask, contained_task_admission_error, linear};
 use crate::codes::StandbyProblem;
+use crate::{ExternallyVerifiedBundle, PrerequisiteChain};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CatalogSide, SchedulingOutcomeDeclaration, StandardPackCatalog, StandardPackNavigation,
@@ -25,6 +30,8 @@ use actingcommand_contract::{
     standard_pack_runs_as_business,
 };
 use std::collections::{BTreeSet, VecDeque};
+use std::path::Path;
+use std::time::Instant;
 
 /// What [`PreparedContainedTask::standby_refusal`] reads of the package's game root beside the
 /// package: the server its instance is of, the root's files as their one reader read them, and the
@@ -106,6 +113,123 @@ pub fn standby_registration_refusal(
         Some(_) => return None,
     };
     Some(StandbyRefusal::new(problem, package_id))
+}
+
+/// What [`PreparedContainedTask::judge_standby_offline`] tells of one package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandbyJudged {
+    /// Why it may not be a standby package; `None`: it may.
+    pub refusal: Option<StandbyRefusal>,
+    /// The time one run of it may take, in milliseconds, its control's `timeout_ms` or the default
+    /// without one; `None` for a package that was not read.
+    pub timeout_ms: Option<u64>,
+    /// The failure beneath `package_unreadable`; `None` for every other refusal.
+    pub cause: Option<Outcome>,
+}
+
+/// A package read for a judgement, or the failure of its admission (none: the root lists none of
+/// that id).
+type OfflineRead = Result<PreparedContainedTask, Option<Outcome>>;
+
+impl PreparedContainedTask {
+    /// [`Self::standby_refusal`] of the package `package_id` of the game root at `directory`, asked
+    /// without a Runtime, as the host asks it when an instruction names the package: the
+    /// registration first, then the package, the packages its prerequisite chain runs before it and
+    /// the return-home package of `root.server` are read, each admitted by the metadata reader
+    /// (`package check`'s, which opens no recognition model) by `deadline`; `root.return_home` is
+    /// not asked. One that does not read is `package_unreadable` with its failure.
+    pub fn judge_standby_offline(
+        instance_label: &str,
+        directory: &Path,
+        package_id: &str,
+        root: &StandbyRoot<'_>,
+        deadline: Instant,
+    ) -> StandbyJudged {
+        let judged = |refusal, timeout_ms, cause| StandbyJudged {
+            refusal,
+            timeout_ms,
+            cause,
+        };
+        let unreadable = |package_id: &str| {
+            Some(StandbyRefusal::new(
+                StandbyProblem::PackageUnreadable,
+                package_id,
+            ))
+        };
+        if let Some(refusal) = standby_registration_refusal(root.registry, root.server, package_id)
+        {
+            return judged(Some(refusal), None, None);
+        }
+        let read = |package_id: &str| -> OfflineRead {
+            let Some(entry) = root.registry.get(package_id) else {
+                return Err(None);
+            };
+            ExternallyVerifiedBundle::load_metadata_path(
+                instance_label,
+                &directory.join(&entry.directory),
+                deadline,
+            )
+            .map_err(contained_task_admission_error)
+            .and_then(Self::from_bundle)
+            .map_err(|error| Some(error.outcome()))
+        };
+        let package = match read(package_id) {
+            Ok(package) => package,
+            Err(cause) => return judged(unreadable(package_id), None, cause),
+        };
+        let timeout_ms = Some(package.task_timeout_ms());
+        let layers = match package.offline_layers(root.registry, &read) {
+            Ok(layers) => layers,
+            Err(cause) => return judged(unreadable(package_id), timeout_ms, cause),
+        };
+        let home_id = root.registry.return_home_package(root.server);
+        let held = home_id.and_then(|home_id| {
+            std::iter::once(&package)
+                .chain(&layers)
+                .find(|layer| layer.package_label() == home_id)
+        });
+        let home = match (held, home_id) {
+            (None, Some(home_id)) => match read(home_id) {
+                Ok(home) => Some(home),
+                Err(cause) => return judged(unreadable(home_id), timeout_ms, cause),
+            },
+            _ => None,
+        };
+        let refusal = package.standby_refusal(
+            &layers,
+            &StandbyRoot {
+                return_home: held.or(home.as_ref()),
+                ..*root
+            },
+        );
+        judged(refusal, timeout_ms, None)
+    }
+
+    /// The packages the prerequisite chain of this package runs before it, as the host resolves them
+    /// for a run that no route brings to its entry, each read by `read`; why the chain does not
+    /// resolve.
+    fn offline_layers(
+        &self,
+        registry: &StandardPackRegistry,
+        read: &dyn Fn(&str) -> OfflineRead,
+    ) -> Result<Vec<Self>, Option<Outcome>> {
+        let refused = |error: ContainedTaskError| Some(error.outcome());
+        let mut chain = PrerequisiteChain::new(self.package_descriptor());
+        let mut layers = Vec::new();
+        while let Some(link) = chain.next(registry.return_home_package(chain.dependent().server()))
+        {
+            chain
+                .begin(&link, registry.get(&link.package_id).is_some())
+                .map_err(refused)?;
+            let layer = read(&link.package_id)?;
+            chain
+                .admit(&link, layer.package_descriptor())
+                .map_err(refused)?;
+            layers.push(layer);
+        }
+        chain.finish().map_err(refused)?;
+        Ok(layers)
+    }
 }
 
 impl PreparedContainedTask {

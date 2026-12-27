@@ -478,6 +478,46 @@ pub fn instance_binding(
         }))
 }
 
+/// Workflow #526 standby: what the selected configuration says of the standard packs, for the row
+/// `standby`: their root, a relative one below the configuration's folder, and by the alias of an
+/// instance the game and the server it is bound to (`policy.facts.instances`, as
+/// [`instance_binding`] reads one).
+pub struct StandardPackSources {
+    pub root: Option<PathBuf>,
+    pub bindings: BTreeMap<String, StandardPackBinding>,
+}
+
+/// [`StandardPackSources`] of the configuration the install root `root` selects now
+/// ([`selected_config`]), read and refused as [`read`] reads and refuses it.
+pub fn standard_pack_sources(root: Option<&Path>) -> Result<StandardPackSources, PacksError> {
+    let (installation, config) = selected_config(root)?;
+    let (config, file) = read_config(installation.as_ref(), &config)?;
+    let rows = Rows {
+        base: config.parent().map(Path::to_path_buf).unwrap_or_default(),
+        role: None,
+        warnings: Vec::new(),
+    };
+    Ok(StandardPackSources {
+        root: file
+            .standard_packs
+            .as_ref()
+            .map(|section| rows.resolve(&section.root)),
+        bindings: file
+            .policy
+            .iter()
+            .filter_map(|policy| policy.facts.as_ref())
+            .flat_map(|facts| &facts.instances)
+            .map(|row| {
+                let binding = StandardPackBinding {
+                    game_id: row.game_id.clone(),
+                    server_id: row.server_id.clone(),
+                };
+                (row.instance_id.clone(), binding)
+            })
+            .collect(),
+    })
+}
+
 fn read_answer(
     installation: Option<&InstalledProcess>,
     config: &Path,

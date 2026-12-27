@@ -362,6 +362,13 @@ naming this file.
   The answer names the dispatch, its `pause_cause`, its `failure_code`, the word and `recorded`
   (`false`: lifted before). The same failure afterwards pauses the task again. A Runtime whose
   root does not declare `runtime-client` 36 refuses it before anything is sent.
+- `ac_standby` (`instance` optional; `all`) shows the package an idle application rests by, whether
+  it ever `rests` under its `idle_action`, and in `packages` those it may name (Workflow #526 standby,
+  0.12.193); `all` adds the registered ones that may not be one, each with its `standby_problem`.
+  `ac_standby_set` (`instance`, `package` required) names one, and makes `idle.action` `return_home`
+  where it was `none`, `close_app` or `stop_emulator`; `ac_standby_clear` (`instance`) clears it, so
+  that the application rests at home again. `changes` holds each key written, `from` and `to`. Give
+  the `config_version` you read as `expected_version` to be refused when anything changed since.
 
 ### 6.2 A live view probe: numbers, never an image (the console's live view)
 

@@ -140,6 +140,10 @@ mod gate_pool_view;
 // a `serve` child, and the texts it read are never written to a file.
 #[cfg(test)]
 mod gate_unknown_screen_s4;
+// Test-only: Workflow #526 standby, the rows `standby`, `standby set` and `standby clear` are offered
+// as the tools of their names with their parameters, `standby` served by a `serve` child.
+#[cfg(test)]
+mod gate_526_standby_lab;
 
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{IoOp, Outcome, RawSource};

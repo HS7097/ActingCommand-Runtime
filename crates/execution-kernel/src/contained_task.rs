@@ -104,7 +104,7 @@ mod loading;
 mod designated_effects;
 // Workflow #526 standby: whether a package may be an instance's standby package.
 mod standby;
-pub use standby::{StandbyRefusal, StandbyRoot, standby_registration_refusal};
+pub use standby::{StandbyJudged, StandbyRefusal, StandbyRoot, standby_registration_refusal};
 // Workflow #526 standby: the kernel's gates of the standby package's rules.
 #[cfg(test)]
 mod gate_526_standby;
