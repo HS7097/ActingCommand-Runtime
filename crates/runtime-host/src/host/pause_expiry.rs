@@ -36,13 +36,22 @@
 //!
 //! Since 0.12.196 (`realtime/run_out.rs`; `contracts/scheduling-pause.md`, "A battle that runs out"):
 //! a pause under which a battle handed over ran out is lifted by this same step before its deadline,
-//! once the battle was seen over ([`HostShared::lift_pauses_of_a_battle_left`]): on the same claim, with
-//! the same reconnect and the same rest after a failure, its record `realtime_battle_left` in place of
-//! `scheduling_pause_expired`.
+//! once the battle was seen over ([`HostShared::end_pauses_early`]): on the same claim, with the same
+//! reconnect and the same rest after a failure, its record `realtime_battle_left` in place of
+//! `scheduling_pause_expired`. Since 0.12.197 so is one kept beside such a battle whose own application a
+//! person let go or paused, its record `realtime_battle_let_go`.
 //!
-//! Memory only: the attempts of the pauses due now, and which of them wait for no deadline. A restart
-//! restores a pause with its deadline and lifts nothing of one whose deadline had come
-//! (`scheduling_pause.rs`).
+//! Since 0.12.197 (`realtime/at_deadline.rs`; `contracts/scheduling-pause.md`, "A takeover's deadline in a
+//! battle"): a hold with a deadline that is a realtime takeover's is not lifted before the Runtime
+//! looked at its battle. The claim of its lift makes that look, on its own key, and either replaces the
+//! takeover's holds as a hand-over does or, after two looks one after another outside the battle, leaves
+//! them to this step, which lifts them as before. Until then the hold stands past its deadline, as one
+//! whose device is in use does, and every other due pause of the device waits for it. A hold of any
+//! other kind is lifted as it was.
+//!
+//! Memory only: the attempts of the pauses due now, which of them wait for no deadline, and the looks
+//! counted. A restart restores a pause with its deadline and lifts nothing of one whose deadline had
+//! come (`scheduling_pause.rs`), but for the holds of a realtime takeover, which come back for that look.
 
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::HostClaim;
@@ -61,17 +70,44 @@ pub(super) struct ExpiringPause {
     pub(super) expires_at_unix_ms: u64,
 }
 
+/// Since 0.12.196 (`realtime/run_out.rs`): why a pause under which a battle runs out is due before its
+/// deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EarlyEnd {
+    /// The battle was seen over: `realtime_battle_left`.
+    BattleLeft,
+    /// Since 0.12.197: the pause only stood beside the battle of another application of its device,
+    /// which a person let go or paused: `realtime_battle_let_go`.
+    BattleLetGo,
+}
+
 /// The attempts of one due pause's lift: its revision, the end of its rest after a failure (the
 /// Runtime's monotonic clock), the failures already said in the daemon's log, and whether a claim
-/// of its lift is queued or runs; since 0.12.196 whether the battle it waited for is over, so that it
-/// is due before its deadline.
+/// of its lift is queued or runs; since 0.12.196 why it is due before its deadline, if it is; since
+/// 0.12.197 how many looks one after another at the battle of the realtime takeover it is the hold of
+/// showed a page outside it, each but the last followed by a rest until the next.
 #[derive(Debug, Default)]
 pub(super) struct ExpiryAttempt {
     revision: u64,
     rests_until_monotonic_ms: Option<u64>,
     said: BTreeSet<&'static str>,
     in_flight: bool,
-    battle_left: bool,
+    ends_early: Option<EarlyEnd>,
+    looks_outside: u32,
+}
+
+impl ExpiryAttempt {
+    /// The attempts of `pause`'s lift in `attempts`, begun anew where those kept are another pause's.
+    fn of<'a>(attempts: &'a mut PauseExpiryAttempts, pause: &ExpiringPause) -> &'a mut Self {
+        let attempt = attempts.entry(pause.alias.clone()).or_default();
+        if attempt.revision != pause.revision {
+            *attempt = Self {
+                revision: pause.revision,
+                ..Self::default()
+            };
+        }
+        attempt
+    }
 }
 
 /// Per instance alias, the attempts of its pause's lift at its deadline.
@@ -153,7 +189,7 @@ impl HostShared {
         let expiring =
             lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?.expiring();
         // The attempts of a pause no longer held with a deadline at that revision are forgotten.
-        let battles_left = {
+        let due_early = {
             let mut attempts = lock(
                 &self.pause_expiry_attempts,
                 HostLocation::ExpireSchedulingPauses,
@@ -165,7 +201,7 @@ impl HostShared {
             });
             attempts
                 .iter()
-                .filter(|(_, attempt)| attempt.battle_left)
+                .filter(|(_, attempt)| attempt.ends_early.is_some())
                 .map(|(alias, _)| alias.clone())
                 .collect::<BTreeSet<_>>()
         };
@@ -175,7 +211,7 @@ impl HostShared {
         }
         let now = self.runtime_clock_sample()?;
         for pause in expiring {
-            if pause.expires_at_unix_ms > now.unix_ms && !battles_left.contains(&pause.alias) {
+            if pause.expires_at_unix_ms > now.unix_ms && !due_early.contains(&pause.alias) {
                 continue;
             }
             match self.expire_due_pause(&pause, now) {
@@ -190,7 +226,9 @@ impl HostShared {
     /// One due pause at a tick: nothing while a claim of its lift is queued or runs, while its
     /// rest after a failure lasts, or while a blackout covers its instance; a pause not yet
     /// `released`, or one of an instance without a backend, is lifted here without a reconnect;
-    /// a `released` one has its claim queued once nothing holds or waits for the device.
+    /// a `released` one has its claim queued once nothing holds or waits for the device. Since
+    /// 0.12.197 a realtime takeover of the device whose deadline came has its battle settled first
+    /// (`realtime/at_deadline.rs`): only its own claim is queued until then, every other pause waits.
     fn expire_due_pause(
         &self,
         pause: &ExpiringPause,
@@ -220,6 +258,15 @@ impl HostShared {
             .map_err(sweep_error)?
             .instance_id();
         if self.blackout_covering(instance_id, &pause.alias)?.is_some() {
+            return Ok(());
+        }
+        let battle = match self.battle_at_deadline(instance_id, now.unix_ms) {
+            Ok(battle) => battle,
+            Err(failure) if failure.poison_runtime => return Err(sweep_error(failure)),
+            // Which takeover is realtime cannot be read: the claim's run says it, and lifts the pause.
+            Err(_) => None,
+        };
+        if battle.is_some_and(|battle| !battle.is_settled_by(&pause.alias)) {
             return Ok(());
         }
         let inert = self
@@ -271,7 +318,8 @@ impl HostShared {
     /// meanwhile, which outside the multi-Nemu gate the mark does not stop, gets no note), so that
     /// the stages its request may still run end answering it; a lift that fails before the change
     /// noted nothing. Nothing is reconnected here. Since 0.12.196 a pause whose battle was seen over is
-    /// lifted so before its deadline, its record `realtime_battle_left`, of the same values.
+    /// lifted so before its deadline, its record `realtime_battle_left`, of the same values; since
+    /// 0.12.197 one kept beside a battle that was let go too, `realtime_battle_let_go`.
     fn lift_expired_pause(
         &self,
         pause: &ExpiringPause,
@@ -283,7 +331,7 @@ impl HostShared {
             HostLocation::ExpireSchedulingPauses,
         )?;
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
-        let battle_left = self.battle_left(pause)?;
+        let ends_early = self.ends_early(pause)?;
         let (mut prospective, links, expired, seen_stage, marked) = {
             let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
             let Some(held) = table
@@ -293,7 +341,7 @@ impl HostShared {
                 return Ok(ExpiryLift::Gone);
             };
             if table.expiry_of(&pause.alias) != Some(pause.expires_at_unix_ms)
-                || (now_unix_ms < pause.expires_at_unix_ms && !battle_left)
+                || (now_unix_ms < pause.expires_at_unix_ms && ends_early.is_none())
             {
                 return Ok(ExpiryLift::Gone);
             }
@@ -307,10 +355,12 @@ impl HostShared {
             if marked && !table.begin_resume_lift(&pause.alias) {
                 return Ok(ExpiryLift::NotNow);
             }
-            let ended = if battle_left {
-                RealtimeCode::BattleLeft.code()
-            } else {
-                HostCode::SchedulingPauseExpired.code()
+            let ended = match ends_early {
+                Some(EarlyEnd::BattleLeft) => RealtimeCode::BattleLeft.code(),
+                Some(EarlyEnd::BattleLetGo) if now_unix_ms < pause.expires_at_unix_ms => {
+                    RealtimeCode::BattleLetGo.code()
+                }
+                Some(EarlyEnd::BattleLetGo) | None => HostCode::SchedulingPauseExpired.code(),
             };
             let expired = Outcome::new(ended)
                 .pause_reason(held.pause_reason.as_str())
@@ -444,7 +494,9 @@ impl HostShared {
     /// lift the instance's reconnect on the claim's key, as a resume reconnects it, which lets the
     /// key go; a pause no longer due or held again releases the key at once. A lift that fails
     /// without being fatal releases the key, is said once and rests as the sweep's own does. Only a
-    /// fatal failure is returned. The claim's mark ends however its run ends.
+    /// fatal failure is returned. The claim's mark ends however its run ends. Since 0.12.197 a realtime
+    /// takeover of the device whose deadline came has its battle settled instead, on this key, while it
+    /// is not ([`Self::settle_battle_at_deadline`]).
     pub(super) fn run_pause_expiry(
         &self,
         pending: &PendingPauseExpiry,
@@ -468,11 +520,28 @@ impl HostShared {
             stage: InstancePauseStage::Released,
             expires_at_unix_ms: pending.expires_at_unix_ms,
         };
-        match self.lift_expired_pause(&pause, pending.instance_id, LiftPath::OnKey) {
-            Ok(ExpiryLift::Lifted) => self.reconnect_expired_pause(pending, &key),
-            Ok(ExpiryLift::HeldAgain | ExpiryLift::Gone | ExpiryLift::NotNow) => {
-                self.release_host_key(&key)
+        let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let battle = match self.battle_at_deadline(pending.instance_id, now_unix_ms) {
+            Ok(battle) => battle,
+            Err(failure) if failure.poison_runtime => return Err(sweep_error(failure)),
+            Err(failure) => {
+                // Said here, once for the lift: the pause ends as one that is no realtime takeover's.
+                self.fatal.report_skipped(&failure.error.outcome());
+                None
             }
+        };
+        let ended = match battle {
+            Some(battle) => self.settle_battle_at_deadline(&pause, &battle, &key),
+            None => match self.lift_expired_pause(&pause, pending.instance_id, LiftPath::OnKey) {
+                Ok(ExpiryLift::Lifted) => return self.reconnect_expired_pause(pending, &key),
+                Ok(ExpiryLift::HeldAgain | ExpiryLift::Gone | ExpiryLift::NotNow) => {
+                    return self.release_host_key(&key);
+                }
+                Err(error) => Err(error),
+            },
+        };
+        match ended {
+            Ok(()) => Ok(()),
             Err(error) if error.is_fatal() => Err(error),
             Err(error) => {
                 let released = self.release_host_key(&key);
@@ -535,37 +604,73 @@ impl HostShared {
         }
     }
 
-    /// Since 0.12.196 (`realtime/run_out.rs`): the battle `pauses` waited for is over, so each of them,
-    /// while it is held at its revision, is lifted at the next tick as one whose deadline came is.
-    pub(super) fn lift_pauses_of_a_battle_left(
+    /// Since 0.12.196 (`realtime/run_out.rs`): nothing keeps `pauses`, under which a battle ran out, for the
+    /// reason `end`, so each of them, while it is held at its revision, is lifted at the next tick as one
+    /// whose deadline came is. The first reason a pause is given stands.
+    pub(super) fn end_pauses_early(
         &self,
         pauses: &[ExpiringPause],
+        end: EarlyEnd,
     ) -> RuntimeHostResult<()> {
+        if pauses.is_empty() {
+            return Ok(());
+        }
         let mut attempts = lock(
             &self.pause_expiry_attempts,
             HostLocation::ExpireSchedulingPauses,
         )?;
         for pause in pauses {
-            let attempt = attempts.entry(pause.alias.clone()).or_default();
-            if attempt.revision != pause.revision {
-                *attempt = ExpiryAttempt {
-                    revision: pause.revision,
-                    ..ExpiryAttempt::default()
-                };
-            }
-            attempt.battle_left = true;
+            ExpiryAttempt::of(&mut attempts, pause)
+                .ends_early
+                .get_or_insert(end);
         }
         Ok(())
     }
 
-    /// Since 0.12.196: whether the battle `pause` waited for was seen over.
-    fn battle_left(&self, pause: &ExpiringPause) -> RuntimeHostResult<bool> {
+    /// Since 0.12.196: why `pause` is due before its deadline, if it is.
+    fn ends_early(&self, pause: &ExpiringPause) -> RuntimeHostResult<Option<EarlyEnd>> {
         Ok(lock(
             &self.pause_expiry_attempts,
             HostLocation::ExpireSchedulingPauses,
         )?
         .get(&pause.alias)
-        .is_some_and(|attempt| attempt.revision == pause.revision && attempt.battle_left))
+        .filter(|attempt| attempt.revision == pause.revision)
+        .and_then(|attempt| attempt.ends_early))
+    }
+
+    /// Since 0.12.197 (`realtime/at_deadline.rs`): how many looks one after another at the battle of the
+    /// realtime takeover that the pause of `alias` at `revision` is the hold of showed a page outside it.
+    pub(super) fn looks_outside_battle(
+        &self,
+        alias: &str,
+        revision: u64,
+    ) -> RuntimeHostResult<u32> {
+        Ok(lock(
+            &self.pause_expiry_attempts,
+            HostLocation::ExpireSchedulingPauses,
+        )?
+        .get(alias)
+        .filter(|attempt| attempt.revision == revision)
+        .map_or(0, |attempt| attempt.looks_outside))
+    }
+
+    /// Since 0.12.197: one more such look at the battle of `pause`; while they are fewer than `enough` its
+    /// lift rests until `next_look_monotonic_ms`, as after a failure.
+    pub(super) fn count_look_outside_battle(
+        &self,
+        pause: &ExpiringPause,
+        (enough, next_look_monotonic_ms): (u32, u64),
+    ) -> RuntimeHostResult<()> {
+        let mut attempts = lock(
+            &self.pause_expiry_attempts,
+            HostLocation::ExpireSchedulingPauses,
+        )?;
+        let attempt = ExpiryAttempt::of(&mut attempts, pause);
+        attempt.looks_outside = attempt.looks_outside.saturating_add(1);
+        if attempt.looks_outside < enough {
+            attempt.rests_until_monotonic_ms = Some(next_look_monotonic_ms);
+        }
+        Ok(())
     }
 
     /// Marks whether a claim of the lift of `pause` is queued or runs.
@@ -578,14 +683,7 @@ impl HostShared {
             &self.pause_expiry_attempts,
             HostLocation::ExpireSchedulingPauses,
         )?;
-        let attempt = attempts.entry(pause.alias.clone()).or_default();
-        if attempt.revision != pause.revision {
-            *attempt = ExpiryAttempt {
-                revision: pause.revision,
-                ..ExpiryAttempt::default()
-            };
-        }
-        attempt.in_flight = in_flight;
+        ExpiryAttempt::of(&mut attempts, pause).in_flight = in_flight;
         Ok(())
     }
 
@@ -606,13 +704,7 @@ impl HostShared {
                 &self.pause_expiry_attempts,
                 HostLocation::ExpireSchedulingPauses,
             )?;
-            let attempt = attempts.entry(pause.alias.clone()).or_default();
-            if attempt.revision != pause.revision {
-                *attempt = ExpiryAttempt {
-                    revision: pause.revision,
-                    ..ExpiryAttempt::default()
-                };
-            }
+            let attempt = ExpiryAttempt::of(&mut attempts, pause);
             attempt.rests_until_monotonic_ms = Some(now_monotonic_ms.saturating_add(rest_ms));
             attempt.said.insert(error.code())
         };

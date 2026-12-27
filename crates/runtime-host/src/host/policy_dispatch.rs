@@ -21,6 +21,7 @@ use actingcommand_contract::{
     PauseObstacle, PolicyRandomDelay, SchedulingDrainSummary, SchedulingPauseExpectation,
     SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope, SchedulingPauseState,
     SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
+    TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 
 /// Workflow #369 W-1 (review L-6): how long a policy admission retries an admission guard that
@@ -1501,7 +1502,8 @@ fn check_pause_expiry(expires_at_unix_ms: u64, now_unix_ms: u64) -> Result<(), R
 }
 
 /// PAUSE-EXPIRY fix round 1 (the review's F2 and F6; the coordinator's ruling: only a person's
-/// pause takes the place of a pause that has a deadline): the refusal of a tool's pause
+/// pause takes the place of a pause that has a deadline; since 0.12.197 a takeover's hold that of
+/// `takeover.running_out` too): the refusal of a tool's pause
 /// (`quiet_or_lift`, with or without a deadline) of an instance whose pause has a deadline (`held`,
 /// its deadline `deadline`): `scheduling_pause_held_until_deadline`, its own code, so that no tool
 /// takes it for a pause it may borrow (that pause ends by itself, in the middle of the borrower's
@@ -1526,7 +1528,8 @@ fn held_until_deadline(held: &InstancePauseState, deadline: u64, console: bool) 
     RequestFailure::request(error, RuntimeReceiptState::Denied, None)
 }
 
-/// PAUSE-EXPIRY: the pause with a deadline that a person's pause displaced: its revision, the stage
+/// PAUSE-EXPIRY: the pause with a deadline that a person's pause displaced (since 0.12.197 an agent's
+/// new takeover too, where it was `takeover.running_out`): its revision, the stage
 /// the copy of the table showed, its own request's links (none for a restored pause) and the
 /// cause its own request answers when its stages still run and its record carries
 /// (`scheduling_pause_displaced`), but its `pause_stage`. Fix round 2 (the review's G2): that
@@ -4640,7 +4643,9 @@ impl HostShared {
                 // round 1 (the review's F2 and F6; the coordinator's ruling): only a person's pause
                 // (`stand`, which never carries a deadline) displaces a pause that has a deadline;
                 // a tool's pause meets it with its own refusal, and every request meets a pause
-                // without a deadline as before.
+                // without a deadline as before. Since 0.12.197 (`realtime/run_out.rs`) an agent's new
+                // takeover, a tool's hold with a deadline of its own, displaces one more: the Runtime's
+                // pause under which a battle handed over runs out, which nobody holds.
                 let displaced = match prospective.instances.get(instance_alias) {
                     None => None,
                     Some(held) => match prospective.expiry_of(instance_alias) {
@@ -4650,7 +4655,12 @@ impl HostShared {
                                 ContractLocation::PauseScheduling,
                             ));
                         }
-                        Some(deadline) if pause_mode == SchedulingPauseMode::Stand => {
+                        Some(deadline)
+                            if pause_mode == SchedulingPauseMode::Stand
+                                || (expires_at_unix_ms.is_some()
+                                    && held.pause_reason.as_str()
+                                        == TAKEOVER_RUNNING_OUT_PAUSE_REASON) =>
+                        {
                             Some(DisplacedPause {
                                 revision: held.revision,
                                 stage: held.stage,

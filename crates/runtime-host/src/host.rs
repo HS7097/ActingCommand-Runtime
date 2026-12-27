@@ -323,7 +323,7 @@ mod reading_misses;
 // Realtime S3: what a realtime takeover judges and presses after a press, on a resume and a step.
 mod realtime;
 #[cfg(test)]
-pub(crate) use realtime::reference_problem;
+pub(crate) use realtime::{HandOverMoment, reference_problem};
 // Workflow #455 RR3: the needs computed from each instance's stored records before an evaluation
 // and at an admission, under the fact write gate.
 mod record_needs;
@@ -2738,6 +2738,8 @@ impl RuntimeHost {
             realtime_record_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             realtime_row_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            hand_over_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
@@ -8799,6 +8801,10 @@ struct HostShared {
     // which leaves the Runtime running (`HostShared::write_realtime_holds_under_gate`).
     #[cfg(test)]
     realtime_row_refusal_for_test: AtomicBool,
+    // Since 0.12.197, test only: the hook the next hand-over of a realtime takeover runs once at the
+    // moment it names, on its request's thread (`HostShared::hand_over_realtime`).
+    #[cfg(test)]
+    hand_over_hook_for_test: Mutex<Option<realtime::HandOverHook>>,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]
@@ -9700,6 +9706,8 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // has reached is lifted (one not yet `released` here, a `released` one on a claim of the
         // Runtime's own whose worker reconnects the instance). One instance's failure is contained
         // in the step, said and tried again after a rest; only a failure of the whole comes here.
+        // Since 0.12.197 that claim first looks at the battle of a realtime takeover whose deadline
+        // came (`realtime/at_deadline.rs`), before any other pause of its device ends.
         if let Err(error) = shared.expire_scheduling_pauses() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);

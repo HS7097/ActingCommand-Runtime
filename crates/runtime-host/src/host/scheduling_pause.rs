@@ -289,7 +289,9 @@ impl HostShared {
     /// "Persistence and expiry"): an instance pause whose row carries a deadline that the Runtime's
     /// clock has reached is not restored (`scheduling_pause_expired`, its line and one record under
     /// the instance's fresh system links); one whose deadline is still ahead comes back with it, and
-    /// the lease sweep lifts it then. A global row that carries a deadline is a malformed fact.
+    /// the lease sweep lifts it then. A global row that carries a deadline is a malformed fact. Since
+    /// 0.12.197 the holds of a realtime takeover that nobody handed over come back past their deadline
+    /// too, for the look at its battle (`battle_outlasts_deadline`).
     pub(super) fn restore_scheduling_pauses(
         &self,
         previous_owner_epoch: Option<OwnerEpoch>,
@@ -388,7 +390,12 @@ impl HostShared {
                         return Err(restore_invalid(HostCode::SchedulingPauseFactInvalid));
                     }
                     if let Some(deadline) = expires_at_unix_ms
-                        && now_unix_ms.is_some_and(|now| deadline <= now)
+                        && let Some(now) = now_unix_ms.filter(|now| deadline <= *now)
+                        && !self.battle_outlasts_deadline(
+                            instance_id,
+                            (&pause_reason, deadline),
+                            now,
+                        )?
                     {
                         let outcome = Outcome::new(HostCode::SchedulingPauseExpired)
                             .alias(alias)
