@@ -1200,4 +1200,8 @@ outcome_keys! {
     overdue_said_unix_ms: unix_ms,
     interrupted_at_unix_ms: unix_ms,
     interrupted_by: vocab(ledger_check_interruption),
+    // ---- External runners L3 (since 0.12.198; contracts/install-cli.md, "The hosts placed in the
+    // root"): what is wrong with the attachment a host is placed from, beside `install_refusal`
+    // `runner_host_attachment_invalid` (`install_command_refused`). ----
+    runner_host_problem: vocab(runner_host_problem),
 }

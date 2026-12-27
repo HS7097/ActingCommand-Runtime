@@ -7,11 +7,14 @@
 //!
 //! - **Where a declaration is looked for** ([`Search`]). The one `--declaration` names, and then no
 //!   other; without it every declaration on the shelves ([`shelves`], the one place that says which
-//!   folders those are): a folder that holds hosts, each in a folder of its own with its declaration
-//!   beside it ([`DECLARATION_FILE`]). There is one shelf now, [`HOSTS_FOLDER`] beside the program's own
-//!   folder; a slice that installs hosts adds its own there and to [`Source`].
+//!   folders those are): [`HOSTS_FOLDER`] beside the program's own folder, which holds hosts, each in a
+//!   folder of its own with its declaration beside it ([`DECLARATION_FILE`]); and, External runners L3,
+//!   the hosts placed in the root the Lab runs from (`super::runner_host`), the newest version of each
+//!   kind.
 //! - **Which one it is** ([`Search::recognised`]): a declaration of the second version knows its program
-//!   by the files of `detect`. None that does is `runner_not_recognised`, more than one
+//!   by the files of `detect`. The shelves are asked in that order: where one beside the program knows
+//!   it, a person put it there for that copy, so the placed ones are not asked; the answer names the one
+//!   taken and lists the others. None that does is `runner_not_recognised`, more than one of a shelf
 //!   `runner_kind_ambiguous`: no order says which was meant, so nothing is guessed. One of the first
 //!   version does not say how to know its program (`no_detect`), and one that does not read is named
 //!   with its failure, among the answer's `declarations` and linked to a refusal, since it may have been
@@ -27,6 +30,7 @@ use super::external_runner::{self, CONFIG};
 use super::files;
 use super::runner_declaration::{Declaration, not_recognised};
 use super::runner_edit::{self, Asked};
+use super::runner_host;
 use crate::cli_line::{self, Exit};
 use crate::codes::{InstallLocation, InstallRefusal};
 use crate::rescue::Context;
@@ -37,7 +41,8 @@ use std::path::{Path, PathBuf};
 
 /// The row.
 pub(crate) const ROW: &str = "external-runner inspect";
-/// The folder beside a program's own that holds hosts, each in a folder of its own.
+/// The folder beside a program's own that holds hosts, each in a folder of its own; External runners L3:
+/// and the one of an install root, which holds each version of a kind in a folder of the kind's.
 pub(crate) const HOSTS_FOLDER: &str = "runner-hosts";
 /// The declaration's file name in the folder of its host.
 pub(crate) const DECLARATION_FILE: &str = "external-runner.json";
@@ -49,38 +54,62 @@ pub(crate) enum Source {
     Given,
     /// It is on the shelf beside the program's own folder.
     BesideProgram,
+    /// External runners L3: it is of a host placed in the install root.
+    Installed,
 }
 
 impl Source {
+    /// In the order they are asked which declaration knows a program.
+    const IN_ORDER: [Self; 3] = [Self::Given, Self::BesideProgram, Self::Installed];
+
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Given => "given",
             Self::BesideProgram => "beside_program",
+            Self::Installed => "installed",
         }
     }
 }
 
-/// A folder that holds hosts, and how a declaration found there was found.
+/// A folder that holds hosts, how a declaration found there was found, and those there are to look at,
+/// by path.
 struct Shelf {
     source: Source,
     folder: PathBuf,
+    declarations: Vec<PathBuf>,
 }
 
-/// The shelves looked through for the program in `home`, in their order (module documentation).
-fn shelves(home: &Path) -> Vec<Shelf> {
-    let beside = home.parent().map(|around| Shelf {
-        source: Source::BesideProgram,
-        folder: around.join(HOSTS_FOLDER),
-    });
-    beside.into_iter().collect()
+/// The shelves looked through for the program in `home`, in their order (module documentation), `root`
+/// the install root the Lab runs from, when it runs from one.
+fn shelves(home: &Path, root: Option<&Path>) -> Result<Vec<Shelf>, Outcome> {
+    let mut shelves = Vec::new();
+    if let Some(around) = home.parent() {
+        let folder = around.join(HOSTS_FOLDER);
+        shelves.push(Shelf {
+            source: Source::BesideProgram,
+            declarations: declarations_on(&folder)?,
+            folder,
+        });
+    }
+    if let Some(root) = root {
+        let resolved = std::fs::canonicalize(root)
+            .map_err(|error| files::os_failure(root, &error, IoOp::Canonicalize))?;
+        let root = PathBuf::from(files::plain(&resolved));
+        shelves.push(Shelf {
+            source: Source::Installed,
+            declarations: runner_host::Hosts::placed_in(&root)?.newest(),
+            folder: root.join(HOSTS_FOLDER),
+        });
+    }
+    Ok(shelves)
 }
 
-/// The declarations on the shelf `folder`, by path: that of each folder in it that has one. None for a
-/// shelf that is not there; one that cannot be listed is the operating system's failure.
-fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
+/// What the folder `folder` holds, by path; nothing for one that is not there. One that cannot be listed
+/// is the operating system's failure.
+pub(crate) fn entries(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
     let unlisted = |error: &std::io::Error| files::os_failure(folder, error, IoOp::ReadDir);
-    let hosts = match std::fs::read_dir(folder) {
-        Ok(hosts) => hosts,
+    let listed = match std::fs::read_dir(folder) {
+        Ok(listed) => listed,
         Err(error)
             if matches!(
                 error.kind(),
@@ -92,17 +121,21 @@ fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
         Err(error) => return Err(unlisted(&error)),
     };
     let mut found = Vec::new();
-    for host in hosts {
-        let declaration = host
-            .map_err(|error| unlisted(&error))?
-            .path()
-            .join(DECLARATION_FILE);
-        if declaration.is_file() {
-            found.push(declaration);
-        }
+    for entry in listed {
+        found.push(entry.map_err(|error| unlisted(&error))?.path());
     }
     found.sort();
     Ok(found)
+}
+
+/// The declarations on the shelf `folder` beside a program, by path: that of each folder in it that has
+/// one.
+fn declarations_on(folder: &Path) -> Result<Vec<PathBuf>, Outcome> {
+    let hosts = entries(folder)?.into_iter();
+    Ok(hosts
+        .map(|host| host.join(DECLARATION_FILE))
+        .filter(|declaration| declaration.is_file())
+        .collect())
 }
 
 /// One declaration looked at for a program.
@@ -174,11 +207,12 @@ pub(crate) struct Search {
 
 impl Search {
     /// Looks for the row `command` at the declaration `given`, which must read, or without one at every
-    /// one on the shelves of the folder `home`.
+    /// one on the shelves of the folder `home` and, External runners L3, of the install root `root`.
     pub(crate) fn of(
         command: InstallLocation,
         home: &Path,
         given: Option<&Path>,
+        root: Option<&Path>,
     ) -> Result<Self, Outcome> {
         let mut search = Self {
             command,
@@ -192,8 +226,8 @@ impl Search {
             search.looked.push(looked);
             return Ok(search);
         }
-        for shelf in shelves(home) {
-            for path in declarations_on(&shelf.folder)? {
+        for shelf in shelves(home, root)? {
+            for path in shelf.declarations {
                 search.looked.push(match Declaration::read(command, &path) {
                     Ok(declaration) => Looked::at(shelf.source, declaration, home)?,
                     Err(unread) => Looked {
@@ -209,16 +243,23 @@ impl Search {
         Ok(search)
     }
 
-    /// The one declaration that knows the program, and how it was found; refused `runner_not_recognised`
-    /// (`path` the folder, `count` the declarations looked at, `json_pointer` the item of `detect` that
-    /// is not there of one the caller named) or `runner_kind_ambiguous` (`path`, `count` how many do),
-    /// each declaration that does not read linked to it.
+    /// The one declaration that knows the program, and how it was found: External runners L3, of the
+    /// first shelf one of which does. Refused `runner_not_recognised` (`path` the folder, `count` the
+    /// declarations looked at, `json_pointer` the item of `detect` that is not there of one the caller
+    /// named) or `runner_kind_ambiguous` (`path`, `count` how many of that shelf do), each declaration
+    /// that does not read linked to it.
     pub(crate) fn recognised(&self) -> Result<(&Declaration, Source), Outcome> {
-        let knowing = self
-            .looked
-            .iter()
-            .filter_map(|looked| Some((looked.recognises()?, looked.source)))
-            .collect::<Vec<_>>();
+        let knowing = Source::IN_ORDER
+            .into_iter()
+            .map(|source| {
+                self.looked
+                    .iter()
+                    .filter(|looked| looked.source == source)
+                    .filter_map(|looked| Some((looked.recognises()?, source)))
+                    .collect::<Vec<_>>()
+            })
+            .find(|knowing| !knowing.is_empty())
+            .unwrap_or_default();
         let refused = match knowing.as_slice() {
             [one] => return Ok(*one),
             [] => {
@@ -291,14 +332,18 @@ pub(crate) fn said_of(
     )
 }
 
-/// The row against the candidate configuration `file`: no root and no Runtime is read.
-pub(crate) fn against_candidate(params: Params<'_>, file: &Path) -> Exit {
-    answered(inspect(file, None, params))
+/// The row against the candidate configuration `file`: no root's configuration and no Runtime is read;
+/// External runners L3: the hosts placed in `root`, the one the program runs from, are, when there is
+/// one.
+pub(crate) fn against_candidate(params: Params<'_>, file: &Path, root: Option<&Path>) -> Exit {
+    answered(inspect(file, None, root, params))
 }
 
 /// The row on the root's configuration.
 pub(crate) fn row(context: &Context<'_>, params: Params<'_>) -> Exit {
-    answered(inspect(&context.location.config, Some(context), params))
+    let location = context.location;
+    let root = Some(location.root.as_path());
+    answered(inspect(&location.config, Some(context), root, params))
 }
 
 fn answered(answer: Result<Exit, Outcome>) -> Exit {
@@ -310,6 +355,7 @@ fn answered(answer: Result<Exit, Outcome>) -> Exit {
 fn inspect(
     file: &Path,
     context: Option<&Context<'_>>,
+    root: Option<&Path>,
     params: Params<'_>,
 ) -> Result<Exit, Outcome> {
     const INSPECT: InstallLocation = InstallLocation::ExternalRunnerInspect;
@@ -336,7 +382,7 @@ fn inspect(
         })
     });
     members.insert("in_use".to_owned(), json!(in_use));
-    let search = Search::of(INSPECT, &home, asked.declaration())?;
+    let search = Search::of(INSPECT, &home, asked.declaration(), root)?;
     members.extend(search.members());
     members.insert(
         CONFIG.to_owned(),

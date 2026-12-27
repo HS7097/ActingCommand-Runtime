@@ -2508,8 +2508,12 @@ pub(crate) fn finish(
             }
             finished.outcome
         }
-        // Workflow #453 S4: the rescue module's `new` ends by its own code (`super::new`).
-        OperationKind::ReleaseStage | OperationKind::Adopt | OperationKind::New => {
+        // Workflow #453 S4: the rescue module's `new` ends by its own code (`super::new`). External
+        // runners L3: so does its `external-runner host place` (`super::runner_host`).
+        OperationKind::ReleaseStage
+        | OperationKind::Adopt
+        | OperationKind::New
+        | OperationKind::RunnerHostPlace => {
             return Err(operation.interrupted(state_invalid(
                 command,
                 paths.journal(&operation_id),

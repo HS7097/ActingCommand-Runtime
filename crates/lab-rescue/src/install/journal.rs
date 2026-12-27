@@ -68,6 +68,9 @@ pub(crate) enum StepKind {
     // the kept builds and the renamed program files beyond their limits removed, the listing of
     // kept builds aligned with their folders (`super::keep`).
     Prune,
+    // External runners L3: the unpacked and checked files of one version of a runner's host moved,
+    // whole, into the version's new folder of the root (`super::runner_host`).
+    PlaceHost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

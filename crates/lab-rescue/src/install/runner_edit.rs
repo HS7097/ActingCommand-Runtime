@@ -57,6 +57,7 @@
 //!   `--home` that is no such program is refused before anything is composed, and so are two applications
 //!   given wrong folders of one copy. What it says beside the entry (`version`, `adb_server`, `folders`)
 //!   is in the answer. [`registration`] composes the entry of an `add` for the row that only looks.
+//!   External runners L3: the hosts placed in the root the Lab runs from are looked among too.
 
 use super::external_runner;
 use super::files;
@@ -181,6 +182,9 @@ pub(crate) struct Asked {
     instance: Option<String>,
     /// External runners L1: the program's own folder (`--home`), resolved.
     home: Option<PathBuf>,
+    /// External runners L3: the install root the Lab runs from, whose placed hosts a declaration that is
+    /// not named is looked for among too ([`Self::in_root`]).
+    root: Option<PathBuf>,
 }
 
 /// External runners L1: the folder `written` a row gives under `flag`, resolved: absolute
@@ -236,6 +240,15 @@ impl Asked {
             kind: None,
             instance: None,
             home: None,
+            root: None,
+        }
+    }
+
+    /// External runners L3: the same, asked of a Lab that runs from the install root `root`.
+    pub(crate) fn in_root(self, root: Option<&Path>) -> Self {
+        Self {
+            root: root.map(Path::to_path_buf),
+            ..self
         }
     }
 
@@ -423,7 +436,7 @@ impl Asked {
         }
         match &self.home {
             Some(home) if self.action == Action::Add => {
-                let search = Search::of(self.command, home, None)?;
+                let search = Search::of(self.command, home, None, self.root.as_deref())?;
                 let (declaration, source) = search.recognised()?;
                 Ok(Some((declaration.clone(), source)))
             }
@@ -1289,17 +1302,19 @@ pub(crate) type OwnConfig<'a> = &'a dyn Fn() -> Result<Option<PathBuf>, Outcome>
 /// candidate: `--config` naming it is refused `unusable`, since that file is changed under the
 /// writer lock and with its Runtime, by the row without the option. So is any file while `own`
 /// cannot be told, its failure the cause, and so is the configuration a Runtime of another root runs
-/// on ([`refuse_in_use`]).
+/// on ([`refuse_in_use`]). External runners L3: `root` is the install root the program runs in, none
+/// outside any, for the hosts placed there ([`Asked::in_root`]).
 pub(crate) fn against_candidate(
     host: &dyn Host,
     own: OwnConfig<'_>,
+    root: Option<&Path>,
     action: Action,
     params: Params<'_>,
     file: &Path,
 ) -> Exit {
     let command = action.location();
     let run = || -> Result<Exit, Outcome> {
-        let asked = Asked::of(action, params)?;
+        let asked = Asked::of(action, params)?.in_root(root);
         let own = own().map_err(|unlocated| super::unusable("--config").caused_by(unlocated))?;
         if own.is_some_and(|own| same_file(&own, file)) {
             return Err(super::unusable("--config"));

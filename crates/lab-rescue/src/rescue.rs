@@ -114,6 +114,11 @@
 //! - **`external-runner inspect <folder>`** (External runners L2; `crate::install::runner_inspect`),
 //!   read only, whether or not a Runtime runs: which program is in that folder, by the declarations
 //!   there are, and what an `add` of it would register; `--config <file>` as the list's.
+//! - **`external-runner host place <zip> --sums <file>`** and **`external-runner host list`** (External
+//!   runners L3; `crate::install::runner_host`), whether or not a Runtime runs: one version of the host
+//!   that runs such a program placed in a new folder of the root from an attachment on this machine,
+//!   checked whole before anything is written, in one journalled operation; and the versions placed
+//!   there with the registered runners that use each, read only. No registration changes.
 
 use crate::agent_channel::{self, Answer as Answered};
 use crate::cli_line::{self, Exit};
@@ -134,7 +139,8 @@ use crate::install::runtime::{Drained, PauseFailed, Resumed};
 use crate::install::state::{KindLocation, Paths};
 use crate::install::{
     self, Answer, Face, config_swap, external_runner, instance_add, instance_change,
-    instance_device, instance_remove, place, runner_change, runner_edit, runner_inspect, update,
+    instance_device, instance_remove, place, runner_change, runner_edit, runner_host,
+    runner_inspect, update,
 };
 use crate::rescue_reads;
 use crate::runtime_start::{self, Mode};
@@ -172,8 +178,9 @@ const USAGE: &str = "usage: actinglab [--json] <rescue operation> [<positionals>
 /// `new`; Workflow #453 S9: and `vision place`; Workflow #453 S12: and `state-root claim`; Workflow
 /// #513 B1-3b: and `instance remove`; External runners E2: and `external-runner` and
 /// `external-runner check`; External runners E3: and `external-runner add`, `external-runner remove`
-/// and `external-runner update`; External runners L2: and `external-runner inspect`).
-pub const SERVED: [&str; 47] = [
+/// and `external-runner update`; External runners L2: and `external-runner inspect`; External runners
+/// L3: and `external-runner host place` and `external-runner host list`).
+pub const SERVED: [&str; 49] = [
     "up",
     "restart",
     "down",
@@ -210,6 +217,8 @@ pub const SERVED: [&str; 47] = [
     runner_edit::ADD_ROW,
     runner_edit::REMOVE_ROW,
     runner_edit::UPDATE_ROW,
+    runner_host::PLACE_ROW,
+    runner_host::LIST_ROW,
     "watchdog install",
     "watchdog uninstall",
     "agent add",
@@ -308,7 +317,8 @@ pub(crate) fn answer_with(
         return Answered::Line(cli_line::failure(&refused, Some(USAGE)));
     }
     let own = || -> Result<Option<PathBuf>, Outcome> { Ok(Some(context.location.config.clone())) };
-    if let Some(answered) = against_candidate(context.host, &own, name, params) {
+    let root = Some(context.location.root.as_path());
+    if let Some(answered) = against_candidate(context.host, &own, root, name, params) {
         return answered;
     }
     // Workflow #434 LAB-5B1b: each row through its constant (`crate::rescue_reads`), which its code
@@ -353,6 +363,9 @@ pub(crate) fn answer_with(
         external_runner::CHECK_ROW => external_runner::check_row(context, params),
         // External runners L2: the same.
         runner_inspect::ROW => runner_inspect::row(context, params),
+        // External runners L3: the hosts of the programs, placed in the root.
+        runner_host::PLACE_ROW => runner_host::place_row(context, params),
+        runner_host::LIST_ROW => runner_host::list_row(context),
         // External runners E3: the same.
         runner_edit::ADD_ROW | runner_edit::REMOVE_ROW | runner_edit::UPDATE_ROW => {
             external_runner_change(context, name, params)
@@ -371,10 +384,13 @@ pub(crate) fn answer_with(
 /// configuration nor its Runtime is read. `None` for every other row, and without the option.
 /// External runners E3: the rows that change an entry change it in that candidate, which is never
 /// `own`, the located root's own configuration; only they ask which that is. External runners L2: and
-/// `external-runner inspect` looks beside the runners of that candidate.
+/// `external-runner inspect` looks beside the runners of that candidate. External runners L3: it and an
+/// `add` look for a declaration among the hosts placed in `root`, the install root the program runs in,
+/// when it runs in one.
 fn against_candidate(
     host: &dyn Host,
     own: runner_edit::OwnConfig<'_>,
+    root: Option<&Path>,
     name: &str,
     params: &Map<String, Value>,
 ) -> Option<Answered> {
@@ -390,8 +406,10 @@ fn against_candidate(
     let read = rescue_reads::read_here(name, params)?;
     let candidate = Path::new(text(read, external_runner::CONFIG)?);
     Some(Answered::Line(match change {
-        Some(action) => runner_edit::against_candidate(host, own, action, read, candidate),
-        None if name == runner_inspect::ROW => runner_inspect::against_candidate(read, candidate),
+        Some(action) => runner_edit::against_candidate(host, own, root, action, read, candidate),
+        None if name == runner_inspect::ROW => {
+            runner_inspect::against_candidate(read, candidate, root)
+        }
         None => external_runner::against_candidate(name, read, candidate),
     }))
 }
@@ -2954,7 +2972,7 @@ fn external_runner_change(context: &Context<'_>, name: &str, params: Params<'_>)
     };
     let command = action.location();
     let run = || -> Result<Exit, Outcome> {
-        let asked = runner_edit::Asked::of(action, params)?;
+        let asked = runner_edit::Asked::of(action, params)?.in_root(Some(&context.location.root));
         let paths = context.paths(command)?;
         if !asked.plan {
             journal::refuse_unfinished(command, &paths)?;
@@ -4550,7 +4568,12 @@ pub fn answer_here(name: &str, params: &Map<String, Value>, initiator: Initiator
     // one, is no candidate of the rows that change an entry.
     if refused_parameter(params).is_none() {
         let host = SystemHost::of(Some(initiator));
-        if let Some(answered) = against_candidate(&host, &own_configuration, name, params) {
+        // External runners L3: by the program's place alone, so that a root without a configuration yet
+        // has its hosts too; none outside any root.
+        let root = locate::program_root().ok();
+        if let Some(answered) =
+            against_candidate(&host, &own_configuration, root.as_deref(), name, params)
+        {
             return answered;
         }
     }

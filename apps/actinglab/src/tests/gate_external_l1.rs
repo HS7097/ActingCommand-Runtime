@@ -9,7 +9,8 @@
 //   tool's (actinglab-mcp's gate of the same name has the same lists); an `add` that leaves out the
 //   application or the program's folder is refused by that flag, and an `update` needs neither.
 //   External runners L2: `external-runner inspect` takes that folder in its place, and neither row
-//   needs a declaration.
+//   needs a declaration. External runners L3: `external-runner host place` needs the zip and the file
+//   that lists it, and `external-runner host list` takes nothing.
 
 use crate::cli_module::{self, words};
 use serde_json::{Value, json};
@@ -26,7 +27,7 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
     };
     let zeros = "0".repeat(64);
     let digest = zeros.as_str();
-    let rows: [(&str, &str, Vec<&str>, Value); 4] = [
+    let rows: [(&str, &str, Vec<&str>, Value); 6] = [
         (
             "external-runner inspect",
             "ac_external_runner_inspect",
@@ -109,6 +110,18 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
             vec!["engine_b", "--plan", "--config", "candidate.json"],
             json!({"runner": "engine_b", "plan": true, "config": "candidate.json"}),
         ),
+        (
+            "external-runner host place",
+            "ac_external_runner_host_place",
+            vec!["host.zip", "--sums", "SHA256SUMS", "--plan"],
+            json!({"zip": "host.zip", "sums": "SHA256SUMS", "plan": true}),
+        ),
+        (
+            "external-runner host list",
+            "ac_external_runner_host_list",
+            Vec::new(),
+            json!({}),
+        ),
     ];
     for (name, tool, rest, params) in rows {
         let row = table.operation(name).expect("the row");
@@ -159,6 +172,18 @@ fn external_l1_m1_the_command_line_reads_the_rows_parameters() {
     assert!(read(&["external-runner", "update", "engine_b"]).is_ok());
     assert!(read(&["external-runner", "inspect", "engine"]).is_ok());
     let refused = read(&["external-runner", "inspect"]).expect_err("no folder");
+    assert_eq!(
+        refused.value("argument_problem"),
+        Some(&json!("required")),
+        "{refused:?}"
+    );
+    // A host is placed only from an attachment that is listed.
+    let refused = read(&["external-runner", "host", "place", "host.zip"]).expect_err("no sums");
+    assert_eq!(
+        refused.value("argument"),
+        Some(&json!("--sums")),
+        "{refused:?}"
+    );
     assert_eq!(
         refused.value("argument_problem"),
         Some(&json!("required")),

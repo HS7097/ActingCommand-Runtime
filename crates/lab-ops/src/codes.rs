@@ -644,6 +644,11 @@ actingcommand_contract::outcome_locations! {
         // External runners L2 (since 0.12.196): the rescue module's `external-runner inspect`, which
         // program is in a folder and what an `external-runner add` of it would register; read only.
         ExternalRunnerInspect => "install_external_runner_inspect",
+        // External runners L3 (since 0.12.198): the rescue module's `external-runner host place`, one
+        // version of a runner's host placed in the root from an attachment, and `external-runner host
+        // list`, the hosts placed there and which registered runner uses each; the second read only.
+        ExternalRunnerHostPlace => "install_external_runner_host_place",
+        ExternalRunnerHostList => "install_external_runner_host_list",
     }
 }
 
@@ -831,6 +836,51 @@ actingcommand_contract::outcome_vocabulary! {
         // (`path`) is the one the declaration is in, its host's, lies in it or holds it (`json_pointer`
         // the declaration's `home`).
         RunnerHomeOfHost => "runner_home_of_host",
+        // External runners L3 (since 0.12.198; contracts/install-cli.md, "The hosts placed in the
+        // root"), of `external-runner host place`: the attachment is not one a host can be placed from
+        // (`runner_host_problem`, `path` what of it), and the root holds that version already (`path`
+        // its folder), each before anything is written; and of the undo of one, before anything is
+        // moved: a registered runner (`external_runner`, `alias`) uses the version's folder (`path`).
+        RunnerHostAttachmentInvalid => "runner_host_attachment_invalid",
+        RunnerHostVersionExists => "runner_host_version_exists",
+        RunnerHostVersionInUse => "runner_host_version_in_use",
+    }
+}
+
+actingcommand_contract::outcome_vocabulary! {
+    /// External runners L3 (since 0.12.198; contracts/external-runner-declaration.md, "The attachment
+    /// of a host"): what is wrong with the attachment a host is placed from (vocabulary
+    /// `runner_host_problem`, the value `runner_host_problem` of `install_command_refused` with
+    /// `install_refusal` `runner_host_attachment_invalid`).
+    pub enum RunnerHostProblem: "runner_host_problem" {
+        /// The zip does not open, or a file of it does not unpack to what was packed.
+        ZipUnreadable => "zip_unreadable",
+        /// The `SHA256SUMS` is no text or does not list the zip.
+        SumsMissing => "sums_missing",
+        /// The zip's SHA-256 is another one than the one it is to have.
+        SumsMismatch => "sums_mismatch",
+        /// An entry's name is no plain relative path of a file or folder of this system.
+        MemberPath => "member_path",
+        /// An entry is a link, or no file and no folder.
+        MemberLink => "member_link",
+        /// Two entries lead to one place.
+        MemberRepeated => "member_repeated",
+        /// More files than a host may have (`count`, `limit_count`).
+        FilesTooMany => "files_too_many",
+        /// More bytes than an attachment may have, packed or unpacked (`limit_bytes`).
+        BytesTooMany => "bytes_too_many",
+        /// A file every attachment has, or one the declaration names (`json_pointer`), is not there.
+        FileMissing => "file_missing",
+        /// The declaration is none of a host in an attachment (`json_pointer`).
+        DeclarationUnfit => "declaration_unfit",
+        /// The file `describe` names does not say the host's name or version (`json_pointer`).
+        AboutUnread => "about_unread",
+        /// The identifier or the version names no folder (`json_pointer`).
+        NameInvalid => "name_invalid",
+        /// A file this system runs is one the declaration does not name (`count`).
+        ExecutableUnnamed => "executable_unnamed",
+        /// What was written into the root is not what the zip holds.
+        WrittenDiffers => "written_differs",
     }
 }
 
