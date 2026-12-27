@@ -1370,12 +1370,12 @@ fn ios_front_gate_h2_a_read_that_cannot_be_ended_fences_the_handset() {
 /// and, since 0.12.196, after a press not known to have ended. That press's own tap, sent and its
 /// child gone, stays returned and indeterminate. `acib` answers by its command, so how many frames the
 /// Lab takes around a tap is not pinned here: the reads of the orientation, the taps and the releases
-/// are counted alone.
+/// are counted alone. The package has its navigation, which a Lab operation's admission requires
+/// beside its pack and pages (a run's does not); without it the Lab is refused before any tap.
 #[test]
 fn ios_front_gate_h3_a_lab_tap_refused_unsent_is_recorded_as_not_performed() {
     let root = TempDir::new().expect("tempdir");
-    let package = root.path().join("neutral-lab.zip");
-    fs::write(&package, neutral_contained_task_package(false)).expect("write package");
+    let package = super::gate_411_bt_l18::write_package(&root);
     let home = Child::answering(answer(&picture([255, 0, 0, 40, 50, 60])), true);
     let acib = ScriptedAcib::by_verb(
         vec![
