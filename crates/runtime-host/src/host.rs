@@ -470,9 +470,14 @@ pub(crate) use policy_outcome::insert_authoritative_policy_outcome;
 #[cfg(test)]
 use policy_outcome::{PolicyOutcomeCacheUpdate, validate_policy_run_admission_request};
 // #419 LN-WS-F, tests: the bounded reads with their forms, and the hooks around the tick's
-// settlement reads, a live settlement's completion read and a proposal's read.
+// settlement reads, a live settlement's completion read and a proposal's read. Incident 12-27: and
+// around an evaluation's confirmation of a completed run and an admission's two reads.
 #[cfg(test)]
 pub(crate) use planning::{AROUND_VERIFIED_READ, verified_reference_sequences};
+#[cfg(test)]
+pub(crate) use policy_dispatch::{
+    AROUND_ADMISSION_POSITION_READ, AROUND_APPROVAL_READ, AROUND_COMPLETED_RUN_READ,
+};
 #[cfg(test)]
 pub(crate) use policy_outcome::{
     AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_START_SETTLEMENT,
@@ -9903,8 +9908,9 @@ fn seed_tagged_state(
 /// (`ledger_read_budget_exceeded` of `query_event_page`, for example). Incident 12-27
 /// (`contracts/ledger-observer.md` §9.5): no append of the Runtime reaches it with
 /// `writer_response_timeout` any more: an append waits until it is written, and fails only when the
-/// writer gave up, was found stalled or ended, which stops the Runtime as before. A read may: one
-/// whose failure is fatal here (`SettlementRead::Fatal` online, after a commit) keeps its limit.
+/// writer gave up, was found stalled or ended, which stops the Runtime as before. Nor does a read
+/// the running Runtime cannot go on without (`SettlementRead::Fatal` online, after a commit): it
+/// waits as an append does (`GlobalLedger::waive_reply_limit_on_this_thread`).
 fn ledger_error_caused_by(
     operation: impl Into<Location>,
     error: &actingcommand_ledger::GlobalLedgerError,
@@ -9914,7 +9920,7 @@ fn ledger_error_caused_by(
 
 /// #411 A65 (R2): the ledger's own failure as an outcome's `caused_by` link: the ledger's code
 /// with the values the ledger attached and its operation.
-fn ledger_cause(error: &actingcommand_ledger::GlobalLedgerError) -> Outcome {
+pub(crate) fn ledger_cause(error: &actingcommand_ledger::GlobalLedgerError) -> Outcome {
     let cause = error
         .outcome_values()
         .cloned()

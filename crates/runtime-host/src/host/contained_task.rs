@@ -16118,18 +16118,24 @@ impl HostShared {
         links: &EventLinksDraft,
     ) -> Result<ContainedTaskTerminalCheck, RequestFailure> {
         // LN-5 (#422, LEAN-L §3.3): the run's chain is read from the store page by page at the
-        // head; a long run's records are never one command.
-        let chain_events = crate::recovery_read::read_through_head(
-            &self.ledger,
-            &EventQuery {
-                instance_id: Some(token.instance_id()),
-                correlation_id: Some(request.correlation_id()),
-                task_id: Some(*draft.task_id.transport()),
-                run_id: Some(*draft.run_id.transport()),
-                lease_id: Some(token.lease_id()),
-                ..EventQuery::default()
-            },
-        )
+        // head; a long run's records are never one command. Incident 12-27
+        // (`contracts/ledger-observer.md` §9.1): the run ended and its terminal cannot be written
+        // without it, so it waits for a busy writer, as the terminal's append does under the same
+        // gate.
+        let chain_events = {
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
+            crate::recovery_read::read_through_head(
+                &self.ledger,
+                &EventQuery {
+                    instance_id: Some(token.instance_id()),
+                    correlation_id: Some(request.correlation_id()),
+                    task_id: Some(*draft.task_id.transport()),
+                    run_id: Some(*draft.run_id.transport()),
+                    lease_id: Some(token.lease_id()),
+                    ..EventQuery::default()
+                },
+            )
+        }
         .map_err(|_| {
             RequestFailure::poison_without_terminal(ledger_error(
                 HostLocation::CheckContainedTaskTerminal,

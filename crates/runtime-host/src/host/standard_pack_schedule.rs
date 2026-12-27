@@ -1808,11 +1808,14 @@ impl HostShared {
             .filter(|(_, files)| files.catalog_mark.is_some())
             .map(|(game, _)| game.clone())
             .collect::<BTreeSet<_>>();
-        let catalog_version = self
-            .ledger
-            .latest_sequence()
-            .map_err(|_| ledger_error(HostLocation::StandardPackRead))?
-            .saturating_add(1);
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the composition cannot go on without
+        // its version, so the position waits for a busy writer.
+        let catalog_version = {
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
+            self.ledger.latest_sequence()
+        }
+        .map_err(|_| ledger_error(HostLocation::StandardPackRead))?
+        .saturating_add(1);
         let mut fallen_back = BTreeSet::new();
         let composition = loop {
             let inputs = composer_inputs(

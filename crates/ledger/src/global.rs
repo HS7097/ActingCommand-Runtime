@@ -1678,7 +1678,7 @@ pub struct GlobalLedger {
     /// Runtime's writer is waited for until it ends ([`Self::receive_written`]).
     reply_timeout: Duration,
     /// Incident 12-27: the live [`ReplyLimitWaiver`]s; while there is one, a read waits as a
-    /// write does.
+    /// write does. Those of one thread alone are [`WAIVED_ON_THIS_THREAD`]'s.
     reply_limit_waivers: Arc<std::sync::atomic::AtomicUsize>,
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §14 T8): the probe that stops a
     /// stalled write attempt; only a writer with a failure plan has one.
@@ -1734,6 +1734,37 @@ impl Drop for ReplyLimitWaiver {
     fn drop(&mut self) {
         self.waivers
             .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+thread_local! {
+    /// Incident 12-27: the ledgers whose reads this thread sends without a reply limit, one entry
+    /// for each [`ThreadReplyLimitWaiver`] it holds.
+    static WAIVED_ON_THIS_THREAD: std::cell::RefCell<Vec<*const GlobalLedger>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Incident 12-27 (`contracts/ledger-observer.md` §9.1): while it lives, the reads of its ledger
+/// that the thread which took it sends have no reply limit
+/// ([`GlobalLedger::waive_reply_limit_on_this_thread`]); every other thread's keep theirs. It stays
+/// on its thread.
+#[must_use = "the reply limit is back once the waiver is dropped"]
+pub struct ThreadReplyLimitWaiver<'a> {
+    ledger: &'a GlobalLedger,
+    // Not `Send`: it is dropped on the thread whose entry it is.
+    on_this_thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for ThreadReplyLimitWaiver<'_> {
+    fn drop(&mut self) {
+        WAIVED_ON_THIS_THREAD.with_borrow_mut(|waived| {
+            if let Some(entry) = waived
+                .iter()
+                .rposition(|ledger| std::ptr::eq(*ledger, self.ledger))
+            {
+                waived.remove(entry);
+            }
+        });
     }
 }
 
@@ -2349,6 +2380,28 @@ impl GlobalLedger {
         }
     }
 
+    /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): [`Self::waive_reply_limit`] for the
+    /// reads this thread alone sends until the returned waiver is dropped. For the reads of a
+    /// running Runtime that cannot go on without their answer: a slow writer makes them late, as it
+    /// makes an append. It is taken around those reads and nothing else: a read whose caller goes on
+    /// without the answer keeps its limit, on this thread too, and so does every other thread's.
+    pub fn waive_reply_limit_on_this_thread(&self) -> ThreadReplyLimitWaiver<'_> {
+        WAIVED_ON_THIS_THREAD.with_borrow_mut(|waived| waived.push(self));
+        ThreadReplyLimitWaiver {
+            ledger: self,
+            on_this_thread: std::marker::PhantomData,
+        }
+    }
+
+    /// Whether this ledger's reads have no reply limit now: on every thread, or on this one.
+    fn reply_limit_waived(&self) -> bool {
+        self.reply_limit_waivers
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+            || WAIVED_ON_THIS_THREAD
+                .with_borrow(|waived| waived.iter().any(|ledger| std::ptr::eq(*ledger, self)))
+    }
+
     /// The writer's reply to a read of `operation` (or to a retention command, which only a start
     /// must not lose to a slow writer): waited for at most the reply limit
     /// (`writer_response_timeout` past it), or as a write's while the limit is waived.
@@ -2357,11 +2410,7 @@ impl GlobalLedger {
         receiver: Receiver<T>,
         operation: Location,
     ) -> GlobalLedgerResult<T> {
-        if self
-            .reply_limit_waivers
-            .load(std::sync::atomic::Ordering::Acquire)
-            > 0
-        {
+        if self.reply_limit_waived() {
             return self.receive_written(receiver, operation);
         }
         receive_response(receiver, operation, self.reply_timeout)

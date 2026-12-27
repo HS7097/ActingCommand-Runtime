@@ -29,6 +29,23 @@ const POLICY_ADMISSION_CONTENTION_RETRY: Duration = Duration::from_millis(100);
 /// Workflow #369 W-1: how far ahead a contended dispatch may run again.
 const DISPATCH_CONTENDED_RETRY_AFTER_MS: u64 = 1_000;
 
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook around the next confirmation, on this thread, of a completed
+    /// run a projection of the evaluation's inputs has not confirmed yet
+    /// (`project_authoritative_policy_inputs_with_gaps_under_gate`).
+    pub(crate) static AROUND_COMPLETED_RUN_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+    /// Incident 12-27, tests: the hook around the next admission's read of its approvals on this
+    /// thread (`admit_policy_dispatch`), which comes before its intent is appended.
+    pub(crate) static AROUND_APPROVAL_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+    /// Incident 12-27, tests: the hook around the next admission's read of the ledger's position on
+    /// this thread (`admit_policy_dispatch`), which comes after its intent is appended.
+    pub(crate) static AROUND_ADMISSION_POSITION_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// #503 CYC-1 (register §1.526, ruling 1): `lock` for one of the gates a policy cycle reads its
 /// inputs under, adding the microseconds the cycle waited for it to `waited` (on the cycle's lap
 /// clock). Tests: the delay planned for the gates' wait is taken while the first one is waited for.
@@ -3043,10 +3060,16 @@ impl HostShared {
                 policy_admission_request(HostCode::PolicyInputsUnconfigured, operation)
             })?;
         self.validate_policy_input_authority(&inputs, operation)?;
-        let latest_ledger_position = self
-            .ledger
-            .latest_sequence()
-            .map_err(|_| ledger_error(HostLocation::ReadPolicyFactPosition))?;
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the reads here that nothing goes on
+        // without wait for a busy writer, each by itself: the position, the fact history through an
+        // earlier one and a completed run's confirmation. The dispatch history through an earlier
+        // position (`task_runtime_snapshots`) keeps the reply limit: read too late, it fails only
+        // the request that asked for that position.
+        let latest_ledger_position = {
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
+            self.ledger.latest_sequence()
+        }
+        .map_err(|_| ledger_error(HostLocation::ReadPolicyFactPosition))?;
         let ledger_position = match as_of_ledger_position {
             Some(position) if position == 0 || position > latest_ledger_position => {
                 return Err(policy_admission_request(
@@ -3076,7 +3099,10 @@ impl HostShared {
         let fact_projection = if ledger_position == latest_ledger_position {
             &*fact_store
         } else {
-            historical = fact_store.at_position(&self.ledger, ledger_position)?;
+            historical = {
+                let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                fact_store.at_position(&self.ledger, ledger_position)?
+            };
             &historical
         };
         let mut base_facts = inputs.facts().clone();
@@ -3243,6 +3269,9 @@ impl HostShared {
             // kept.
             if !policy.completed_run_confirmed(expected_run, outcome) {
                 policy.count_completed_run_read(|| -> RuntimeHostResult<()> {
+                    let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                    #[cfg(test)]
+                    let _around = super::around_read_for_test(&AROUND_COMPLETED_RUN_READ);
                     let projected = self
                         .ledger
                         .project_scheduling_outcomes(identity.clone(), ledger_position)
@@ -3495,10 +3524,13 @@ impl HostShared {
         let (facts, fact_projection) = {
             let mut fact_projection = lock(&self.facts, HostLocation::ProjectForwardFacts)?.clone();
             fact_projection.synchronize(&self.ledger)?;
-            let ledger_position = self
-                .ledger
-                .latest_sequence()
-                .map_err(|_| ledger_error(HostLocation::ProjectForwardFactPosition))?;
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the position waits for a busy
+            // writer, as the synchronization above does.
+            let ledger_position = {
+                let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                self.ledger.latest_sequence()
+            }
+            .map_err(|_| ledger_error(HostLocation::ProjectForwardFactPosition))?;
             let facts =
                 fact_projection.overlay_external_policy_facts(facts, resources, ledger_position)?;
             (facts, fact_projection)
@@ -3654,6 +3686,8 @@ impl HostShared {
             let approval_fact_ids = if intent.approval_refs.is_empty() {
                 BTreeSet::new()
             } else {
+                #[cfg(test)]
+                let _around = super::around_read_for_test(&AROUND_APPROVAL_READ);
                 match ApprovalProjection::recover(&self.ledger, Arc::clone(&self.state)) {
                     Ok(projection) => projection.active_for_dispatch(intent),
                     // #419 LN-WS-F (R1): an approval read the writer did not answer in time, or
@@ -4013,7 +4047,15 @@ impl HostShared {
                             effect: EffectDisposition::NotPerformed,
                         };
                     }
-                    let ledger_high_watermark = match self.ledger.latest_sequence() {
+                    // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the intent is appended,
+                    // so the position waits for a busy writer as its append did.
+                    let position = {
+                        let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                        #[cfg(test)]
+                        let _around = super::around_read_for_test(&AROUND_ADMISSION_POSITION_READ);
+                        self.ledger.latest_sequence()
+                    };
+                    let ledger_high_watermark = match position {
                         Ok(position) => position,
                         Err(_) => {
                             return CriticalActionReport::Failed {

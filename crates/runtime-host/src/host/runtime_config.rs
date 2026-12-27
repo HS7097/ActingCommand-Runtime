@@ -2172,7 +2172,10 @@ impl HostShared {
                 return Ok(());
             };
             // LN-5 (#422, LEAN-L §3.3): each type's history is read from the store page by page.
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the generation is active
+            // already, so each read waits for a busy writer.
             let read = |event_type| {
+                let _waits = self.ledger.waive_reply_limit_on_this_thread();
                 self.ledger
                     .latest_sequence()
                     .and_then(|through| {
