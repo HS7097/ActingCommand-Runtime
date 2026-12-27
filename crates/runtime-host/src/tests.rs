@@ -1196,14 +1196,15 @@ mod gate_ln_verify;
 // a writer held past the reply limit waits and commits (incident 12-27).
 mod gate_ln_ws;
 // The production stop of 2026-12-27: a commit held 30 s stops nothing, and one start settles every
-// open scheduled dispatch, however long the ledger's writer is busy and the policy history is.
+// open scheduled dispatch, however long the ledger's writer is busy and the policy history is; the
+// running Runtime's reads it cannot go on without wait for that writer too, on their thread alone.
 mod gate_incident_1227;
 // #419 DIAG-RUN: a task diagnostic's read the writer does not answer in time fails only its run;
 // a fatal ledger failure of that read still stops the Runtime.
 mod gate_diag_run;
 // #419 LN-WS-F: the reconciliation's and the proposals' recurring ledger reads stay bounded, and
 // one the writer does not answer in time fails only its own settlement step or request; a live
-// settlement's read after its commit stays fatal (fix round 1).
+// settlement's reads wait for the writer instead (incident 12-27).
 mod gate_ln_ws_f;
 // #419 SUB-LAG-1: a subscriber that falls behind ends only its subscription and its request,
 // `failed` with the cursor to subscribe again from; nothing latches.

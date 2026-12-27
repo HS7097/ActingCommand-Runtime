@@ -5990,7 +5990,7 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a critical policy read can halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written.",
+      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a few client requests' reads can still halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written. Since 0.12.195 neither does a read the running Runtime cannot go on without: it waits until the writer answers or is judged stuck.",
       "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
       "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },
