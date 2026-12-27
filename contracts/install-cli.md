@@ -693,7 +693,10 @@ judges against.
   the hold has a source for any more). The Runtime itself
   evaluates the deferred dispatches again from its next cycle; the installer sends nothing the
   record names, so no operation already sent is replayed. Result: done (`count` the instances
-  resumed) with `release`. `install.hold_after_start` (default `true`) keeps a composite `update
+  resumed) with `release`. Since 0.12.197 its `release` lists in `selfchecks_failed` each instance
+  resumed whose reconnect failed (`alias`, `cause` the code), done all the same but after a change of
+  backends ("Replacing the configuration without a restart").
+  `install.hold_after_start` (default `true`) keeps a composite `update
   apply --stop --start` held until the person releases it. INSTALL-BUSY: every release of a hold
   (`release-hold`, a composite's release, the hand-back after a refusal) asks every instance it
   is to resume, one at a time, a resume that lifts nothing never stopping the others, and waits
@@ -1453,11 +1456,22 @@ restore` ([lab-operations.json](lab-operations.json)).
     `backends` says it: `alias`, `members` and `opened`, as the release's own resume found it. `true`:
     they opened and passed their self-check. `false`: they did not (`cause`, its code); the command ends
     `post_check_failed` with that cause, `failed_checks` naming `selfcheck`, the file in place, the hold
-    handed back, the instance unavailable until its file names backends that open, and `next` the
-    `config restore` of the file before. `null`: not known yet, since the device was not prepared for
-    another reason (`cause`, `instance_not_running` with the emulator stopped) or another party's pause
-    stays; the command is done, `note` says so, and `change_back`, never in `next`, is that same
-    `config restore`, for when they then do not open. **The instructions** compared
+    handed back, the instance unavailable until its file, or a `config set`, names backends that open, and
+    `next` the `config restore` of the file before (which gives the values that file names, not an
+    instruction the change superseded). `null`: not known yet, for one of these reasons alone: the
+    emulator does not run (`cause` `instance_not_running`) or its device is not recognized
+    (`emulator_device_unrecognized`), another writer has the phone's input (`device_in_use`), the phone
+    is asleep (`device_asleep`), the reconnect was deferred, or another party's pause stays; the command
+    is done, `note` says so, and `change_back`, never in `next`, is that same
+    `config restore`, for when they then do not open. Every other failure of the reconnect is `false`, so
+    two are too that the backends before would meet as well: an emulator that does not run whose entry is
+    bound by no discovery (its status is not read), and a phone that is not connected. A `release-hold` of
+    the hold such a change kept, ended before its own release (a dropped instruction, below), opens them
+    first and says and ends the same. **A fence** other backends do not remedy refuses the change
+    (`instance_not_quiet` caused by `instance_resources_fenced`), the way back of a `config restore`
+    too; when the backends in use cannot pass a self-check, only a restart ends it, and the answer's
+    `way_out` names it: `steps`, in order `down`, `config replace` of the file, which with no Runtime
+    running only swaps it, and `up`, and a `note`. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
     S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
     instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is
@@ -1470,7 +1484,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     again. Since 0.12.196 the answer has the way back to it beside `next`, never in it, since it is no
     step of the change: `optional_revert` `{config_set, note}`, `config_set` one `config set` of the
     dropped keys with the values the instructions had, `note` saying that it is optional and sets
-    those old values over the file's. With no hold to release there is no `next`.
+    those old values over the file's. Dropped instructions on the instance's backends are in a `config
+    set` of their own, `config_set_backends`, since the Runtime takes them with no other key; each of the
+    two is there only when it has a key. With no hold to release there is no `next`.
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an

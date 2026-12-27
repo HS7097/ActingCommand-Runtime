@@ -1508,6 +1508,9 @@ pub(super) enum FakeChange {
     /// Workflow #513 B1-4 fix round 1: Denied `instance_not_quiet` naming this instance and, as its
     /// `hold_reason`, this hold of the realtime takeover in the way.
     HeldBy(&'static str, &'static str),
+    /// Workflow #513 hot slice 4 fix round 1: Denied `instance_not_quiet` naming this instance, caused by
+    /// its resource fence.
+    Fenced(&'static str),
     /// Workflow #513 B1-4 fix round 1: answered as a change of this kind other than of an entry:
     /// `external_runners` of no instance, any other of the first instance registered.
     Answered(InstanceChangeKind),
@@ -2714,6 +2717,15 @@ impl RuntimeLink for FakeRuntime {
                     "alias": alias,
                     "hold_reason": hold,
                 })),
+                dry_run,
+            )),
+            FakeChange::Fenced(alias) => Err(ChangeFailed::of(
+                true,
+                change_refused_with(json!({
+                    "instance_change_problem": "instance_not_quiet",
+                    "alias": alias,
+                }))
+                .caused_by(Outcome::relayed("instance_resources_fenced")),
                 dry_run,
             )),
             FakeChange::Answered(kind) => {

@@ -772,6 +772,12 @@ pub const ALLOW_LIST: &[AllowEntry] = &[
         reason: "standing: the UI list's refusal (Workflow #434 LAB-6S3, register section 1.287) names the refused request kind by a location other owners register (the contract, the runtime client, the ledger and this crate), and the runtime client's are out of this crate's reach as types; this one table spells them, and a test holds every spelling registered",
     },
     AllowEntry {
+        path: "crates/lab-rescue/src/install/instance_change.rs",
+        item: Some("host_said"),
+        checks: &[Check::G5],
+        reason: "standing: the rescue module tells apart why a resume's self-check says nothing of the backends a changed entry names, and that a change was refused for a fence, by codes of the runtime host and the device crate (Workflow #513 hot slice 4 fix round 1; contracts/install-cli.md, \"Replacing the configuration without a restart\"), neither of which lab-rescue depends on; this one function spells them",
+    },
+    AllowEntry {
         path: "crates/watchdog/src/observe.rs",
         item: Some("names_shutdown_accepted"),
         checks: &[Check::G5],

@@ -104,6 +104,9 @@
 //!   another hand's in place of the operation's ends it refused ([`ended_by_hand`]).
 //! - Hot slice 4: a changed entry that names other backends ([`BackendsSaid`]): the Runtime takes them
 //!   without opening them, so whether they open is what the resume that ends the operation's hold says.
+//!   Fix round 1: a `release-hold` of the hold such a change kept says it as the change would have; the
+//!   way back to dropped backend instructions is a command of its own ([`set_again`]); and a change
+//!   refused for a resource fence names the way out of it ([`WAY_OUT`]).
 
 use super::config_swap::{self, BY_HAND, Candidate};
 use super::deploy::StepEnd;
@@ -121,7 +124,7 @@ use actingcommand_contract::codes::{DeviceSelfCheckFailure, SharedCode};
 use actingcommand_contract::outcome::{CauseRelation, Detail, Outcome, OutcomeEnvelope};
 use actingcommand_contract::{
     BACKEND_MEMBERS, DeviceLinkState, INSTANCE_ADDED_PAUSE_REASON, InstanceChange,
-    InstanceChangeKind,
+    InstanceChangeKind, SchedulingResumeSelfCheck,
 };
 use actingcommand_lab_ops::takeover::{HANDBACK, TakeoverId};
 use actingcommand_runtime_client::ClientCode;
@@ -194,10 +197,13 @@ const INSTANCE_REMOVE: &str = "instance_remove";
 /// is left to do, and whoever ran this command as such would put the old values over the file's.
 const OPTIONAL_REVERT: &str = "optional_revert";
 const CONFIG_SET: &str = "config_set";
+/// Hot slice 4 fix round 1: the same of the dropped instructions on the instance's backends, which the
+/// Runtime takes with no other key in one command.
+const CONFIG_SET_BACKENDS: &str = "config_set_backends";
 const OPTIONAL_REVERT_NOTE: &str = "optional, no step of this change: the change dropped these \
-                                    run-time instructions, and this command sets their old values \
-                                    again over the ones the new file gives; run it only to have \
-                                    the old values back";
+                                    run-time instructions, and each command here sets their old \
+                                    values again over the ones the new file gives; run one only to \
+                                    have those old values back";
 /// Workflow #513 hot slice 4: the member of an answer, and of its release step's evidence, that says
 /// whether the backends a changed entry names opened ([`BackendsSaid`]), and what it says of itself
 /// while they are not known to.
@@ -205,7 +211,15 @@ pub(crate) const BACKENDS: &str = "backends";
 const BACKENDS_NOTE: &str = "the new backends are opened for the first time when the instance's \
                              pause ends and its device is prepared, and the file is in place by \
                              then: ones that do not open leave the instance unavailable until the \
-                             file is changed back, or to others, the same way";
+                             file is changed back, or to others, the same way, or a config set \
+                             sets others";
+/// Hot slice 4 fix round 1 (the coordinator's ruling): the member of a refused change's answer that
+/// holds the way out when the instance is fenced for a cause other backends do not remedy: the
+/// commands (`steps`) in their order, which no form of `next` has, and what it says of itself.
+const WAY_OUT: &str = "way_out";
+const WAY_OUT_NOTE: &str = "the instance is fenced, and only a self-check that passes ends that while \
+                            the Runtime runs; when the backends in use cannot pass one, a restart \
+                            ends it: run these in order, the file put in place while no Runtime runs";
 /// Workflow #513 B1-4: the member of the restart path's step `dry_run` that names the keys the
 /// Runtime takes only with a restart, and the member that holds a change it answered.
 const RESTART_KEYS: &str = "restart_keys";
@@ -1062,11 +1076,9 @@ fn verify(
     {
         // Workflow #513 hot slice 1: and how to have an instruction again, for who still wants it; fix
         // round 1: beside `next`, never in it: it is no step of this change.
-        if let Some(words) = set_again(&compared) {
-            members.insert(
-                OPTIONAL_REVERT.to_owned(),
-                json!({ CONFIG_SET: words, "note": OPTIONAL_REVERT_NOTE }),
-            );
+        if let Some(mut revert) = set_again(&compared) {
+            revert.insert("note".to_owned(), json!(OPTIONAL_REVERT_NOTE));
+            members.insert(OPTIONAL_REVERT.to_owned(), Value::Object(revert));
         }
         members.insert(INSTRUCTIONS.to_owned(), compared);
     }
@@ -1079,9 +1091,12 @@ fn verify(
 /// `compared` them (its `dropped` keys, each with the value its `expected` row recorded): one command,
 /// as the core row's words (`<key>=<json>`). The file's own value of such a key is in use until then,
 /// so it is for who still wants the instruction ([`OPTIONAL_REVERT`]). `None` when none was dropped.
-fn set_again(compared: &Value) -> Option<Value> {
+/// Hot slice 4 fix round 1: the instance's two backends in a command of their own
+/// ([`CONFIG_SET_BACKENDS`]), since the Runtime refuses them beside any other key
+/// (`backend_switch_not_alone`); each command is there only when it has a key.
+fn set_again(compared: &Value) -> Option<Map<String, Value>> {
     let dropped = compared.get("dropped")?.as_array()?;
-    let changes = compared
+    let (backends, others): (Vec<_>, Vec<_>) = compared
         .get("expected")?
         .as_array()?
         .iter()
@@ -1090,26 +1105,40 @@ fn set_again(compared: &Value) -> Option<Value> {
                 .is_some_and(|key| dropped.contains(key))
         })
         .filter_map(|row| {
-            let key = row.get("config_key")?.as_str()?;
-            let value = row.get("value_json")?.as_str()?;
-            Some(Value::String(format!("{key}={value}")))
+            Some((
+                row.get("config_key")?.as_str()?,
+                row.get("value_json")?.as_str()?,
+            ))
         })
-        .collect::<Vec<_>>();
-    if changes.is_empty() {
-        return None;
-    }
-    let mut words = vec![json!("config"), json!("set")];
-    words.extend(changes);
-    Some(Value::Array(words))
+        .partition(|(key, _)| {
+            key.rsplit_once('.')
+                .is_some_and(|(_, member)| BACKEND_MEMBERS.contains(&member))
+        });
+    let commands = [(CONFIG_SET, others), (CONFIG_SET_BACKENDS, backends)]
+        .into_iter()
+        .filter(|(_, changes)| !changes.is_empty())
+        .map(|(name, changes)| {
+            let words = ["config".to_owned(), "set".to_owned()]
+                .into_iter()
+                .chain(
+                    changes
+                        .into_iter()
+                        .map(|(key, value)| format!("{key}={value}")),
+                )
+                .collect::<Vec<_>>();
+            (name.to_owned(), json!(words))
+        })
+        .collect::<Map<_, _>>();
+    (!commands.is_empty()).then_some(commands)
 }
 
 /// Workflow #513 hot slice 4 (`contracts/install-cli.md`, "Replacing the configuration without a
 /// restart"): what the release of a change that names other backends for `alias` says of them, the
-/// answer's [`BACKENDS`]: `{alias, members, opened, cause?, note?, change_back?}`. `opened` is `true`
-/// when the self-check of the resume's reconnect passed; `false` when it failed at the backends
-/// themselves ([`backend_failure`]), whose code is `failed`; `null` when it says nothing of them: the
-/// device could not be prepared for another reason (`cause`: an emulator that does not run, for one),
-/// or no resume of the operation's own ran one (another party's pause stays).
+/// answer's [`BACKENDS`]: `{alias, members, opened, cause?, note?, change_back?}`. `opened` is
+/// [`backends_opened`] of the self-check the resume's reconnect answered: `true` when it passed; `false`
+/// when it did not, whose code is `failed`; `null` when it says nothing of them: the device could not be
+/// prepared for another reason (`cause`: an emulator that does not run, for one), or no resume of the
+/// operation's own ran one (another party's pause stays).
 pub(crate) struct BackendsSaid {
     pub(crate) alias: String,
     pub(crate) value: Value,
@@ -1118,9 +1147,13 @@ pub(crate) struct BackendsSaid {
 
 impl BackendsSaid {
     /// What `released` says of the backends the `config_replace` `journal` changed; `None` for an
-    /// operation that changed none without a restart.
+    /// operation that changed none without a restart (fix round 1: one whose apply took no effect, or
+    /// that was undone, among them).
     pub(crate) fn of(journal: &Journal, released: &OwnRelease) -> Option<Self> {
-        let record = journal.inputs.get(config_swap::CHANGED_INPUT)?;
+        let record = journal
+            .inputs
+            .get(config_swap::CHANGED_INPUT)
+            .filter(|_| took_effect(journal))?;
         let alias = record.get("alias")?.as_str()?.to_owned();
         let changed = record.get("changed_members")?.as_array()?;
         let members = BACKEND_MEMBERS
@@ -1131,40 +1164,113 @@ impl BackendsSaid {
             return None;
         }
         let check = released.selfchecks.get(&alias);
-        let cause = check.and_then(|check| check.failure_code.as_deref());
-        let failed = cause.filter(|code| backend_failure(code));
-        let passed =
-            check.is_some_and(|check| cause.is_none() && check.capture.ok && check.touch.ok);
-        let opened = if failed.is_some() {
-            Some(false)
-        } else {
-            passed.then_some(true)
-        };
+        let opened = check.and_then(backends_opened);
+        let cause = check.and_then(failure_of);
         let mut value = json!({"alias": alias, "members": members, "opened": opened});
-        if let Some(cause) = cause {
+        if let Some(cause) = &cause {
             value["cause"] = json!(cause);
         }
-        if !passed {
+        if opened != Some(true) {
             value["note"] = json!(BACKENDS_NOTE);
             if let Some(words) = restore_words(journal) {
                 value["change_back"] = words;
             }
         }
         Some(Self {
-            failed: failed.map(Outcome::relayed),
+            failed: cause
+                .filter(|_| opened == Some(false))
+                .map(|cause| Outcome::relayed(&cause)),
             alias,
             value,
         })
     }
 }
 
-/// Whether the failure `code` of a reconnect's self-check is of the backends it opened: an open or a
-/// check that failed, or the capture of its first frame.
-fn backend_failure(code: &str) -> bool {
-    code == SharedCode::CaptureBackendOperationFailed.as_str()
-        || DeviceSelfCheckFailure::ALL
-            .iter()
-            .any(|failure| failure.as_str() == code)
+/// Hot slice 4 fix round 1: whether the apply of the change `journal` records is in effect: its step
+/// `apply_change` begun, not ended without effect ([`not_applied`]), and the operation not undone.
+fn took_effect(journal: &Journal) -> bool {
+    journal.undo.is_none()
+        && journal.steps.iter().any(|step| {
+            step.kind == StepKind::ApplyChange
+                && matches!(step.state, StepState::Started | StepState::Done)
+                && !step.evidence.as_ref().is_some_and(not_applied)
+        })
+}
+
+/// What a code of the Runtime host says that this module reads ([`host_said`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostSaid {
+    /// A reconnect's self-check ended for a reason that says nothing of the backends.
+    NotOpenedYet,
+    /// The instance is fenced.
+    Fenced,
+}
+
+/// Hot slice 4 fix round 1: the codes of the Runtime host, and of the device behind it, this module
+/// tells apart; this crate depends on neither, so this one function spells them. The reasons a
+/// self-check says nothing of the backends, each looked up where the Runtime ends one so: the emulator
+/// does not run, or runs and its device is not recognized, and nothing was opened; another writer has
+/// the phone's one input seat; the phone is asleep. Every other failure of a reconnect counts as
+/// backends that did not open ([`backends_opened`]).
+fn host_said(spelling: &str) -> Option<HostSaid> {
+    match spelling {
+        "instance_not_running"
+        | "emulator_device_unrecognized"
+        | "device_in_use"
+        | "device_asleep" => Some(HostSaid::NotOpenedYet),
+        "instance_resources_fenced" => Some(HostSaid::Fenced),
+        _ => None,
+    }
+}
+
+/// Hot slice 4 fix round 1 (the coordinator's ruling: what is not known to be another reason is a
+/// failure): whether a reconnect whose self-check is `check` opened its backends. `None` when it says
+/// nothing of them: for the reasons [`host_said`] lists, and when no reconnect ran (a resume that
+/// deferred it, whose check names no failure and saw nothing of either side). `Some(false)` for every
+/// other check that did not pass, a first frame that came and failed its check, which names no code,
+/// among them.
+fn backends_opened(check: &SchedulingResumeSelfCheck) -> Option<bool> {
+    let capture = &check.capture;
+    let touch = &check.touch;
+    match check.failure_code.as_deref() {
+        Some(spelling) => (host_said(spelling) != Some(HostSaid::NotOpenedYet)).then_some(false),
+        None if capture.ok && touch.ok => Some(true),
+        None => {
+            (capture.ok || touch.ok || capture.capture_backend.is_some() || touch.backend.is_some())
+                .then_some(false)
+        }
+    }
+}
+
+/// Hot slice 4 fix round 1: the code of what `check` failed at: its own, or, for backends that did not
+/// open whose check names none, the failed side's check, as the Runtime's `device.self_check` names it.
+/// `None` for one that passed or never ran.
+fn failure_of(check: &SchedulingResumeSelfCheck) -> Option<String> {
+    check.failure_code.clone().or_else(|| {
+        let failure = if check.capture.ok {
+            DeviceSelfCheckFailure::InputCheckFailed
+        } else {
+            DeviceSelfCheckFailure::CaptureCheckFailed
+        };
+        (backends_opened(check) == Some(false)).then(|| failure.as_str().to_owned())
+    })
+}
+
+/// Hot slice 4 fix round 1: the instances of `released` whose reconnect's self-check failed, in alias
+/// order: `{alias, cause}` each, `cause` its code. `None` when none did.
+pub(crate) fn selfchecks_failed(released: &OwnRelease) -> Option<Value> {
+    let failed = released
+        .selfchecks
+        .iter()
+        .filter_map(|(alias, check)| Some(json!({"alias": alias, "cause": failure_of(check)?})))
+        .collect::<Vec<_>>();
+    (!failed.is_empty()).then_some(Value::Array(failed))
+}
+
+/// Hot slice 4 fix round 1: whether `outcome`, or a cause below it, says that the instance is fenced.
+fn fenced(outcome: &Outcome) -> bool {
+    host_said(outcome.code().as_str()) == Some(HostSaid::Fenced)
+        || outcome.causes().iter().any(|link| fenced(link.outcome()))
 }
 
 /// `config restore` of the file the `config_replace` `journal` replaced.
@@ -1293,6 +1399,17 @@ fn refused_apply(
         && let Some(file) = replaced_with(operation.journal())
     {
         way_on(&mut members, &refused, file);
+    }
+    // Hot slice 4 fix round 1: refused for a fence that no change of backends goes past, which backends
+    // that do not open never end either: the way out of both.
+    if intent.change
+        && fenced(&refused)
+        && let Some(file) = replaced_with(operation.journal())
+    {
+        members.insert(
+            WAY_OUT.to_owned(),
+            json!({"steps": [["down"], file, ["up"]], "note": WAY_OUT_NOTE}),
+        );
     }
     // Workflow #513 B1-3b (rulings 88 and 101): a removal the Runtime takes only with a restart names
     // `config replace` of the candidate (the file the operation staged, its part again) while the

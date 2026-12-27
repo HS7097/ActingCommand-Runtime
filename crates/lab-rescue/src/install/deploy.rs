@@ -436,7 +436,7 @@ fn pause(
                         HoldReport {
                             reason: &intent.reason,
                             kept: false,
-                            release: Some(&json!({"resumed": released})),
+                            release: Some(&json!({"resumed": released.resumed})),
                         }
                         .value(),
                     );
@@ -1746,6 +1746,35 @@ fn deferred_for(operation: &Operation<'_>, reason: &SchedulingPauseReason) -> Op
     None
 }
 
+/// Workflow #513 hot slice 4 fix round 1: the journal of the change whose hold `reason` a release step
+/// hands back: the operation's own, or, of a `release-hold`, the newest journalled operation whose pause
+/// step took that reason (a `config_replace` that ended before its own release keeps its hold for it);
+/// its own again when there is none. A journal that cannot be read counts for nothing, as for
+/// [`owned_hold`].
+fn change_released(
+    operation: &Operation<'_>,
+    reason: &SchedulingPauseReason,
+) -> Result<journal::Journal, Outcome> {
+    let own = operation.journal();
+    if own.kind != OperationKind::ReleaseHold {
+        return Ok(own.clone());
+    }
+    let paths = operation.paths();
+    Ok(journal::operation_ids(paths)?
+        .iter()
+        .rev()
+        .filter_map(|id| {
+            Operation::load(operation.host(), paths, id, InstallLocation::ReleaseHold).ok()
+        })
+        .find(|other| {
+            other.journal().steps.iter().any(|step| {
+                step.kind == StepKind::Pause
+                    && PauseIntent::of(&step.intent).is_some_and(|intent| &intent.reason == reason)
+            })
+        })
+        .map_or_else(|| own.clone(), |other| other.journal().clone()))
+}
+
 /// Workflow #434 LAB-3 fix 1 and 2 (contracts/lab-two-entries.md §5: the rescue module hands back
 /// only its own hold): the hold `reason` as the rescue module's journals in the root record it
 /// (those with `initiator`; `current`, when given, stands for its journal on disk): `None` unless
@@ -1928,11 +1957,14 @@ fn release_hold(
                     held_again: None,
                     handed_back: None,
                     backends: None,
+                    selfchecks_failed: None,
                 }
                 .value(),
             )));
         }
     }
+    // Workflow #513 hot slice 4 fix round 1: read before anything is asked of the Runtime.
+    let change = change_released(operation, &reason)?;
     operation.start(n)?;
     let host = operation.host();
     let runtime = host.runtime();
@@ -1959,12 +1991,7 @@ fn release_hold(
             hold::release_own(runtime, &loaded.state_root, command, &reason, &owned)
         }
     } else {
-        hold::release(runtime, &loaded.state_root, command, &reason).map(|resumed| {
-            hold::OwnRelease {
-                resumed,
-                ..hold::OwnRelease::default()
-            }
-        })
+        hold::release(runtime, &loaded.state_root, command, &reason)
     };
     let released = match released {
         Ok(released) if released.left.is_empty() => released,
@@ -2005,8 +2032,13 @@ fn release_hold(
     );
     // Workflow #513 hot slice 4 (`contracts/install-cli.md`, "Replacing the configuration without a
     // restart"): the resume opened the backends a changed entry names for the first time. Ones that do
-    // not open end the operation refused, its hold handed back and the file in place: never done.
-    let backends = super::instance_change::BackendsSaid::of(operation.journal(), &released);
+    // not open end the operation refused, its hold handed back and the file in place: never done. Fix
+    // round 1: a `release-hold` too, of the change that kept this hold; it also names every other
+    // instance whose reconnect failed.
+    let backends = super::instance_change::BackendsSaid::of(&change, &released);
+    let selfchecks_failed = (operation.journal().kind == OperationKind::ReleaseHold)
+        .then(|| super::instance_change::selfchecks_failed(&released))
+        .flatten();
     let evidence = ReleaseEvidence {
         reason: &reason,
         skipped: None,
@@ -2015,6 +2047,7 @@ fn release_hold(
         held_again: (!released.held_again.is_empty()).then_some(released.held_again.as_slice()),
         handed_back: Some(&handed_back),
         backends: backends.as_ref().map(|said| &said.value),
+        selfchecks_failed,
     }
     .value();
     let Some((alias, failed)) = backends.and_then(|said| Some((said.alias, said.failed?))) else {
@@ -2030,7 +2063,7 @@ fn release_hold(
         }
         .value(),
     );
-    super::instance_change::say_backends(operation.journal(), Some(&evidence), &mut members);
+    super::instance_change::say_backends(&change, Some(&evidence), &mut members);
     members.insert(
         "failed_checks".to_owned(),
         json!([super::instance_change::SELF_CHECK]),
