@@ -228,6 +228,18 @@ impl CapacityProjection {
         Ok(decision)
     }
 
+    /// Whether the last committed sample closes the gate ([`gate_closed`]); with none committed it
+    /// is closed. Read alone: no volume is resolved, nothing is sampled, and the sample's age is
+    /// not judged, which an admission does itself ([`Self::decide`]).
+    fn closed(&self) -> RuntimeHostResult<bool> {
+        Ok(self
+            .committed
+            .lock()
+            .map_err(|_| failure(HostCode::CapacityProjectionPoisoned))?
+            .as_ref()
+            .is_none_or(|committed| gate_closed(&committed.sample)))
+    }
+
     fn commit(
         &self,
         sample: PerformanceCapacitySample,
@@ -408,6 +420,18 @@ impl PerformanceMonitor {
 
     pub(crate) fn counters_enabled(&self) -> bool {
         self.config.is_some()
+    }
+
+    /// Since 0.12.198 (`contracts/capacity-admission.md`, "While the gate is closed"): whether the
+    /// last capacity sample closes the gate new business is admitted by, as a policy evaluation
+    /// reads it. It samples and records nothing. A sample that closes or opens the gate is recorded
+    /// at once and wakes the policy driver ([`Self::record_capacity_sample`]), so no evaluation
+    /// stands on an answer that has changed. A monitor without a capacity owner closes nothing
+    /// here: the admission says that it has none.
+    pub(crate) fn capacity_gate_closed(&self) -> RuntimeHostResult<bool> {
+        self.capacity
+            .as_ref()
+            .map_or(Ok(false), |capacity| capacity.projection.closed())
     }
 
     pub(crate) fn admit_capacity(
@@ -671,6 +695,19 @@ pub(super) fn disk_gate_changed(
                     || before.purposes != after.purposes
                     || before.state != after.state
             })
+}
+
+/// Whether `sample` closes the gate new business is admitted by: a volume under hard pressure, or
+/// one whose free space is unknown. It is what `CapacityProjection::decide` refuses new business
+/// for by the sample itself, its age and its volumes' bindings aside. Two samples that differ in it
+/// differ in a volume or its state, so [`disk_gate_changed`] tells them apart too.
+pub(super) fn gate_closed(sample: &PerformanceCapacitySample) -> bool {
+    sample.volumes.iter().any(|volume| {
+        matches!(
+            volume.state,
+            CapacityState::HardPressure | CapacityState::Unknown
+        )
+    })
 }
 
 /// A volume (identity plus purposes) whose state (sufficient, soft or hard pressure, unknown)

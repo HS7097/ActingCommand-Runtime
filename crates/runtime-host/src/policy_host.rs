@@ -681,6 +681,10 @@ pub(crate) struct PolicyEvaluationContext<'a> {
     /// Workflow #369 W-1: what the instance's one queue shows as the cycle starts, if anything
     /// keeps a dispatch from it.
     pub(crate) instance_occupancy: &'a dyn Fn(&str) -> Option<InstanceOccupancy>,
+    /// Since 0.12.198 (`scheduling-blackout.md`, "Order of the deferrals", position 2a;
+    /// `capacity-admission.md`, "While the gate is closed"): whether the disk capacity gate is
+    /// closed as the cycle starts; it holds every instance, after its control gates and its queue.
+    pub(crate) capacity_closed: bool,
     /// Workflow #336 L6 (§12.7): the configuration a paused pair's suspension is lifted
     /// against, exactly as admission judges it.
     pub(crate) suspension_lift: &'a SuspensionLiftView<'a>,
@@ -4991,6 +4995,7 @@ impl PolicyHost {
             sampled_at_monotonic_ms,
             control_gates,
             instance_occupancy,
+            capacity_closed,
             suspension_lift,
             pack_admission,
             fact_refresh,
@@ -5108,6 +5113,7 @@ impl PolicyHost {
             instance_occupancy,
             switch_cooldowns,
             device_group_holds,
+            capacity_closed,
             blackout_holds,
             time.unix_ms,
         )?;
@@ -5300,6 +5306,15 @@ impl PolicyHost {
                     HostLocation::EvaluatePolicyCycle,
                 ));
             }
+            // Since 0.12.198, position 2a: while the disk capacity gate is closed, an asleep
+            // instance is woken for no task: the wake's startup package would be refused and not
+            // queued again, and the task would then meet an application nobody started. It counts
+            // as held back with no time; the gate's opening brings the evaluation that wakes it.
+            // An awake instance's candidate stays due behind the gate, as behind any hold of
+            // positions 1 and 2, so a gate that closes for a moment puts nothing to sleep.
+            if capacity_closed && asleep.contains(&intent.instance_id) {
+                return Ok(Some(None));
+            }
             // Position 3, without its lift check (which may lift, copy or record).
             if pack_admission.suspends(suspension_lift, &intent.procedure_ref)? {
                 return Ok(Some(None));
@@ -5446,13 +5461,15 @@ impl PolicyHost {
                 // 1a to 1d: Workflow #191 ps1, #403, #429 R-7a2, in the one order of R-7a §2.6),
                 // then a held instance or a takeover cooldown (position 2, #369 W-1). Workflow
                 // #437 MAPP-1b: between them, for a member of a device group of several, a wait
-                // for another member of its device.
+                // for another member of its device. Since 0.12.198: after them, on every instance,
+                // the closed disk capacity gate (position 2a).
                 if let Some(hold) = crate::fact_refresh::member_hold(
                     &intent.instance_id,
                     &control_gates(&intent.instance_id),
                     switch_cooldowns.get(&intent.instance_id).copied(),
                     device_group_holds.get(&intent.instance_id),
                     instance_occupancy(&intent.instance_id),
+                    capacity_closed,
                 ) {
                     // #484 IDLE-W2: what the later positions would answer, for the idle plan
                     // alone; the decision is the hold's, as before. Fix round 1 (review-1845): a
@@ -5985,6 +6002,7 @@ impl PolicyHost {
                     switch_cooldowns.get(alias).copied(),
                     device_group_holds.get(alias),
                     instance_occupancy(alias),
+                    capacity_closed,
                 )
                 .is_some()
             {
@@ -6029,6 +6047,12 @@ impl PolicyHost {
             let Some(task) = active.compiled.dispatch_task(task_id) else {
                 return Ok(false);
             };
+            // Since 0.12.198: nor does an asleep instance take a wake from a task's coming time
+            // while the disk capacity gate is closed (position 2a, as in the look ahead behind a
+            // hold); the evaluation its opening brings plans that wake again.
+            if capacity_closed && asleep.contains(alias) {
+                return Ok(true);
+            }
             if pack_admission.suspends(suspension_lift, &task.procedure_ref)? {
                 return Ok(true);
             }
@@ -6236,6 +6260,7 @@ impl PolicyHost {
         instance_occupancy: &dyn Fn(&str) -> Option<InstanceOccupancy>,
         switch_cooldowns: &BTreeMap<String, u64>,
         device_group_holds: &BTreeMap<String, DeviceGroupHold>,
+        capacity_closed: bool,
         blackout_holds: &BTreeMap<String, actingcommand_policy::Blackout>,
         now_unix_ms: u64,
     ) -> RuntimeHostResult<FactRefreshInputs> {
@@ -6246,12 +6271,14 @@ impl PolicyHost {
         for instance in &facts.instances {
             // Workflow #437 MAPP-1b: a member another member keeps from its device is held too;
             // MAPP-2b: and a member in its switch cooldown (position 2, no fact refresh demand).
+            // Since 0.12.198: and every instance while the disk capacity gate is closed (2a).
             if let Some(hold) = crate::fact_refresh::member_hold(
                 &instance.instance_id,
                 &control_gates(&instance.instance_id),
                 switch_cooldowns.get(&instance.instance_id).copied(),
                 device_group_holds.get(&instance.instance_id),
                 instance_occupancy(&instance.instance_id),
+                capacity_closed,
             ) {
                 instance_holds.insert(instance.instance_id.clone(), hold.policy_hold());
             } else if let Some(covering) = blackout_holds.get(&instance.instance_id) {

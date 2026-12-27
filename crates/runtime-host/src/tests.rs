@@ -357,6 +357,9 @@ mod gate_513_b1_1b;
 // switches change without a restart: every admission after the answer is decided by the new
 // thresholds, and no sample is stale or fresh by a period it was not taken in.
 mod gate_513_hot2;
+// The closed disk capacity gate (0.12.198): a due task waits with its reason and no dispatch intent,
+// no round writes a record, and the sample that opens the gate wakes the round that dispatches it.
+mod gate_capacity_closed;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;

@@ -251,6 +251,14 @@ impl HostShared {
             .admit_capacity(&self.ledger, &self.events)
     }
 
+    /// Since 0.12.198: whether the last capacity sample closes the gate [`Self::admit_capacity`]
+    /// keeps, which a policy evaluation reads as it starts and defers its candidates by. Read under
+    /// the performance lock alone, as [`Self::effective_pacing_stage`] is; nothing is sampled or
+    /// recorded.
+    pub(super) fn capacity_gate_closed(&self) -> RuntimeHostResult<bool> {
+        lock(&self.performance, HostLocation::AdmitCapacity)?.capacity_gate_closed()
+    }
+
     /// #411 A34: the Artifact admission's re-sample of a stale fact. It holds the host weakly
     /// and takes the performance lock as the monitor's tick does: an Artifact write never runs
     /// under that lock (it is only taken around monitor calls, none of which writes an
