@@ -3315,7 +3315,7 @@ The Lab writes an entry from a declaration and changes one without a restart (`e
 runner"; [external-runner-declaration.md](external-runner-declaration.md)); a person may write one by
 hand all the same. From a declaration of the second version (External runners L2, since 0.12.195) no
 digest is written for a file of the program's own folder, which is updated freely: it is only checked
-to be there.
+to be there. `program` always has its digest from such a declaration, whichever folder it is in.
 
 - **The key** is one row of the key table (`external_runners::ROWS`): object, no default (the
   defaults file holds no runner; a file that does not name it renders no row and has none; `{}`
