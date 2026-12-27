@@ -519,6 +519,7 @@ dependencies = [
 name = "actingcommand-runtime-host"
 version = "0.1.0"
 dependencies = [
+ "actingcommand-adb-gate-link",
  "actingcommand-agent-forward",
  "actingcommand-artifact-store",
  "actingcommand-contract",

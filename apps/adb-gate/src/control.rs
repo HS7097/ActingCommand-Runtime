@@ -52,12 +52,27 @@ fn converse(post: &Post, mut line: Line) {
         };
         let answer = match serde_json::from_str::<Ask>(&asked) {
             Ok(Ask::Status) => Answer::Status(Box::new(post.status())),
-            Ok(Ask::SetMode { mode }) => {
-                post.gate().set_mode(mode);
-                say(&format!("judges by mode {mode} from here on"));
-                Answer::Status(Box::new(post.status()))
+            Ok(Ask::JudgeBy { rules }) => {
+                if post.gate().judge_by(&rules) {
+                    say(&format!(
+                        "judges by mode {} from here on, {} programs on its list",
+                        rules.mode,
+                        rules.allow.len()
+                    ));
+                    Answer::Status(Box::new(post.status()))
+                } else {
+                    say(
+                        "was told a list it cannot tell every program of; it goes by the one before",
+                    );
+                    Answer::NotUnderstood
+                }
             }
             Ok(Ask::Counts) => Answer::Counts(Box::new(post.counts())),
+            Ok(Ask::Recorded { news, lost }) => {
+                let news = usize::try_from(news).unwrap_or(usize::MAX);
+                post.gate().recorded(news, lost);
+                Answer::Status(Box::new(post.status()))
+            }
             Ok(Ask::HandOver) => match post.hand_over() {
                 Some(stood) => {
                     handed_over = true;

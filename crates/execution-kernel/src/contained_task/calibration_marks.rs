@@ -17,6 +17,7 @@ use crate::{
     CalibrationPlan, CalibrationPoint, CalibrationSweep, ExternallyVerifiedBundle, LabBaseScene,
     calibration_layout, canonical_page_anchor, lab_scene_under, sweep_calibration,
 };
+use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
     CaptureInsets, DisplayCalibrationBox, DisplayCalibrationPackage, DisplayCalibrationPage,
     DisplayCalibrationTarget, DisplayCalibrationTemplate, StandardPackDisplayCalibration,
@@ -25,8 +26,9 @@ use actingcommand_contract::{
 };
 use actingcommand_device::Frame;
 use actingcommand_display_adapter::DisplayProblem;
-use actingcommand_recognition::{Scene, SearchClock};
+use actingcommand_recognition::{Scene, SearchClock, score_milli};
 use actingcommand_recognition_pack::{PackRegion, RecognitionTarget, searched_factors};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl PreparedContainedTask {
@@ -267,8 +269,87 @@ pub enum CalibrationDecision<'a> {
         point: CalibrationPoint,
         widened: bool,
     },
-    Refused(DisplayProblem),
+    Refused(CalibrationRefusal<'a>),
     Unfinished,
+}
+
+/// Why no declared page gave a candidate, and what was measured on the one page the reason is
+/// told of: of several it holds for, the one that came nearest to a candidate, the earlier
+/// declared of two alike.
+#[derive(Debug)]
+pub struct CalibrationRefusal<'a> {
+    pub problem: DisplayProblem,
+    /// `None` only for a declaration of no page, which its reader refuses.
+    pub page: Option<&'a DisplayCalibrationPage>,
+    /// The candidate chosen on that page; for `calibration_unmatched`, which chooses none, its
+    /// candidate of the highest score.
+    pub point: Option<CalibrationPoint>,
+    /// For `calibration_unverified`, every page the verification recognised; `None` where no page
+    /// was judged.
+    pub recognised: Option<Vec<String>>,
+}
+
+impl CalibrationRefusal<'_> {
+    /// Whether its page came nearer to a candidate than `other`'s: a placement that was not
+    /// verified before one out of place, and that before none; of two alike the higher score where
+    /// nothing was placed, else the one a placement takes first.
+    fn nearer_than(&self, other: &Self) -> bool {
+        let reached = |refusal: &Self| match refusal.problem {
+            DisplayProblem::CalibrationUnverified => 2,
+            DisplayProblem::CalibrationMisplaced => 1,
+            _ => 0,
+        };
+        if other.page.is_none() {
+            return true;
+        }
+        match reached(self).cmp(&reached(other)) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => match (&self.point, &other.point) {
+                (Some(own), Some(held)) if self.problem == DisplayProblem::CalibrationUnmatched => {
+                    own.scores_above(held)
+                }
+                (Some(own), Some(held)) => own.placed_before(held),
+                (own, held) => own.is_some() && held.is_none(),
+            },
+        }
+    }
+
+    /// `outcome` with what was measured, as a run's failure and the layout probe's refusal both
+    /// name it: the page, the candidate's factor and its lowest score, how far its farthest mark
+    /// lies and which mark that is, and the pages recognised. Ids and geometry, never a pixel.
+    /// Where nothing was placed a mark was not found, or not once, so no distance is told.
+    pub fn measured(&self, outcome: Outcome) -> Outcome {
+        let Some(page) = self.page else {
+            return outcome;
+        };
+        let mut outcome = outcome.page_id(page.page.as_str());
+        if let Some(point) = &self.point {
+            outcome = outcome
+                .factor_milli(point.factor_milli)
+                .score_milli(score_milli(point.score));
+            if self.problem != DisplayProblem::CalibrationUnmatched
+                && let Some(off) = point.misplaced_px
+            {
+                outcome = outcome.misplaced_px(off);
+                if let Some(mark) = point.misplaced_mark.and_then(|place| page.marks.get(place)) {
+                    outcome = outcome.target_id(mark.as_str());
+                }
+            }
+        }
+        match &self.recognised {
+            Some(pages) => outcome.page_ids(pages.iter().map(String::as_str)),
+            None => outcome,
+        }
+    }
+}
+
+/// What the feature package's page rules said of one frame under a candidate's factor.
+pub struct CalibrationVerification {
+    /// The declared page was recognised, and no other whole page.
+    pub holds: bool,
+    /// Every page recognised, overlays too, in the package's order, without the game's prefix.
+    pub recognised: Vec<String>,
 }
 
 pub struct CalibrationProbe<'a> {
@@ -283,24 +364,26 @@ impl CalibrationProbe<'_> {
         &self,
         layout: &StandardPackDisplayLayout,
         page: &str,
-    ) -> Result<bool, ContainedTaskError> {
+    ) -> Result<CalibrationVerification, ContainedTaskError> {
         let pages = self.package.page_ids();
         let scale = self.image.under(self.package, layout)?;
-        let found = self.package.matching_pages_on_scene(&scale.scene, &pages)?;
-        let mut recognised = false;
-        for matched in found {
-            let anchor = canonical_page_anchor(self.package.game(), &matched);
-            if anchor == page {
-                recognised = true;
-            } else if self.whole_pages.contains(&anchor) {
-                return Ok(false);
-            }
-        }
-        Ok(recognised)
+        let recognised = self
+            .package
+            .matching_pages_on_scene(&scale.scene, &pages)?
+            .iter()
+            .map(|matched| canonical_page_anchor(self.package.game(), matched))
+            .collect::<Vec<_>>();
+        let another = |anchor: &String| anchor != page && self.whole_pages.contains(anchor);
+        Ok(CalibrationVerification {
+            holds: recognised.iter().any(|anchor| anchor == page)
+                && !recognised.iter().any(another),
+            recognised,
+        })
     }
 
     /// Try declared pages in order. A score peak alone is neither a placement
-    /// nor a page match. The caller owns the deadline across all pages.
+    /// nor a page match. The caller owns the deadline across all pages. Where none
+    /// gives a candidate, the page that came nearest says why, the earlier of two alike.
     pub fn first_frame<'d, E>(
         &self,
         declarations: &'d StandardPackDisplayCalibration,
@@ -309,7 +392,12 @@ impl CalibrationProbe<'_> {
         mut active: impl FnMut() -> Result<(), E>,
         failure: impl Fn(ContainedTaskError) -> E,
     ) -> Result<CalibrationDecision<'d>, E> {
-        let mut problem = DisplayProblem::CalibrationUnmatched;
+        let mut nearest = CalibrationRefusal {
+            problem: DisplayProblem::CalibrationUnmatched,
+            page: None,
+            point: None,
+            recognised: None,
+        };
         for page in &declarations.pages {
             active()?;
             let sweep = self.package.sweep_display(
@@ -321,28 +409,85 @@ impl CalibrationProbe<'_> {
                 &failure,
             )?;
             active()?;
-            match sweep.placement(CALIBRATION_TOLERANCE_PX) {
+            let (problem, point, recognised) = match sweep.placement(CALIBRATION_TOLERANCE_PX) {
                 CalibrationPlacement::Placed(point) => {
                     let mapped = calibration_layout(rule, point.factor_milli);
-                    if self.verify(&mapped, &page.page).map_err(&failure)? {
+                    let verified = self.verify(&mapped, &page.page).map_err(&failure)?;
+                    if verified.holds {
                         return Ok(CalibrationDecision::Candidate {
                             page,
                             point,
                             widened: sweep.widened,
                         });
                     }
-                    problem = DisplayProblem::CalibrationUnverified;
+                    (
+                        DisplayProblem::CalibrationUnverified,
+                        Some(point),
+                        Some(verified.recognised),
+                    )
                 }
-                CalibrationPlacement::Misplaced(_) => {
-                    if problem == DisplayProblem::CalibrationUnmatched {
-                        problem = DisplayProblem::CalibrationMisplaced;
-                    }
+                CalibrationPlacement::Misplaced(point) => {
+                    (DisplayProblem::CalibrationMisplaced, Some(point), None)
                 }
-                CalibrationPlacement::Unmatched => {}
+                CalibrationPlacement::Unmatched => {
+                    (DisplayProblem::CalibrationUnmatched, sweep.best(), None)
+                }
                 CalibrationPlacement::Unfinished => return Ok(CalibrationDecision::Unfinished),
+            };
+            let refusal = CalibrationRefusal {
+                problem,
+                page: Some(page),
+                point,
+                recognised,
+            };
+            if refusal.nearer_than(&nearest) {
+                nearest = refusal;
             }
         }
         active()?;
-        Ok(CalibrationDecision::Refused(problem))
+        Ok(CalibrationDecision::Refused(nearest))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_told_of_the_page_that_came_nearest() {
+        use DisplayProblem::{
+            CalibrationMisplaced as Misplaced, CalibrationUnmatched as Unmatched,
+            CalibrationUnverified as Unverified,
+        };
+        let page = DisplayCalibrationPage {
+            page: "home".to_owned(),
+            marks: vec!["first".to_owned(), "last".to_owned()],
+        };
+        let refusal = |problem: DisplayProblem, score: f32, off: u32| CalibrationRefusal {
+            problem,
+            page: Some(&page),
+            point: Some(CalibrationPoint {
+                factor_milli: 1_750,
+                score,
+                qualified: problem != Unmatched,
+                misplaced_px: Some(off),
+                misplaced_mark: Some(1),
+            }),
+            recognised: None,
+        };
+        for (nearer, farther) in [
+            (refusal(Unverified, 0.96, 2), refusal(Misplaced, 1.0, 3)),
+            (refusal(Misplaced, 0.96, 9), refusal(Unmatched, 0.94, 0)),
+            (refusal(Unmatched, 0.9, 40), refusal(Unmatched, 0.7, 0)),
+            (refusal(Misplaced, 0.96, 3), refusal(Misplaced, 1.0, 7)),
+            (refusal(Misplaced, 1.0, 3), refusal(Misplaced, 0.96, 3)),
+        ] {
+            assert!(
+                nearer.nearer_than(&farther) && !farther.nearer_than(&nearer),
+                "{nearer:?} before {farther:?}"
+            );
+            // Of two alike neither comes first, so the page declared earlier stays.
+            assert!(!nearer.nearer_than(&nearer), "{nearer:?}");
+        }
     }
 }

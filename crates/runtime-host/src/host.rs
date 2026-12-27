@@ -153,6 +153,9 @@ const STARTUP_PACKAGE_CONNECTION_VALUE: u64 = u64::MAX - 2;
 /// Fixed connection of the dedicated preparation lease (Workflow #317 sc3).
 const CONNECTION_PREPARATION_CONNECTION_VALUE: u64 = u64::MAX - 3;
 
+// Since 0.12.197: the watch of the adb gate the Runtime keeps, which tells it its rules and records what
+// it did and refused.
+mod adb_gate;
 // Workflow #432 AGT-1b: the worker of the Runtime's messages to registered channels.
 mod agent_wake;
 // Workflow #432 AGT-2: the records the tap's tests commit.
@@ -181,6 +184,11 @@ mod display_calibration;
 // Workflow #437 MAPP-1b: the host's half of a device group: its members, its holder, the waits
 // of its members and the refusals of device-level actions.
 mod device_group;
+// Workflow #513: the applications of one phone changed while the Runtime runs, when the device is free
+// for it and what the members keep.
+mod device_membership;
+#[cfg(test)]
+pub(crate) use device_membership::MembershipPoint;
 // Workflow #398 RD-2: the wired device link of the handsets, its wait and restore.
 mod device_link;
 // Workflow #398 RD-5b: the device state of the handsets, its holds and the start gate.
@@ -323,7 +331,7 @@ mod reading_misses;
 // Realtime S3: what a realtime takeover judges and presses after a press, on a resume and a step.
 mod realtime;
 #[cfg(test)]
-pub(crate) use realtime::reference_problem;
+pub(crate) use realtime::{HandOverMoment, reference_problem};
 // Workflow #455 RR3: the needs computed from each instance's stored records before an evaluation
 // and at an admission, under the fact write gate.
 mod record_needs;
@@ -439,10 +447,10 @@ use crate::recovery_timing::{
 };
 #[cfg(test)]
 pub(crate) use contained_task::{
-    AnsweredForTest, ContainedTaskCheckpointIdentity, ContainedTaskCheckpointPoint,
-    ContainedTaskCheckpointTestControl, RunObjectForTest, list_record_over_observation_bytes,
-    require_contained_task_sampling_run_seed, resource_reading_bundle_hash,
-    set_list_observation_bytes_for_test,
+    AROUND_CANCEL_LEASE_READ, AnsweredForTest, ContainedTaskCheckpointIdentity,
+    ContainedTaskCheckpointPoint, ContainedTaskCheckpointTestControl, RunObjectForTest,
+    list_record_over_observation_bytes, require_contained_task_sampling_run_seed,
+    resource_reading_bundle_hash, set_list_observation_bytes_for_test,
 };
 use contained_task::{
     ContainedRunControl, RuntimeArtifactEventSink, RuntimeContainedTask, task_outcome_event_type,
@@ -649,6 +657,8 @@ pub struct RuntimeHostConfig {
     maximum_frame_bytes: usize,
     io_timeout: Duration,
     performance_monitor: Option<PerformanceMonitorConfig>,
+    /// The configuration file's thresholds, which a start's first capacity check reads. Workflow
+    /// #513: with actingd's manifest the pair in effect afterwards is the configuration's.
     capacity_thresholds: actingcommand_contract::CapacityThresholds,
     /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
     #[cfg(any(test, feature = "test-hooks"))]
@@ -660,7 +670,9 @@ pub struct RuntimeHostConfig {
     #[cfg(test)]
     performance_ticks_held_for_test: bool,
     /// Workflow #375 R5c: whether the error windows and the Lab output lose their interior
-    /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`).
+    /// near-duplicates (`frame_retention_dedup_error`, `frame_retention_dedup_lab`), as the
+    /// configuration file says. Workflow #513: each pass of the cleaner reads the configuration in
+    /// effect when it carries them, so these hold only where it does not.
     frame_retention_dedup_error: bool,
     frame_retention_dedup_lab: bool,
     /// Workflow #385 P-c: the controller's clock jump and heavy-dispatch limits; actingd sets
@@ -735,6 +747,9 @@ pub struct RuntimeHostConfig {
     /// #411 A51: where the host hands outcomes for the daemon's log at once: the first fatal
     /// condition it latches, and a background step a ledger read skipped.
     daemon_reporter: Option<Arc<dyn RuntimeDaemonReporter>>,
+    /// Since 0.12.197: the adb gate the Runtime keeps, which the host tells its rules and whose
+    /// doings it records; none while the adb server is on adb's own port.
+    adb_gate: Option<Arc<dyn actingcommand_adb_gate_link::KeptGate>>,
     /// #411 A51: how long a caller waits for one ledger writer reply, when not the ledger's
     /// default; only a test sets it.
     ledger_reply_timeout: Option<Duration>,
@@ -909,6 +924,7 @@ impl RuntimeHostConfig {
             ledger_failure_sink: None,
             runtime_commit: None,
             daemon_reporter: None,
+            adb_gate: None,
             ledger_reply_timeout: None,
             process_started_at: None,
             #[cfg(test)]
@@ -1557,6 +1573,13 @@ impl RuntimeHostConfig {
     /// latches, and each background step a ledger read skipped, for the daemon's log.
     pub fn with_daemon_reporter(mut self, reporter: Arc<dyn RuntimeDaemonReporter>) -> Self {
         self.daemon_reporter = Some(reporter);
+        self
+    }
+
+    /// Since 0.12.197 (`contracts/runtime-config.md`, "What the Runtime records of the gate"): the adb
+    /// gate the Runtime keeps, watched once [`RuntimeHost::start_adb_gate_watch`] is called.
+    pub fn with_adb_gate(mut self, gate: Arc<dyn actingcommand_adb_gate_link::KeptGate>) -> Self {
+        self.adb_gate = Some(gate);
         self
     }
 
@@ -2608,11 +2631,14 @@ impl RuntimeHost {
             observation_guard_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             pause_persist_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            membership_hooks_for_test: Mutex::new(BTreeMap::new()),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
             emulator_host_kept: Mutex::new(None),
             emulator_watch: Mutex::new(emulator_watch::EmulatorWatch::default()),
+            adb_gate: adb_gate::AdbGateWatch::new(config.adb_gate.clone()),
             #[cfg(test)]
             emulator_watch_polled: Condvar::new(),
             idle: Mutex::new(crate::idle_action::IdlePlanner::default()),
@@ -2738,6 +2764,8 @@ impl RuntimeHost {
             realtime_record_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             realtime_row_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            hand_over_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
@@ -3293,6 +3321,10 @@ impl RuntimeHost {
             // before any instance is prepared.
             if let Some(config_manifest) = &config.config_manifest {
                 shared.start_runtime_config(config_manifest, config.config_selection.as_ref())?;
+                // Workflow #513: the capacity thresholds in effect, an instruction value included,
+                // as soon as they are restored; the start's first capacity check
+                // (`preflight_capacity`) read the file's.
+                shared.refresh_capacity_thresholds(None)?;
                 // Workflow #454 (register §1.348): `config.start`, what this start found, with the
                 // configuration facts: the installer reads it before a stop, so that the next
                 // start's designed seeding (LN-4) passes its check `no_seeding`.
@@ -3699,6 +3731,23 @@ impl RuntimeHost {
             )
         })?;
         emulator_watch::start(shared)
+    }
+
+    /// Since 0.12.197: starts the watch of the adb gate the Runtime keeps
+    /// ([`RuntimeHostConfig::with_adb_gate`]), which tells the gate the rules in effect and records
+    /// what it did and refused; without one nothing is started. actingd calls it once, first of all
+    /// when the host has started: the values of instructions are in effect by then, and until then the
+    /// gate goes by the configuration file's. A second call does nothing. It does not block; the watch
+    /// ends with the host. Only a failure the Runtime does not survive is the error.
+    pub fn start_adb_gate_watch(&self) -> RuntimeHostResult<()> {
+        let shared = self.shared.as_ref().ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::RuntimeHostClosed,
+                HostLocation::RecordAdbGate,
+                RuntimeErrorCode::RuntimeUnavailable,
+            )
+        })?;
+        adb_gate::start(shared)
     }
 
     /// emu-watch, test only: the number of finished polls once it reaches `polls`, waiting at
@@ -7494,6 +7543,15 @@ impl RuntimeHost {
         })
     }
 
+    /// Incident 12-27, test only: whether the ledger writer's thread has ended, so that every
+    /// command sent to it from now on is refused at once.
+    #[cfg(test)]
+    pub(crate) fn ledger_writer_ended_for_test(&self) -> RuntimeHostResult<bool> {
+        let shared =
+            self.shared_ref(crate::codes::test_spellings::TestLocation::QueryTestPersistedEvents)?;
+        Ok(shared.ledger.check_writer_health().is_err())
+    }
+
     /// Workflow #411 B15 R4, test only: the remedy table in effect.
     #[cfg(test)]
     pub(crate) fn remedy_table_for_test(
@@ -7911,6 +7969,13 @@ impl RuntimeHost {
             RuntimeLifecycleFailureStage::ShutdownJoin,
             &mut failure,
             emulator_watch::stop(&shared),
+        );
+        // Since 0.12.197: the watch of the adb gate ends with the shutdown request and is joined; a
+        // question to a gate that does not answer ends within seconds.
+        shared.record_lifecycle_result(
+            RuntimeLifecycleFailureStage::ShutdownJoin,
+            &mut failure,
+            adb_gate::stop(&shared),
         );
         // Workflow #369 W-2: pumping stopped with the shutdown request; the queues are
         // cancelled (`lease.queue_disconnected`), then the instance workers are signalled and
@@ -8555,6 +8620,9 @@ struct HostShared {
     observation_guard_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pause_persist_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Workflow #513, test only: the hook each point a removal meets another thread at runs once.
+    #[cfg(test)]
+    membership_hooks_for_test: Mutex<device_membership::MembershipHooks>,
     // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
     // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,
@@ -8570,6 +8638,9 @@ struct HostShared {
     // emu-watch: the emulator watch's thread, its restarts in the window and its streaks (a leaf
     // lock), and, test only, the signal of each finished poll.
     emulator_watch: Mutex<emulator_watch::EmulatorWatch>,
+    // Since 0.12.197: the adb gate the Runtime keeps, its watch's thread and what that remembers (leaf
+    // locks).
+    adb_gate: adb_gate::AdbGateWatch,
     #[cfg(test)]
     emulator_watch_polled: Condvar,
     // IDLE-1: every instance's idle state (memory only). Taken by the idle check across its
@@ -8799,6 +8870,10 @@ struct HostShared {
     // which leaves the Runtime running (`HostShared::write_realtime_holds_under_gate`).
     #[cfg(test)]
     realtime_row_refusal_for_test: AtomicBool,
+    // Since 0.12.197, test only: the hook the next hand-over of a realtime takeover runs once at the
+    // moment it names, on its request's thread (`HostShared::hand_over_realtime`).
+    #[cfg(test)]
+    hand_over_hook_for_test: Mutex<Option<realtime::HandOverHook>>,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]
@@ -9700,6 +9775,8 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // has reached is lifted (one not yet `released` here, a `released` one on a claim of the
         // Runtime's own whose worker reconnects the instance). One instance's failure is contained
         // in the step, said and tried again after a rest; only a failure of the whole comes here.
+        // Since 0.12.197 that claim first looks at the battle of a realtime takeover whose deadline
+        // came (`realtime/at_deadline.rs`), before any other pause of its device ends.
         if let Err(error) = shared.expire_scheduling_pauses() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);

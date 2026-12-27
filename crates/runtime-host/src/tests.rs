@@ -353,6 +353,10 @@ mod gate_513_b1_1a;
 // #513 B1-1b (0.12.132): the apply of `ApplyInstanceChange` adds one instance without a restart,
 // paused by its first-start rule, and a restart of the applied file leaves the same state.
 mod gate_513_b1_1b;
+// #513 hot 2 (0.12.197): the capacity thresholds, the sampling period and the frame classes' dedup
+// switches change without a restart: every admission after the answer is decided by the new
+// thresholds, and no sample is stale or fresh by a period it was not taken in.
+mod gate_513_hot2;
 // #503 MEM-R (0.12.105; register §1.561): below the start gate's reserve, the Runtime stops an
 // emulator that runs nothing, one at a time, by the idle plan's stop, and says so.
 mod gate_503_memr;
@@ -968,6 +972,11 @@ mod gate_realtime_press;
 // holds replaced by the Runtime's own pause, never without one in between; the looks that end it, its
 // deadline, a restart and the rounds that press the resume.
 mod gate_realtime_hand_over;
+// A realtime takeover's deadline: its battle looked at on the claim of its lift and handed over as by a
+// request, two looks outside it before the hold ends, and no other pause of the device ended first; an
+// agent's new takeover in the place of the Runtime's pause, and that pause back where the takeover fails;
+// the pauses kept beside a battle let go with it; what keeps the looks away, and for how long.
+mod gate_realtime_deadline;
 
 // The console's live view, S0 (`runtime-client` 34): an open past a bound of the contract is
 // `invalid_live_view_request`, recording nothing (S2 serves the four requests; its gate below).
@@ -1375,6 +1384,10 @@ mod gate_501_p2;
 // external program is handed is the guard, a `proxy` one none; what the guard refused is told and
 // counted; another adb server after the step fails it; no guard, no external step.
 mod gate_external_adb;
+// Since 0.12.197 (contracts/runtime-config.md, "What the Runtime records of the gate"): the adb gate the
+// Runtime keeps is told the rules in effect; what it did, whom it refused and that it does not answer are
+// records, how it stands a fact; without a gate nothing is done.
+mod gate_adb_gate_watch;
 // Workflow #511 HOSTDESK-1 (0.12.114): `Status` carries where the emulator host program runs, read
 // for the answer, where the provider has an emulator host and the connection is not bound to `ui`
 // (FGBG-1: a `ui` connection is answered the kept read, reading nothing).

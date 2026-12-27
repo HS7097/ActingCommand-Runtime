@@ -2,8 +2,8 @@
 
 // Since 0.12.196 (contracts/runtime-watchdog.md, "The adb gate"): what a tick does of the adb gate, on
 // the tick's seams (`start::TickSeams`): nothing at all while the adb server is on adb's own port;
-// on a port of its own the gate first, then the Runtime, whatever became of the gate; while a Runtime
-// runs only a question. The fake machine notes what it was asked for, in order; no gate and no adb is
+// on a port of its own the gate first, with the file's rules, then the Runtime, whatever became of the
+// gate; while a Runtime runs only a question. The fake machine notes what it was asked for, in order; no gate and no adb is
 // started, and the one Runtime that runs is a host without instances in this process.
 
 use super::decide::LiveOwner;
@@ -13,9 +13,11 @@ use super::start::{Attempt, StartedProcess, StartedState, Target, TickSeams};
 use super::{Report, log, run_once_with};
 use crate::no_instance_runtime::{NoInstances, TEST_SALT};
 use actingcommand_adb_gate_link::{
-    AdbGateCode, AdbGateTrouble, Closed, ClosedServer, Kept, Mode, Place, Status, Trouble,
+    AdbGateCode, AdbGateTrouble, AllowedProgram, Closed, ClosedServer, Kept, Mode, Place, Rules,
+    Status, Trouble,
 };
 use actingcommand_contract::outcome::{Detail, Outcome};
+use actingcommand_runtime_config::adb_gate::AdbGateConfig;
 use actingcommand_runtime_host::{RuntimeHost, RuntimeHostConfig};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,8 +33,8 @@ const T0: u64 = 1_800_000_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
-    // The gate is looked after: one is started where none stands.
-    Gate(PathBuf, u16),
+    // The gate is looked after: one is started where none stands, and it is told its rules.
+    Gate(PathBuf, AdbGateConfig),
     // How the gate stands, and nothing else.
     Look(PathBuf, u16),
     Runtime,
@@ -104,10 +106,10 @@ impl TickSeams for Machine {
         })
     }
 
-    fn keep_adb_gate(&self, root_plain: &Path, server_port: u16) -> Kept {
+    fn keep_adb_gate(&self, root_plain: &Path, gate: &AdbGateConfig) -> Kept {
         self.asked
             .borrow_mut()
-            .push(Asked::Gate(root_plain.to_owned(), server_port));
+            .push(Asked::Gate(root_plain.to_owned(), gate.clone()));
         self.kept.clone()
     }
 
@@ -179,13 +181,19 @@ fn on_adbs_own_port_a_tick_does_nothing_of_a_gate() {
     }
 }
 
-// On a port of its own: the gate is looked after first, then the Runtime is started, though the gate
-// does not stand. What there was to say of the gate is in the log, each its own line, and in the
+// On a port of its own: the gate is looked after first, by the rules of the configuration file, then
+// the Runtime is started, though the gate does not stand. What there was to say of the gate is in the log, each its own line, and in the
 // report; the tick's decision and its count of starts are the Runtime's alone.
 #[test]
 fn on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing() {
     let base = TempDir::new().expect("tempdir");
-    let root = installation(base.path(), Some(json!({"server_port": 25_037})));
+    let sha256 = "ab".repeat(32);
+    let section = json!({
+        "server_port": 25_037,
+        "mode": "observe",
+        "allow": [{"program": r"C:\apps\speaker.exe", "sha256": sha256}],
+    });
+    let root = installation(base.path(), Some(section));
     let in_the_way = Trouble::of(AdbGateTrouble::PortOtherProgram).with_process(7);
     let machine = Machine::new(Kept {
         status: None,
@@ -200,9 +208,17 @@ fn on_a_port_of_its_own_the_gate_comes_first_and_its_trouble_stops_nothing() {
     let report = run_once_with(&machine, &root, true);
 
     let plain = observe::plain_path(&fs::canonicalize(&root).expect("the root"));
+    let program = PathBuf::from(r"C:\apps\speaker.exe");
+    let gate = AdbGateConfig {
+        server_port: 25_037,
+        rules: Rules {
+            mode: Mode::Observe,
+            allow: vec![AllowedProgram { program, sha256 }],
+        },
+    };
     assert_eq!(
         *machine.asked.borrow(),
-        [Asked::Gate(plain, 25_037), Asked::Runtime]
+        [Asked::Gate(plain, gate), Asked::Runtime]
     );
     let line = line(&report);
     assert_eq!(
@@ -296,9 +312,12 @@ fn an_adb_server_the_gate_ended_is_in_the_log_once() {
         server_port: 25_037,
         protected_adb: PathBuf::from("adb.exe"),
         protected_sha256: String::new(),
+        began_ms: 1,
         mode: Mode::Enforce,
+        allow: Vec::new(),
         stand: Place::Held { process_id: 12 },
         server: Place::Held { process_id: 25 },
+        server_started: true,
         closed: Closed {
             count: at_ms,
             last: Some(ClosedServer {

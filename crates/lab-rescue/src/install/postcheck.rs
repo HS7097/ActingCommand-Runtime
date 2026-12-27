@@ -24,7 +24,7 @@
 //! | `no_seeding` | a root that ran before loaded its tagged state, not seeded again (seeding passes after a first epoch) | yes |
 //! | `bindings` | every instance of the configuration the start was given bound | yes |
 //! | `packs` | every pack of the register registered, with its count | yes |
-//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`) | yes |
+//! | `pauses` | S0's pauses plus the hold on every instance it took (and, Workflow #453 S3, `instance.added` on an instance whose entry declares `start_paused`, as its `start_paused`; DECOUPLE B-1, without a takeover's hold that is gone, named in its `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new`; since 0.12.197, without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over`) | yes |
 //! | `instructions` | S0's run-time instructions, none dropped or superseded (one kept over a changed default passes, named) | yes |
 //! | `no_dispatch` | no dispatch on a held instance since the start | yes |
 //! | `new_keys` | each key the update adds `default`, or `explicit` where the file names it | yes |
@@ -39,7 +39,9 @@ use super::journal::S0;
 use super::runtime::{ConfigSeen, RuntimeSeen};
 use super::state::InstallState;
 use actingcommand_contract::outcome::{Category, Outcome, OutcomeEnvelope};
-use actingcommand_contract::{INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason};
+use actingcommand_contract::{
+    INSTANCE_ADDED_PAUSE_REASON, SchedulingPauseReason, TAKEOVER_RUNNING_OUT_PAUSE_REASON,
+};
 use actingcommand_lab_ops::takeover::TakeoverId;
 use actingcommand_runtime_config::{START_PAUSED, instance_key};
 use serde::Serialize;
@@ -77,6 +79,15 @@ const TAKEOVERS_NEW: &str = "takeovers_new";
 /// repeats the holds [`TAKEOVERS_GONE`] names that ended before their deadline
 /// ([`takeovers_gone_early`]); absent when none.
 pub(crate) const TAKEOVERS_GONE_EARLY: &str = "takeovers_gone_early";
+
+/// Since 0.12.197: the member of the row `pauses` that names the Runtime's own pauses
+/// `takeover.running_out` S0 recorded and the started Runtime shows no more, `[{alias,
+/// expires_at_unix_ms, expired}]`; absent when none.
+const RUN_OUTS_GONE: &str = "run_outs_gone";
+/// Since 0.12.197: the member of the row `pauses` that names the takeovers' holds S0 recorded in
+/// whose place the started Runtime shows its own pause `takeover.running_out`, `[{alias, reason,
+/// expires_at_unix_ms}]`, each the takeover's; absent when none.
+const TAKEOVERS_HANDED_OVER: &str = "takeovers_handed_over";
 
 /// A takeover's hold as the row `pauses` names it: the instance, the hold's reason (the takeover
 /// id) and its deadline; of one that is gone, whether that deadline had come when the row was
@@ -500,6 +511,46 @@ pub(crate) fn evaluate(
                     ))
                 })
                 .collect::<BTreeMap<_, _>>();
+            // Since 0.12.197 (the coordinator's ruling of 12-28): the Runtime's own pause under
+            // which a battle handed back runs out ends by itself, by its nature: once the battle
+            // is seen over, at its deadline, or, that deadline come while no Runtime ran, by not
+            // being restored. One S0 recorded that a registered instance shows no more is not
+            // expected, and the row names it in `run_outs_gone`; one still there is expected as
+            // every other pause S0 recorded. Whatever the instance shows in its place is judged
+            // below as on an instance S0 recorded no pause of, and so is every other pause as
+            // before.
+            let run_outs_gone = hold::run_outs_of(pauses)
+                .into_iter()
+                .filter(|(alias, _)| {
+                    let shown = |pauses: &BTreeMap<String, String>| {
+                        pauses.get(alias).map(String::as_str)
+                            == Some(TAKEOVER_RUNNING_OUT_PAUSE_REASON)
+                    };
+                    running.contains(alias.as_str()) && shown(&expected) && !shown(&actual)
+                })
+                .collect::<Vec<_>>();
+            for (alias, _) in &run_outs_gone {
+                expected.remove(alias);
+            }
+            // Since 0.12.197 (the coordinator's second ruling of 12-28): and that pause is what a
+            // takeover's hold lawfully becomes when its agent hands it back with its battle still
+            // on, on every instance of the device it held. Where S0 recorded exactly a takeover's
+            // hold and the instance shows that pause now, that pause is expected, and the row names
+            // the takeover's hold in `takeovers_handed_over`. In the place of any other pause, a
+            // person's among them, it is that pause lost, judged below as before.
+            let takeovers_handed_over = hold::takeovers_of(pauses)
+                .into_iter()
+                .filter(|(alias, takeover)| {
+                    expected.get(alias).map(String::as_str) == Some(takeover.hold_reason().as_str())
+                        && seen
+                            .instance(alias)
+                            .and_then(|instance| instance.pause.as_ref())
+                            .is_some_and(hold::runs_out)
+                })
+                .collect::<Vec<_>>();
+            for (alias, _) in &takeovers_handed_over {
+                expected.insert(alias.clone(), TAKEOVER_RUNNING_OUT_PAUSE_REASON.to_owned());
+            }
             // Workflow #453 S3 (ruling 5): the Runtime's own hold at a first start
             // (scheduling-pause.md, "Pauses held at a first start"), an instance pause
             // `instance.added` on an instance that S0 and the hold expect unpaused and whose entry of
@@ -583,6 +634,22 @@ pub(crate) fn evaluate(
             }
             if !takeovers_new.is_empty() {
                 values[TAKEOVERS_NEW] = takeovers_new
+                    .iter()
+                    .map(|(alias, takeover)| takeover_value(alias, takeover, None))
+                    .collect();
+            }
+            if !run_outs_gone.is_empty() {
+                let now = host.now_unix_ms();
+                values[RUN_OUTS_GONE] = run_outs_gone
+                    .iter()
+                    .map(|(alias, deadline)| {
+                        json!({"alias": alias, "expires_at_unix_ms": deadline,
+                            "expired": *deadline <= now})
+                    })
+                    .collect();
+            }
+            if !takeovers_handed_over.is_empty() {
+                values[TAKEOVERS_HANDED_OVER] = takeovers_handed_over
                     .iter()
                     .map(|(alias, takeover)| takeover_value(alias, takeover, None))
                     .collect();

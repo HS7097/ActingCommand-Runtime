@@ -57,7 +57,8 @@
 //!   with those members in its details. Where the battle may run on with no pause judged (the input
 //!   failed at its device, say, which ends the lease), one `after_press` follows and its judgement
 //!   takes the pause's place in `realtime`.
-//! - **Not here**: a hand-back resumes nothing.
+//! - **Not here**: a hand-back, which hands a battle still on over to the Runtime
+//!   (`takeover::hand_back`).
 
 use crate::commands::device_commands::input_not_submitted;
 use crate::flag_args::reads::{FlagReads, ReadPart};
@@ -71,11 +72,10 @@ use actingcommand_artifact_store::read_projected_verified;
 use actingcommand_contract::codes::{ContractLocation, SharedCode};
 use actingcommand_contract::outcome::{Detail, Outcome};
 use actingcommand_contract::{
-    EffectDisposition, FactScalar, FactValue, InputAction, MAX_REALTIME_STEP_MS,
-    REALTIME_HOLDS_FACT_KEY, ReadonlyObservation, RealtimeAction, RealtimeAgentPress,
-    RealtimeControlAnswer, RealtimeJudgement, RealtimeMode, RealtimeVerdict,
-    RuntimeControlPlaneStatus, RuntimeFactScope, RuntimeFactSnapshot, RuntimeInstanceStatus,
-    RuntimeReceiptState,
+    EffectDisposition, InputAction, MAX_REALTIME_STEP_MS, REALTIME_HOLDS_FACT_KEY,
+    ReadonlyObservation, RealtimeAction, RealtimeAgentPress, RealtimeControlAnswer,
+    RealtimeJudgement, RealtimeMode, RealtimeVerdict, RuntimeControlPlaneStatus,
+    RuntimeInstanceStatus, RuntimeReceiptState,
 };
 use actingcommand_lab_ops::cli_line;
 use actingcommand_lab_ops::codes::{ActingctlCode, RealtimeScreen};
@@ -86,7 +86,6 @@ use actingcommand_runtime_client::{
     ClientCode, RuntimeClient, RuntimeClientError, RuntimeClientErrorClass,
 };
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The three rows, by their words.
@@ -165,13 +164,6 @@ const SETTLE_TIMINGS: [(&str, &str); 4] = [
     ("--still-ms", "still_ms"),
     ("--still-max-ms", "still_max_ms"),
 ];
-
-/// The members of a row of `host.realtime_holds` this module reads
-/// (`contracts/runtime-fact-store.md`).
-const ROW_ALIAS: &str = "instance_alias";
-const ROW_HOLD_REASON: &str = "hold_reason";
-const ROW_HOLD_DUE: &str = "hold_due_unix_ms";
-const ROW_MODE: &str = "mode";
 
 /// Where a plain press, or a realtime row, goes: its instance and the Runtime's state root,
 /// resolved before anything is read or sent.
@@ -435,7 +427,7 @@ pub(crate) fn refuse_settle_timings(
         &reading,
     )
     .map_err(unread)?;
-    if !declared_realtime(&read.snapshot, &place.instance, id) {
+    if !takeover::declared_realtime(&read.snapshot, &place.instance, id) {
         return Ok(());
     }
     Err(settle_timing_refused(argument))
@@ -451,37 +443,6 @@ fn settle_timing_refused(argument: &str) -> CliError {
         argument.replace('_', "-")
     ))
     .with_details(json!({"argument": argument, "reason": "conflicting"}))
-}
-
-/// Whether `snapshot` holds a row of `host.realtime_holds` declaring the application `instance`
-/// realtime under the takeover `id` (its reason and its deadline both).
-fn declared_realtime(snapshot: &RuntimeFactSnapshot, instance: &str, id: &TakeoverId) -> bool {
-    snapshot
-        .records
-        .iter()
-        .filter(|record| {
-            record.key == REALTIME_HOLDS_FACT_KEY && record.scope == RuntimeFactScope::Runtime
-        })
-        .any(|record| match &record.value {
-            FactValue::RecordList(rows) => rows.iter().any(|row| {
-                row_text(row, ROW_ALIAS) == Some(instance)
-                    && row_text(row, ROW_HOLD_REASON) == Some(id.hold_reason().as_str())
-                    && matches!(
-                        row.get(ROW_HOLD_DUE),
-                        Some(FactScalar::TimestampMs(due)) if *due == id.deadline()
-                    )
-                    && row_text(row, ROW_MODE) == Some(RealtimeMode::Realtime.as_str())
-            }),
-            _ => false,
-        })
-}
-
-/// The text of the member `member` of a fact's row, when it is one.
-fn row_text<'r>(row: &'r BTreeMap<String, FactScalar>, member: &str) -> Option<&'r str> {
-    match row.get(member) {
-        Some(FactScalar::String(value)) => Some(value.as_str()),
-        _ => None,
-    }
 }
 
 /// The coordinator's rulings of 12-20 on S5, items 2, 3, 9 and 14: what follows a plain press on
@@ -1351,7 +1312,7 @@ fn realtime_takeover(
              realtime (which resume_first needs) is not known; nothing was sent",
         )
     })?;
-    if declared_realtime(&read.snapshot, &place.instance, &id) {
+    if takeover::declared_realtime(&read.snapshot, &place.instance, &id) {
         return Ok((client, id));
     }
     Err(outcome_error(

@@ -2107,7 +2107,7 @@
     },
     "factor_milli": {
       "type": "integer",
-      "description": "A pacing factor in thousandths, at least 1000 (Workflow #385 P-m)."
+      "description": "A factor in thousandths, at least 1000: a pacing factor (Workflow #385 P-m), or, on display_map_unresolved, the display scale a calibration's candidate was measured at (contracts/display-adapter.md section 15, since 0.12.197)."
     },
     "pacing_cause": {
       "type": "vocab:pacing_cause",
@@ -2590,6 +2590,10 @@
     "base_height": {
       "type": "integer",
       "description": "The height of a task package's base coordinate space (its coordinate_space), pixels (Workflow #392 DA-1)."
+    },
+    "misplaced_px": {
+      "type": "integer",
+      "description": "How far, in scale-frame pixels, never negative, the farthest mark of a display calibration's candidate was found from where the map moves its base place, the larger of both axes; target_id beside it names that mark (contracts/display-adapter.md section 15, since 0.12.197)."
     },
     "memory_priority_requested": {
       "type": "integer",
@@ -3373,6 +3377,14 @@
     "adb_gate_trouble": {
       "type": "vocab:adb_gate_trouble",
       "description": "What keeps the adb gate from adb's own port, on adb_gate_not_standing, or the adb server from the configured one, on adb_gate_server_unready, beside pid and program whom it is about, os_error the system's number and state what is wrong with a file of the Tools (contracts/runtime-config.md \"The adb gate\", since 0.12.196)."
+    },
+    "adb_gate_refusal": {
+      "type": "vocab:adb_gate_refusal",
+      "description": "Why the adb gate refuses a program, on adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197)."
+    },
+    "adb_request": {
+      "type": "vocab:adb_request",
+      "description": "What a program the adb gate refused asked of adb, by its class and never for which device, on adb_gate_program_refused (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197)."
     },
     "prior_epoch_refusal": {
       "type": "vocab:prior_epoch_refusal",
@@ -8982,7 +8994,7 @@
           "description": "The watch process ended, or its output closed."
         },
         "protocol_invalid": {
-          "description": "The watch's output has a shape the parser does not know."
+          "description": "The watch's output has a shape the parser does not know. Until 0.12.196 every output of a Windows adb was one, for the carriage return it writes before each newline; since 0.12.197 the parser reads that pair as the newline."
         },
         "restart_budget_spent": {
           "description": "The watch ended more often within the restart window than the restart limit allows."
@@ -9710,7 +9722,7 @@
           "description": "An external runner's program, a path of its files, or (External runners E3) its describe.file, that is not absolute (Workflow #501 S2); or its home, that is not an absolute path on a drive of this machine without .. (a network path is none; External runners R1, since 0.12.194)."
         },
         "sha256_invalid": {
-          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2)."
+          "description": "An external runner's or one of its files' sha256, written, that is not 64 lowercase hexadecimal digits; one left out is no mistake (Workflow #501 S2). Or that of a program adb_gate.allow lists, which may have sha256: before them and may not be left out (since 0.12.197)."
         },
         "device_access_unknown": {
           "description": "An external runner's device_access that is not a word the section takes: lent (Workflow #501 S2) or proxy (Workflow #501 P2, since 0.12.169)."
@@ -10572,7 +10584,7 @@
           "description": "The configuration's install section breaks its rules (config_value_invalid is the link)."
         },
         "config_refused_by_target": {
-          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link. The rescue module's instance add, instance remove and (External runners E3, since 0.12.191) external-runner add, update and remove, and the undo of such a change, answer it too when the running Runtime refuses the change (instance_change_refused the link, its instance_change_problem why; aliases the instances whose runs use the runner): the file is back as it was, and an undo refused leaves the change standing. Operation: end or wait for the runs named and run the command again; where next names config replace, only a restart takes the change. Workflow #513 hot slice 1 (since 0.12.196): so ends a refused instance add, instance remove or change of one entry whose file from before another hand put back already (up to 0.12.194 swap_not_reversed at every op resume); no restart follows then, and next names the command again."
+          "description": "check-config of the build that will run refused the configuration: the live one for an update or rollback, the candidate for a configuration commit (INST-3); its outcome is the link. The rescue module's instance add, instance remove and (External runners E3, since 0.12.191) external-runner add, update and remove, and the undo of such a change, answer it too when the running Runtime refuses the change (instance_change_refused the link, its instance_change_problem why; aliases the instances whose runs use the runner): the file is back as it was, and an undo refused leaves the change standing. Operation: end or wait for the runs named and run the command again; where next names config replace, only a restart takes the change. Workflow #513 hot slice 1 (since 0.12.196): so ends a refused instance add, instance remove or change of one entry whose file from before another hand put back already (up to 0.12.195 swap_not_reversed at every op resume); no restart follows then, and next names the command again."
         },
         "check_config_unanswered": {
           "description": "check-config of a build could not be run or answered no report, or was still running at install.child.check_config_timeout_ms: then it is left running (pid, config_key the key) and has no cause link."
@@ -11167,13 +11179,13 @@
           "description": "Workflow #522 C2b: a calibrated instance has no factor to map this frame by. Since C3 only the run's own capture calibrates a display; a Lab request, a recovery comparison and DisplayRuleView cannot start a sweep."
         },
         "calibration_unmatched": {
-          "description": "Workflow #522 C3: on no declared page did every mark match exactly once at a qualifying factor."
+          "description": "Workflow #522 C3: on no declared page did every mark match exactly once at a qualifying factor. Since 0.12.197 page_id names the declared page that came nearest, factor_milli its candidate of the highest score and score_milli that score, the lowest of the marks'; one that reaches their thresholds usually means a mark found more than once."
         },
         "calibration_misplaced": {
-          "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places."
+          "description": "Workflow #522 C3: qualifying matches fall outside the tolerance of their mapped places. Since 0.12.197 page_id names the declared page, factor_milli the candidate chosen, score_milli its lowest mark score, misplaced_px how far its farthest mark lies and target_id that mark."
         },
         "calibration_unverified": {
-          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape."
+          "description": "Workflow #522 C3: the candidate factor did not verify the declared page alone on two frames of the same shape. Since 0.12.197 the same values as calibration_misplaced describe the candidate, and page_ids lists every page recognised, empty when none was; it is absent when the second frame had another shape and no page was judged."
         },
         "calibration_undeclared": {
           "description": "Workflow #522 C3: no usable calibration declaration, page list or feature package of the run's server."
@@ -13642,6 +13654,77 @@
         }
       }
     },
+    "adb_gate_refusal": {
+      "description": "Why the adb gate refuses a request, or would if its mode did not let everyone through, the value adb_gate_refusal of adb_gate_program_refused, adb_gate_refusals_counted and adb_gate_refusals_observed (contracts/runtime-config.md \"What the Runtime records of the gate\", since 0.12.197).",
+      "review": "pending",
+      "source": {
+        "file": "crates/adb-gate-link/src/codes.rs",
+        "enum": "AdbGateRefusal"
+      },
+      "tokens": {
+        "whole_server": {
+          "description": "The request touches the server every device is reached through: it ends it, clears every forward or connection, or names the server's own port in a forward. Nobody may, the protected adb included, in every mode."
+        },
+        "no_request": {
+          "description": "What came is no request of adb's protocol, so nobody can say what it asks; refused in every mode."
+        },
+        "other_adb": {
+          "description": "An adb asks that is not the protected one: at another path, or of another version."
+        },
+        "no_protected_adb": {
+          "description": "An adb asks while the file at the protected adb's place is gone or has other bytes than the Tools list, so that no adb passes."
+        },
+        "the_server": {
+          "description": "The adb server itself asks, which it does for a device that has a way back to the gate's port."
+        },
+        "not_listed": {
+          "description": "A program that is no adb speaks to the adb server's port itself and is not on the list adb_gate.allow."
+        },
+        "untold": {
+          "description": "Nobody can say which program asks: its process ended or cannot be opened, is younger than the connection, its file cannot be read, or the system does not say who the adb server is."
+        }
+      }
+    },
+    "adb_request": {
+      "description": "What a request to the adb server asks, by its class; the adb guard and the adb gate judge by the same classes (contracts/runtime-config.md \"The adb gate\"). The value adb_request of adb_gate_program_refused (since 0.12.197).",
+      "review": "pending",
+      "source": {
+        "file": "crates/actingcommand-contract/src/adb_request.rs",
+        "enum": "AdbRequestClass"
+      },
+      "tokens": {
+        "asks_the_server": {
+          "description": "It asks the server about itself, its version among it, which is every adb's first question."
+        },
+        "looks_at_devices": {
+          "description": "It looks at the devices, at one device's state or at the port forwards."
+        },
+        "chooses_a_device": {
+          "description": "It chooses the device of the next request."
+        },
+        "device_service": {
+          "description": "It asks a device for a service: a shell, a file transfer, a port of the device."
+        },
+        "device_mode": {
+          "description": "It restarts a device or its adb in another mode."
+        },
+        "device_connection": {
+          "description": "It makes, ends or renews the connection of one device."
+        },
+        "port_forward": {
+          "description": "It makes or removes one port forward."
+        },
+        "whole_server": {
+          "description": "It touches the server every device is reached through."
+        },
+        "emulator_report": {
+          "description": "An emulator says that it started."
+        },
+        "unrecognised": {
+          "description": "It is none of these."
+        }
+      }
+    },
     "adb_gate_trouble": {
       "description": "What keeps the adb gate from its place or the adb server from its port, the value adb_gate_trouble of adb_gate_not_standing and adb_gate_server_unready (contracts/runtime-config.md \"The adb gate\", since 0.12.196).",
       "review": "pending",
@@ -13688,6 +13771,9 @@
         },
         "port_keeps_coming": {
           "description": "The adb server on adb's own port (pid, program) is of a program whose servers the gate ended there three times within the last ten minutes. It was left; the gate ends one again once the first of these is ten minutes ago."
+        },
+        "port_mode_off": {
+          "description": "An adb server that is not the real one listens on adb's own port (pid, program) and was left, since adb_gate.mode is off (since 0.12.197): under enforce and under observe the gate ends it and takes the port."
         },
         "port_untold": {
           "description": "Nobody can say for sure which program listens on adb's own port: the process or its file cannot be read, whether its adb is an installation's cannot be told, or something of it was another a moment later. Nothing was ended."

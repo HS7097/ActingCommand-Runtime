@@ -1138,7 +1138,8 @@ actingcommand_contract::outcome_codes! {
         BackendSwitchRefused => "backend_switch_refused": error / none,
         // Workflow #513 B1-1a: an `ApplyInstanceChange` was refused (keys
         // `instance_change_problem`, and `alias`, `keys`, `aliases` or (Workflow #513 B1-4)
-        // `hold_reason` as the problem names them; the refusal behind it is its `caused_by`).
+        // `hold_reason`, since 0.12.197 with its deadline `due_at_unix_ms`, as the problem names
+        // them; the refusal behind it is its `caused_by`).
         // Nothing was recorded or changed.
         InstanceChangeRefused => "instance_change_refused": error / none,
         NonfatalErrorMarkedFatal => "nonfatal_error_marked_fatal": error / none,
@@ -1492,6 +1493,10 @@ actingcommand_contract::outcome_codes! {
         ProposalBaseDocumentInvalid => "proposal_base_document_invalid": error / none,
         ProposalBaseSourcesUnavailable => "proposal_base_sources_unavailable": error / none,
         ProposalCatalogCompileFailed => "proposal_catalog_compile_failed": error / none,
+        // In composer mode the catalog is composed only from the packages' schedule files, so a
+        // proposal is neither compiled nor promoted; the request is refused and the Runtime keeps
+        // running.
+        ProposalCatalogComposed => "proposal_catalog_composed": error / none,
         ProposalCatalogShapeInvalid => "proposal_catalog_shape_invalid": error / none,
         ProposalDocumentEncodeFailed => "proposal_document_encode_failed": error / none,
         ProposalPatchIndexInvalid => "proposal_patch_index_invalid": error / none,
@@ -2979,6 +2984,8 @@ actingcommand_contract::outcome_locations! {
         RecordFactRefreshTransitions => "record_fact_refresh_transitions",
         // FOREIGN-WRITE fix round 1.
         RecordVendorOutputWarnings => "record_vendor_output_warnings",
+        // Since 0.12.197: the watch of the adb gate, what it records of it and its end with the host.
+        RecordAdbGate => "record_adb_gate",
         RecoverApplicationLifecycle => "recover_application_lifecycle",
         RecoverContainedTask => "recover_contained_task",
         RecoverContainedTaskTerminal => "recover_contained_task_terminal",
@@ -3390,7 +3397,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
         /// or a policy run registered on it, or its guard taken); nothing waited. Workflow #513
         /// B1-4: so did the apply of a changed entry whose members need it quiet, or whose session
-        /// could not be closed, or whose settings its realtime takeover judges by.
+        /// could not be closed, or whose settings its realtime takeover judges by. Since 0.12.197: so
+        /// did the apply that adds a handset to a phone, or removes one, which an application of that
+        /// phone has (`aliases`, unless it is the instance itself).
         InstanceNotQuiet => "instance_not_quiet",
         /// Workflow #501 E1: the apply of a change of the external runners found a registered run
         /// whose package names a runner the change removes or replaces; nothing waited.
@@ -4985,14 +4994,19 @@ actingcommand_contract::outcome_codes! {
         /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
         /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
         /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
-        /// rounds left. The cause of the completed request's success code.
+        /// rounds left. The cause of the completed request's success code. Since 0.12.197 also of a
+        /// takeover handed over at its deadline, then the cause of the battle's application's
+        /// `realtime_hand_over_at_deadline` and a line of the daemon's log; its `caused_by` is then also
+        /// a failure before anything was seen (a capture's, a package that does not load).
         HandOverUnresumed => "realtime_hand_over_unresumed": warning / none,
         /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
         /// (`alias`) was handed over and its holds replaced by the Runtime's own pause, but the row of
         /// `host.realtime_holds` the looks at its battle go by could not be written (its `caused_by`):
         /// nothing looks at the battle, and the pause ends at `due_at_unix_ms`, not before. The cause
         /// of the completed request's success code, or beside `realtime_hand_over_unresumed` as its
-        /// `secondary`; a line of the daemon's log too.
+        /// `secondary`; a line of the daemon's log too. Since 0.12.197 also at a takeover's deadline, as
+        /// `realtime_hand_over_unresumed` is; and, in the daemon's log alone, where a new takeover that
+        /// failed gave the battle its pause back and the row had to be written again.
         HandOverUnwatched => "realtime_hand_over_unwatched": warning / none,
         /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
         /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
@@ -5006,6 +5020,17 @@ actingcommand_contract::outcome_codes! {
         /// showed a page outside the battle, so the pause is lifted before its deadline
         /// (`due_at_unix_ms`), in the stage `pause_stage`.
         BattleLeft => "realtime_battle_left": info / none,
+        /// Info (since 0.12.197). An application's pause (`pause_reason` `takeover.running_out`) only
+        /// stood beside the battle of another application of its device, and that one has no such pause
+        /// any more: a person resumed or paused it. So this pause is lifted before its deadline
+        /// (`due_at_unix_ms`), in the stage `pause_stage`.
+        BattleLetGo => "realtime_battle_let_go": info / none,
+        /// Info (since 0.12.197). The deadline (`due_at_unix_ms`) of a realtime takeover came before
+        /// anybody handed it over, and its battle was not seen over: the application's hold
+        /// (`pause_reason`) was replaced by the Runtime's own pause `takeover.running_out`, as a hand-over
+        /// replaces it. Each application the takeover held writes one; the battle's own says how often
+        /// its resume was pressed (`presses`), and the hand-over's warnings are its `caused_by`.
+        HandOverAtDeadline => "realtime_hand_over_at_deadline": info / none,
     }
 }
 // ---- Realtime S2: end ----

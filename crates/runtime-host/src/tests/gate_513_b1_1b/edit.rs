@@ -10,7 +10,7 @@
 // a file a Runtime takes, by their names in the file, is the daemon's reader's gate too
 // (`gate_513_b1_1a` and `gate_513_b1_4` of actingd). Pauses are compared without their revision (the
 // coordinator's shape). No test reaches a device or reads a clock. The entry of a handset changed is
-// `handset`, on this bench.
+// `handset`, on this bench, and the two backends of an emulator's (hot slice 4) are `backends`.
 
 use super::super::gate_369_s6c::pause;
 use super::super::gate_403::status_fence;
@@ -20,14 +20,18 @@ use super::*;
 use actingcommand_contract::{
     APPLICATION_ID_MEMBER, InstanceResourcePackage, InstanceResourcePackageKind,
     InstanceStuckRecovery, RecoveryLadderSuppression, RuntimeLifecyclePhase, SchedulingPauseMode,
-    SchedulingPauseReason,
+    SchedulingPauseReason, SchedulingResumeSelfCheck,
 };
 use actingcommand_device::{MumuApplicationState, mumu_instance_port};
 use actingcommand_runtime_config::execution::TEMPLATE_ALLOWANCE_MILLI;
 use actingcommand_runtime_config::recovery_ladder::RULE_DIRECT_RUNS;
-use actingcommand_runtime_config::{RECOGNITION_PACKAGE, START_EMULATOR, START_PAUSED};
+use actingcommand_runtime_config::{
+    CAPTURE_BACKEND, RECOGNITION_PACKAGE, START_EMULATOR, START_PAUSED, TOUCH_BACKEND,
+};
 use actingcommand_scheduler::ClaimKind;
 
+// Since 0.12.197 (hot slice 4): the two backends of an emulator's entry changed.
+mod backends;
 // Since 0.12.196: the entry of a handset changed, on a phone of two applications.
 mod handset;
 
@@ -1110,9 +1114,9 @@ fn assert_answer_takes_the_restart(bench: &EditBench, keys: &[String]) {
 }
 
 // (8) What only a restart takes is `unsupported_change` naming A and the keys, in a dry run and in an
-// apply alike, nothing changed: members no running Runtime takes beside one it does, the policy's
-// row, `start_paused` named `true` while no start applied it (a start of the file would pause A), and
-// the application of a member of a device group.
+// apply alike, nothing changed: members no running Runtime takes beside ones it does (a backend among
+// them since hot slice 4), the policy's row, `start_paused` named `true` while no start applied it (a
+// start of the file would pause A), and the application of a member of a device group.
 #[test]
 fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
     let member = |name: &str| format!("instances[{A}].{name}");
@@ -1127,9 +1131,9 @@ fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
             &root,
             ids,
             &cooldown,
-            &["instance_index", STUCK_RECOVERY, "touch_backend"],
+            &["instance_index", STUCK_RECOVERY, TOUCH_BACKEND],
         ),
-        &[member("instance_index"), member("touch_backend")],
+        &[member("instance_index")],
     );
     assert_takes_the_restart(
         &bench,
@@ -1164,6 +1168,84 @@ fn b1_4_8_what_only_a_restart_takes_is_unsupported_and_names_its_keys() {
     bench.host.close().expect("close the host");
 }
 
+/// How often the devices were opened and closed.
+fn sessions(states: &[Arc<FakeState>; 3]) -> Vec<[usize; 3]> {
+    states
+        .iter()
+        .map(|state| {
+            [
+                state.open_count.load(Ordering::Acquire),
+                state.capture_open_count.load(Ordering::Acquire),
+                state.capture_close_count.load(Ordering::Acquire),
+            ]
+        })
+        .collect()
+}
+
+/// `summary` as a change and a restart after it are compared: without its pauses' revisions, and
+/// without each instance's availability, which the link, the device state and the self-check decide by
+/// what they see (a handset paused after its start was checked, one paused before it is not).
+fn compared(summary: InstanceStateSummary) -> InstanceStateSummary {
+    let mut summary = summary.without_pause_revisions();
+    summary
+        .seeded_facts
+        .retain(|(_, key), _| key != POLICY_INSTANCE_AVAILABLE_KEY);
+    summary
+}
+
+/// Hot slice 4: the two backends of A's entry, the touch backend first, as rows of its section, and its
+/// stuck recovery off: a preparation that fails starts no ladder, which would hold A's device.
+fn backend_rows([touch, capture]: [&str; 2]) -> Rows {
+    vec![
+        (STUCK_RECOVERY, FactScalar::Boolean(false)),
+        (TOUCH_BACKEND, FactScalar::String(touch.to_owned())),
+        (CAPTURE_BACKEND, FactScalar::String(capture.to_owned())),
+    ]
+}
+
+/// A change of both backends of A's entry, named as the reader names them; its rows are the caller's.
+fn backends_changed() -> Edit {
+    Edit {
+        members: &[CAPTURE_BACKEND, TOUCH_BACKEND],
+        settings: |config, _| config,
+        rows: |_| Vec::new(),
+        application_id: None,
+    }
+}
+
+/// The fake device `state` registered with these backends.
+fn register_backends(state: &FakeState, [touch, capture]: [&str; 2]) {
+    *state.backends.lock().expect("fake backends") = Some((touch.to_owned(), capture.to_owned()));
+}
+
+/// The backends the fake device `state` is registered with.
+fn registered_backends(state: &FakeState) -> [String; 2] {
+    let (touch, capture) = state
+        .backends
+        .lock()
+        .expect("fake backends")
+        .clone()
+        .expect("a device with backends");
+    [touch, capture]
+}
+
+/// A resumed by a person: the self-check of its reconnect.
+fn resumed_check(host: &RuntimeHost, connection: u64) -> SchedulingResumeSelfCheck {
+    let resumed = resume(host, instance_scope(A), connection);
+    assert_eq!(
+        resumed.state(),
+        RuntimeReceiptState::Completed,
+        "{resumed:?}"
+    );
+    match resumed.result() {
+        Some(RuntimeResult::SchedulingResumed {
+            selfcheck: Some(selfcheck),
+            ..
+        }) => selfcheck.clone(),
+        _ => panic!("a resume's self-check: {resumed:?}"),
+    }
+}
+
 /// The change `edit` of A applied on `bench` (`root`): completed, answered as `edit` says.
 fn assert_applied(bench: &EditBench, root: &TempDir, ids: [InstanceId; 3], edit: &Edit) {
     bench.reader.answer(ChangedFile::of(root, ids, edit));
@@ -1175,6 +1257,35 @@ fn assert_applied(bench: &EditBench, root: &TempDir, ids: [InstanceId; 3], edit:
 /// Who holds A's device and what of A waits for it.
 fn claims_of_a(host: &RuntimeHost) -> (Option<ClaimKind>, Vec<ClaimKind>) {
     host.instance_claims_for_test(A).expect("A's claims")
+}
+
+/// The default trigger item that starts a ladder at an instance's third failure within ten minutes.
+const STABILITY_BURST: &str = "stability_burst";
+
+/// A observed by a person while its device `state` gives no picture: one failure of A, in no preparation.
+fn observation_fails(host: &RuntimeHost, state: &FakeState) {
+    state.fail_capture.store(true, Ordering::Release);
+    let (observed, outcome, _) = ask(
+        host,
+        RuntimeOperation::ObserveReadonly {
+            instance_alias: A.to_owned(),
+        },
+    );
+    assert_eq!(
+        observed.state(),
+        RuntimeReceiptState::Failed,
+        "{observed:?} {outcome:?}"
+    );
+    state.fail_capture.store(false, Ordering::Release);
+}
+
+/// How many failures of A count toward [`STABILITY_BURST`] now, and how many times they were enough for
+/// a ladder the lease sweep has not taken up yet.
+fn counted(host: &RuntimeHost) -> (usize, usize) {
+    let (window, bursts) = host
+        .stability_window_for_test(A, STABILITY_BURST)
+        .expect("A's window");
+    (window.len(), bursts)
 }
 
 /// A's startup package queued behind A's pause, and kept in `host.idle_state` as an emulator start's

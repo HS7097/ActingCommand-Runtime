@@ -519,6 +519,30 @@ pub(crate) fn fact_transaction_error(
     }
 }
 
+/// Incident 12-27: a failed read of [`InstanceFactStore::active_records_at`]. A read the writer did
+/// not answer in time, or stopped at its budget, fails only the request that projects the facts at a
+/// position, with the ledger's code; any other failure stays the fatal `fact_store_query_failed`,
+/// with the ledger's own failure as its cause.
+fn fact_history_read_error(error: &actingcommand_ledger::GlobalLedgerError) -> RuntimeHostError {
+    crate::host::tolerant_ledger_read_error(error, HostLocation::ProjectFactHistory, || {
+        fact_fatal(
+            HostCode::FactStoreQueryFailed,
+            HostLocation::ProjectFactHistory,
+        )
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook around the next read, on this thread, of the ledger's head
+    /// for the facts at an earlier position ([`InstanceFactStore::active_records_at`]).
+    pub(crate) static AROUND_FACT_HISTORY_HEAD_READ: crate::host::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+    /// Incident 12-27, tests: the hook around its read of the records after that.
+    pub(crate) static AROUND_FACT_HISTORY_RECORDS_READ: crate::host::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn original_at(ledger: &GlobalLedger, sequence: u64) -> RuntimeHostResult<PersistedEvent> {
     // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the store cannot go on without the
     // record, so a busy writer makes the read late, not failed.
@@ -753,12 +777,12 @@ impl InstanceFactStore {
         ledger: &GlobalLedger,
         ledger_position: u64,
     ) -> RuntimeHostResult<Vec<FactRecord>> {
-        let latest = ledger.latest_sequence().map_err(|_| {
-            fact_fatal(
-                HostCode::FactStoreQueryFailed,
-                HostLocation::ProjectFactHistory,
-            )
-        })?;
+        let latest = {
+            #[cfg(test)]
+            let _around = crate::host::around_read_for_test(&AROUND_FACT_HISTORY_HEAD_READ);
+            ledger.latest_sequence()
+        }
+        .map_err(|error| fact_history_read_error(&error))?;
         if ledger_position == 0 || ledger_position > latest {
             return Err(fact_fatal(
                 HostCode::FactLedgerPositionInvalid,
@@ -766,21 +790,20 @@ impl InstanceFactStore {
             ));
         }
         // LN-5 (#422, LEAN-L §3.3): the history is read from the store page by page.
-        let events = read_pages(
-            ledger,
-            &EventQuery {
-                to_sequence: Some(ledger_position),
-                ..EventQuery::default()
-            },
-            ledger_position,
-            ledger.history_page_events(),
-        )
-        .map_err(|_| {
-            fact_fatal(
-                HostCode::FactStoreQueryFailed,
-                HostLocation::ProjectFactHistory,
+        let events = {
+            #[cfg(test)]
+            let _around = crate::host::around_read_for_test(&AROUND_FACT_HISTORY_RECORDS_READ);
+            read_pages(
+                ledger,
+                &EventQuery {
+                    to_sequence: Some(ledger_position),
+                    ..EventQuery::default()
+                },
+                ledger_position,
+                ledger.history_page_events(),
             )
-        })?;
+        }
+        .map_err(|error| fact_history_read_error(&error))?;
         let mut projection = HistoricalFactProjection::default();
         for event in events {
             projection.replay(&event)?;

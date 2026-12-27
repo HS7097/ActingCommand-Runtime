@@ -9,17 +9,21 @@ use super::gate_373_nav6::GameRoot;
 use super::gate_392_da2a::{ALIAS, HOME, TERMINAL, package_at};
 use super::gate_392_da2b_b::{configure_key, failed_terminals, manifest};
 use super::gate_392_da3::{InputRun, run};
+use super::gate_398_rd1b::{bound, resolved_handset};
 use super::gate_412_b3_s2::lab_client;
 use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DisplayArea,
-    DisplayScaleBy, FactScalar, RuntimePayload,
+    CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DeviceLinkState,
+    DisplayArea, DisplayScaleBy, FactScalar, RuntimePayload,
 };
+use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use serde_json::{Value, json};
 
 const FEATURES: &str = "neutral.test.features";
+/// The handset's neutral fake serial, distinct from the other test modules'.
+const SERIAL: &str = "TESTSERIAL0523";
 pub(super) const FRAME: (u32, u32) = (280, 112);
 const MARKS: [[&str; 3]; 2] = [["#.#", ".##", "#.."], ["##.", "..#", ".#."]];
 
@@ -100,6 +104,12 @@ pub(super) enum Picture {
     WithoutMarks,
     Shifted,
     SecondChanged,
+    /// The marks are drawn by 1.75, `last` where a layout by 2.1 puts it: the score's peak lies
+    /// apart from the factor the places fit. `first` is drawn two pixels low, off the scale
+    /// frame's grid, so its score is the lowest while `last` lies farthest.
+    Apart,
+    /// One cell of `last` is black where its template is white: found at no factor.
+    LastBroken,
 }
 
 pub(super) fn pixels(
@@ -110,10 +120,10 @@ pub(super) fn pixels(
 ) -> Vec<(usize, [u8; 3])> {
     // C1's two synthetic marks, in a 160x64 scale frame. Both axes have
     // whole four-pixel cells at factors 1.75 and 2.
-    let mark1 = if matches!(picture, Picture::Shifted) {
-        18
-    } else {
-        8
+    let (first, last) = match picture {
+        Picture::Shifted => ((18, 8), (140, 44)),
+        Picture::Apart => ((8, 10), (136, 40)),
+        _ => ((8, 8), (140, 44)),
     };
     (0..width * height)
         .map(|i| {
@@ -124,9 +134,12 @@ pub(super) fn pixels(
                 rgb = if home { HOME } else { TERMINAL };
             }
             if !matches!(picture, Picture::WithoutMarks) {
-                for (mark, left, top) in [(0, mark1, 8), (1, 140, 44)] {
+                for (mark, (left, top)) in [(0, first), (1, last)] {
                     if (left..left + 12).contains(&x) && (top..top + 12).contains(&y) {
-                        rgb = cell(mark, x - left, y - top);
+                        let (x, y) = (x - left, y - top);
+                        let broken = matches!(picture, Picture::LastBroken)
+                            && (mark, x / 4, y / 4) == (1, 1, 0);
+                        rgb = if broken { [0; 3] } else { cell(mark, x, y) };
                     }
                 }
             }
@@ -145,21 +158,45 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        let temp = TempDir::new().expect("temporary root");
-        let state = Arc::new(FakeState::default());
-        state.physical_task_geometry.store(true, Ordering::Release);
-        *state.physical_task_extent.lock().expect("extent") = Some(FRAME);
-        let instance = instance_id();
-        let resolved =
-            actingcommand_execution_kernel::ResolvedExecutionInstance::new(
+        Self::driven_by(|instance, _, provider| {
+            let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
                 instance,
                 "127.0.0.1:16384",
             )
             .with_adb_endpoint(
                 actingcommand_execution_kernel::ResolvedAdbEndpoint::new("127.0.0.1", 16384, false),
             );
-        let provider = FakeProvider::one(ALIAS, instance, state.clone())
-            .with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)));
+            provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+        })
+    }
+
+    /// The instance a bound handset, with a device-link watch that reports nothing by itself.
+    fn on_handset() -> Self {
+        Self::driven_by(|instance, state, provider| {
+            state.observed_open.store(true, Ordering::Release);
+            provider
+                .with_resolved_for(
+                    ALIAS,
+                    resolved_handset(ALIAS, instance, bound(ALIAS, SERIAL)),
+                )
+                .with_link_watch(Arc::default())
+        })
+    }
+
+    /// The host whose instance is the device `device` gives the provider.
+    fn driven_by(
+        device: impl FnOnce(InstanceId, &FakeState, FakeProvider) -> FakeProvider,
+    ) -> Self {
+        let temp = TempDir::new().expect("temporary root");
+        let state = Arc::new(FakeState::default());
+        state.physical_task_geometry.store(true, Ordering::Release);
+        *state.physical_task_extent.lock().expect("extent") = Some(FRAME);
+        let instance = instance_id();
+        let provider = device(
+            instance,
+            &state,
+            FakeProvider::one(ALIAS, instance, state.clone()),
+        );
         let clock = Arc::new(ManualRuntimeClock::new(
             POLICY_NOW_UNIX_MS,
             POLICY_NOW_UNIX_MS,
@@ -356,6 +393,136 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
             "{outcome:?}"
         );
         assert_eq!(outcome.value("stage"), Some(&json!("display_calibration")));
+        fixture.host.close().expect("close");
+    }
+}
+
+/// Since 0.12.197 (production, 2026-12-28: such a refusal on a handset nobody watched was told as
+/// `device_link_lost`): the calibration a run on a bound handset is refused keeps that refusal as
+/// the run's end and names no link state, whether the watch sees the handset gone or nobody
+/// watches it. The handset delivered the frame that was refused.
+#[test]
+fn c3_a_refused_measurement_on_a_handset_whose_link_is_away_or_unwatched_keeps_its_code() {
+    for (case, event) in [
+        (
+            "absent",
+            DeviceLinkWatchEvent::Links(BTreeMap::from([(
+                ALIAS.to_owned(),
+                DeviceLinkState::Absent,
+            )])),
+        ),
+        ("unwatched", DeviceLinkWatchEvent::ProtocolInvalid),
+    ] {
+        let fixture = Fixture::on_handset();
+        fixture.clock.advance(1_000);
+        fixture
+            .host
+            .device_link_event_for_test(event)
+            .expect("the host applies the watch's event");
+        let run = fixture.run(FRAME, Picture::Shifted);
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{case}: {:?}",
+            run.receipt
+        );
+        fixture.assert_no_input_or_write(&run);
+        let outcome = run.receipt.outcome();
+        assert_eq!(
+            outcome.code().as_str(),
+            "display_map_unresolved",
+            "{case}: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.value("display_problem"),
+            Some(&json!("calibration_misplaced")),
+            "{case}: {outcome:?}"
+        );
+        assert_eq!(outcome.value("device_link_state"), None, "{case}");
+        assert!(
+            fixture
+                .host
+                .fatal_error()
+                .expect("runtime health")
+                .is_none(),
+            "{case}"
+        );
+        fixture.host.close().expect("close");
+    }
+}
+
+/// Since 0.12.197 (`contracts/display-adapter.md` section 15, "What a failure measured"): each of
+/// the three failures names, on the receipt and on the run's one failure record, the declared page,
+/// the candidate and its lowest score, and, where one was placed, the mark farthest from its place
+/// and how far it lies; the failed verification also the pages it recognised. Still no input and
+/// no fact.
+///
+/// The marks are drawn by 1.75, a 160x64 scale frame that 1745 to 1755 share, 1750 its middle.
+/// - `Apart`: `last` at (136, 40), 28 across and -12 down from its base place (108, 52), where the
+///   rooms are 32 and -8: 4 off on both axes. `first` is 2 off and scores the lowest.
+/// - `LastBroken`: no factor finds `last`, whose best score lies below its threshold of 0.95.
+/// - `SecondChanged`: placed exactly, and the second frame shows the other page.
+#[test]
+fn c3_a_failed_measurement_names_its_page_its_candidate_and_the_farthest_mark() {
+    for (picture, problem, score, farthest, recognised) in [
+        (
+            Picture::Apart,
+            "calibration_misplaced",
+            988,
+            Some((4, "last")),
+            None,
+        ),
+        (
+            Picture::LastBroken,
+            "calibration_unmatched",
+            903,
+            None,
+            None,
+        ),
+        (
+            Picture::SecondChanged,
+            "calibration_unverified",
+            1_000,
+            Some((0, "first")),
+            Some(json!(["away"])),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let run = fixture.run(FRAME, picture);
+        let records = failed_terminals(&fixture.host);
+        let [recorded] = records.as_slice() else {
+            panic!("{problem}: one failure record, {records:?}")
+        };
+        for outcome in [run.receipt.outcome(), recorded] {
+            assert_eq!(outcome.code().as_str(), "display_map_unresolved");
+            let value = |key: &str| outcome.value(key).cloned();
+            assert_eq!(
+                value("display_problem"),
+                Some(json!(problem)),
+                "{outcome:?}"
+            );
+            assert_eq!(value("page_id"), Some(json!("home")), "{outcome:?}");
+            assert!(
+                matches!(
+                    value("factor_milli").and_then(|factor| factor.as_u64()),
+                    Some(1749..=1751)
+                ),
+                "{outcome:?}"
+            );
+            assert_eq!(value("score_milli"), Some(json!(score)), "{outcome:?}");
+            assert_eq!(
+                value("misplaced_px"),
+                farthest.map(|(off, _)| json!(off)),
+                "{outcome:?}"
+            );
+            assert_eq!(
+                value("target_id"),
+                farthest.map(|(_, mark)| json!(mark)),
+                "{outcome:?}"
+            );
+            assert_eq!(value("page_ids"), recognised, "{outcome:?}");
+        }
+        fixture.assert_no_input_or_write(&run);
         fixture.host.close().expect("close");
     }
 }

@@ -875,6 +875,39 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `applied_at_unix_ms`) fails the start (`invalid_runtime_state_fact`,
   operation `hold_start_instance_pause`), as a malformed `host.scheduling_pause`
   does. A build before it never reads or writes it.
+- `provider.adb_gate` (since 0.12.197; [runtime-config.md](runtime-config.md), "What the Runtime
+  records of the gate") — runtime scope, `record_list`, no lifetime, source `runtime`: how the adb gate
+  stands that the Runtime keeps, the first row, and who it refused last, a row each behind it; no record
+  while the adb server is on adb's own port, and an empty list where an earlier start recorded one.
+
+  *The first row.* The words are those of the gate's own answer in `actingwatch status`, each member
+  flat. Always there: `answers` (boolean: whether the gate answers), `server_port` (integer) and `stand` (who has adb's own port: `held` the gate, `pending`, or `trouble`
+  with `stand_trouble`, a word of `adb_gate_trouble`; `stand_process_id` where one is known). While it
+  answers also `mode` (`enforce`, `observe` or `off`), `allowed_programs` (how many are on its list),
+  `server`, `server_trouble` and `server_process_id` of the real adb server in the same form,
+  `server_started` (boolean: whether this gate started that server; it found it there otherwise),
+  `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
+  `last_refused_at_unix_ms`, `counts_incomplete` (boolean: whether the gate judged requests its full table
+  of a thousand rows has no row for, so that the two may be more than they say), and `closed_servers` with
+  `last_closed_at_unix_ms` (the times absent where there was none).
+
+  *Each further row, 20 at most, only while the gate answers*: a program it refused since it began and
+  the reason, the last one refused first; past 20 the one refused longest ago is left out. `program` (its
+  full path, where it lay the last time) and `sha256` (`sha256:` and 64 digits), both just as an entry of
+  `adb_gate.allow` takes them, each absent where it could not be told; `refusal` (a word of
+  `adb_gate_refusal`); `request` (what it asked the last time, a word of `adb_request`);
+  `first_refused_at_unix_ms`, `last_refused_at_unix_ms` and `refused_requests` (how often). A file of the
+  same name and bytes at another place is the same program, and one refused for two reasons has two rows.
+  One that found no room in the gate's full table has none (`counts_incomplete`), and whom `observe` lets
+  through is no refused one. **This is where to read who was refused**: a page of the ledger shows it in
+  the `forensic` profile alone. The rows are for this machine: a path has the user's folder name in it, so
+  they are copied into no report, issue or document.
+
+  Recorded when the first row changes or a program is among the others that was in none of them since the
+  gate began; `refused_requests`, the times and the order alone do not count as a change and are as old as
+  the record, an hour at most while programs go on being refused. A gate that does not answer is recorded
+  once that lasted half a minute. Its family is observed anew by every start (`tag.reobserve_prefixes`),
+  so it is never tagged.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source
@@ -889,8 +922,8 @@ the backend self-check facts (source `device-proxy` or `capture`).
   written) or normal (its row dropped); a client cannot write a runtime fact. A
   row counts only while the application's own pause is the hold it names: the
   same reason and the same deadline. Since 0.12.196 (`hand_over`,
-  `runtime-client` 44) a takeover handed over with its battle on has its row
-  written again, in the same shape, under the pause that replaced its hold
+  `runtime-client` 44; since 0.12.197 the takeover's deadline too) a takeover
+  handed over with its battle on has its row written again, in the same shape, under the pause that replaced its hold
   (`hold_reason` `takeover.running_out` and that deadline): the row of the
   battle the Runtime looks at. A hold resumed, displaced by a person's
   pause or lifted at its deadline leaves its row counting for nothing; each

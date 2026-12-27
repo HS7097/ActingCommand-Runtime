@@ -693,7 +693,10 @@ judges against.
   the hold has a source for any more). The Runtime itself
   evaluates the deferred dispatches again from its next cycle; the installer sends nothing the
   record names, so no operation already sent is replayed. Result: done (`count` the instances
-  resumed) with `release`. `install.hold_after_start` (default `true`) keeps a composite `update
+  resumed) with `release`. Since 0.12.197 its `release` lists in `selfchecks_failed` each instance
+  resumed whose reconnect failed (`alias`, `cause` the code), done all the same but after a change of
+  backends ("Replacing the configuration without a restart").
+  `install.hold_after_start` (default `true`) keeps a composite `update
   apply --stop --start` held until the person releases it. INSTALL-BUSY: every release of a hold
   (`release-hold`, a composite's release, the hand-back after a refusal) asks every instance it
   is to resume, one at a time, a resume that lifts nothing never stopping the others, and waits
@@ -912,7 +915,7 @@ once more, or, where the Runtime is down, starts it with `install start` (the re
 | `no_seeding` | a root that ran before (an S0) loaded its tagged state, not seeded again (`{tagged_state}`); with the close's `first_epoch` (Workflow #454) `seed` passes as `load` does (`{tagged_state, first_epoch: true}`); without an S0 it passes (`{tagged_state, earlier_runtime: false}`) | yes |
 | `bindings` | every instance alias of the configuration the start was given bound: the root's file as the checks read it (Workflow #454, 0.12.59: after the swap of `config replace`, `config restore` and `instance add`, the new file; before, the file as the command read it before the swap) | yes |
 | `packs` | every game of the pack register registered, with its pack count | yes |
-| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below) | yes |
+| `pauses` | S0's pauses, plus the hold on every instance it took, (Workflow #515 CATALOG-PREFLIGHT) except those of an instance the configuration the start was given no longer has and the started Runtime does not run; (Workflow #453 S3, since 0.12.60) an instance pause `instance.added` on an instance that S0 and the hold leave unpaused and whose entry of the configuration the start was given declares `start_paused: true` is the Runtime's own hold at a first start ([scheduling-pause.md](scheduling-pause.md), "Pauses held at a first start") and is expected, those instances named in the row's `start_paused` (absent when none; any other extra pause still fails the row); (since 0.12.190) without a takeover's hold that is gone, named in the row's `takeovers_gone`, and with a new takeover's where nothing else was expected, named in its `takeovers_new` ("A takeover that ends or begins during the operation" below); (since 0.12.197) without the Runtime's own pause `takeover.running_out` that is gone, named in its `run_outs_gone`, and with that pause in the place of a takeover's hold handed back, named in its `takeovers_handed_over` (the same place) | yes |
 | `instructions` | S0's run-time instructions in effect as S0 recorded them, and none the start did not restore (the report's `instructions_dropped`: dropped or superseded). An instruction kept over a default that changed (`instructions_base_changed`, `config_override_base_changed`) is restored: it is named in the row's `base_changed` and never fails it (#421 S2-IF) | yes |
 | `no_dispatch` | no dispatch admitted on a held instance since the start (report; else no lease on one) | yes |
 | `new_keys` | each key the update adds `default`, or `explicit` where the file names it (`config.parameters.*` sources) | yes |
@@ -940,6 +943,21 @@ its reason is a takeover id and its deadline exactly that id's.
   was expected: neither S0 nor the operation's hold expects a pause of that instance, or the one
   expected is a takeover's pause of S0's that is gone. A takeover's pause in the place of a person's,
   a recording's or the operation's own is that pause missing.
+
+**A battle that runs out** (since 0.12.197). The Runtime's own pause `takeover.running_out`
+([scheduling-pause.md](scheduling-pause.md), "A battle that runs out") ends by itself: once the
+battle is seen over, at its deadline, or, that deadline come while no Runtime ran, by not being
+restored. When a registered instance no longer shows such a pause S0 holds with its deadline, the
+row `pauses` does not expect it and nothing is rolled back for it; the row names it:
+`run_outs_gone: [{alias, expires_at_unix_ms, expired}]`, `expired` as above, absent when none. One
+still there is expected as every pause S0 holds. What the instance shows in its place is judged as
+on an instance S0 holds no pause of: a new takeover's is named in `takeovers_new`, any other fails
+the row. That pause, with its deadline, in the place of a takeover's hold S0 holds is what the hold
+becomes when its agent hands it back with its battle still on, on every instance of the device: it
+is expected, and the row names the takeover's hold, `takeovers_handed_over: [{alias, reason,
+expires_at_unix_ms}]`, absent when none. In the place of any other pause, a person's among them, it
+is that pause missing. A takeover's hold that is gone with neither in its place is judged as above
+("Gone").
 
 Any other pause that is missing (a person's, a tool's, one with a takeover's reason and another
 deadline or none), any other pause more than expected and a missing hold of the operation's own fail
@@ -1367,15 +1385,19 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instance add` again names the command and the alias alone: the journal keeps no device key.
     **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
     12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
-    added without a restart; the Runtime refuses the dry run of a member added to a group that has
+    added without a restart, and since Runtime 0.12.197 so is a later one, while nobody has the phone
+    (`instance_not_quiet` naming the application that has it, else) and under an id larger than the
+    others' ([runtime-interface.md](runtime-interface.md), "The applications of one phone"). A Runtime
+    before that refuses the dry run of a member added to a group that has
     one `unsupported_change` (by the groups the candidate declares, before its assembly,
     [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
     an apply so refused takes the same way), and the restart path follows with the same pair of
-    parts, the configuration swapped before the binding file. So each phone's first application
-    is added without a restart and every later one restarts the Runtime once; while no Runtime
+    parts, the configuration swapped before the binding file: there each phone's first application
+    is added without a restart and every later one restarts the Runtime once. While no Runtime
     runs, every member is committed by the swaps alone, both files written, as any handset. A
     stop between the restart path's two swaps leaves the new member unbound beside the members
-    the file binds, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
+    the file binds, and one between the two swaps of the path without a restart a row of no handset
+    on a phone others have, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
     device ([device-binding.md](device-binding.md), "The private binding file"). A live build
     whose check-config refuses a group of several Android handsets (before 0.12.135) has the
     command end `config_refused_by_target` with nothing written and no dry run: deploy the build
@@ -1440,13 +1462,35 @@ restore` ([lab-operations.json](lab-operations.json)).
     `apply_change` (`change: true`), checked by the alias still registered (`bindings`),
     `config.selection` the new file's hash (`config`) and the instance's run-time instructions as
     they were (`instructions`, below). No instance is paused, unless a changed member needs the
-    instance quiet (`application_id`, `recognition_package`, `startup_package`): then that instance alone is held
+    instance quiet (`application_id`, `recognition_package`, `startup_package` and, since 0.12.197,
+    `touch_backend` and `capture_backend`): then that instance alone is held
     first (`pause`, the command's own reason; another party's pause of it kept and none set) and
     released after the apply (`release_hold`). The steps `check_config`, `dry_run`, `pause` (when
     held), `apply`; the answer's `changed` is the journal's input. A handset's entry takes this path too
-    (since 0.12.196) while its `device`, its two backends and its row of the private binding file are as
-    they were: every member taken so may change but its `application_id`, which takes the restart; the
-    handset alone is held, no other member of its device. **The instructions** compared
+    (since 0.12.196) while its `device` and its row of the private binding file are as they were: every
+    member taken so may change but its `application_id`, which takes the restart; the handset alone is
+    held, no other member of its device. **The backends** (since 0.12.197). The Runtime takes changed
+    backends without opening them, so the emulator may be stopped, and whether they open is known only
+    when the instance's pause ends and its device is prepared, the file in place by then. The answer's
+    `backends` says it: `alias`, `members` and `opened`, as the release's own resume found it. `true`:
+    they opened and passed their self-check. `false`: they did not (`cause`, its code); the command ends
+    `post_check_failed` with that cause, `failed_checks` naming `selfcheck`, the file in place, the hold
+    handed back, the instance unavailable until its file, or a `config set`, names backends that open, and
+    `next` the `config restore` of the file before (which gives the values that file names, not an
+    instruction the change superseded). `null`: not known yet, for one of these reasons alone: the
+    emulator does not run (`cause` `instance_not_running`) or its device is not recognized
+    (`emulator_device_unrecognized`), another writer has the phone's input (`device_in_use`), the phone
+    is asleep (`device_asleep`), the reconnect was deferred, or another party's pause stays; the command
+    is done, `note` says so, and `change_back`, never in `next`, is that same
+    `config restore`, for when they then do not open. Every other failure of the reconnect is `false`, so
+    two are too that the backends before would meet as well: an emulator that does not run whose entry is
+    bound by no discovery (its status is not read), and a phone that is not connected. A `release-hold` of
+    the hold such a change kept, ended before its own release (a dropped instruction, below), opens them
+    first and says and ends the same. **A fence** other backends do not remedy refuses the change
+    (`instance_not_quiet` caused by `instance_resources_fenced`), the way back of a `config restore`
+    too; when the backends in use cannot pass a self-check, only a restart ends it, and the answer's
+    `way_out` names it: `steps`, in order `down`, `config replace` of the file, which with no Runtime
+    running only swaps it, and `up`, and a `note`. **The instructions** compared
     are those on the changed instance's own keys, the ones the file can drop or supersede: each that
     S0, recorded just before the apply is sent, holds must be in effect as it was. One of another
     instance or of no instance set or cleared meanwhile, and one set on the instance itself since, is
@@ -1459,7 +1503,9 @@ restore` ([lab-operations.json](lab-operations.json)).
     again. Since 0.12.196 the answer has the way back to it beside `next`, never in it, since it is no
     step of the change: `optional_revert` `{config_set, note}`, `config_set` one `config set` of the
     dropped keys with the values the instructions had, `note` saying that it is optional and sets
-    those old values over the file's. With no hold to release there is no `next`.
+    those old values over the file's. Dropped instructions on the instance's backends are in a `config
+    set` of their own, `config_set_backends`, since the Runtime takes them with no other key; each of the
+    two is there only when it has a key. With no hold to release there is no `next`.
     **Another party's pause with a deadline** (a takeover) on an instance a change needs quiet
     refuses the command before anything is held or swapped, `runtime_stop_failed` caused by
     `scheduling_pause_held_until_deadline` with the instance, the pause's reason and its deadline: an
@@ -1470,7 +1516,11 @@ restore` ([lab-operations.json](lab-operations.json)).
     <id>`; absent for another tool's hold, which ends at its deadline), then `config_replace`, the
     command again. The same two are named when the Runtime refuses the apply because the takeover is
     realtime (`instance_not_quiet` with `hold_reason`: `execution`, `display_layout` or
-    `display_safe_area` changed), the file put back. **Every other answer**, an instance
+    `display_safe_area` changed), the file put back. Where that hold is `takeover.running_out`
+    ([scheduling-pause.md](scheduling-pause.md), "A battle that runs out") the takeover was handed
+    back already and there is none to hand back: `next` names `config_replace` alone, for once the
+    battle is over or its deadline came, or sooner after a person resumed the application's
+    scheduling. **Every other answer**, an instance
     added or removed so, `external_runners` (which the rows of "Changing one external runner" change
     without one), no change, a refusal and no answer among them, takes the path with a restart as
     "The Lab's rescue module" says it; the step `dry_run` carries the Runtime's answer, or its
@@ -3347,7 +3397,8 @@ looks at the state disk first.
   soft_bytes`. A member actingd would refuse (its start refuses the file too) is `config_unreadable`
   (`path` the file, `config_key` `capacity_thresholds`; a member that does not parse, its parse as
   the cause), and no disk is read. The live file is read: a `config replace` or `config restore`
-  whose file moves the line is judged by the line in effect.
+  whose file moves the line is judged by the live file's line. A line set by instruction (Workflow
+  #513, since 0.12.197) is not read here: the start that follows checks its capacity by the file's.
 - **Refusals.** Free space below the line: `state_disk_low` (`path` the state root, `free_bytes`
   the bytes read, `limit_bytes` the line). A read that fails: `state_disk_unreadable` (`path`,
   `limit_bytes`; the cause `foreign_os_error` with the sampler's step as `operation` and the OS

@@ -139,13 +139,14 @@ impl HostShared {
             )));
         }
         // The live fact store answers the position it has replayed exactly through (Workflow
-        // #317 item E); any other position replays the ledger.
+        // #317 item E); any other position replays the ledger, and a read of that replay the writer
+        // did not answer in time fails only this request (incident 12-27).
         let live_facts = lock(&self.facts, HostLocation::ProjectRuntimeFacts)?
             .active_records_if_at(ledger_position);
         let facts = match live_facts {
             Some(facts) => facts,
             None => InstanceFactStore::active_records_at(&self.ledger, ledger_position)
-                .map_err(RequestFailure::poison_without_terminal)?,
+                .map_err(unanswered_or_poison)?,
         };
         let approvals = lock(
             &self.approval_records,

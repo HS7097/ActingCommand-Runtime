@@ -202,6 +202,8 @@ impl HostShared {
     /// Workflow #437 MAPP-1b (`contracts/device-group.md`, "Device-level actions", row 7): a member
     /// of a device group of several keeps no session across lease ends, whatever its backends:
     /// each member opens its own on its turn, so two members' sessions are never open together.
+    /// The registered set is held while each of them is resolved, as `resolve_instance` holds it: an
+    /// instance removed between the two would be one no backend knows, which is fatal here.
     pub(super) fn keeps_device_session(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         if self.in_group_of_several(instance_id) {
             return Ok(false);
@@ -209,16 +211,17 @@ impl HostShared {
         let registered = lock(
             &self.registered_instances,
             HostLocation::ReadDeviceSessionGate,
-        )?
-        .values()
-        .map(|instance| (instance.instance_id, instance.instance_alias.clone()))
-        .collect::<Vec<_>>();
+        )?;
         let mut nemu_instances = 0usize;
         let mut uses_nemu = false;
-        for (registered_id, instance_alias) in registered {
+        for (registered_id, instance) in registered.iter() {
+            #[cfg(test)]
+            self.run_membership_hook_for_test(
+                super::device_membership::MembershipPoint::SessionKeptAsked,
+            )?;
             let resolved = self
                 .execution()?
-                .resolve(&instance_alias)
+                .resolve(&instance.instance_alias)
                 .map_err(|error| {
                     RuntimeHostError::execution(HostLocation::ResolveDeviceSessionGate, &error)
                 })?;
@@ -229,7 +232,7 @@ impl HostShared {
             });
             if nemu {
                 nemu_instances = nemu_instances.saturating_add(1);
-                uses_nemu |= registered_id == instance_id;
+                uses_nemu |= *registered_id == instance_id;
             }
         }
         Ok(!(uses_nemu && nemu_instances >= 2))
@@ -1209,7 +1212,7 @@ impl HostShared {
     /// with `hand_back`, the lease is the close lease of the instance's own pause handing its
     /// device back (`close_retained_instance_with`, whose callers with `hand_back` are
     /// `release_paused_instance`, fix round 1, and, Workflow #513 B1-4, the change of a paused
-    /// instance's application, `close_before_application`); while that pause holds the
+    /// instance's application or backends, `close_before_application`); while that pause holds the
     /// instance, the entries of the instance it holds back (its routine entries: a startup package,
     /// a ladder's claim) are not ahead of the lease either (`PauseHandBack`): none of them can be
     /// granted while the pause holds, they keep their place, and after the resume they are granted
@@ -2903,11 +2906,15 @@ impl HostShared {
         let (observations, mut failure_code) = match opened {
             None => (Vec::new(), status_failure),
             Some(Ok(observations)) => {
-                self.append_backend_open_observations(
+                // Workflow #513 hot slice 4 fix round 2: the records alone: whether changed backends
+                // opened is said by the preparation's end, its close with it.
+                self.append_backend_open_records(
                     &observations,
                     links.clone(),
                     EventSource::Device,
                     OriginModule::DeviceProxy,
+                    true,
+                    None,
                 )?;
                 (observations, None)
             }

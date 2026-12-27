@@ -173,6 +173,19 @@ kept: an earlier one at the newest sample's time with its spans unchanged, and
 a frame that completes no later than its instance's newest completion has no
 `frame_gap_ms`.
 
+## The sampling period
+
+`performance.monitor.sample_interval_ms` may change while the Runtime runs (Workflow
+#513, since 0.12.197): each tick reads the period in effect and takes it for the sleep
+that follows it, so a change is in force from the next tick on, and a start's first sleep
+is the configuration file's. The two freshness windows change with it, each for the
+samples it judges. The tick's capacity sample stays fresh for two of the period taken
+([capacity-admission.md](capacity-admission.md)), which covers the sleep after it. The
+control freshness window of that tick is still the one of the period that ended there,
+since its samples were taken in that period; from the next tick on it is the new one. A
+`control_freshness_multiplier` whose product with a longer period no longer fits in 64
+bits leaves a window without an end.
+
 ## Recovery without evidence
 
 Every performance tick reaches the controller. A tick without a fresh sample

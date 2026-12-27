@@ -21,6 +21,7 @@ use actingcommand_contract::{
     PauseObstacle, PolicyRandomDelay, SchedulingDrainSummary, SchedulingPauseExpectation,
     SchedulingPauseMode, SchedulingPauseReason, SchedulingPauseScope, SchedulingPauseState,
     SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck, SchedulingResumeTouchCheck,
+    TAKEOVER_RUNNING_OUT_PAUSE_REASON,
 };
 
 /// Workflow #369 W-1 (review L-6): how long a policy admission retries an admission guard that
@@ -457,7 +458,8 @@ impl HostShared {
     }
 
     /// #480 PG-2c fix round 2 (item 4), test builds: runs, once, the hook a test set for a `stand`
-    /// pause's request that finds its instance's admission guard taken.
+    /// pause's request that finds its instance's admission guard taken (Workflow #513 hot slice 4 fix
+    /// round 1: or for a changed entry's apply that does, [`Self::admission_within`]).
     #[cfg(test)]
     fn pause_request_meets_taken_guard_for_test(&self) -> RuntimeHostResult<()> {
         let hook = lock(
@@ -859,6 +861,15 @@ pub(super) struct SchedulingPauseTable {
     ends: BTreeMap<(String, u64), Outcome>,
 }
 
+/// Since 0.12.197 (`realtime/run_out.rs`, `RunOutGivenWay`): a `released` instance pause no request set,
+/// as the table held it, with what its row records beside it: what a takeover that takes its place puts
+/// back when it cannot hold the device.
+pub(super) struct KeptPause {
+    state: InstancePauseState,
+    expires_at_unix_ms: u64,
+    origin: PauseOrigin,
+}
+
 /// #480 PG-2c fix round 1 (`contracts/scheduling-pause.md`, "Resume"): where the hand-back's close
 /// of a `stand` pause and a person's resume of it met, each decided under the pause table's lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -911,18 +922,22 @@ impl SchedulingPauseTable {
         }
     }
 
-    /// Workflow #361 B1: the rows of `host.scheduling_pause` for the held pauses, the global
-    /// pause first, then the instance pauses by alias.
-    pub(super) fn persisted_rows(&self) -> RuntimeHostResult<Vec<BTreeMap<String, FactScalar>>> {
-        let origin = |scope: Option<String>| {
-            self.origins.get(&scope).ok_or_else(|| {
+    /// Where the held pause of `instance_alias` came from, or the global one's (`None`).
+    fn origin_of(&self, instance_alias: Option<&str>) -> RuntimeHostResult<&PauseOrigin> {
+        self.origins
+            .get(&instance_alias.map(str::to_owned))
+            .ok_or_else(|| {
                 RuntimeHostError::fatal(
                     HostCode::SchedulingPauseOriginMissing,
                     HostLocation::PersistSchedulingPause,
                     RuntimeErrorCode::RuntimeHalted,
                 )
             })
-        };
+    }
+
+    /// Workflow #361 B1: the rows of `host.scheduling_pause` for the held pauses, the global
+    /// pause first, then the instance pauses by alias.
+    pub(super) fn persisted_rows(&self) -> RuntimeHostResult<Vec<BTreeMap<String, FactScalar>>> {
         let mut rows = Vec::with_capacity(self.instances.len() + 1);
         if let Some(pause) = &self.global {
             rows.push(pause_row(
@@ -930,7 +945,7 @@ impl SchedulingPauseTable {
                 &pause.pause_reason,
                 pause.since_unix_ms,
                 None,
-                origin(None)?,
+                self.origin_of(None)?,
             ));
         }
         for (alias, pause) in &self.instances {
@@ -939,10 +954,47 @@ impl SchedulingPauseTable {
                 &pause.pause_reason,
                 pause.since_unix_ms,
                 self.expiry_of(alias),
-                origin(Some(alias.clone()))?,
+                self.origin_of(Some(alias))?,
             ));
         }
         Ok(rows)
+    }
+
+    /// Since 0.12.197: `held`, the `released` pause of `instance_alias` that ends at `expires_at_unix_ms`,
+    /// kept for [`Self::put_back`].
+    pub(super) fn kept_pause(
+        &self,
+        instance_alias: &str,
+        held: &InstancePauseState,
+        expires_at_unix_ms: u64,
+    ) -> RuntimeHostResult<KeptPause> {
+        Ok(KeptPause {
+            state: held.clone(),
+            expires_at_unix_ms,
+            origin: self.origin_of(Some(instance_alias))?.clone(),
+        })
+    }
+
+    /// Since 0.12.197: `kept` in the place of the pause that holds `instance_alias` now, as it was but for
+    /// the scope's next revision.
+    pub(super) fn put_back(
+        &mut self,
+        instance_alias: &str,
+        kept: &KeptPause,
+    ) -> RuntimeHostResult<()> {
+        self.forget_held_instance(instance_alias);
+        let revision = next_scheduling_pause_revision(
+            self.instance_revisions
+                .entry(instance_alias.to_owned())
+                .or_default(),
+        )?;
+        let state = InstancePauseState {
+            revision,
+            ..kept.state.clone()
+        };
+        self.set_instance(instance_alias, state, kept.origin.clone());
+        self.set_expiry(instance_alias, kept.expires_at_unix_ms);
+        Ok(())
     }
 
     /// PAUSE-EXPIRY: the deadline of the pause of `instance_alias`, when it has one.
@@ -1501,7 +1553,8 @@ fn check_pause_expiry(expires_at_unix_ms: u64, now_unix_ms: u64) -> Result<(), R
 }
 
 /// PAUSE-EXPIRY fix round 1 (the review's F2 and F6; the coordinator's ruling: only a person's
-/// pause takes the place of a pause that has a deadline): the refusal of a tool's pause
+/// pause takes the place of a pause that has a deadline; since 0.12.197 a takeover's hold that of
+/// `takeover.running_out` too): the refusal of a tool's pause
 /// (`quiet_or_lift`, with or without a deadline) of an instance whose pause has a deadline (`held`,
 /// its deadline `deadline`): `scheduling_pause_held_until_deadline`, its own code, so that no tool
 /// takes it for a pause it may borrow (that pause ends by itself, in the middle of the borrower's
@@ -1526,17 +1579,20 @@ fn held_until_deadline(held: &InstancePauseState, deadline: u64, console: bool) 
     RequestFailure::request(error, RuntimeReceiptState::Denied, None)
 }
 
-/// PAUSE-EXPIRY: the pause with a deadline that a person's pause displaced: its revision, the stage
+/// PAUSE-EXPIRY: the pause with a deadline that a person's pause displaced (since 0.12.197 an agent's
+/// new takeover too, where it was `takeover.running_out`): its revision, the stage
 /// the copy of the table showed, its own request's links (none for a restored pause) and the
 /// cause its own request answers when its stages still run and its record carries
 /// (`scheduling_pause_displaced`), but its `pause_stage`. Fix round 2 (the review's G2): that
 /// stage is read from the table itself, under the lock that displaces the pause
-/// (`SchedulingPauseTable::note_end`); the copy's is kept only for a pause no longer held there.
+/// (`SchedulingPauseTable::note_end`); the copy's is kept only for a pause no longer held there. Since
+/// 0.12.197 `gave_way` is what a new takeover puts back when it cannot hold the device.
 struct DisplacedPause {
     revision: u64,
     stage: InstancePauseStage,
     links: Option<EventLinksDraft>,
     end: Outcome,
+    gave_way: Option<super::realtime::RunOutGivenWay>,
 }
 
 /// #479 PERSON fix round 1 (`contracts/scheduling-pause.md`, "Resume"): the refusal of a resume
@@ -4581,7 +4637,7 @@ impl HostShared {
         // Workflow #361 B1: the persist gate orders the record of the pauses a change leads to
         // before the change itself; a failed record leaves the gate as it was.
         let origin = PauseOrigin::set_in(self.owner_epoch)?;
-        let (instance_alias, instance_id, revision, deadlines, links) = match scope {
+        let (instance_alias, instance_id, revision, deadlines, links, gave_way) = match scope {
             SchedulingPauseScope::Global => {
                 let _persist = lock(
                     &self.scheduling_pause_persist_gate,
@@ -4640,7 +4696,10 @@ impl HostShared {
                 // round 1 (the review's F2 and F6; the coordinator's ruling): only a person's pause
                 // (`stand`, which never carries a deadline) displaces a pause that has a deadline;
                 // a tool's pause meets it with its own refusal, and every request meets a pause
-                // without a deadline as before.
+                // without a deadline as before. Since 0.12.197 (`realtime/run_out.rs`) an agent's new
+                // takeover, a tool's hold with a deadline of its own, displaces one more: the Runtime's
+                // pause under which a battle handed over runs out, which nobody holds. Such a hold may
+                // fail to get the device and be lifted, and the battle then gets its pause back.
                 let displaced = match prospective.instances.get(instance_alias) {
                     None => None,
                     Some(held) => match prospective.expiry_of(instance_alias) {
@@ -4650,7 +4709,12 @@ impl HostShared {
                                 ContractLocation::PauseScheduling,
                             ));
                         }
-                        Some(deadline) if pause_mode == SchedulingPauseMode::Stand => {
+                        Some(deadline)
+                            if pause_mode == SchedulingPauseMode::Stand
+                                || (expires_at_unix_ms.is_some()
+                                    && held.pause_reason.as_str()
+                                        == TAKEOVER_RUNNING_OUT_PAUSE_REASON) =>
+                        {
                             Some(DisplacedPause {
                                 revision: held.revision,
                                 stage: held.stage,
@@ -4658,6 +4722,21 @@ impl HostShared {
                                 end: Outcome::new(HostCode::SchedulingPauseDisplaced)
                                     .pause_reason(held.pause_reason.as_str())
                                     .due_at_unix_ms(deadline),
+                                gave_way: match pause_mode {
+                                    SchedulingPauseMode::QuietOrLift => {
+                                        let kept = prospective.kept_pause(
+                                            instance_alias,
+                                            held,
+                                            deadline,
+                                        )?;
+                                        Some(self.run_out_giving_way(
+                                            instance_alias,
+                                            deadline,
+                                            kept,
+                                        )?)
+                                    }
+                                    SchedulingPauseMode::Stand => None,
+                                },
                             })
                         }
                         Some(deadline) => {
@@ -4746,7 +4825,15 @@ impl HostShared {
                         end,
                     );
                 }
-                (instance_alias, instance_id, revision, deadlines, links)
+                let gave_way = displaced.and_then(|old| old.gave_way);
+                (
+                    instance_alias,
+                    instance_id,
+                    revision,
+                    deadlines,
+                    links,
+                    gave_way,
+                )
             }
         };
         // RESUME-DEFER fix round 1 (`contracts/scheduling-pause.md`, "A member whose device another
@@ -4794,14 +4881,19 @@ impl HostShared {
             // PAUSE-EXPIRY: only the pause this request set is lifted (`lift_failed_instance_pause`
             // asks under the persist gate that it is still held at its revision); one a person's
             // pause displaced or its deadline lifted meanwhile is no longer this request's:
-            // nothing is lifted and the failure is answered as it is.
+            // nothing is lifted and the failure is answered as it is. Since 0.12.197 the pause of a
+            // battle that ran out, which the hold took the place of, comes back in the lift's step.
             (Err(failure), SchedulingPauseMode::QuietOrLift) => {
                 let not_quiet = lock(
                     &self.scheduling_pause,
                     HostLocation::LiftFailedInstancePause,
                 )
                 .map(|table| table.not_quiet_in_the_way(instance_alias));
-                return match self.lift_failed_instance_pause(instance_alias, revision) {
+                let lifted = match &gave_way {
+                    Some(run_out) => self.put_run_out_back(instance_alias, revision, run_out),
+                    None => self.lift_failed_instance_pause(instance_alias, revision, None),
+                };
+                return match lifted {
                     Ok(false) => Err(failure),
                     Ok(true) => {
                         if let Ok(Some(in_the_way)) = not_quiet {
@@ -5929,8 +6021,9 @@ impl HostShared {
     /// wait). A poisoned guard is fatal. Fix round 2 (item 4): with `watched`, a `stand` pause's
     /// alias and revision, the wait also ends (`None`) once a person's resume lifted that pause.
     /// PAUSE-EXPIRY fix round 1: a `quiet_or_lift` pause's too, once a person's pause displaced it
-    /// or its deadline lifted it.
-    fn admission_within<'a>(
+    /// or its deadline lifted it. Workflow #513 hot slice 4 fix round 1: a changed entry's apply waits
+    /// for it here too, with nothing watched (`instance_edit.rs`).
+    pub(super) fn admission_within<'a>(
         &self,
         guard: &'a Mutex<()>,
         until: Instant,
@@ -5947,13 +6040,13 @@ impl HostShared {
             if Instant::now() >= until || self.fatal.is_shutdown_requested() {
                 return Ok(None);
             }
-            if let Some((alias, revision)) = watched {
-                // Tests: a request with time left found the guard taken.
-                #[cfg(test)]
-                self.pause_request_meets_taken_guard_for_test()?;
-                if !self.instance_pause_held(alias, revision)? {
-                    return Ok(None);
-                }
+            // Tests: a request with time left found the guard taken.
+            #[cfg(test)]
+            self.pause_request_meets_taken_guard_for_test()?;
+            if let Some((alias, revision)) = watched
+                && !self.instance_pause_held(alias, revision)?
+            {
+                return Ok(None);
             }
             thread::sleep(SCHEDULING_PAUSE_DRAIN_POLL_INTERVAL);
         }

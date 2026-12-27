@@ -34,10 +34,12 @@ const LOOK: Duration = Duration::from_millis(10);
 pub(crate) enum Relieved {
     /// It is this very gate, started before; there is nothing to do.
     TheSame,
-    /// It ended. The port, when it had it, and the mode it judged by.
+    /// It ended. The port, when it had it, the mode it judged by, and which process it was, where it
+    /// could say so.
     Ended {
         listener: Option<TcpListener>,
         mode: Mode,
+        process_id: Option<u32>,
     },
 }
 
@@ -77,11 +79,12 @@ pub(crate) fn relieve(own: &GateStart) -> Result<Relieved, Unrelieved> {
     let within = |time: Duration| Instant::now() + time;
     let mut line = Line::open(own.port, within(ANSWER)).map_err(Unrelieved::Unanswered)?;
     // An earlier build may say more or less of itself than this one knows; it leaves all the same.
-    match line.ask(Ask::Status, within(ANSWER)) {
+    let process_id = match line.ask(Ask::Status, within(ANSWER)) {
         Ok(Answer::Status(status)) if own.is(&status) => return Ok(Relieved::TheSame),
-        Ok(_) | Err(Unanswered::Garbled) => {}
+        Ok(Answer::Status(status)) => Some(status.process_id),
+        Ok(_) | Err(Unanswered::Garbled) => None,
         Err(unanswered) => return Err(Unrelieved::Unanswered(unanswered)),
-    }
+    };
     let (mode, stood) = match line.ask(Ask::HandOver, within(LEAVING)) {
         Ok(Answer::HandedOver { mode, stood }) => (mode, stood),
         Ok(Answer::Busy) => return Err(Unrelieved::Busy),
@@ -97,7 +100,11 @@ pub(crate) fn relieve(own: &GateStart) -> Result<Relieved, Unrelieved> {
     line.say(&Ask::Taken)
         .map_err(|_| Unrelieved::Unanswered(Unanswered::Silent))?;
     line.ends(Some(within(ENDING)));
-    Ok(Relieved::Ended { listener, mode })
+    Ok(Relieved::Ended {
+        listener,
+        mode,
+        process_id,
+    })
 }
 
 /// Has the gate on `port` leave; what it said of itself last, once it is gone. `None` when none stands

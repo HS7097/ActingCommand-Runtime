@@ -2,10 +2,14 @@
 
 //! The keys the start-up assembly of actingd parsed and reported before D1b (Workflow #387 model
 //! v1.2 §5.5 last table row, §1.3). Their parsing and defaults stay where they are until a slice
-//! moves their section (§5.1); here they are hung in the key table, none settable while the
+//! moves their section (§5.1); here they are hung in the key table, not settable while the
 //! Runtime runs (§12 question 2): to change one, change the configuration file, commit it with
-//! acsetup and restart.
+//! acsetup and restart. Workflow #513 (since 0.12.197): four of them are settable, the frame
+//! classes' two dedup switches ([`crate::frame_retention::dedup`]) and the two capacity thresholds
+//! ([`crate::capacity_thresholds`]); the start-up assembly still parses their file values.
 
+use crate::capacity_thresholds;
+use crate::frame_retention;
 use crate::table::{
     DefaultSource, FilePath, KeyName, KeyRange, KeyRow, NotSettable, Settable, ValueType,
 };
@@ -34,6 +38,21 @@ const fn row(
     }
 }
 
+/// Workflow #513: a row of the start-up assembly whose key an instruction may change, its default
+/// still the assembly's.
+const fn settable_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        name: KeyName::Exact(name),
+        file_path: FilePath::Key,
+        value_type,
+        range,
+        default: DefaultSource::Code,
+        settable: Settable::Yes,
+        reader: READER,
+        since: SINCE,
+    }
+}
+
 use DefaultSource::{Code, None as NoDefault};
 use FilePath::{Absent, Key};
 use NotSettable::{BeforeLedgerOpen, Derived, NoFileMember, ReadAtAssembly};
@@ -45,20 +64,8 @@ pub(crate) static ROWS: &[KeyRow] = &[
     row("bind_port", Key, Integer, Code, BeforeLedgerOpen),
     // Workflow #513 A1 (`actingd-config` revision 44): `device_diagnostic_mode` and
     // `frame_retention_enabled` are retired and have no row.
-    row(
-        "frame_retention_dedup_error",
-        Key,
-        Boolean,
-        Code,
-        ReadAtAssembly,
-    ),
-    row(
-        "frame_retention_dedup_lab",
-        Key,
-        Boolean,
-        Code,
-        ReadAtAssembly,
-    ),
+    settable_row(frame_retention::DEDUP_ERROR, Boolean, KeyRange::Any),
+    settable_row(frame_retention::DEDUP_LAB, Boolean, KeyRange::Any),
     row(
         "secret_fingerprint_salt_bytes",
         Absent,
@@ -224,19 +231,15 @@ pub(crate) static ROWS: &[KeyRow] = &[
     // Workflow #385 P-c: the controller's clock jump and heavy-dispatch limits and the
     // monitor's sampling period and pressure streaks are keys of the `performance` section
     // (`performance.pacing.*`, `performance.monitor.*`, `performance.pressure_*_samples`).
-    row(
-        "capacity_thresholds.hard_bytes",
-        Key,
+    settable_row(
+        capacity_thresholds::HARD_BYTES,
         Integer,
-        Code,
-        ReadAtAssembly,
+        capacity_thresholds::BYTES,
     ),
-    row(
-        "capacity_thresholds.soft_bytes",
-        Key,
+    settable_row(
+        capacity_thresholds::SOFT_BYTES,
         Integer,
-        Code,
-        ReadAtAssembly,
+        capacity_thresholds::BYTES,
     ),
     // Workflow #513 A3 (`actingd-config` revision 46): `agent_dispatcher.max_attempts`,
     // `.max_session_ms` and `.max_projection_events` are retired with the section and have no row.

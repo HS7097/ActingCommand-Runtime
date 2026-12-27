@@ -784,6 +784,10 @@ outcome_keys! {
     frame_height: integer,
     base_width: integer,
     base_height: integer,
+    // Since 0.12.197 (contracts/display-adapter.md section 15): how far the farthest mark of a
+    // calibration's candidate lies from its place; beside it `target_id` names that mark,
+    // `factor_milli` and `score_milli` the candidate, `page_id` the page it was measured on.
+    misplaced_px: integer,
     // ---- Workflow #392 DA-1: end ----
     // ---- RB-2 (actingd's own memory and I/O priority at start): begin ----
     memory_priority_requested: integer,
@@ -1170,6 +1174,11 @@ outcome_keys! {
     // its place or the adb server from its port (`adb_gate_not_standing`,
     // `adb_gate_server_unready`). ----
     adb_gate_trouble: vocab(adb_gate_trouble),
+    // ---- Since 0.12.197 (contracts/runtime-config.md, "What the Runtime records of the gate"): why
+    // the gate refuses a program and what that program asked of adb, never of which device
+    // (`adb_gate_program_refused`, `adb_gate_refusals_counted`, `adb_gate_refusals_observed`). ----
+    adb_gate_refusal: vocab(adb_gate_refusal),
+    adb_request: vocab(adb_request),
     // ---- A ledger dump with a record closing a prior owner (since 0.12.195;
     // contracts/ledger-observer.md §9.4): why such a record was refused, beside `path` the dump
     // (`prior_epoch_close_admission_conflict`). ----

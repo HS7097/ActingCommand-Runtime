@@ -133,13 +133,13 @@ pub(crate) fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Told
         port,
         server_port,
         mode,
-        known: Known {
-            protected: NamedProgram {
+        known: Known::new(
+            NamedProgram {
                 path: adb.ok_or_else(|| missing("--protected-adb"))?,
                 digest: digest.ok_or_else(|| missing("--protected-sha256"))?,
             },
             listed,
-        },
+        ),
     }))
 }
 

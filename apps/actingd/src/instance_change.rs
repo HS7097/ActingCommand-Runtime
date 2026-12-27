@@ -45,44 +45,54 @@
 //!   that differs. Workflow #513 B1-4: of a changed
 //!   instance, any member a running Runtime does not take
 //!   (`actingcommand_contract::instance_member_change`: its id, its device and its emulator, its
-//!   device group, its two backends, its adb and tool settings, its policy row), all of them named by
-//!   path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's ruling of
+//!   device group, its adb and tool settings, its policy row; until 0.12.197 its two backends), all of
+//!   them named by path (`keys`), so the file takes the restart path. Since 0.12.196 (the coordinator's
+//!   ruling of
 //!   12-27, in place of his ruling 40 of 12-05 for a handset's change): of a handset's entry the same
 //!   members are taken but its `application_id`
 //!   (`actingcommand_contract::handset_member_change`), when both files name a handset of one device
 //!   system and the row the start bound it by is in the private binding file as it was; a handset bound
 //!   by no row in use, or by a row of the other device system, takes the restart path whatever of it
 //!   changed. Workflow #513 B1-H1 (the coordinator's
-//!   rulings of 12-05): an Android handset added is made (an iOS handset's add, and a
-//!   handset's removal, are not), and the rows are compared by alias, outside the one
+//!   rulings of 12-05): a handset added is made (since 0.12.197 an iOS one's too, and the removal of
+//!   one the start bound), and the rows are compared by alias, outside the one
 //!   instance's alias: each other alias's row equal (a file not read, without a handset, binds
-//!   nothing); that instance's row the same, or one more on the file's side. A dry run reads the
-//!   private binding file as it stands, which need not hold the added handset's row yet: its row is
-//!   judged by check-config and by the apply (the host adds only a handset the file binds), so a
-//!   dry run may pass where the apply is refused. A handset bound again after the start, or a row
-//!   left of an alias no instance has when the first handset is added, still makes this refusal
-//!   until the Runtime restarts; fix round 1 (the coordinator's ruling 57): the refusal names the
-//!   aliases whose rows differ (`aliases`). An apply's rows and handsets become those in use with
-//!   its file (`adopt`), so the next dry run compares with them. A change that moves another
-//!   instance's device key is refused too (`other_instances_affected`).
+//!   nothing). The row of an instance added or removed is not compared (since 0.12.197; before, an
+//!   added one's had to be the same or one more): nothing that runs is bound by it, so a handset
+//!   removed may take its row with it or leave it, and one added again may be bound anew. A dry run
+//!   reads the private binding file as it stands, which need not hold the added handset's row yet:
+//!   its row is judged by check-config and by the apply (the host adds only a handset the file
+//!   binds), so a dry run may pass where the apply is refused. A handset bound again after the start,
+//!   or a row left of an alias no instance has when the first handset is added or the last one
+//!   removed, still makes this refusal until the Runtime restarts; fix round 1 (the coordinator's
+//!   ruling 57): the refusal names the aliases whose rows differ (`aliases`). An apply's rows and
+//!   handsets become those in use with its file (`adopt`), so the next dry run compares with them. A
+//!   change that moves another instance's device key is refused too (`other_instances_affected`).
 //! - **An instance added to a group that has members** (Workflow #437 AG-1, the coordinator's
 //!   rulings of 12-05, 6a and 7): an added entry that names a `device_group` another entry of the
 //!   file names too is `unsupported_change` (`alias` the added instance, `keys` its entry's
-//!   `device_group`, `aliases` the group's other members), whatever kind the entries are. It is
-//!   judged by the entries' declarations after the file's hash and its duplicates and before the
-//!   assembly, so a dry run, which reads the private binding file as it stands (without the added
-//!   handset's row, so its assembly would answer `device_mismatch`), and an apply, whose binding
-//!   file holds the row, answer alike; whether the file is right is the restart path's
-//!   check-config's. The first member of a group, alone in it, is an instance added as any other.
+//!   `device_group`, `aliases` the group's other members), judged by the entries' declarations after
+//!   the file's hash and its duplicates and before the assembly; whether the file is right is the
+//!   restart path's check-config's. Since 0.12.197 a handset added to handsets of its own device
+//!   system is not refused so ([`joining_members`]): it joins them. A dry run, whose private binding
+//!   file does not bind it yet, then supposes it bound to the device of the member it joins
+//!   ([`config::SupposedBindings`]; its assembly would answer `device_mismatch` otherwise); an apply
+//!   supposes nothing. The group's device key is its smallest member id: a new id smaller than every
+//!   other would key the others anew, which only a start does, so it is refused
+//!   `other_instances_affected` with the others (`aliases`) and `keys` its own entry's
+//!   `instance_id`: an add again under a new id, which is larger, is made. The first member of a
+//!   group, alone in it, is an instance added as any other.
 //!   Fix round 1 (the coordinator's ruling 16): an entry is added when the configuration in use
-//!   has no entry of its alias, whatever else the file changes, so a file that is no one
-//!   instance's change answers so too rather than its assembly's `device_mismatch`.
+//!   has no entry of its alias, whatever else the file changes.
 //! - **A member of a group removed** (Workflow #513 B1-3a, the coordinator's ruling 67): an entry
 //!   in use that names a `device_group` and that the file no longer has is `unsupported_change`
 //!   (`alias` it, `keys` its entry's `device_group`, `aliases` the group's other members in use),
 //!   judged with the added member's rule above, before the assembly and whatever else the files
 //!   differ in, so the removal takes the restart path rather than a refusal for the device key it
-//!   leaves to another member. A removal of an entry in no group is a removal as any other.
+//!   leaves to another member. A removal of an entry in no group is a removal as any other. Since
+//!   0.12.197 a handset is refused so only while its own id is the device key others are keyed by;
+//!   any other member, and one alone in its group, is removed. A dry run supposes its row gone
+//!   from the private binding file, where it would name a device the others share.
 //! - **An installed Runtime** (Workflow #513 B1-1b, the coordinator's ruling). A Runtime started
 //!   from an installation's selection runs the file of the generation the selection names, its
 //!   hash pinned there: a dry run and an apply both refuse at once (`unsupported_change`, the
@@ -207,6 +217,13 @@ impl ConfigInUse {
             .and_then(|rows| rows.get(alias))
             .is_some_and(|row| row.system() == system)
     }
+
+    /// Whether the device key of `member` is the id of `alias`'s entry, the smallest of their group.
+    fn keys_device_of(&self, alias: &str, member: &str) -> bool {
+        self.device_keys.get(member).is_some_and(|key| {
+            entry_instance_id(&self.canonical, alias).is_ok_and(|instance_id| instance_id == *key)
+        })
+    }
 }
 
 /// The daemon's reader of its own configuration file (module documentation).
@@ -296,13 +313,17 @@ impl ConfigReassembler {
 
     /// The file at `path` read and assembled by the start's steps up to the comparison (module
     /// documentation): its sha256 `config_sha256`, Workflow #437 AG-1: an instance added to a
-    /// group that has members refused before the assembly ([`joins_group`], against `in_use`, the
-    /// canonical form in use), the start's assembly and adb requirement.
+    /// group that has members, and one removed from such a group, refused before the assembly where
+    /// only a start makes the change ([`joining_members`], [`leaves_group`], against the
+    /// configuration `in_use`), the start's assembly and adb requirement. `dry_run`: the private
+    /// binding file is read with what the change's own swap of it will leave
+    /// ([`config::SupposedBindings`]).
     fn read_file(
         &self,
         path: &Path,
         config_sha256: &str,
-        in_use: &Value,
+        in_use: &ConfigInUse,
+        dry_run: bool,
     ) -> Result<Candidate, InstanceChangeRefusal> {
         let file =
             config::load_for(path, InstallConfigPurpose::CandidateCheck).map_err(|code| {
@@ -315,9 +336,20 @@ impl ConfigReassembler {
             return Err(refusal(InstanceChangeProblem::CandidateUnreadable));
         };
         duplicates(&canonical)?;
-        joins_group(in_use, &canonical)?;
-        leaves_group(in_use, &canonical)?;
         let handsets = file.handset_systems();
+        let joining = joining_members(in_use, &canonical, &handsets)?;
+        leaves_group(in_use, &canonical)?;
+        let file = if dry_run {
+            let leaving = in_use
+                .handsets
+                .keys()
+                .filter(|alias| !handsets.contains_key(*alias))
+                .cloned()
+                .collect();
+            file.supposing(config::SupposedBindings { joining, leaving })
+        } else {
+            file
+        };
         let assembly = crate::assemble_configuration(file).map_err(|error| invalid(&error))?;
         crate::require_adb(&assembly.adb_requirement).map_err(|error| invalid(&error))?;
         Ok(Candidate {
@@ -345,19 +377,22 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     let instance = match &change.alias {
         None => None,
         Some(alias) => {
-            // Workflow #513 B1-H1 (the coordinator's ruling 40): of a handset's entry an Android
-            // handset added is made; since 0.12.196 (module documentation) a change of the entry of
-            // one the start bound too. That its row is the same now is `rows_differing`'s below.
+            // Workflow #513 B1-H1 (the coordinator's ruling 40): a handset added is made; since
+            // 0.12.196 (module documentation) a change of the entry of one the start bound too, and
+            // since 0.12.197 its removal. That the row of one changed is the same now is
+            // `rows_differing`'s below.
             let handset = in_use.handsets.get(alias);
             let made = match (handset, candidate.handsets.get(alias)) {
                 (None, None) => true,
-                (None, Some(DeviceSystem::Android)) => change.kind == InstanceChangeKind::Add,
+                (None, Some(_)) => change.kind == InstanceChangeKind::Add,
+                (Some(was), None) => {
+                    change.kind == InstanceChangeKind::Remove && in_use.binds(alias, *was)
+                }
                 (Some(was), Some(is)) => {
                     change.kind == InstanceChangeKind::Change
                         && was == is
                         && in_use.binds(alias, *was)
                 }
-                _ => false,
             };
             if !made {
                 return Err(refusal(InstanceChangeProblem::UnsupportedChange)
@@ -392,7 +427,7 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
     let rebound = rows_differing(
         in_use.device_bindings.as_ref(),
         candidate.assembly.device_bindings.as_ref(),
-        change.alias.as_deref(),
+        change.alias.as_deref().map(|alias| (alias, change.kind)),
     );
     if !rebound.is_empty() {
         return Err(refusal(InstanceChangeProblem::UnsupportedChange).with_aliases(rebound));
@@ -408,26 +443,37 @@ fn judge(in_use: &ConfigInUse, candidate: &Candidate) -> Result<Judged, Instance
         .collect::<BTreeSet<_>>();
     if !moved.is_empty() {
         let refused = refusal(InstanceChangeProblem::OtherInstancesAffected).with_aliases(moved);
-        return Err(match &change.alias {
-            Some(alias) => refused.with_alias(alias),
-            None => refused,
+        return Err(match (&change.alias, change.kind) {
+            // Module documentation: the new id is smaller than every other of its group.
+            (Some(alias), InstanceChangeKind::Add) => refused
+                .with_alias(alias)
+                .with_keys(key_path(&entry_path(alias), INSTANCE_ID)),
+            (Some(alias), _) => refused.with_alias(alias),
+            (None, _) => refused,
         });
     }
     Ok(Judged { change, instance })
 }
 
 /// Workflow #437 AG-1 (module documentation; the coordinator's rulings of 12-05, 6a, 7 and 16):
-/// the first entry of `candidate`, in its order, of an alias `in_use` has no entry of, whose
-/// `device_group` another entry of `candidate` names too: `unsupported_change` naming it
-/// (`alias`), its entry's `device_group` (`keys`) and the group's other members (`aliases`).
-/// Judged by the entries' declarations alone, never by a binding, and (fix round 1, ruling 16)
-/// whatever else the two differ in; an entry without a group, and the first member of a group,
-/// alone in it, are left to the steps after it.
-fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
-    let known = entries(in_use)
+/// the entries of `candidate` of an alias `in_use` has no entry of, whose `device_group` another entry
+/// of `candidate` names too. Since 0.12.197 a handset (`handsets`, those of `candidate`) whose group's
+/// other members are all handsets of its own device system joins them: each such, by alias, with the
+/// member whose device it joins (one the configuration in use binds before any other). The first other
+/// one, in the file's order, is `unsupported_change` naming it (`alias`), its entry's `device_group`
+/// (`keys`) and the group's other members (`aliases`). Judged by the entries' declarations, and (fix
+/// round 1, ruling 16) whatever else the two differ in; an entry without a group, and the first member
+/// of a group, alone in it, are left to the steps after it.
+fn joining_members(
+    in_use: &ConfigInUse,
+    candidate: &Value,
+    handsets: &BTreeMap<String, DeviceSystem>,
+) -> Result<BTreeMap<String, String>, InstanceChangeRefusal> {
+    let known = entries(&in_use.canonical)
         .iter()
         .filter_map(entry_alias)
         .collect::<BTreeSet<_>>();
+    let mut joining = BTreeMap::new();
     let listed = entries(candidate);
     for entry in listed {
         let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
@@ -443,17 +489,27 @@ fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRe
             .filter_map(entry_alias)
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
-        if !members.is_empty() {
-            return Err(refusal(InstanceChangeProblem::UnsupportedChange)
-                .with_alias(alias)
-                .with_keys(key_path(
-                    &entry_path(alias),
-                    actingcommand_runtime_config::DEVICE_GROUP,
-                ))
-                .with_aliases(members));
+        let Some(first) = members.first() else {
+            continue;
+        };
+        let system = handsets.get(alias);
+        if system.is_some() && members.iter().all(|member| handsets.get(member) == system) {
+            let joined = members
+                .iter()
+                .find(|member| system.is_some_and(|system| in_use.binds(member, *system)))
+                .unwrap_or(first);
+            joining.insert(alias.to_owned(), joined.clone());
+            continue;
         }
+        return Err(refusal(InstanceChangeProblem::UnsupportedChange)
+            .with_alias(alias)
+            .with_keys(key_path(
+                &entry_path(alias),
+                actingcommand_runtime_config::DEVICE_GROUP,
+            ))
+            .with_aliases(members));
     }
-    Ok(())
+    Ok(joining)
 }
 
 /// Workflow #513 B1-3a (module documentation; the coordinator's ruling 67): the first entry of
@@ -461,13 +517,15 @@ fn joins_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRe
 /// `unsupported_change` naming it (`alias`), its entry's `device_group` (`keys`) and the group's
 /// other members in use (`aliases`, none when it was alone in its group). Judged by the entries'
 /// declarations alone, before the comparison, whatever else the two differ in, so a removed member
-/// takes the restart path rather than a refusal for the device key it leaves to another member.
-fn leaves_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
+/// takes the restart path rather than a refusal for the device key it leaves to another member. Since
+/// 0.12.197 a handset is refused so only while others of its group are keyed by its id, as only their
+/// keys move with it.
+fn leaves_group(in_use: &ConfigInUse, candidate: &Value) -> Result<(), InstanceChangeRefusal> {
     let kept = entries(candidate)
         .iter()
         .filter_map(entry_alias)
         .collect::<BTreeSet<_>>();
-    let listed = entries(in_use);
+    let listed = entries(&in_use.canonical);
     for entry in listed {
         let (Some(alias), Some(group)) = (entry_alias(entry), entry_group(entry)) else {
             continue;
@@ -482,6 +540,13 @@ fn leaves_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeR
             .filter_map(entry_alias)
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
+        if in_use.handsets.contains_key(alias)
+            && !members
+                .iter()
+                .any(|member| in_use.keys_device_of(alias, member))
+        {
+            continue;
+        }
         return Err(refusal(InstanceChangeProblem::UnsupportedChange)
             .with_alias(alias)
             .with_keys(key_path(
@@ -495,13 +560,15 @@ fn leaves_group(in_use: &Value, candidate: &Value) -> Result<(), InstanceChangeR
 
 /// Workflow #513 B1-H1 (module documentation; the coordinator's ruling 44): the aliases whose
 /// private binding rows the file's assembly bound (`candidate`) do not agree with those in use,
-/// none when all do: by alias, every row of another alias than `target` equal (`None`, a file not
-/// read, binds nothing); `target`'s row the same on both sides, or on the file's side alone. Fix
-/// round 1 (the coordinator's ruling 57): the refusal names them.
+/// none when all do: by alias, every row of another alias than `target`'s equal (`None`, a file not
+/// read, binds nothing). The row of `target`, the one instance of the change and its kind: of one
+/// changed, the same on both sides, or on the file's side alone; of one added or removed (since
+/// 0.12.197), whatever it is, as nothing that runs is bound by it. Fix round 1 (the coordinator's
+/// ruling 57): the refusal names them.
 fn rows_differing(
     in_use: Option<&DeviceBindings>,
     candidate: Option<&DeviceBindings>,
-    target: Option<&str>,
+    target: Option<(&str, InstanceChangeKind)>,
 ) -> BTreeSet<String> {
     let by_alias = |rows: Option<&DeviceBindings>| -> BTreeMap<String, DeviceBinding> {
         rows.into_iter()
@@ -514,10 +581,16 @@ fn rows_differing(
         .chain(is.keys())
         .filter(|alias| {
             let (was_row, is_row) = (was.get(*alias), is.get(*alias));
-            if target == Some(alias.as_str()) {
-                was_row.is_some() && was_row != is_row
-            } else {
-                was_row != is_row
+            match target {
+                Some((target, InstanceChangeKind::Add | InstanceChangeKind::Remove))
+                    if target == alias.as_str() =>
+                {
+                    false
+                }
+                Some((target, _)) if target == alias.as_str() => {
+                    was_row.is_some() && was_row != is_row
+                }
+                _ => was_row != is_row,
             }
         })
         .cloned()
@@ -601,7 +674,7 @@ impl InstanceReassembler for ConfigReassembler {
             .candidate_path(part)
             .ok_or_else(|| refusal(InstanceChangeProblem::CandidateNameInvalid))?;
         let in_use = held(&self.in_use);
-        let candidate = self.read_file(&path, config_sha256, &in_use.canonical)?;
+        let candidate = self.read_file(&path, config_sha256, &in_use, true)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         let finished = finish(candidate.assembly, change.alias.as_deref())?;
@@ -626,7 +699,7 @@ impl InstanceReassembler for ConfigReassembler {
             return Err(refused);
         }
         let in_use = held(&self.in_use);
-        let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use.canonical)?;
+        let mut candidate = self.read_file(&self.config_path, config_sha256, &in_use, false)?;
         let Judged { change, instance } = judge(&in_use, &candidate)?;
         drop(in_use);
         // Workflow #513 B1-4: the application a changed entry names, when it differs.
@@ -1264,10 +1337,27 @@ mod tests {
         assert_eq!(refused.keys(), [POLICY_ROWS_PATH.to_owned()]);
     }
 
+    /// The configuration in use of `canonical`, its entries `handsets` Android handsets, each entry
+    /// keyed as `keys` says.
+    fn used(canonical: &Value, handsets: &[&str], keys: &[(&str, InstanceId)]) -> ConfigInUse {
+        ConfigInUse {
+            canonical: canonical.clone(),
+            handsets: handsets
+                .iter()
+                .map(|alias| ((*alias).to_owned(), DeviceSystem::Android))
+                .collect(),
+            device_bindings: None,
+            device_keys: keys
+                .iter()
+                .map(|(alias, key)| ((*alias).to_owned(), *key))
+                .collect(),
+        }
+    }
+
     // Workflow #513 B1-3a (the coordinator's ruling 67): an entry removed that names a
     // `device_group` is `unsupported_change` naming it, its entry's `device_group` and the group's
     // other members, whatever else the files differ in; the last member of its group removed names
-    // no other member; an entry removed that names no group passes.
+    // no other member; an entry removed that names no group passes. None of them a handset.
     #[test]
     fn b1_3a_unit_a_removed_group_member_takes_the_restart_path() {
         let grouped = |alias: &str, id: &str| {
@@ -1275,7 +1365,11 @@ mod tests {
             member["device_group"] = json!("g");
             member
         };
-        let in_use = file(vec![entry("a", "1"), grouped("b", "2"), grouped("c", "3")]);
+        let in_use = used(
+            &file(vec![entry("a", "1"), grouped("b", "2"), grouped("c", "3")]),
+            &[],
+            &[],
+        );
         let without_b = file(vec![entry("a", "1"), grouped("c", "3")]);
         let refused = leaves_group(&in_use, &without_b).expect_err("a member removed");
         assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
@@ -1286,12 +1380,43 @@ mod tests {
         changed_too["state_root"] = json!("t");
         let refused = leaves_group(&in_use, &changed_too).expect_err("beside another difference");
         assert_eq!(refused.alias(), Some("b"));
-        let alone = file(vec![entry("a", "1"), grouped("b", "2")]);
+        let alone = used(&file(vec![entry("a", "1"), grouped("b", "2")]), &[], &[]);
         let refused = leaves_group(&alone, &file(vec![entry("a", "1")])).expect_err("the last one");
         assert_eq!(refused.alias(), Some("b"));
         assert!(refused.aliases().is_empty());
         let without_a = file(vec![grouped("b", "2"), grouped("c", "3")]);
         assert!(leaves_group(&in_use, &without_a).is_ok());
+    }
+
+    // Workflow #513 (a handset's applications changed while the Runtime runs): of the handsets B and C
+    // of one phone, B's id the smaller and so the key of both: C removed passes, B removed is
+    // `unsupported_change` naming C, whose key would move; B alone in its group removed passes.
+    #[test]
+    fn hot5_unit_only_the_handset_others_are_keyed_by_takes_the_restart_path() {
+        let mut ids = [(); 2].map(|()| {
+            *actingcommand_contract::IdentifierIssuer::new()
+                .expect("issuer")
+                .mint_instance_id()
+                .expect("instance id")
+                .transport()
+        });
+        ids.sort();
+        let [small, large] = ids;
+        let member = |alias: &str, id: InstanceId| json!({"alias": alias, "instance_id": id, "device_group": "g"});
+        let (b, c) = (member("b", small), member("c", large));
+        let pair = used(
+            &file(vec![b.clone(), c.clone()]),
+            &["b", "c"],
+            &[("b", small), ("c", small)],
+        );
+        assert!(leaves_group(&pair, &file(vec![b.clone()])).is_ok());
+        let refused = leaves_group(&pair, &file(vec![c])).expect_err("the key of the other");
+        assert_eq!(refused.problem(), InstanceChangeProblem::UnsupportedChange);
+        assert_eq!(refused.alias(), Some("b"));
+        assert_eq!(refused.keys(), ["instances[b].device_group".to_owned()]);
+        assert_eq!(refused.aliases(), ["c".to_owned()]);
+        let alone = used(&file(vec![b]), &["b"], &[("b", small)]);
+        assert!(leaves_group(&alone, &file(Vec::new())).is_ok());
     }
 
     // Workflow #513 B1-1b (the coordinator's ruling): a Runtime started from an installation's

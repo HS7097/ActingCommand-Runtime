@@ -310,7 +310,15 @@ impl HostShared {
         .map_err(planning_request_failure)?;
         let assessment = self
             .assess_and_publish_predictive_maintenance(&query)
-            .map_err(planning_request_failure)?;
+            // Incident 12-27: a read of the evidence the writer did not answer in time fails only
+            // this request, `failed` with the ledger's code; the same request may be sent again.
+            .map_err(|error| {
+                if unanswered_ledger_read(&error) {
+                    request_failure(error)
+                } else {
+                    planning_request_failure(error)
+                }
+            })?;
         let assessment = encode_planning_document(
             RuntimePlanningDocumentKind::MaintenanceAssessmentV2,
             &assessment,
@@ -331,6 +339,16 @@ impl HostShared {
         &self,
         proposal: &CatalogProposal,
     ) -> Result<OperationSuccess, RequestFailure> {
+        // In composer mode the active catalog is composed from the packages' schedule files and
+        // keeps no source document in memory, so no proposal is compiled against it: the request
+        // is refused before its reports are read, as `promote_proposal` refuses it.
+        if self.standard_packs.schedule.is_some() {
+            return Err(proposal_request_failure(RuntimeHostError::request(
+                HostCode::ProposalCatalogComposed,
+                ContractLocation::CompileProposal,
+                RuntimeErrorCode::InvalidRequest,
+            )));
+        }
         self.verify_proposal_reports(proposal)?;
         let prepared = {
             let policy = lock(self.policy()?, ContractLocation::CompileProposal)?;
@@ -370,7 +388,7 @@ impl HostShared {
         // of the active generation, so no proposal is promoted.
         if self.standard_packs.schedule.is_some() {
             return Err(proposal_request_failure(RuntimeHostError::request(
-                HostCode::ProposalPromotionInvalid,
+                HostCode::ProposalCatalogComposed,
                 ContractLocation::PromoteProposal,
                 RuntimeErrorCode::InvalidRequest,
             )));

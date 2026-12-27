@@ -1900,7 +1900,9 @@ scale-frame pixels. At its factor the full package page rules must match the dec
 no other whole page on this same frame; overlays may coexist. An unsuccessful measurement fails
 `display_map_unresolved` at `display_calibration` (`calibration_unmatched`,
 `calibration_misplaced` or `calibration_unverified`); gate and recognition failures keep their
-own code. Expiry is `contained_task_deadline_exceeded`, never a partial candidate.
+own code. Since 0.12.197 that refusal's `details.outcome.values` name what was measured, by the
+keys and the rules of a run's failure (section 15, "What a failure measured"). Expiry is
+`contained_task_deadline_exceeded`, never a partial candidate.
 
 The first such page answers `status: first_frame_candidate`, `second_frame_required: true`,
 `page`, `marks`, `frame`, `base`, `rule` as above (its `factor_milli` the candidate),
@@ -2011,6 +2013,24 @@ is stored or input sent on failure. Only the last three can count as a missed fr
 the arrival wait after launch or restart: that wait keeps its original window and
 failure. An exhausted run deadline, failed capture or failed publication keeps its own
 error.
+
+**What a failure measured** (since 0.12.197). The last three also name, in the failure's values,
+one declared page and its candidate:
+
+- `page_id`: the declared page. Of several the reason holds for, the one that came nearest: the
+  higher score where nothing was placed, else the smaller position difference, then the higher
+  score; the earlier declared of two alike.
+- `factor_milli` and `score_milli`: the candidate chosen and its lowest mark score, in thousandths,
+  rounded down. `calibration_unmatched` chooses none and names the candidate of the highest score.
+- `misplaced_px` and `target_id`: how far, in scale-frame pixels and never negative, the farthest
+  mark lies from its place, and which mark that is, the earlier declared of two as far. Not on
+  `calibration_unmatched`.
+- `page_ids`, on `calibration_unverified` alone: every page recognised, overlays too; empty when
+  none was, absent when the second frame had another shape and no page was judged.
+
+They are ids and geometry, never a pixel. The receipt and the run's `task.failed` record hold them;
+a public projection and an answer in codes mode keep `display_problem` and `stage` alone, as of any
+outcome. A miss that the arrival wait takes as a missed frame names nothing.
 
 **The entries that only read** (the coordinator's rulings of 12-20 on the first-run
 calibration, items 21, 22 and 26). A Lab request the Runtime serves (`observe --capture`, a

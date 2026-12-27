@@ -6,13 +6,16 @@
 //! name or anything of a request but its class.
 //!
 //! Neither table grows for ever ([`KEPT`]): what is new to full rows is counted in one row for all of
-//! it, a first refusal that is new to a full table is not said, and that a table is full is said once.
+//! it, a refusal that is new to a full table of first ones is not said but counted among the news that
+//! were lost, and that a table is full is said once.
 //!
 //! Nothing here is written anywhere: a gate that ends loses it. Who asks over the control channel is
-//! given it (`control.rs`).
+//! given it (`control.rs`). The Runtime asks for it to record it: the first refusals and what the gate
+//! itself did wait for that in a row, the news, each until it is told that it is recorded.
 
 use crate::judge::{Judgment, Refusal};
 use crate::peer::Program;
+use actingcommand_adb_gate_link::{News, Refused};
 use actingcommand_contract::adb_request::AdbRequestClass;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -56,6 +59,18 @@ pub(crate) struct FirstRefusal {
     pub(crate) refusal: Refusal,
     pub(crate) at_ms: u64,
     pub(crate) advice: String,
+}
+
+impl FirstRefusal {
+    fn news(&self) -> News {
+        News::Refused(Refused {
+            program: self.program.path.clone(),
+            sha256: self.program.digest.map(|digest| digest.to_string()),
+            class: self.class,
+            refusal: self.refusal.word(),
+            at_ms: self.at_ms,
+        })
+    }
 }
 
 impl fmt::Display for FirstRefusal {
@@ -115,6 +130,11 @@ pub(crate) struct Records {
     refused: BTreeMap<(Program, Refusal), FirstRefusal>,
     /// Whether a first refusal found no place in `refused`.
     refusals_full: bool,
+    /// What waits to be recorded, the first come first; at most [`KEPT`].
+    news: Vec<News>,
+    /// How much more there was that found no place in `news`, and each refusal of a program that found
+    /// none in `refused`: nobody can say any more which is such a program's first.
+    news_lost: u64,
 }
 
 impl Records {
@@ -142,10 +162,11 @@ impl Records {
         None
     }
 
-    /// Keeps `refused` when it is its program's first for its reason, and says it.
+    /// Keeps `refused` when it is its program's first for its reason, and says it; past [`KEPT`] of them it
+    /// is lost, which is counted.
     pub(crate) fn first(&mut self, refused: FirstRefusal) -> Option<Said> {
         let has_place = self.refused.len() < KEPT;
-        match self
+        let said = match self
             .refused
             .entry((refused.program.clone(), refused.refusal))
         {
@@ -155,10 +176,36 @@ impl Records {
                 Some(Said::Refused(refused))
             }
             Entry::Vacant(_) => {
+                self.news_lost += 1;
                 let known = std::mem::replace(&mut self.refusals_full, true);
                 (!known).then_some(Said::RefusalsFull)
             }
+        };
+        if let Some(Said::Refused(refused)) = &said {
+            self.note(refused.news());
         }
+        said
+    }
+
+    /// Keeps `news` until it is recorded. What is new to a full row of them is counted alone: the ones
+    /// there are first to be recorded, and which they are does not change meanwhile.
+    pub(crate) fn note(&mut self, news: News) {
+        if self.news.len() < KEPT {
+            self.news.push(news);
+        } else {
+            self.news_lost += 1;
+        }
+    }
+
+    /// What waits to be recorded, and how much was lost.
+    pub(crate) fn news(&self) -> (Vec<News>, u64) {
+        (self.news.clone(), self.news_lost)
+    }
+
+    /// The first `recorded` of the news are recorded, and that `lost` were lost.
+    pub(crate) fn recorded(&mut self, recorded: usize, lost: u64) {
+        self.news.drain(..recorded.min(self.news.len()));
+        self.news_lost = self.news_lost.saturating_sub(lost);
     }
 
     /// Every row counted so far.
@@ -175,6 +222,7 @@ impl Records {
     }
 
     /// The first refusal of every program for every reason so far.
+    #[cfg(test)]
     pub(crate) fn refused(&self) -> Vec<FirstRefusal> {
         self.refused.values().cloned().collect()
     }

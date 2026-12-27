@@ -40,20 +40,25 @@
 //! sound set's pause follows; the frames show it swapped (never matched) unless a test draws it,
 //! and a click that follows a colour probe, which gives no box to press, is `target_boxless` (d).
 //! Since 0.12.196 the harness also starts with A and C on one device, and keeps the warnings handed to
-//! the daemon's log (`gate_realtime_hand_over`).
+//! the daemon's log (`gate_realtime_hand_over`); since 0.12.197 also with C bound to A's game, and with
+//! the shipped settings, under which an application takes blackouts of its own ([`Setup`],
+//! `gate_realtime_deadline`).
 
 use super::gate_369_s6c::of_request;
+use super::gate_386_sr4a3::silence_manifest;
 use super::gate_run_scope::DaemonLog;
 use super::*;
 use crate::codes::{HostCode, RealtimeCode};
 use crate::host::reference_problem;
 use actingcommand_contract::codes::SharedCode;
 use actingcommand_contract::{
-    FactScalar, HolderId, InstanceStuckRecovery, REALTIME_HOLDS_FACT_KEY, RealtimeAction,
-    RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimePress, RealtimeProblem,
-    RealtimeSetView, RealtimeVerdict, RuntimeFactScope, SchedulingPauseMode, SchedulingPauseReason,
-    SchedulingPauseScope, StandardPackProblem,
+    ConfigSettingChange, FactScalar, HolderId, InstanceStuckRecovery, REALTIME_HOLDS_FACT_KEY,
+    RealtimeAction, RealtimeControlAnswer, RealtimeDeclarationView, RealtimeMode, RealtimePress,
+    RealtimeProblem, RealtimeSetView, RealtimeVerdict, RuntimeFactScope, SchedulingPauseMode,
+    SchedulingPauseReason, SchedulingPauseScope, StandardPackProblem,
 };
+use actingcommand_runtime_config::instance_key;
+use actingcommand_runtime_config::scheduling::INSTANCE_BLACKOUT;
 use serde_json::{Value, json};
 
 pub(super) const A: &str = POLICY_INSTANCE_ALIAS;
@@ -386,14 +391,32 @@ fn accepted() -> Value {
 
 // ---- The host.
 
-/// The policy identities of the test configuration with A's game and server this game's.
-fn identities() -> PolicyInputSnapshot {
+/// The policy identities of the test configuration with A's game and server this game's, and C's too
+/// when `c_plays`.
+fn identities(c_plays: bool) -> PolicyInputSnapshot {
     let mut facts = policy_facts();
     for instance in &mut facts.instances {
         instance.game_id = GAME.to_owned();
         instance.server_id = SERVER.to_owned();
     }
+    if c_plays {
+        let mut of_c = facts.instances[0].clone();
+        of_c.instance_id = C.to_owned();
+        facts.instances.push(of_c);
+    }
     PolicyInputSnapshot::new(facts, policy_resources())
+}
+
+/// How a harness is set up beyond [`Realtime::start`].
+#[derive(Clone, Copy, Default)]
+pub(super) struct Setup {
+    /// A and C are one device group of several.
+    pub(super) one_device: bool,
+    /// Since 0.12.197: the configuration gives C A's game and server.
+    pub(super) c_plays: bool,
+    /// Since 0.12.197: the configuration is the one actingd assembles from the shipped defaults, whose
+    /// key table holds each application's own blackouts ([`Realtime::set_blackout`]).
+    pub(super) settings: bool,
 }
 
 /// A and C, each alone on a bound device endpoint of its own, stuck recovery off, the resident
@@ -409,17 +432,24 @@ pub(super) struct Realtime {
     root: TempDir,
     packs: TempDir,
     next_connection: AtomicU64,
-    /// Whether A and C are one device group of several.
-    one_device: bool,
+    setup: Setup,
 }
 
 impl Realtime {
     pub(super) fn start() -> Self {
-        Self::start_on(false)
+        Self::start_with(Setup::default())
     }
 
     /// The harness, A and C on one device when `one_device`.
     pub(super) fn start_on(one_device: bool) -> Self {
+        Self::start_with(Setup {
+            one_device,
+            ..Setup::default()
+        })
+    }
+
+    /// The harness set up as `setup` says.
+    pub(super) fn start_with(setup: Setup) -> Self {
         let root = TempDir::new().expect("tempdir");
         let packs = TempDir::new().expect("packs tempdir");
         game_root(packs.path());
@@ -445,7 +475,7 @@ impl Realtime {
         }
         let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
         let log = Arc::new(DaemonLog::default());
-        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, one_device);
+        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, setup);
         Self {
             host,
             clock,
@@ -455,7 +485,7 @@ impl Realtime {
             root,
             packs,
             next_connection: AtomicU64::new(8_000),
-            one_device,
+            setup,
         }
     }
 
@@ -465,11 +495,11 @@ impl Realtime {
         (clock, log): (&Arc<ManualRuntimeClock>, &Arc<DaemonLog>),
         ids: &BTreeMap<&'static str, InstanceId>,
         states: &BTreeMap<&'static str, Arc<FakeState>>,
-        one_device: bool,
+        setup: Setup,
     ) -> RuntimeHost {
         let mut config = config(root)
             .with_daemon_reporter(log.clone())
-            .with_policy_inputs(identities())
+            .with_policy_inputs(identities(setup.c_plays))
             // Realtime S3 fix round 1: a judgement may run to its request's bound (40 s and more on
             // the manual clock, `gate_realtime_s3`'s t) under one lease, so the leases last the
             // scheduler's default time, as a Runtime's do, not the test configuration's 5 s.
@@ -495,7 +525,11 @@ impl Realtime {
                     })
                     .collect(),
             );
-        if one_device {
+        if setup.settings {
+            let own = ids.values().map(|id| (*id, json!([]))).collect::<Vec<_>>();
+            config = config.with_config_manifest(silence_manifest(json!({}), json!([]), &own));
+        }
+        if setup.one_device {
             let device = ids.values().copied().min().expect("the group's members");
             config = config
                 .with_device_keys(ids.values().map(|member| (*member, device)).collect())
@@ -521,6 +555,11 @@ impl Realtime {
 
     /// The host closed and started again on the same state root and the same packs.
     pub(super) fn restart(self) -> Self {
+        self.restart_after(0)
+    }
+
+    /// Since 0.12.197: [`Self::restart`], the clock moved on `down_ms` while no host runs.
+    pub(super) fn restart_after(self, down_ms: u64) -> Self {
         let Self {
             host,
             clock,
@@ -529,7 +568,7 @@ impl Realtime {
             ids,
             root,
             packs,
-            one_device,
+            setup,
             ..
         } = self;
         assert!(
@@ -537,7 +576,8 @@ impl Realtime {
             "the Runtime ran before its restart"
         );
         host.close().expect("close the host");
-        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, one_device);
+        clock.advance(down_ms);
+        let host = Self::host(&root, &packs, (&clock, &log), &ids, &states, setup);
         Self {
             host,
             clock,
@@ -547,7 +587,7 @@ impl Realtime {
             root,
             packs,
             next_connection: AtomicU64::new(9_000),
-            one_device,
+            setup,
         }
     }
 
@@ -588,6 +628,27 @@ impl Realtime {
         wire["operation"] = operation;
         let request = serde_json::from_value::<RuntimeRequest>(wire).expect("the frame decodes");
         self.submit(&request)
+    }
+
+    /// Since 0.12.197, with [`Setup::settings`]: `alias`'s own blackout from now until `until_unix_ms`, in
+    /// effect at once. Both times are the manual Runtime clock's, which the host judges blackouts by.
+    pub(super) fn set_blackout(&self, alias: &str, until_unix_ms: u64) {
+        let id = crate::failure_identity::identifier_text(&self.ids[alias]);
+        let from_unix_ms = self.now();
+        let entry = json!({
+            "kind": "once",
+            "id": "realtime.quiet",
+            "from_unix_ms": from_unix_ms,
+            "until_unix_ms": until_unix_ms
+        });
+        let set = self.send(RuntimeOperation::ConfigureSettings {
+            expected_version: None,
+            changes: vec![ConfigSettingChange {
+                key: instance_key(&id, INSTANCE_BLACKOUT),
+                value: Some(json!([entry])),
+            }],
+        });
+        assert_eq!(set.state(), RuntimeReceiptState::Completed, "{set:?}");
     }
 
     /// `action` on `alias` under the hold of `reason`.
@@ -635,12 +696,17 @@ impl Realtime {
 
     /// The rows of `host.realtime_holds`, `None` without the fact.
     pub(super) fn rows(&self) -> Option<Vec<BTreeMap<String, FactScalar>>> {
+        self.record_list(REALTIME_HOLDS_FACT_KEY)
+    }
+
+    /// The rows of the Runtime's fact `key`, `None` without it.
+    pub(super) fn record_list(&self, key: &str) -> Option<Vec<BTreeMap<String, FactScalar>>> {
         self.host
-            .runtime_fact_for_test(&RuntimeFactScope::Runtime, REALTIME_HOLDS_FACT_KEY)
+            .runtime_fact_for_test(&RuntimeFactScope::Runtime, key)
             .expect("the fact store reads")
             .map(|record| match record.value {
                 ContractFactValue::RecordList(rows) => rows,
-                other => panic!("host.realtime_holds is a record list: {other:?}"),
+                other => panic!("{key} is a record list: {other:?}"),
             })
     }
 

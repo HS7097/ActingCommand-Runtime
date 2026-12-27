@@ -14,12 +14,15 @@
 //! The watchdog's tick and the Runtime start it and look whether it runs, over its control channel
 //! (`control.rs`); one gate at a time stands on a port, and a later build takes an earlier one's place
 //! (`relieve.rs`). It takes and keeps its port, ends an adb server that stands there and is not the real
-//! one, and no other process ever (`occupant.rs`), and has the real server started where none is, which
-//! outlives it (`post.rs`, `server.rs`). A person ends the gate with this program too: `--leave 5037`.
+//! one, unless its mode is `off`, and no other process ever (`occupant.rs`), and has the real server
+//! started where none is, which outlives it (`post.rs`, `server.rs`). A person ends the gate with this
+//! program too: `--leave 5037`.
 //!
-//! Its start names everything (`arguments.rs`); it reads no configuration and writes no file: what it
-//! has to say goes to its standard output and standard error, and what it judged it counts in memory
-//! (`record.rs`). The Runtime's own adb goes to the real server directly and does not depend on it.
+//! Its start names everything (`arguments.rs`), and what it judges by can be told anew over the control
+//! channel; it reads no configuration and writes no file: what it has to say goes to its standard output
+//! and standard error, and what it judged and did it keeps in memory (`record.rs`), where the Runtime
+//! asks for it to record it. The Runtime's own adb goes to the real server directly and does not depend
+//! on it.
 //!
 //! It is no sandbox: a program that looks for the real server's port, or reaches a device without
 //! an adb server, does not go through it. It runs on Windows alone.
@@ -46,7 +49,7 @@ use crate::peer::{Machine, SystemMachine};
 use crate::post::Post;
 use crate::record::Said;
 use crate::relieve::{Relieved, Unrelieved, dismiss, relieve};
-use actingcommand_adb_gate_link::{Channel, GateStart, Place};
+use actingcommand_adb_gate_link::{Channel, GateStart, News, Place};
 use std::fmt;
 use std::io::{self, ErrorKind, Write};
 use std::process::ExitCode;
@@ -148,9 +151,10 @@ fn run(settings: Settings) -> Result<(), Fault> {
                 Relieved::Ended {
                     listener: taken,
                     mode,
+                    process_id,
                 } => {
                     listener = taken;
-                    before = Some(mode);
+                    before = Some((mode, process_id));
                 }
             }
             channel_of_the_ended(port).map_err(Fault::Channel)?
@@ -160,7 +164,10 @@ fn run(settings: Settings) -> Result<(), Fault> {
     let gate = Arc::new(Gate::new(
         settings.known,
         (port, settings.server_port),
-        settings.mode.or(before).unwrap_or(Mode::Enforce),
+        settings
+            .mode
+            .or(before.map(|(mode, _)| mode))
+            .unwrap_or(Mode::Enforce),
         Box::new(machine),
         Box::new(unix_ms),
         Box::new(|said: &Said| say(&said.to_string())),
@@ -169,6 +176,12 @@ fn run(settings: Settings) -> Result<(), Fault> {
     // protected adb until its file is the expected one, and each refusal of an adb says so.
     if let Some(refusal) = gate.no_protected_adb() {
         say(&gate.advice(refusal));
+    }
+    if let Some((_, process_id)) = before {
+        gate.note(News::Relieved {
+            process_id,
+            at_ms: gate.now(),
+        });
     }
     let post = Arc::new(Post::new(gate, own));
     if let Some(listener) = listener {

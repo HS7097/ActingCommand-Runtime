@@ -134,9 +134,10 @@
 //! lists a judgement's last frames, at most `MAX_REALTIME_JUDGEMENT_FRAMES`, and counts them all.
 //! Nothing more is recorded of a judgement that fell short: no command record of the request, so
 //! `realtime_not_pressed` and `realtime_unconfirmed` are in its receipt and its terminal record
-//! alone. A handback or a deadline resumes nothing: the game is left as it is (the coordinator's
-//! rulings of 12-20, the second of the two items the owner has yet to settle); since 0.12.196 the
-//! action `hand_over`, sent before a hand-back, does (`realtime/run_out.rs`).
+//! alone. A handback resumes nothing: the game is left as it is (the coordinator's rulings of 12-20,
+//! the second of the two items the owner had yet to settle); since 0.12.196 the action `hand_over`,
+//! sent before a hand-back, does (`realtime/run_out.rs`), and since 0.12.197 the takeover's deadline
+//! does as much by itself (`realtime/at_deadline.rs`).
 //!
 //! **The package in memory.** The loaded package is kept for the row it was loaded under, by
 //! alias, and taken out for a request's time; a request of another row, a row written again, a
@@ -181,11 +182,17 @@ use actingcommand_contract::{
 };
 use actingcommand_execution_kernel::{PreparedPageObservation, canonical_page_anchor};
 
+// Since 0.12.197: a realtime takeover whose deadline comes before anybody handed it over.
+mod at_deadline;
 // Since 0.12.196: a realtime takeover handed over with its battle on, and the looks at that battle
 // while it runs out.
 mod run_out;
 
-pub(super) use run_out::{PendingRunOutLook, RunOutWatches};
+#[cfg(test)]
+pub(super) use run_out::HandOverHook;
+#[cfg(test)]
+pub(crate) use run_out::HandOverMoment;
+pub(super) use run_out::{PendingRunOutLook, RunOutGivenWay, RunOutWatches};
 
 /// The location of every outcome of the request.
 const OPERATION: ContractLocation = ContractLocation::RealtimeControl;
@@ -641,6 +648,18 @@ impl HostShared {
         &self,
         alias: &str,
     ) -> Result<Option<SchedulingPauseReason>, RequestFailure> {
+        Ok(self
+            .realtime_takeover_until(alias)?
+            .map(|(reason, _)| reason))
+    }
+
+    /// [`Self::realtime_takeover`] with that hold's deadline (since 0.12.197; `device_membership.rs`).
+    /// The hold of a battle that runs out after a takeover (`run_out.rs`) is one as long as its row
+    /// stands.
+    pub(super) fn realtime_takeover_until(
+        &self,
+        alias: &str,
+    ) -> Result<Option<(SchedulingPauseReason, u64)>, RequestFailure> {
         let seen = {
             let pauses = lock(&self.scheduling_pause, OPERATION)?;
             seen_pause(&pauses, alias)
@@ -656,7 +675,7 @@ impl HostShared {
                     due_unix_ms,
                 },
             )?
-            .map(|row| row.hold.reason))
+            .map(|row| (row.hold.reason, row.hold.due_unix_ms)))
     }
 
     /// Declares the takeover of `alias` under `hold` realtime: the declaration of its game and
@@ -1274,24 +1293,13 @@ impl HostShared {
                 HostCode::LabOperationLeaseResultInvalid,
             ));
         };
-        let mut judging = Judging {
-            host: self,
-            action,
+        let OnLease { judged, fault, ran } = self.judged_on_lease(
             context,
-            alias,
-            hold,
-            token: &token,
-            instance_id,
-            provenance,
+            (alias, hold),
+            (&token, provenance),
             declared,
-            first_round_ms: None,
-            bound_at: 0,
-            last_round_begun: None,
-            fault: None,
-        };
-        let judged = judging.run();
-        let fault = judging.fault.take();
-        let ran = judged.as_ref().is_ok_and(Judgements::saw_battle_run);
+            action,
+        );
         let ended = judged
             .as_ref()
             .is_err_and(|failure| ends_request(action, failure));
@@ -1332,6 +1340,38 @@ impl HostShared {
             (Err(failure), Ok(())) => Err(failure),
             (Err(failure), Err(cleanup)) => Err(failure.with_cleanup_failure(*cleanup.error)),
         }
+    }
+
+    /// The judging of `action` for `alias` under `hold`, by `declared`, on the lease of `token`, which its
+    /// caller took and lets go: a request's own ([`Self::judged_under_lease`]) or, since 0.12.197, the
+    /// key of the claim that ends a hold at its deadline (`realtime/at_deadline.rs`).
+    fn judged_on_lease(
+        &self,
+        context: RealtimeRequest<'_>,
+        (alias, hold): (&str, &Hold),
+        (token, provenance): (&LeaseToken, ExecutionBackendProvenance),
+        declared: &mut RealtimeObserver,
+        action: &RealtimeAction,
+    ) -> OnLease {
+        let mut judging = Judging {
+            host: self,
+            action,
+            context,
+            alias,
+            hold,
+            token,
+            instance_id: token.instance_id(),
+            provenance,
+            declared,
+            first_round_ms: None,
+            bound_at: 0,
+            last_round_begun: None,
+            fault: None,
+        };
+        let judged = judging.run();
+        let fault = judging.fault.take();
+        let ran = judged.as_ref().is_ok_and(Judgements::saw_battle_run);
+        OnLease { judged, fault, ran }
     }
 
     /// Lets the request's lease go, as a Lab operation's end does. Not asked where the judgement
@@ -1858,6 +1898,15 @@ impl Judgements {
             judged.shortfall = Some(RealtimeShortfall::Unconfirmed { limit: None });
         }
     }
+}
+
+/// What [`HostShared::judged_on_lease`] answers: the judgements, or the failure before any press, the
+/// failure that came after a press (S3 item 1), and whether the judgement of a hand-over's resume saw
+/// the battle run.
+struct OnLease {
+    judged: Result<Judgements, RequestFailure>,
+    fault: Option<RequestFailure>,
+    ran: bool,
 }
 
 /// What [`HostShared::judged_under_lease`] answers: the judgements, the instance and the lease,

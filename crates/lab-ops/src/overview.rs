@@ -76,6 +76,13 @@
 //! template allowance in thousandths, from the configuration's facts (the instance's own
 //! `config.parameters.instance.<instance id>` since Workflow #515 INSTANCE-FACTS), where its
 //! configuration sets one; a row without it is an instance without one.
+//!
+//! Since 0.12.197: the block `adb_gate` is how the adb gate stands that the Runtime keeps, from the
+//! program fact `provider.adb_gate`: the fact's first row as the Runtime recorded it
+//! (`contracts/runtime-fact-store.md`), with the rows behind it, who was refused last, as `refused` and
+//! the time it was recorded (`observed_at_unix_ms`). Absent where the Runtime keeps no gate, which is
+//! while the adb server is on adb's own port. MCP cuts `refused` before anything else and never the
+//! rest. The gate's own answer, asked now, is the `watchdog` block's `adb_gate`.
 
 use crate::budget::Budget;
 use crate::cli_line;
@@ -87,11 +94,11 @@ use crate::scheduling::PAUSE_OWNER_EPOCH;
 use actingcommand_contract::codes::ContractCode;
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
-    APPLICATION_FOREGROUND_FACT_KEY, CONFIG_CATALOG_FACT_KEY, CONFIG_SELECTION_FACT_KEY,
-    ConfigCatalog, FactScalar, FactValue, InstalledProcess, InstanceId, RuntimeControlPlaneStatus,
-    RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope, RuntimeFactSnapshot,
-    RuntimeInstanceStatus, RuntimeMonitorInstanceStatus, RuntimePerformanceStatus,
-    RuntimeScheduleExplanation,
+    ADB_GATE_FACT_KEY, APPLICATION_FOREGROUND_FACT_KEY, CONFIG_CATALOG_FACT_KEY,
+    CONFIG_SELECTION_FACT_KEY, ConfigCatalog, FactScalar, FactValue, InstalledProcess, InstanceId,
+    RuntimeControlPlaneStatus, RuntimeErrorCode, RuntimeFactRefreshStatus, RuntimeFactScope,
+    RuntimeFactSnapshot, RuntimeInstanceStatus, RuntimeMonitorInstanceStatus,
+    RuntimePerformanceStatus, RuntimeScheduleExplanation,
 };
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 use serde_json::{Map, Value, json};
@@ -103,7 +110,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host (default all); daemon and incomplete are always answered";
+const USAGE: &str = "usage: actinglab status [<instance>] [--sections <block>[,<block>...]]\nblocks: global_pause, instances, run_window, lab_tool, install, performance, catalog, config_generation, watchdog, fact_refresh, agent_wake, emulator_host, adb_gate (default all); daemon and incomplete are always answered";
 /// The run window: the last 24 h.
 const RUN_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// `<root>\runtime\BUILD-MANIFEST.json` is read whole up to this size.
@@ -142,10 +149,12 @@ pub enum Section {
     AgentWake,
     /// Workflow #511 HOSTDESK-1: where the emulator host program runs, the status member.
     EmulatorHost,
+    /// Since 0.12.197: how the adb gate the Runtime keeps stands.
+    AdbGate,
 }
 
 impl Section {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::GlobalPause,
         Self::Instances,
         Self::RunWindow,
@@ -158,6 +167,7 @@ impl Section {
         Self::FactRefresh,
         Self::AgentWake,
         Self::EmulatorHost,
+        Self::AdbGate,
     ];
 
     /// The block's member name in the answer.
@@ -175,6 +185,7 @@ impl Section {
             Self::FactRefresh => "fact_refresh",
             Self::AgentWake => "agent_wake",
             Self::EmulatorHost => "emulator_host",
+            Self::AdbGate => "adb_gate",
         }
     }
 
@@ -192,21 +203,22 @@ impl Section {
             Self::FactRefresh => 9,
             Self::AgentWake => 10,
             Self::EmulatorHost => 11,
+            Self::AdbGate => 12,
         }
     }
 }
 
 /// The blocks one overview answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections([bool; 12]);
+pub struct Sections([bool; 13]);
 
 impl Sections {
     /// Every block: `--sections` / `sections` omitted.
-    pub const ALL: Self = Self([true; 12]);
+    pub const ALL: Self = Self([true; 13]);
 
     /// The blocks `names` names, each once or more; `None` when one of them names no block.
     pub fn parse<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut sections = [false; 12];
+        let mut sections = [false; 13];
         for name in names {
             let section = Section::ALL
                 .into_iter()
@@ -386,6 +398,7 @@ pub fn read(
         Section::Instances,
         Section::Catalog,
         Section::ConfigGeneration,
+        Section::AdbGate,
     ]
     .into_iter()
     .any(|section| sections.contains(section))
@@ -515,6 +528,14 @@ pub fn read(
             .then(|| config_generation_block(facts.as_ref(), selected.as_ref(), &mut warnings)),
     );
     insert(&mut result, Section::Watchdog, watchdog);
+    insert(
+        &mut result,
+        Section::AdbGate,
+        facts
+            .as_ref()
+            .filter(|_| sections.contains(Section::AdbGate))
+            .and_then(adb_gate_block),
+    );
     // Workflow #384 D2-S5 (D2 model §6 S5): what the fact refresh waits for; a read that fails
     // leaves a warning and no block, never an empty one. #422 OV-24K: a read the call budget
     // left no time to start is not started.
@@ -818,6 +839,45 @@ fn watchdog_block(place: &Place<'_>, envelope: &dyn Fn(&Outcome) -> Value) -> Va
         (Some(root), Some(block)) => block(root, crate::front::current().initiator(), envelope),
         _ => Value::Null,
     }
+}
+
+/// The member of the block `adb_gate` that names who was refused last.
+const ADB_GATE_REFUSED: &str = "refused";
+
+/// How the adb gate stands that the Runtime keeps: the first row of `provider.adb_gate`, as it was
+/// recorded, with when that was and, for a gate that answers, who was refused last, the rows behind it.
+/// `None` without the fact, and with an empty one, which a Runtime that keeps no gate records in place of
+/// an earlier one's.
+fn adb_gate_block(facts: &RuntimeFactSnapshot) -> Option<Value> {
+    let record = facts.records.iter().find(|record| {
+        record.scope == RuntimeFactScope::Runtime && record.key == ADB_GATE_FACT_KEY
+    })?;
+    let FactValue::RecordList(rows) = &record.value else {
+        return None;
+    };
+    let plain = |value: &FactScalar| match value {
+        FactScalar::Boolean(value) => json!(value),
+        FactScalar::Integer(value) => json!(value),
+        FactScalar::String(value) => json!(value),
+        FactScalar::TimestampMs(value) | FactScalar::DurationMs(value) => json!(value),
+    };
+    let mut rows = rows.iter().map(|row| {
+        row.iter()
+            .map(|(member, value)| (member.clone(), plain(value)))
+            .collect::<Map<_, _>>()
+    });
+    let mut block = rows.next()?;
+    if block.get("answers") == Some(&json!(true)) {
+        block.insert(
+            ADB_GATE_REFUSED.to_owned(),
+            Value::Array(rows.map(Value::Object).collect()),
+        );
+    }
+    block.insert(
+        "observed_at_unix_ms".to_owned(),
+        json!(record.observed_at_unix_ms),
+    );
+    Some(Value::Object(block))
 }
 
 /// Workflow #434 LAB-1: the reader of the `watchdog` block, `actingctl watchdog status` of an
@@ -1341,9 +1401,11 @@ const BACKEND_SELFCHECK_CHECKED_AT: &str = "checked_at_unix_ms";
 /// the Runtime runs (`config.selection`), the active catalog with its compile warnings and its
 /// provenance, the instances' parameters (Workflow #515 INSTANCE-FACTS: every instance's own
 /// `config.parameters.instance.<instance id>`, the template allowance), and each instance's
-/// foreground package, device system, binding and backend self-checks.
-fn overview_fact_prefixes() -> [String; 9] {
+/// foreground package, device system, binding and backend self-checks; since 0.12.197 also how the adb
+/// gate stands.
+fn overview_fact_prefixes() -> [String; 10] {
     [
+        ADB_GATE_FACT_KEY.to_owned(),
         CONFIG_SELECTION_FACT_KEY.to_owned(),
         CONFIG_CATALOG_FACT_KEY.to_owned(),
         actingcommand_contract::CONFIG_CATALOG_WARNINGS_FACT_KEY.to_owned(),
@@ -1512,7 +1574,8 @@ fn asks_pending_move(place: &Place<'_>, said: bool, warnings: &mut Vec<Warning>)
 /// AGT-1b: `agent_wake` is not here: it is a few members of the Status read and is never cut, nor
 /// is Workflow #511 HOSTDESK-1's `emulator_host`, a few members of the same read. #428
 /// CW-1: `catalog.compile_warnings.items` is cut just before `catalog`; #428 SCHED-C1b:
-/// `catalog.benefit_provenance.items` just before that.
+/// `catalog.benefit_provenance.items` just before that. Since 0.12.197: `adb_gate.refused` goes before
+/// all of them, a list `facts` gives whole, and the rest of `adb_gate`, a few members, is never cut.
 const CUT_BLOCKS: [&str; 8] = [
     "host",
     "startup",
@@ -1545,8 +1608,8 @@ pub fn within_budget(mut result: Value, budget: Option<&Budget<'_>>) -> Value {
 }
 
 /// Cuts `result`, an overview answer, one block at a time in the order of the MCP-0 command table
-/// §4.9 until `fits` takes it: the top-level blocks of [`CUT_BLOCKS`], then each instance row's
-/// `run` from the last row back, then each row's `monitor` the same way, then each row's
+/// §4.9 until `fits` takes it: `adb_gate.refused` (since 0.12.197), then the top-level blocks of
+/// [`CUT_BLOCKS`], then each instance row's `run` from the last row back, then each row's `monitor` the same way, then each row's
 /// `foreground` (MCP-5b), then `install.build`, then `fact_refresh` (#422 OV-24K: its warnings
 /// outlast every less urgent block). Each cut block leaves `<block>_truncated: true` where it was,
 /// and `truncated` lists the JSON pointer of every cut block in the order it was cut (#422
@@ -1573,6 +1636,17 @@ pub fn cut_to_fit(result: &mut Value, fits: impl Fn(&Value) -> bool) {
 /// left to cut.
 fn cut_next(result: &mut Value) -> Option<String> {
     let members = result.as_object_mut()?;
+    let gate = Section::AdbGate.name();
+    if let Some(block) = members.get_mut(gate).and_then(Value::as_object_mut)
+        && block
+            .get(ADB_GATE_REFUSED)
+            .and_then(Value::as_array)
+            .is_some_and(|refused| !refused.is_empty())
+    {
+        block.remove(ADB_GATE_REFUSED);
+        block.insert(format!("{ADB_GATE_REFUSED}_truncated"), json!(true));
+        return Some(format!("/{gate}/{ADB_GATE_REFUSED}"));
+    }
     for block in CUT_BLOCKS {
         // #428 CW-1: the places of the catalog's compile warnings go just before the catalog
         // block, so their count and codes outlast them. #428 SCHED-C1b: the ids of the catalog's
@@ -2527,6 +2601,90 @@ mod tests {
             json!({"kind": "reconnect", "since_unix_ms": 2_000})
         );
         assert_eq!(instance_row(&instance(), None).get("activity"), None);
+    }
+
+    // Since 0.12.197: `status` shows how the adb gate stands as the Runtime recorded it, each member in
+    // its own word, with when that was, and who was refused last as a list, empty where nobody was; a gate
+    // that does not answer is shown as that, without a list. An answer that is too long loses the list
+    // before anything else, and says so. Without the fact, which is where the adb server is on adb's own
+    // port, and with the empty one a start records in place of an earlier one's, there is no block.
+    #[test]
+    fn the_status_shows_the_adb_gate_as_the_runtime_recorded_it() {
+        use std::collections::BTreeMap;
+        let recorded = |rows| {
+            facts(vec![RuntimeFactRecord {
+                scope: RuntimeFactScope::Runtime,
+                key: "provider.adb_gate".to_owned(),
+                value: FactValue::RecordList(rows),
+                observed_at_unix_ms: 2_000,
+                source: OriginModule::Runtime,
+                ttl_ms: None,
+            }])
+        };
+        let text = |text: &str| FactScalar::String(text.to_owned());
+        let stands = BTreeMap::from([
+            ("answers".to_owned(), FactScalar::Boolean(true)),
+            ("server_port".to_owned(), FactScalar::Integer(25_037)),
+            ("mode".to_owned(), text("enforce")),
+            ("stand".to_owned(), text("held")),
+            (
+                "began_at_unix_ms".to_owned(),
+                FactScalar::TimestampMs(1_000),
+            ),
+        ]);
+        let mut block = json!({
+            "answers": true,
+            "server_port": 25_037,
+            "mode": "enforce",
+            "stand": "held",
+            "began_at_unix_ms": 1_000,
+            "refused": [],
+            "observed_at_unix_ms": 2_000,
+        });
+        assert_eq!(
+            adb_gate_block(&recorded(vec![stands.clone()])),
+            Some(block.clone())
+        );
+        let refused = BTreeMap::from([
+            ("program".to_owned(), text("C:/apps/speaker.exe")),
+            ("refusal".to_owned(), text("not_listed")),
+            ("refused_requests".to_owned(), FactScalar::Integer(7)),
+        ]);
+        block["refused"] = json!([{
+            "program": "C:/apps/speaker.exe",
+            "refusal": "not_listed",
+            "refused_requests": 7,
+        }]);
+        assert_eq!(
+            adb_gate_block(&recorded(vec![stands, refused])),
+            Some(block.clone())
+        );
+        let mut answer = json!({"adb_gate": block, "host": {"one": 1}});
+        cut_to_fit(&mut answer, |cut| cut["adb_gate"].get("refused").is_none());
+        assert_eq!(answer["adb_gate"]["refused_truncated"], json!(true));
+        assert_eq!(answer["adb_gate"]["mode"], json!("enforce"));
+        assert_eq!(answer["host"], json!({"one": 1}));
+        assert_eq!(answer["truncated"], json!(["/adb_gate/refused"]));
+        let silent = BTreeMap::from([
+            ("answers".to_owned(), FactScalar::Boolean(false)),
+            ("stand".to_owned(), text("trouble")),
+            ("stand_trouble".to_owned(), text("absent")),
+        ]);
+        assert_eq!(
+            adb_gate_block(&recorded(vec![silent])),
+            Some(json!({
+                "answers": false,
+                "stand": "trouble",
+                "stand_trouble": "absent",
+                "observed_at_unix_ms": 2_000,
+            }))
+        );
+        assert_eq!(adb_gate_block(&recorded(Vec::new())), None);
+        assert_eq!(adb_gate_block(&facts(Vec::new())), None);
+        assert!(
+            Sections::parse(["adb_gate"]).is_some_and(|named| named.contains(Section::AdbGate))
+        );
+        assert!(overview_fact_prefixes().contains(&"provider.adb_gate".to_owned()));
     }
 
     /// The four self-check facts one recorded open of `entry` leaves for its instance, as the

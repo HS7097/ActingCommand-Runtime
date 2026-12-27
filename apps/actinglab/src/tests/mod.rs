@@ -229,6 +229,12 @@ mod gate_517_takeover;
 // warning; a Runtime too old and a borrowed application are refused before anything is held.
 #[path = "gate_realtime_s4.rs"]
 mod gate_realtime_s4;
+// The hand-back of a realtime takeover (since 0.12.197): `hand_over` sent to the application declared
+// realtime before any hold is released; with its battle on the Runtime's own pause stays in the holds'
+// place, else they are released as before; a normal takeover's hand-back is unchanged; `takeover` takes
+// the place of that pause.
+#[path = "gate_realtime_hand_back.rs"]
+mod gate_realtime_hand_back;
 // Realtime S5: under a takeover, a press asks the Runtime's judgement after it: a normal takeover
 // and none answer it byte for byte as before, a realtime one adds `realtime` and the paused look or
 // fails it; `realtime pause|resume|step` answer their judgement and look.

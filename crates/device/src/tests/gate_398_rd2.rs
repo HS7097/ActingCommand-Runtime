@@ -3,13 +3,15 @@
 // Workflow #398 RD-2 (model-398 v1.1 §4.1, §4.2 and §12 row RD-2-T1): the decoder of
 // `adb track-devices` output. Several length-prefixed frames in one read, the empty list and a
 // frame cut anywhere by reads give the right device lists; an output of unknown shape (bad
-// hexadecimal, a line that is not a serial, a tab and a state, a payload that is not text) is
-// refused, never guessed. Every frame is hand-written neutral text and no process runs; the
-// serials are neutral fakes, distinct from the other device tests' so their labels stay their
-// own, and a list never shows one.
+// hexadecimal, a line that is not a serial, a tab and a state, a payload that is not text, a
+// carriage return without its newline) is refused, never guessed; the carriage return a Windows
+// adb writes before each newline is not. Every frame is hand-written neutral text and no process
+// runs; the serials are neutral fakes, distinct from the other device tests' so their labels stay
+// their own, and a list never shows one.
 
 use crate::{
-    DeviceSerial, TrackDevicesDecoder, TrackDevicesProtocolInvalid, link_state_of_adb_state,
+    DeviceSerial, TrackDevicesDecoder, TrackDevicesProtocolInvalid, TrackedDevices,
+    link_state_of_adb_state,
 };
 use actingcommand_contract::DeviceLinkState;
 
@@ -118,7 +120,11 @@ fn rd2_t1_an_output_of_unknown_shape_is_protocol_invalid() {
         ),
         (
             "state with a control character",
-            frame(&format!("{SERIAL_A}\tdevice\r\n")),
+            frame(&format!("{SERIAL_A}\tdevice\u{7}\n")),
+        ),
+        (
+            "length that ends inside a line",
+            format!("0010{SERIAL_A}\tdevice\n").into_bytes(),
         ),
         ("empty serial", frame("\tdevice\n")),
         ("empty state", frame(&format!("{SERIAL_A}\t\n"))),
@@ -137,4 +143,106 @@ fn rd2_t1_an_output_of_unknown_shape_is_protocol_invalid() {
         TrackDevicesDecoder::new().push(&bytes),
         Err(TrackDevicesProtocolInvalid)
     );
+}
+
+// What a Windows adb 37.0.1 wrote for six devices (read on 2026-12-28), byte for byte but for the
+// serials, which are neutral ones of the same lengths: 121 bytes, the length 0x6f counting each
+// newline once while each is written as a carriage return and a newline.
+const WINDOWS_OUTPUT: &[u8] = b"006f\
+    TESTSN01\tdevice\r\n\
+    TESTSN02\tdevice\r\n\
+    TESTSERIAL000023\tdevice\r\n\
+    TESTSERIAL24\tdevice\r\n\
+    TESTSN05\tdevice\r\n\
+    TESTSERIAL6\tdevice\r\n";
+const WINDOWS_SERIALS: [&str; 6] = [
+    "TESTSN01",
+    "TESTSN02",
+    "TESTSERIAL000023",
+    "TESTSERIAL24",
+    "TESTSN05",
+    "TESTSERIAL6",
+];
+
+// Every list one decoder gives for `reads`, in order.
+fn lists_of<'a>(reads: impl IntoIterator<Item = &'a [u8]>) -> Vec<TrackedDevices> {
+    let mut decoder = TrackDevicesDecoder::new();
+    reads
+        .into_iter()
+        .flat_map(|read| decoder.push(read).expect("a known output"))
+        .collect()
+}
+
+#[test]
+fn rd2_t1_a_windows_adbs_carriage_returns_decode_alike_wherever_the_reads_cut() {
+    assert_eq!(WINDOWS_OUTPUT.len(), 121);
+    let whole = lists_of([WINDOWS_OUTPUT]);
+    let [list] = whole.as_slice() else {
+        panic!("one list: {whole:?}");
+    };
+    assert_eq!(list.states(), [DeviceLinkState::Device; 6]);
+    for serial in WINDOWS_SERIALS {
+        assert_eq!(
+            list.state_of(&DeviceSerial::handset(serial, "rd2-decoder-windows")),
+            DeviceLinkState::Device,
+            "{serial}"
+        );
+    }
+
+    // Cut once anywhere (inside the length, between a carriage return and its newline) and read a
+    // byte at a time: the same list, and none before the last newline.
+    for cut in 1..WINDOWS_OUTPUT.len() {
+        let (first, rest) = WINDOWS_OUTPUT.split_at(cut);
+        assert!(lists_of([first]).is_empty(), "cut {cut}");
+        assert_eq!(lists_of([first, rest]), whole, "cut {cut}");
+    }
+    assert_eq!(lists_of(WINDOWS_OUTPUT.chunks(1)), whole);
+
+    // Frames one after the other, an empty one and one written with newlines alone among them.
+    let mut bytes = WINDOWS_OUTPUT.repeat(2);
+    bytes.extend(frame(""));
+    bytes.extend(frame(&format!("{SERIAL_A}\toffline\n")));
+    bytes.extend(WINDOWS_OUTPUT);
+    for size in [bytes.len(), 1] {
+        let lists = lists_of(bytes.chunks(size));
+        let [first, second, none, newline, last] = lists.as_slice() else {
+            panic!("five lists in reads of {size}: {lists:?}");
+        };
+        assert_eq!([first, second, last], [list; 3], "reads of {size}");
+        assert!(none.is_empty(), "reads of {size}");
+        assert_eq!(
+            newline.states(),
+            [DeviceLinkState::Offline],
+            "reads of {size}"
+        );
+    }
+}
+
+#[test]
+fn rd2_t1_a_carriage_return_without_its_newline_is_protocol_invalid() {
+    for (case, payload) in [
+        ("inside a state", format!("{SERIAL_A}\tdev\rice\n")),
+        (
+            "in place of a newline",
+            format!("{SERIAL_A}\tdevice\r{SERIAL_B}\tdevice\n"),
+        ),
+        ("twice", format!("{SERIAL_A}\tdevice\r\r\n")),
+    ] {
+        assert_eq!(
+            TrackDevicesDecoder::new().push(&frame(&payload)),
+            Err(TrackDevicesProtocolInvalid),
+            "{case}"
+        );
+    }
+    // At the end of a read it waits for the next one's first byte, which decides.
+    let mut decoder = TrackDevicesDecoder::new();
+    let cut = format!("0016{SERIAL_A}\tdevice\r");
+    assert_eq!(decoder.push(cut.as_bytes()), Ok(Vec::new()));
+    assert_eq!(decoder.push(b"0000"), Err(TrackDevicesProtocolInvalid));
+    // A length that counts the carriage returns is not adb's: its frame takes the first byte of
+    // the next one, and no list is given for either.
+    let mut decoder = TrackDevicesDecoder::new();
+    let counted = frame(&format!("{SERIAL_A}\tdevice\r\n"));
+    assert_eq!(decoder.push(&counted), Ok(Vec::new()));
+    assert_eq!(decoder.push(b"0000"), Err(TrackDevicesProtocolInvalid));
 }

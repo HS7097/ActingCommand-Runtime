@@ -1433,17 +1433,17 @@ own entries everywhere (records, availability, holds, pauses, facts); what is pe
 - **The link** ([runtime-config.md](runtime-config.md), "The `device_link` section"): under
   `kick_once` one `offline` episode of the device sends one reconnect, the first member's in id
   order; each member still waits, records and is prepared again as its own handset.
-- **Adding a member** while the Runtime runs is not made: an instance added to a group that has a
-  member is `unsupported_change` ([runtime-interface.md](runtime-interface.md), "Changing one
-  instance while the Runtime runs"), so it takes the restart path; the first member, alone in its
-  group, is added as any instance. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
-  --handset android --device-group` follows that answer, the restart path taking the same two
-  files with the configuration swapped first, and `instance device --handset android
+- **A member added or removed** while the Runtime runs (since 0.12.197, Workflow #513; before, both
+  took the restart path): a handset joins the members of its phone and leaves them without a restart,
+  while nobody has the phone and without moving the key of another
+  ([runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs", *The
+  applications of one phone*); from then on the members take turns as after a start. The member whose id is the device key
+  of others leaves by a restart. The Lab (Workflow #437 AG-2, since 0.12.135): `instance add
+  --handset android --device-group` follows the Runtime's answer, and `instance device --handset android
   --device-group`, the one way a phone's instance that runs alone joins a group, always restarts
   ([install-cli.md](install-cli.md), "An Android handset", "An Android handset without a
-  restart" and "What device drives an instance"). Each phone's first application is added
-  without a restart and every later one restarts the Runtime once. A stop between the restart
-  path's two swaps keeps every start from succeeding until `op resume` or `undo`, as for an iOS
+  restart" and "What device drives an instance"). A stop between the swaps of the two files, on either
+  path, keeps every start from succeeding until `op resume` or `undo`, as for an iOS
   device ([device-binding.md](device-binding.md), "The private binding file").
 - Unchanged: a member still names `idle.action` `none`, or since Workflow #526 A3a `return_home`
   (row 3: the device rests by its member in front); two members' sessions never coexist (the

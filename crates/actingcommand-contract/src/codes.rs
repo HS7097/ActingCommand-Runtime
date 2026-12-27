@@ -683,7 +683,8 @@ crate::outcome_codes! {
         // PAUSE-EXPIRY fix round 1 (`runtime-client` 28; contracts/scheduling-pause.md,
         // "Persistence and expiry"): a tool's pause of an instance whose pause has a deadline was
         // not made, since only a person's pause takes such a pause's place and no tool borrows one
-        // that ends by itself. The runtime host denies the pause with it (keys `pause_reason` and
+        // that ends by itself (since 0.12.197 a tool's hold with a deadline takes the place of the
+        // Runtime's own `takeover.running_out`). The runtime host denies the pause with it (keys `pause_reason` and
         // `due_at_unix_ms`, the holding pause's, on a connection not bound to the console), and the
         // Lab's recording and the rescue module's holds that must not borrow such a pause (fix
         // round 2: a placement, an instance remove, an install of a build below `runtime-client`

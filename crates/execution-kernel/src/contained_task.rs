@@ -223,7 +223,10 @@ mod readings;
 mod remedies;
 // Workflow #522 C2a, C3 and C4: a game root's marks and the first-frame measurement.
 mod calibration_marks;
-pub use calibration_marks::{CalibrationDecision, CalibrationImage, CalibrationProbe};
+pub use calibration_marks::{
+    CalibrationDecision, CalibrationImage, CalibrationProbe, CalibrationRefusal,
+    CalibrationVerification,
+};
 // What the tools read of a feature package's targets that a game root's `unknown_screen` names.
 mod unknown_screen_targets;
 // The owner's direction of 12-25 (0.12.186): what one frame no page is recognised on shows, judged

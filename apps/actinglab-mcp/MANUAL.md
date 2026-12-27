@@ -196,6 +196,18 @@ naming this file.
     `answer_exported`;
   - a run's line, wherever this server gives it (`ac_run_start` with `wait`, the job of
     `ac_run_show`), leaves the run's ledger records out and says so (section 4, "A run's line");
+  - `ac_frames` leaves the request's ledger records out too, on the command line as here (since
+    0.12.197; before, `events` held them all, and two frames of a device of several applications
+    were past the limit). Its answer is `{receipt, events_total, truncated, rest}`: the frames are
+    `receipt.result.sequence.observations`, in order, each with its `width`, `height` and `verdict`
+    and its `artifact` (`object_key` the stored file, `sha256`, `created_at_unix_ms` when it was
+    stored, right after its capture); `events_total` counts the records, `truncated` names them
+    (`/events`) and `rest` is the call of `ac_events` that reads them. Past about sixteen frames the
+    whole answer is written to the export directory: the answer has `export` and the warning
+    `answer_exported`, its frames counted in their place (`observations_total`) and named in
+    `truncated` too; `/events` alone is in no file. When the file cannot be written the warning is
+    `material_export_failed` and there is no `export`: the frames were taken, and `rest` reads
+    their records;
   - a child's success line (section 8) that does not fit is written whole to the export directory
     and answered `{req_id, export, overflowed: true}`, `answer_exported` first among its
     `warnings`. `ac_record_stop` keeps its four binding parts together under `lab`, and
@@ -254,10 +266,10 @@ naming this file.
   `problem-report-<YYYYMMDD-HHMMSS>Z-<8 hex>.zip`, and answers its `path`, `sha256` and `size`
   (`contracts/problem-report.md`); with `view` `run` and `id` it holds that one run. None of them
   takes `out`: the server gives its own directory.
-- A file that cannot be written is `material_export_failed`; on a child's overflow and on a rescue
-  tool's header (section 5; Workflow #434 PP-1) it is the first warning instead, and the answer
-  has no `export`: the header's parts are all of the answer there is, and a header that does not
-  fit even so answers `output_budget_exceeded` with its job's handle.
+- A file that cannot be written is `material_export_failed`; on a child's overflow, on a rescue
+  tool's header (section 5; Workflow #434 PP-1) and on `ac_frames` it is the first warning
+  instead, and the answer has no `export`: the header's parts are all of the answer there is, and
+  a header that does not fit even so answers `output_budget_exceeded` with its job's handle.
 - Every other row that takes a place on disk (an `out`, a `dir`, a `state_dir`) uses the place the
   caller gives, as an absolute path (section 7).
 
@@ -321,14 +333,20 @@ naming this file.
 - Any hold with a deadline on a member refuses the whole takeover
   (`scheduling_pause_held_until_deadline`, its `pause_reason`, `due_at_unix_ms` and `alias`),
   your own takeover still running too: its `pause_reason` is then your own takeover id. There is no
-  renewal: to hold longer, hand back and take over again.
+  renewal: to hold longer, hand back and take over again; a realtime battle runs on for a moment
+  between the two. One pause with a deadline is no party's hold: `takeover.running_out`, under
+  which a battle handed back runs out. `ac_takeover` takes its place (`replaced` in the member's
+  row), and the Runtime then looks at that battle no longer: it is yours to finish.
 - The deadline does not wait for a member's drain: a member with work in flight is held only once
   it ended, and a later member then gets the same, nearer deadline. If that is less than a minute
   ahead, the Runtime refuses the later member's hold (`invalid_scheduling_pause_expiry`, though your
   `minutes` were within 2 to 240) and the whole call is undone. Give `minutes` well beyond your
   play, never the least.
 - A member that could not be held undoes the call; the failure names the takeover id, `released`
-  and `kept` (a kept hold still ends at the deadline, or hand it back with that id).
+  and `kept` (a kept hold still ends at the deadline, or hand it back with that id; one with
+  `replaced` was kept on purpose, for the battle of an earlier takeover may still run there).
+  `running_out` names the applications `takeover.running_out` still holds: they were not taken
+  over (`note`), and there is nothing of them to hand back. Take them over again in a moment.
 - `ac_handback` (`instance`, `takeover` required) resumes only the pauses of that takeover id; a
   member whose takeover already ended (its deadline, a person's pause in its place, another
   takeover since) is `already_gone`, which is no failure. Neither waits for the deadline, and the
@@ -339,7 +357,27 @@ naming this file.
   once: a battle the Runtime sees running is paused, and the answer's `realtime.judgement` says
   what it saw and pressed. A judgement that fell short still leaves the takeover realtime, with
   `warnings` holding `realtime_not_pressed` or `realtime_unconfirmed`: the game may still run, so
-  look before you think long. Neither the hand-back nor the deadline resumes the game.
+  look before you think long.
+- Handing a realtime takeover back (since 0.12.197). With the battle still on, paused or running,
+  `ac_handback` has the Runtime resume it and releases nothing: each member's `release` is
+  `running_out`, and `run_out` names the Runtime's own pause `takeover.running_out`, under which the
+  application counts as being operated: `expires_at_unix_ms` its deadline, `watched` whether the
+  Runtime looks at the battle until then and ends the pause once it is over (absent: not known).
+  You have nothing left to release. `warnings` are the Runtime's own words
+  (`realtime_hand_over_unresumed`: the game may still sit in its pause menu, the Runtime tries
+  again by itself). With no battle on the holds are released as under a normal takeover. The
+  Runtime judges that by one frame, so hand back from the battle or its pause menu, not from a
+  page in between.
+  - It takes up to 45 s. A device held by other work (`lease_busy`: the Runtime doing the
+    takeover's deadline itself, say) is asked again for up to 45 s more, so give it about a
+    minute and a half: past the call budget it answers a handle, as every call does. Still
+    held then, it fails `lease_busy` and releases nothing: hand back again in a moment, or
+    leave it, and the Runtime hands the battle over at the deadline.
+  - A failure releases nothing and keeps the takeover: `note` says why and what follows, `next`
+    the ways on as command words (`takeover_mode_normal` is `ac_takeover_mode`, and so on). With
+    `result_unknown` read `ac_status` first: a `pause_reason` of `takeover.running_out` means it was
+    handed over.
+  - To leave the game paused instead, switch to `normal` with `ac_takeover_mode` and hand back.
 - Under a realtime takeover every press answers the screen after the pause (Realtime S5):
   `ac_tap`, `ac_swipe`, `ac_long_tap`, `ac_key` (every key) and `ac_do` with `capture` are
   followed by the Runtime's judgement, which pauses a running battle, and answer `realtime` and
@@ -944,7 +982,10 @@ naming this file.
   `scene`. The template options, anchor area, insets and `sweep_limit_s` apply; omit `page`,
   `tolerance_px`, `factor_milli`, `sweep` and the other sweep options. The run's three-step
   search and full page checks give only a `first_frame_candidate` with the rule, marks, range,
-  lowest score and worst residual. A timeout or no match fails. No input or fact is written;
+  lowest score and worst residual. A timeout or no match fails. Since 0.12.197 a refusal
+  `display_map_unresolved` at `display_calibration` names in `details.outcome.values` what it
+  measured: `page_id`, `factor_milli`, `score_milli`, `misplaced_px`, `target_id` (the mark that
+  far off) and, when the pages did not verify, `page_ids`. No input or fact is written;
   the Runtime must still verify a second frame.
 - **The boxes of a page** (Workflow #522 C, 0.12.183; `contracts/display-adapter.md` section 14,
   "The boxes of a page"). `ac_layout_boxes` (`scene`, or `frame_width_px` and `frame_height_px`

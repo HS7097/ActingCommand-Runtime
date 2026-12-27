@@ -31,7 +31,19 @@
 //!   decision is recorded already, and in its read of the position after its intent;
 //! - H12: the same admission's read of its approvals, which it can do without, still ends at the
 //!   limit: only that admission is refused, nothing is recorded of its dispatch, and it is granted when
-//!   it is asked again.
+//!   it is asked again;
+//! - H13, H14, H15: a client's request with the writer held in one of its reads past the limit is
+//!   answered `failed` with `writer_response_timeout`, not fatal; nothing latches, no stop is
+//!   requested, and the same request is answered when it is asked again: a cancel's read of the ended
+//!   run's lease (H13), a projection's two reads of the facts at an earlier position (H14) and a
+//!   maintenance assessment's two reads (H15);
+//! - H16: with the writer stuck in such a read the Runtime is stopped as before, once the probe judged
+//!   the writer, and once the writer ended the same request's failure is fatal and names the ledger's
+//!   code as its cause;
+//! - H17, H18: so is the failure of a cancel's read of the lease that a writer judged stuck, and still
+//!   held, does not answer (H17), and that of a projection's two reads of the facts that a writer
+//!   ended after the verdict refuses, which names the ledger's code as its cause (H18); each stops
+//!   the Runtime.
 //!
 //! In H8, H10 and H11 another thread's read, sent behind the held one, ends at the limit.
 //!
@@ -39,14 +51,19 @@
 //! releases. No test waits for time to pass: where a wait must outlast the reply limit, another
 //! read's, which ends at that limit, is what passes it.
 
+use super::gate_369s5::direct_run_package;
 use super::gate_ln_ws_f::hold_next_read;
 use super::*;
 use crate::PolicyCycle;
+use crate::codes::{HostCode, HostLocation};
+use crate::fact_store::{AROUND_FACT_HISTORY_HEAD_READ, AROUND_FACT_HISTORY_RECORDS_READ};
 use crate::host::{
-    AROUND_ADMISSION_POSITION_READ, AROUND_APPROVAL_READ, AROUND_COMPLETED_RUN_READ,
-    AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT, AroundReadForTest,
+    AROUND_ADMISSION_POSITION_READ, AROUND_APPROVAL_READ, AROUND_CANCEL_LEASE_READ,
+    AROUND_COMPLETED_RUN_READ, AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT, AroundReadForTest,
 };
+use actingcommand_contract::codes::ContractLocation;
 use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{ContainedTaskCancellationStatus, RuntimeMaintenanceQuery};
 use actingcommand_ledger::{
     LedgerCode, LedgerFailureSink, LedgerLocation, LedgerStatementRun, LedgerWriteFaultGate,
     WriterReadHoldGate, WriterStallGate, WriterStatementRecorder,
@@ -155,18 +172,29 @@ impl Fixture {
 
     /// A start with the Runtime clock at `clock_unix_ms`.
     fn try_start(&self, clock_unix_ms: u64) -> RuntimeHostResult<RuntimeHost> {
+        self.try_start_with(clock_unix_ms, std::convert::identity)
+    }
+
+    /// [`Self::try_start`] with its configuration as `configure` changes it.
+    fn try_start_with(
+        &self,
+        clock_unix_ms: u64,
+        configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+    ) -> RuntimeHostResult<RuntimeHost> {
         let entries = ALIASES
             .into_iter()
             .zip(self.ids)
             .map(|(alias, id)| (alias.to_owned(), id, Arc::new(FakeState::default())))
             .collect::<Vec<_>>();
         RuntimeHost::start(
-            config(&self.root)
-                .with_runtime_clock(Arc::new(ManualRuntimeClock::new(clock_unix_ms, 0)))
-                .with_policy_inputs(PolicyInputSnapshot::new(facts(), resources()))
-                .with_scheduled_procedures(PROCEDURES.map(str::to_owned))
-                .with_frame_cleaner_held_for_test()
-                .with_ledger_reply_timeout(REPLY_TIMEOUT),
+            configure(
+                config(&self.root)
+                    .with_runtime_clock(Arc::new(ManualRuntimeClock::new(clock_unix_ms, 0)))
+                    .with_policy_inputs(PolicyInputSnapshot::new(facts(), resources()))
+                    .with_scheduled_procedures(PROCEDURES.map(str::to_owned))
+                    .with_frame_cleaner_held_for_test()
+                    .with_ledger_reply_timeout(REPLY_TIMEOUT),
+            ),
             Arc::new(FakeProvider::from_entries(entries)),
         )
     }
@@ -331,8 +359,49 @@ impl LedgerFailureSink for Reports {
     }
 }
 
-/// A Runtime of one instance whose ledger's clock the test drives: each look at it moves it by
-/// `step`, 0 until the test sets one.
+/// The clock of a Runtime's ledger, which the test drives: each look at it moves it by `step`, 0
+/// until the test sets one; and what that ledger tells the daemon.
+struct LedgerControls {
+    clock: Arc<AtomicU64>,
+    step: Arc<AtomicU64>,
+    stalls: mpsc::Receiver<Outcome>,
+    stops: mpsc::Receiver<Outcome>,
+}
+
+/// The controls of the ledger of a Runtime whose configuration the second value completes.
+fn driven_ledger() -> (
+    LedgerControls,
+    impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+) {
+    let clock = Arc::new(AtomicU64::new(0));
+    let step = Arc::new(AtomicU64::new(0));
+    let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
+    let (stalled, stalls) = mpsc::channel();
+    let (stopped, stops) = mpsc::channel();
+    let configure = move |config: RuntimeHostConfig| {
+        config
+            .with_ledger_reply_timeout(REPLY_TIMEOUT)
+            .with_ledger_failure_sink(Arc::new(Reports {
+                stalls: Mutex::new(stalled),
+                stops: Mutex::new(stopped),
+            }))
+            .with_ledger_read_budget_for_test(
+                READ_BUDGET,
+                Arc::new(move || {
+                    reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
+                }),
+            )
+    };
+    let controls = LedgerControls {
+        clock,
+        step,
+        stalls,
+        stops,
+    };
+    (controls, configure)
+}
+
+/// A Runtime of one instance whose ledger's clock the test drives, as [`LedgerControls`] says.
 struct Driven {
     host: RuntimeHost,
     clock: Arc<AtomicU64>,
@@ -344,25 +413,15 @@ struct Driven {
 
 fn driven() -> Driven {
     let root = TempDir::new().expect("tempdir");
-    let clock = Arc::new(AtomicU64::new(0));
-    let step = Arc::new(AtomicU64::new(0));
-    let (reading, moving) = (Arc::clone(&clock), Arc::clone(&step));
-    let (stalled, stalls) = mpsc::channel();
-    let (stopped, stops) = mpsc::channel();
+    let (controls, configure) = driven_ledger();
+    let LedgerControls {
+        clock,
+        step,
+        stalls,
+        stops,
+    } = controls;
     let host = RuntimeHost::start(
-        config(&root)
-            .with_frame_cleaner_held_for_test()
-            .with_ledger_reply_timeout(REPLY_TIMEOUT)
-            .with_ledger_failure_sink(Arc::new(Reports {
-                stalls: Mutex::new(stalled),
-                stops: Mutex::new(stopped),
-            }))
-            .with_ledger_read_budget_for_test(
-                READ_BUDGET,
-                Arc::new(move || {
-                    reading.fetch_add(moving.load(Ordering::SeqCst), Ordering::SeqCst)
-                }),
-            ),
+        configure(config(&root).with_frame_cleaner_held_for_test()),
         Arc::new(FakeProvider::one(
             "node.a",
             instance_id(),
@@ -1040,4 +1099,443 @@ fn i1227_h12_an_admissions_read_of_its_approvals_keeps_the_reply_limit() {
         "{admitted:?}"
     );
     host.close().expect("close host");
+}
+
+/// The receipt of a client's request of `operation`.
+fn asked(host: &RuntimeHost, operation: &RuntimeOperation) -> RuntimeReceipt {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    host.process_request_for_test(
+        &runtime_request(&ids, operation.clone()),
+        ConnectionId::new(1).expect("connection"),
+    )
+    .expect("a receipt")
+}
+
+/// `receipt` fails its request alone: the ledger's code for a read not answered in time, at the read
+/// `read_at` names.
+fn assert_unanswered(receipt: &RuntimeReceipt, read_at: &str) {
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    assert_eq!(
+        receipt.outcome().code().as_str(),
+        LedgerCode::WriterResponseTimeout.as_str(),
+        "{receipt:?}"
+    );
+    assert_eq!(
+        serde_json::Value::Object(receipt.outcome().values().clone()),
+        serde_json::json!({
+            "operation": read_at,
+            "runtime_code": "runtime_unavailable",
+            "host_halted": false
+        }),
+        "{receipt:?}"
+    );
+}
+
+/// Asks `operation` with the ledger's writer held in the request's read `at`, the one `read_at`
+/// names, until that read ended at the reply limit: the request fails alone. Its receipt when it is
+/// asked again, the writer free.
+fn unanswered_then_asked_again(
+    host: &RuntimeHost,
+    state_root: &Path,
+    operation: &RuntimeOperation,
+    at: HeldAt,
+    read_at: &str,
+) -> RuntimeReceipt {
+    let (held, unanswered) = match at {
+        HeldAt::Read(passing) => {
+            let hold = WriterReadHoldGate::arm_after(state_root, passing).expect("read hold");
+            let unanswered = asked(host, operation);
+            (hold.wait_held(Duration::ZERO), unanswered)
+        }
+        HeldAt::Hook(hook) => {
+            let held = hold_next_read(hook, state_root);
+            let unanswered = asked(host, operation);
+            (held.load(Ordering::SeqCst), unanswered)
+        }
+    };
+    assert!(held, "the writer is held in the read: {unanswered:?}");
+    assert_unanswered(&unanswered, read_at);
+    assert_running(host, read_at);
+    let again = asked(host, operation);
+    assert_eq!(
+        again.state(),
+        RuntimeReceiptState::Completed,
+        "asked again: {again:?}"
+    );
+    assert_running(host, read_at);
+    again
+}
+
+/// H16, H17, H18: `receipt` fails its request with the host's fatal `code` at the read `read_at`
+/// names, and the Runtime is stopped by it.
+fn assert_stopped_by(host: &RuntimeHost, receipt: &RuntimeReceipt, code: &str, read_at: &str) {
+    assert_eq!(receipt.state(), RuntimeReceiptState::Failed, "{receipt:?}");
+    let outcome = receipt.outcome();
+    assert_eq!(outcome.code().as_str(), code, "{receipt:?}");
+    assert_eq!(
+        outcome.value("operation"),
+        Some(&serde_json::json!(read_at)),
+        "{receipt:?}"
+    );
+    assert!(
+        receipt
+            .error_projection()
+            .expect("the request's failure")
+            .fatal,
+        "{receipt:?}"
+    );
+    assert!(
+        host.is_shutdown_requested().expect("shutdown flag"),
+        "the latch stops the Runtime: {receipt:?}"
+    );
+}
+
+/// H16, H18: `receipt` names the ledger's own code as its failure's cause: the writer that ended.
+fn assert_names_the_ended_writer(receipt: &RuntimeReceipt) {
+    assert!(
+        receipt
+            .outcome()
+            .causes()
+            .iter()
+            .any(|link| link.outcome().code().as_str() == LedgerCode::WriterUnavailable.as_str()),
+        "the failure names the ledger's code: {receipt:?}"
+    );
+}
+
+/// The ledger's writer, sealed since the probe judged it, ends once the read that held it does.
+fn wait_for_the_writers_end(host: &RuntimeHost) {
+    wait_until(GATE_WAIT, || {
+        host.ledger_writer_ended_for_test()
+            .expect("the host's ledger")
+    });
+}
+
+/// H17, H18: what the ledger's writer, judged stuck in a read of another thread, is by the time a
+/// request sends its own read.
+#[derive(Clone, Copy)]
+enum Judged {
+    /// Held in that other read still: it answers nobody.
+    StillHeld,
+    /// Ended, that other read over.
+    Ended,
+}
+
+/// The receipt of `operation`, asked of a Runtime whose ledger's writer is judged stuck once the
+/// request reaches `hook`, right before one of its reads: that read meets a writer that is `judged`.
+fn asked_of_a_judged_writer(
+    host: &RuntimeHost,
+    state_root: &Path,
+    controls: LedgerControls,
+    hook: &'static LocalKey<AroundReadForTest>,
+    judged: Judged,
+    operation: &RuntimeOperation,
+) -> RuntimeReceipt {
+    let (reaches, reached) = mpsc::channel();
+    let (goes_on, going_on) = mpsc::channel();
+    hook.with(|around| {
+        *around.borrow_mut() = Some(Box::new(move || -> Box<dyn std::any::Any> {
+            let _ = reaches.send(());
+            // Ends at once when the other thread failed; its panic is the test's.
+            let _: Result<(), _> = going_on.recv_timeout(GATE_WAIT);
+            Box::new(())
+        }));
+    });
+    thread::scope(|scope| {
+        let judging = scope.spawn(move || {
+            reached
+                .recv_timeout(GATE_WAIT)
+                .expect("the request reaches its read");
+            let hold = WriterReadHoldGate::arm(state_root).expect("read hold");
+            scope.spawn(move || host.query_persisted_events_for_test(EventQuery::default()));
+            assert!(
+                hold.wait_held(GATE_WAIT),
+                "the writer is held in the other read"
+            );
+            controls.clock.store(STALL_MS + 1, Ordering::SeqCst);
+            for told in [&controls.stalls, &controls.stops] {
+                assert_stuck_in_a_read(
+                    &told
+                        .recv_timeout(GATE_WAIT)
+                        .expect("the verdict, and the stop of the Runtime"),
+                );
+            }
+            let still_held = match judged {
+                Judged::StillHeld => Some(hold),
+                Judged::Ended => {
+                    hold.release();
+                    wait_for_the_writers_end(host);
+                    None
+                }
+            };
+            let _ = goes_on.send(());
+            still_held
+        });
+        let receipt = asked(host, operation);
+        drop(judging.join().expect("the writer is judged"));
+        receipt
+    })
+}
+
+/// H13, H17: a root, its host as `configure` changes its configuration, whose direct run ended, and
+/// a client's cancel of that run.
+fn ended_direct_run(
+    configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+) -> (TempDir, RuntimeHost, RuntimeOperation) {
+    const ALIAS: &str = "neutral.instance";
+    let root = TempDir::new().expect("tempdir");
+    let state = Arc::new(FakeState::default());
+    let package = direct_run_package(&root, &state);
+    let host = RuntimeHost::start(
+        configure(
+            config(&root)
+                .with_runtime_clock(Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0)))
+                .with_frame_cleaner_held_for_test()
+                .with_ledger_reply_timeout(REPLY_TIMEOUT),
+        ),
+        Arc::new(FakeProvider::one(ALIAS, instance_id(), state)),
+    )
+    .expect("runtime host");
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    let run = runtime_request(
+        &ids,
+        RuntimeOperation::run_contained_task(
+            ALIAS,
+            ids.mint_holder_id().expect("holder"),
+            ContainedTaskRequest::new(package).expect("task request"),
+        ),
+    );
+    let ended = host
+        .process_request_for_test(&run, ConnectionId::new(2).expect("connection"))
+        .expect("the run's receipt");
+    assert!(
+        matches!(
+            ended.result(),
+            Some(RuntimeResult::ContainedTaskCompleted { .. })
+        ),
+        "the run ended: {ended:?}"
+    );
+    let cancel = RuntimeOperation::CancelContainedTask {
+        task_request_id: run.request_id(),
+    };
+    (root, host, cancel)
+}
+
+#[test]
+fn i1227_h13_a_cancel_whose_lease_read_is_not_answered_in_time_fails_alone() {
+    let (root, host, cancel) = ended_direct_run(std::convert::identity);
+    let cancelled = unanswered_then_asked_again(
+        &host,
+        root.path(),
+        &cancel,
+        HeldAt::Hook(&AROUND_CANCEL_LEASE_READ),
+        HostLocation::QueryContainedTaskLeaseTerminal.as_str(),
+    );
+    assert!(
+        matches!(
+            cancelled.result(),
+            Some(RuntimeResult::ContainedTaskCancellation {
+                status: ContainedTaskCancellationStatus::Terminal { .. },
+                ..
+            })
+        ),
+        "{cancelled:?}"
+    );
+    host.close().expect("close host");
+}
+
+/// H14, H18: a root, its host as `configure` changes its configuration, and a client's projection at
+/// a position before the last record: its facts are read from the ledger, the head, then the records.
+fn an_earlier_projection(
+    configure: impl FnOnce(RuntimeHostConfig) -> RuntimeHostConfig,
+) -> (Fixture, RuntimeHost, RuntimeOperation) {
+    let fixture = Fixture::new();
+    let host = fixture
+        .try_start_with(POLICY_NOW_UNIX_MS, configure)
+        .expect("runtime host");
+    host.activate_policy_catalog(&sources())
+        .expect("activate the catalog");
+    dispatch_each(&host, POLICY_NOW_UNIX_MS);
+    let page = |cursor| {
+        ProjectInterfaceRequest::current()
+            .with_decision_page(ProjectDecisionPageRequest::new(1, cursor).expect("page request"))
+            .expect("a paged project request")
+    };
+    let first = project_snapshot(&host, page(None));
+    let cursor = first.decision_page.next_cursor().cloned();
+    assert!(cursor.is_some(), "the first page has a next one: {first:?}");
+    // The live fact store follows this record past the first page's position, so the next page reads
+    // the facts at that position from the ledger.
+    append_approval(&host).expect("a record after the first page");
+    let next = RuntimeOperation::ProjectInterface {
+        request: page(cursor),
+    };
+    (fixture, host, next)
+}
+
+#[test]
+fn i1227_h14_a_projection_whose_fact_read_is_not_answered_in_time_fails_alone() {
+    let (fixture, host, next) = an_earlier_projection(std::convert::identity);
+    for read in [
+        &AROUND_FACT_HISTORY_HEAD_READ,
+        &AROUND_FACT_HISTORY_RECORDS_READ,
+    ] {
+        let projected = unanswered_then_asked_again(
+            &host,
+            fixture.root.path(),
+            &next,
+            HeldAt::Hook(read),
+            HostLocation::ProjectFactHistory.as_str(),
+        );
+        assert!(
+            matches!(
+                projected.result(),
+                Some(RuntimeResult::ProjectInterface { .. })
+            ),
+            "{projected:?}"
+        );
+    }
+    host.close().expect("close host");
+}
+
+/// H15, H16: a client's assessment of a trend the ledger holds nothing of.
+fn assessment() -> RuntimeOperation {
+    RuntimeOperation::AssessPredictiveMaintenance {
+        query: Box::new(
+            RuntimeMaintenanceQuery::new(
+                POLICY_INSTANCE_ALIAS,
+                "fixture.observe",
+                FactScope::Instance {
+                    instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                },
+                "resource.primary",
+                1,
+                POLICY_NOW_UNIX_MS,
+                RuntimePlanningDocument::encode(
+                    RuntimePlanningDocumentKind::MaintenanceTrendPolicy,
+                    &MaintenanceTrendPolicy::default(),
+                )
+                .expect("the trend policy"),
+            )
+            .expect("maintenance query"),
+        ),
+    }
+}
+
+#[test]
+fn i1227_h15_an_assessment_whose_read_is_not_answered_in_time_fails_alone() {
+    let Driven {
+        host, stops, root, ..
+    } = driven();
+    // Its reads are of the head and of the records.
+    for passing in [0, 1] {
+        let assessed = unanswered_then_asked_again(
+            &host,
+            root.path(),
+            &assessment(),
+            HeldAt::Read(passing),
+            ContractLocation::AssessPredictiveMaintenance.as_str(),
+        );
+        assert!(
+            matches!(
+                assessed.result(),
+                Some(RuntimeResult::PredictiveMaintenanceAssessed { .. })
+            ),
+            "{assessed:?}"
+        );
+    }
+    assert!(stops.try_recv().is_err(), "the ledger stops nothing");
+    host.close().expect("close host");
+}
+
+#[test]
+fn i1227_h16_a_client_request_read_of_a_stuck_writer_stops_the_runtime() {
+    let Driven {
+        host,
+        clock,
+        stalls,
+        stops,
+        root,
+        ..
+    } = driven();
+    let hold = WriterReadHoldGate::arm_after(root.path(), 1).expect("read hold");
+    let unanswered = asked(&host, &assessment());
+    let held = hold.wait_held(Duration::ZERO);
+    let early = stalls.try_recv();
+    clock.store(STALL_MS + 1, Ordering::SeqCst);
+    let stall = stalls.recv_timeout(GATE_WAIT);
+    hold.release();
+    let stop = stops.recv_timeout(GATE_WAIT);
+    wait_for_the_writers_end(&host);
+    let refused = asked(&host, &assessment());
+    assert!(held, "the writer is held in the assessment's read");
+    assert_unanswered(
+        &unanswered,
+        ContractLocation::AssessPredictiveMaintenance.as_str(),
+    );
+    assert!(
+        early.is_err(),
+        "a read not answered in time is no stuck writer: {early:?}"
+    );
+    for told in [stall, stop] {
+        assert_stuck_in_a_read(&told.expect("the verdict, and the stop of the Runtime"));
+    }
+    assert_stopped_by(
+        &host,
+        &refused,
+        HostCode::MaintenanceLedgerPositionQueryFailed.as_str(),
+        ContractLocation::AssessPredictiveMaintenance.as_str(),
+    );
+    assert_names_the_ended_writer(&refused);
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
+}
+
+#[test]
+fn i1227_h17_a_cancel_whose_lease_read_meets_a_judged_writer_stops_the_runtime() {
+    let (controls, configure) = driven_ledger();
+    let (root, host, cancel) = ended_direct_run(configure);
+    let refused = asked_of_a_judged_writer(
+        &host,
+        root.path(),
+        controls,
+        &AROUND_CANCEL_LEASE_READ,
+        Judged::StillHeld,
+        &cancel,
+    );
+    assert_stopped_by(
+        &host,
+        &refused,
+        "ledger_failure",
+        HostLocation::QueryContainedTaskLeaseTerminal.as_str(),
+    );
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
+}
+
+#[test]
+fn i1227_h18_a_projection_whose_fact_read_meets_an_ended_writer_stops_the_runtime() {
+    for read in [
+        &AROUND_FACT_HISTORY_HEAD_READ,
+        &AROUND_FACT_HISTORY_RECORDS_READ,
+    ] {
+        let (controls, configure) = driven_ledger();
+        let (fixture, host, next) = an_earlier_projection(configure);
+        let refused = asked_of_a_judged_writer(
+            &host,
+            fixture.root.path(),
+            controls,
+            read,
+            Judged::Ended,
+            &next,
+        );
+        assert_stopped_by(
+            &host,
+            &refused,
+            HostCode::FactStoreQueryFailed.as_str(),
+            HostLocation::ProjectFactHistory.as_str(),
+        );
+        assert_names_the_ended_writer(&refused);
+        host.close()
+            .expect_err("the Runtime ended with its ledger failure");
+    }
 }

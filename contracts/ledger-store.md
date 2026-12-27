@@ -389,8 +389,10 @@ its budget except the drain-only tick. A boundary that finds a failure fails
 through its existing error path, as a synchronous append failure does; no latch
 refuses the later appends (Workflow #383 AO-1).
 
-Writer shutdown confirms deferred appends first, with the writer reply wait as its
-budget. A failed reply fails the close with that error; a reply still pending is the
+Writer shutdown confirms deferred appends first, since 0.12.197 within the close's own
+bound (`close_timeout_ms`), which its wait for the writer shares, and no longer with the
+writer reply wait as its budget. A failed reply fails the close with that error; a reply
+still pending as the close ends is the
 fatal `deferred_append_unconfirmed`, never a silent drop. A close that also leaves the
 writer or the dump behind ends with `ledger_close_timeout` first and names the other in
 its developer text ([ledger-observer.md §8.2](ledger-observer.md#82-shutdown)). The event
@@ -1089,7 +1091,8 @@ persisted structure.
   run and frame of a resource reading's snapshot id); a frame an error point names.
   The retention pins `Explicit` and `Lab` exempt nothing. A run closed by the end of its
   epoch without a capture summary has no duplicates, and no window drops its frames.
-- **Classes**, in order of precedence (switches from `actingd.config.json`, revision 4):
+- **Classes**, in order of precedence (switches from `actingd.config.json`, revision 4;
+  settable since 0.12.197, "Frame cleaner" below):
 
   | Class | Test | Due |
   | --- | --- | --- |
@@ -1129,7 +1132,8 @@ writer keeps no frame facts and answers no frame view.
   objects of those frames and the eviction proof set only (operation
   `frame_retention_live_objects`), and opens the pass's frame query: a read-only
   connection of its own to the state database, never the writer's thread or connection.
-  Each round of the performance-monitor loop (every 2 s) then runs the pass's statements
+  Each round of the performance-monitor loop (every
+  `performance.monitor.sample_interval_ms`, 2 s by default) then runs the pass's statements
   as their pace allows and acts on at most 16 frames within 1 s. A listing failure
   (`ledger_io`) or a failed statement (operation `query_frame_retention`) is that round's
   error and not fatal: the next pass starts after the interval.
@@ -1197,6 +1201,11 @@ writer keeps no frame facts and answers no frame view.
     pass start, with no statement about it.
   - Until a pass of the process completed there is no head for C: every waiting frame and
     every kept frame is examined.
+  - Workflow #513 (since 0.12.197): a pass takes the two dedup switches in effect at its
+    start and keeps them to its end, its re-checks included, so a change never reaches what
+    a pass under way removes or moves. When they are not those of the pass before, every
+    live frame kept to its decision age is examined at that pass, as after a restart, since
+    its class can be another one. A frame already removed or in `kept\` is as it was.
 - **Running** (Workflow #503 FR-1). A frame is `running` only while its run can still be
   running: a run of an owner epoch that ended has ended with it, and its frames follow the
   rules of ended runs, the epoch's end as the run's end ("Settled" above; W lists the open

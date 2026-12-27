@@ -1315,6 +1315,16 @@ tests = [
 ]
 incident = ["12-27 production stop"]
 
+# The ledger's close and the deferred appends (since 0.12.197; the production stop of 2026-12-27; contracts/ledger-observer.md §8.2), on the SQLite store: with the writer held in a read, two deferred appends behind it and two reply limits past by the close's own looks at its clock, the close still waits, and once the writer goes on it ends well with both records written once, or, when the second repeats the first's event id, with duplicate_event_id and the first alone written (l15); with the writer still held at the close's bound and a reply limit of 600 s, the close ends at the bound with ledger_close_timeout naming the read, deferred_append_unconfirmed in its developer text, and its waits for the reply and for the writer together took less than two bounds of its clock (l16); a close without a bound whose writer thread ended without answering a deferred append ends deferred_append_unconfirmed, fatal (l17)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l15_a_close_behind_a_writer_held_past_the_reply_limit_waits_for_its_deferred_appends",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l16_a_close_whose_writer_outlasts_its_bound_names_the_missing_reply",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l17_a_close_whose_writer_ended_without_answering_a_deferred_append_ends",
+]
+incident = ["12-27 production stop"]
+
 # A dump that holds a record closing a prior owner (since 0.12.195; contracts/ledger-observer.md §9.3, §9.4), each dump written by a real start of the SQLite writer whose reconcile gives up and each import a real open: the owner import the start was writing goes in as drafted, the dump is deleted, the whole ledger replays, the next start's reconcile closes the prior owner's two open runs by that one import and the start after it imports nothing (dpe_1); behind two records captured meanwhile the import goes in third and seals the prefix at its place, all else as drafted, also when a start before wrote those two and gave up at the import (dpe_2); a scope close behind two such records goes in unchanged (dpe_3); the same record appended by another drafter is refused with prior_epoch_close_admission_conflict and the dump stays (dpe_4); a dump changed with its hashes written anew is refused and stays, with that code without the mark or with another owner in the header, or in header and record, with prior_epoch_import_prefix_conflict for another prefix, end of the prior owner's epoch or prior owner, and as it was written it is then imported whole (dpe_5); every refusal names the dump in its value path, and the first code why in prior_epoch_refusal; a dump moved away for another start and put back after it: with a record ahead that names its writer the owner import goes in behind that record and seals the prefix at its place, the dump is deleted, the whole ledger replays and the start after it imports nothing (dpe_6); without one it is refused twice with prior_epoch_close_admission_conflict, writer_not_latest, and stays, and with the dump moved away again a start comes up on a ledger that holds the records ahead of the import once and neither the import nor the runtime.failed after it (dpe_7)
 [[gate]]
 coverage = "Y"

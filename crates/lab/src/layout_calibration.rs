@@ -132,18 +132,23 @@ impl<P: LabPorts> Lab<P> {
                 widened,
             } => (page, point, widened),
             CalibrationDecision::Unfinished => return Err(expired()),
-            CalibrationDecision::Refused(problem) => {
-                let outcome = Outcome::new(DisplayCode::MapUnresolved)
-                    .display_problem(problem)
-                    .stage(DisplayLocation::Calibration)
-                    .frame_width(frame.0)
-                    .frame_height(frame.1)
-                    .base_width(base.0)
-                    .base_height(base.1);
+            CalibrationDecision::Refused(refusal) => {
+                let outcome = refusal.measured(
+                    Outcome::new(DisplayCode::MapUnresolved)
+                        .display_problem(refusal.problem)
+                        .stage(DisplayLocation::Calibration)
+                        .frame_width(frame.0)
+                        .frame_height(frame.1)
+                        .base_width(base.0)
+                        .base_height(base.1),
+                );
                 return Err(LabError::new(
                     LabErrorClass::UsageValidation,
                     outcome.code().as_str(),
-                    format!("no first-frame calibration candidate: {}", problem.as_str()),
+                    format!(
+                        "no first-frame calibration candidate: {}",
+                        refusal.problem.as_str()
+                    ),
                     &[],
                 )
                 .with_details(json!({"outcome": outcome.envelope(Detail::Full)})));

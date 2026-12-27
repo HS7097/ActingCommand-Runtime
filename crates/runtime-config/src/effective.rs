@@ -40,15 +40,16 @@ use crate::table::{
 use crate::touch::TouchConfig;
 use crate::value::{canonical_json, parse_value, scalar_json};
 use crate::{
-    adb_gate, agent_wake, device_link, device_state, display_safe_area, emulator_control,
-    emulator_host, execution, host, host_claims, idle, instance, ledger_observer, live_view,
-    performance, recovery_ladder, scheduling, startup_discovery, store_foreground, touch,
+    adb_gate, agent_wake, capacity_thresholds, device_link, device_state, display_safe_area,
+    emulator_control, emulator_host, execution, host, host_claims, idle, instance, ledger_observer,
+    live_view, performance, recovery_ladder, scheduling, startup_discovery, store_foreground,
+    touch,
 };
 use actingcommand_contract::outcome::{BlackoutSource, Outcome};
 use actingcommand_contract::{
-    CONFIG_TOP_LEVEL_SECTION, ConfigParameter, ConfigParameterSource, ConfigSettingChange,
-    ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind, RecoveryRung,
-    RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
+    CONFIG_TOP_LEVEL_SECTION, CapacityThresholds, ConfigParameter, ConfigParameterSource,
+    ConfigSettingChange, ConfigSubsystem, ConfiguredSetting, FactScalar, InstanceDeviceKind,
+    RecoveryRung, RuntimeConfigManifest, config_parameter_fact_section, config_parameter_section,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -624,6 +625,33 @@ impl EffectiveConfig {
         crate::frame_retention::diagnostic_max_age_days(&|key: &str| self.value(key).cloned())
     }
 
+    /// Workflow #513: the frame classes' two dedup switches in effect, `frame_retention_dedup_error`
+    /// and `frame_retention_dedup_lab`, each `None` when the configuration does not carry it (a host
+    /// started without actingd's manifest); the frame cleaner takes them at each pass start.
+    pub fn frame_retention_dedup(&self) -> Result<(Option<bool>, Option<bool>), ConfigFailure> {
+        let switch =
+            |name: &str| crate::frame_retention::dedup(name, &|key: &str| self.value(key).cloned());
+        Ok((
+            switch(crate::frame_retention::DEDUP_ERROR)?,
+            switch(crate::frame_retention::DEDUP_LAB)?,
+        ))
+    }
+
+    /// Workflow #513: the `capacity_thresholds` pair in effect, checked whole; `None` when the
+    /// configuration does not carry it (a host started without actingd's manifest). The host's
+    /// capacity monitor takes it at start, once the instruction values are restored, and before a
+    /// change of it is answered.
+    pub fn capacity_thresholds(&self) -> Result<Option<CapacityThresholds>, ConfigFailure> {
+        capacity_thresholds::in_effect(&|key: &str| self.value(key).cloned())
+    }
+
+    /// Workflow #513: `performance.monitor.sample_interval_ms` in effect, in milliseconds; `None`
+    /// when the configuration does not carry the key (a host started without actingd's manifest).
+    /// The performance tick takes it for the sleep that follows it.
+    pub fn performance_sample_interval_ms(&self) -> Result<Option<u64>, ConfigFailure> {
+        performance::monitor::sample_interval_ms(&|key: &str| self.value(key).cloned())
+    }
+
     /// Workflow #387 D1c: `host_claims.renewal_slack_ms` in effect, in milliseconds.
     pub fn renewal_slack_ms(&self) -> Result<u64, ConfigFailure> {
         host_claims::renewal_slack_ms(&|key: &str| self.value_or_shipped(key))
@@ -730,9 +758,10 @@ impl EffectiveConfig {
         HostProcessConfig::parse(&|key: &str| self.value_or_shipped(key))
     }
 
-    /// Since 0.12.195: `adb_gate.server_port` in effect, the port of the adb server the Runtime uses
-    /// from its start on; the start reads it once, at the assembly.
-    pub fn adb_server_port(&self) -> Result<u16, ConfigFailure> {
+    /// Since 0.12.195: the `adb_gate` section in effect: the port of the adb server the Runtime uses
+    /// from its start on, which the start reads once, at the assembly, and (since 0.12.197) the rules
+    /// the adb gate judges by, which the host reads each time it asks the gate.
+    pub fn adb_gate(&self) -> Result<adb_gate::AdbGateConfig, ConfigFailure> {
         adb_gate::in_effect(&|key: &str| self.value_or_shipped(key))
     }
 
@@ -1428,6 +1457,10 @@ impl EffectiveConfig {
         if sections.contains(performance::SECTION) {
             self.check_performance()?;
         }
+        // Workflow #513: the hard threshold stays below the soft one, whichever was set.
+        if sections.contains(capacity_thresholds::SECTION) {
+            self.capacity_thresholds()?;
+        }
         if sections.contains(scheduling::SECTION) {
             self.scheduling()?;
         }
@@ -1481,7 +1514,7 @@ impl EffectiveConfig {
             self.host_process()?;
         }
         if sections.contains(adb_gate::SECTION) {
-            self.adb_server_port()?;
+            self.adb_gate()?;
         }
         if sections.contains(store_foreground::SECTION) {
             self.store_foreground()?;

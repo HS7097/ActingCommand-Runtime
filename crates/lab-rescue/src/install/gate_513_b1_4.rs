@@ -31,6 +31,17 @@
 // - `b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file`: of another instance and of
 //   none, set, cleared or changed while the file is applied, and before `op resume` reads them: the
 //   checks pass and the operation's own hold is handed back.
+// Hot slice 4:
+// - `hot4_t1_backends_that_do_not_open_end_the_change_refused_with_the_way_back`: the file in place, the
+//   hold handed back, `next` the `config restore` that ends it;
+// - `hot4_t2_a_change_of_backends_says_whether_they_opened`: opened, or not known yet and how to change
+//   them back; a change of no backend says nothing of them.
+// Hot slice 4 fix round 1:
+// - `hot4_t3_only_the_listed_reasons_say_nothing_of_the_backends`: every other failure, one with no code
+//   too, is backends that did not open;
+// - `hot4_t4_the_release_hold_of_a_change_that_kept_its_hold_says_whether_its_backends_opened`: with a
+//   dropped backend instruction, whose way back is a command of its own;
+// - `hot4_t5_a_change_refused_for_a_fence_names_the_way_out_in_order`.
 // The machine is the fake host of `fixture.rs`: no device, no emulator, no sleep.
 
 use super::files;
@@ -40,7 +51,10 @@ use super::gate_513_b1_3b::{
     link_of, new_journals, request_words, rescue_line, running, step_kinds, step_named, step_names,
     step_of, top_code, top_value, unfinished,
 };
-use actingcommand_contract::InstanceChangeKind;
+use actingcommand_contract::{
+    InstanceChangeKind, SchedulingResumeCaptureCheck, SchedulingResumeSelfCheck,
+    SchedulingResumeTouchCheck,
+};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,6 +63,8 @@ use tempfile::TempDir;
 /// A member the Runtime takes in place, and one it takes only while the instance is quiet.
 const IN_PLACE: &[&str] = &["idle"];
 const QUIET: &[&str] = &["startup_package"];
+/// Hot slice 4: both backends, as the Runtime names a change of them.
+const BACKENDS: &[&str] = &["capture_backend", "touch_backend"];
 /// A takeover's hold, which is the takeover's id, and its deadline.
 const TAKEOVER: &str = "lab-takeover-1700000060000";
 const TAKEOVER_ENDS: u64 = 1_700_000_060_000;
@@ -940,6 +956,408 @@ fn b14_t13_instructions_others_set_meanwhile_are_no_fault_of_the_file() {
         assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
         assert_eq!(config_of(&root), changed, "{case}");
         assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+/// The self-check a resume's reconnect answers: passed, or failed as `failure`.
+fn reconnect(failure: Option<&str>) -> SchedulingResumeSelfCheck {
+    let ok = failure.is_none();
+    SchedulingResumeSelfCheck {
+        capture: SchedulingResumeCaptureCheck {
+            ok,
+            width: ok.then_some(1280),
+            height: ok.then_some(720),
+            capture_backend: ok.then(|| "neutral-capture".to_owned()),
+        },
+        touch: SchedulingResumeTouchCheck {
+            ok,
+            backend: ok.then(|| "neutral-touch".to_owned()),
+            max_x: ok.then_some(1280),
+            max_y: ok.then_some(720),
+            invasive: false,
+        },
+        failure_code: failure.map(str::to_owned),
+    }
+}
+
+/// The next dry run and apply of a file that changes `members` of [`TARGET`], whose resume then answers
+/// `check`.
+fn answers(
+    host: &FakeHost,
+    members: &'static [&'static str],
+    check: Option<SchedulingResumeSelfCheck>,
+) {
+    host.runtime
+        .changes
+        .borrow_mut()
+        .extend([FakeChange::Changed(TARGET, members); 2]);
+    if let Some(check) = check {
+        host.runtime
+            .selfchecks_at_release
+            .borrow_mut()
+            .insert(TARGET.to_owned(), check);
+    }
+}
+
+// Goes red when a change whose new backends the resume could not open answers done.
+#[test]
+fn hot4_t1_backends_that_do_not_open_end_the_change_refused_with_the_way_back() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, failure) in [
+        ("touch", "input_backend_open_failed"),
+        ("capture", "capture_check_failed"),
+        ("first-frame", "capture_backend_operation_failed"),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let old = config_of(&root);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        answers(&host, BACKENDS, Some(reconnect(Some(failure))));
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "post_check_failed",
+            "{case}: {line}"
+        );
+        assert!(
+            link_of(&line["outcome"], failure).is_some(),
+            "{case}: {line}"
+        );
+        assert_eq!(
+            line["failed_checks"],
+            json!(["selfcheck"]),
+            "{case}: {line}"
+        );
+        assert_eq!(line["backends"]["alias"], TARGET, "{case}: {line}");
+        assert_eq!(
+            line["backends"]["members"],
+            json!(["touch_backend", "capture_backend"]),
+            "{case}: {line}"
+        );
+        assert_eq!(line["backends"]["opened"], json!(false), "{case}: {line}");
+        assert_eq!(line["backends"]["cause"], failure, "{case}: {line}");
+
+        // The file is in place and the operation has ended, its hold handed back; nothing restarted.
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert_eq!(line["hold"]["kept"], json!(false), "{case}: {line}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
+        assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+        let written = new_journals(&root, &before);
+        assert_eq!(written.len(), 1, "{case}: {written:?}");
+        let journal = &written[0].1;
+        let released = step_of(journal, "release_hold");
+        assert_eq!(released["state"], "done", "{case}: {journal}");
+        assert_eq!(
+            released["evidence"]["backends"], line["backends"],
+            "{case}: {journal}"
+        );
+
+        // The way back it names, taken: the same way, and the old backends open.
+        let backup = &journal["inputs"]["backup"];
+        assert_eq!(
+            line["next"],
+            json!({"config_restore": ["config", "restore", backup]}),
+            "{case}: {line}"
+        );
+        answers(&host, BACKENDS, Some(reconnect(None)));
+        let (restored, exit) =
+            rescue_line(&host, &root, "config restore", json!({"backup": backup}));
+        assert_eq!(exit, 0, "{case}: {restored}");
+        assert_eq!(
+            restored["backends"]["opened"],
+            json!(true),
+            "{case}: {restored}"
+        );
+        assert_eq!(config_of(&root), old, "{case}");
+        assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+// Goes red when a change of backends whose instance could not be prepared yet does not say so, or
+// names its way back as a step left to do.
+#[test]
+fn hot4_t2_a_change_of_backends_says_whether_they_opened() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, check, theirs, opened) in [
+        ("opened", Some(reconnect(None)), false, json!(true)),
+        (
+            "emulator-stopped",
+            Some(reconnect(Some("instance_not_running"))),
+            false,
+            Value::Null,
+        ),
+        ("their-pause", None, true, Value::Null),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        if theirs {
+            host.runtime.pause_as(TARGET, PERSON);
+        }
+        let cause = check.as_ref().and_then(|check| check.failure_code.clone());
+        answers(&host, BACKENDS, check);
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 0, "{case}: {line}");
+        assert_eq!(top_code(&line), "install_command_done", "{case}: {line}");
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert!(line.get("next").is_none(), "{case}: {line}");
+        let said = &line["backends"];
+        assert_eq!(said["alias"], TARGET, "{case}: {line}");
+        assert_eq!(said["opened"], opened, "{case}: {line}");
+        assert_eq!(said["cause"], json!(cause), "{case}: {line}");
+        let written = new_journals(&root, &before);
+        let backup = &written[0].1["inputs"]["backup"];
+        if opened.is_null() {
+            assert!(said["note"].is_string(), "{case}: {line}");
+            assert_eq!(
+                said["change_back"],
+                json!(["config", "restore", backup]),
+                "{case}: {line}"
+            );
+        } else {
+            assert!(said.get("note").is_none(), "{case}: {line}");
+            assert!(said.get("change_back").is_none(), "{case}: {line}");
+        }
+        assert_eq!(
+            host.runtime.pause_of(TARGET).as_deref(),
+            theirs.then_some(PERSON),
+            "{case}"
+        );
+        assert!(!unfinished(&root), "{case}");
+    }
+
+    // Another member's change, its instance's reconnect failed: as before this slice.
+    let host = FakeHost::new(&temp.path().join("work-package"));
+    let root = running(temp.path(), "package", &host, APPLIES);
+    let (file, _) = changed_file(temp.path(), &root);
+    answers(
+        &host,
+        QUIET,
+        Some(reconnect(Some("input_backend_open_failed"))),
+    );
+    let (line, exit) = replace(&host, &root, &file);
+    assert_eq!(exit, 0, "{line}");
+    assert!(line.get("backends").is_none(), "{line}");
+}
+
+/// The self-check of a reconnect whose first frame came and failed its check, which names no code.
+fn frame_refused() -> SchedulingResumeSelfCheck {
+    let mut check = reconnect(None);
+    check.capture.ok = false;
+    check.capture.width = None;
+    check.capture.height = None;
+    check
+}
+
+/// What a resume answers whose reconnect was deferred: no failure, and nothing seen of either side.
+fn deferred() -> SchedulingResumeSelfCheck {
+    SchedulingResumeSelfCheck {
+        failure_code: None,
+        ..reconnect(Some("deferred"))
+    }
+}
+
+// Fix round 1. Goes red when a failure of the open that no list names (its thread ended, its close
+// failed), or a first frame that failed its check, answers done; and when one of the reasons that say
+// nothing of the backends, or a deferred reconnect, is taken for them.
+#[test]
+fn hot4_t3_only_the_listed_reasons_say_nothing_of_the_backends() {
+    let temp = TempDir::new().expect("tempdir");
+    let coded =
+        |code: &'static str, opened: Value| (code, reconnect(Some(code)), opened, Some(code));
+    for (case, check, opened, cause) in [
+        coded("execution_session_panicked", json!(false)),
+        coded("execution_session_response_lost", json!(false)),
+        coded("input_backend_close_failed", json!(false)),
+        (
+            "frame",
+            frame_refused(),
+            json!(false),
+            Some("capture_check_failed"),
+        ),
+        coded("instance_not_running", Value::Null),
+        coded("emulator_device_unrecognized", Value::Null),
+        coded("device_in_use", Value::Null),
+        coded("device_asleep", Value::Null),
+        ("deferred", deferred(), Value::Null, None),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let (file, changed) = changed_file(temp.path(), &root);
+        answers(&host, BACKENDS, Some(check));
+
+        let (line, exit) = replace(&host, &root, &file);
+        let refused = opened == json!(false);
+        assert_eq!(exit, u8::from(refused), "{case}: {line}");
+        assert_eq!(line["backends"]["opened"], opened, "{case}: {line}");
+        assert_eq!(line["backends"]["cause"], json!(cause), "{case}: {line}");
+        assert!(line["backends"]["note"].is_string(), "{case}: {line}");
+        if refused {
+            let cause = cause.expect("what the backends failed at");
+            assert_eq!(
+                top_value(&line, "install_refusal"),
+                "post_check_failed",
+                "{case}: {line}"
+            );
+            assert!(link_of(&line["outcome"], cause).is_some(), "{case}: {line}");
+            assert_eq!(
+                line["next"]["config_restore"], line["backends"]["change_back"],
+                "{case}: {line}"
+            );
+        } else {
+            assert!(line.get("next").is_none(), "{case}: {line}");
+        }
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+// Fix round 1: a file that changes backends an instruction had set drops the instruction, so the command
+// ends before its own release and `next` names the `release-hold`. Goes red when that `release-hold`
+// answers done though the new backends did not open, when it does not name what a reconnect failed at,
+// and when the way back to a dropped backend instruction is in one command with another key.
+#[test]
+fn hot4_t4_the_release_hold_of_a_change_that_kept_its_hold_says_whether_its_backends_opened() {
+    let temp = TempDir::new().expect("tempdir");
+    let key = |member: &str| format!("instance.{ID_A}.{member}");
+    let dropped = [
+        (changed_key(), "\"stop_emulator\"".to_owned()),
+        (key("touch_backend"), "\"minitouch\"".to_owned()),
+    ];
+    for (case, failure, opened) in [
+        ("failed", Some("input_backend_open_failed"), json!(false)),
+        ("stopped", Some("instance_not_running"), Value::Null),
+        ("opened", None, json!(true)),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let (file, changed) = changed_file(temp.path(), &root);
+        let before = journals(&root);
+        *host.runtime.instructions.borrow_mut() = dropped.to_vec();
+        host.runtime
+            .drops_at_apply
+            .borrow_mut()
+            .extend(dropped.iter().map(|(key, _)| key.clone()));
+        answers(&host, BACKENDS, Some(reconnect(failure)));
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            line["failed_checks"],
+            json!(["instructions"]),
+            "{case}: {line}"
+        );
+        assert!(line.get("backends").is_none(), "{case}: {line}");
+        let set =
+            |(key, value): &(String, String)| json!(["config", "set", format!("{key}={value}")]);
+        let revert = &line["optional_revert"];
+        assert_eq!(revert["config_set"], set(&dropped[0]), "{case}: {line}");
+        assert_eq!(
+            revert["config_set_backends"],
+            set(&dropped[1]),
+            "{case}: {line}"
+        );
+        let release = line["next"]["release_hold"].clone();
+        let reason = release[1].as_str().expect("the hold's reason").to_owned();
+        assert_eq!(release, json!(["release-hold", reason]), "{case}: {line}");
+        let backup = new_journals(&root, &before)[0].1["inputs"]["backup"].clone();
+
+        let (released, exit) = rescue_line(&host, &root, "release-hold", json!({"reason": reason}));
+        assert_eq!(exit, u8::from(opened == json!(false)), "{case}: {released}");
+        let said = &released["backends"];
+        assert_eq!(said["alias"], TARGET, "{case}: {released}");
+        assert_eq!(said["opened"], opened, "{case}: {released}");
+        let failed = failure.map(|cause| json!([{"alias": TARGET, "cause": cause}]));
+        assert_eq!(
+            released["hold"]["release"]["selfchecks_failed"],
+            json!(failed),
+            "{case}: {released}"
+        );
+        let restore = json!(["config", "restore", backup]);
+        if opened == json!(false) {
+            assert_eq!(
+                top_value(&released, "install_refusal"),
+                "post_check_failed",
+                "{case}: {released}"
+            );
+            assert_eq!(
+                released["failed_checks"],
+                json!(["selfcheck"]),
+                "{case}: {released}"
+            );
+            assert_eq!(
+                released["next"],
+                json!({"config_restore": restore}),
+                "{case}: {released}"
+            );
+        } else {
+            assert_eq!(
+                top_code(&released),
+                "install_command_done",
+                "{case}: {released}"
+            );
+            assert!(released.get("next").is_none(), "{case}: {released}");
+            assert_eq!(
+                said.get("change_back"),
+                opened.is_null().then_some(&restore),
+                "{case}: {released}"
+            );
+        }
+        // The hold is handed back either way, the file in place, nothing restarted or unfinished.
+        assert_eq!(released["hold"]["kept"], json!(false), "{case}: {released}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
+        assert_eq!(config_of(&root), changed, "{case}");
+        assert!(!restarted(&host), "{case}: {:?}", request_words(&host));
+        assert!(!unfinished(&root), "{case}");
+    }
+}
+
+// Fix round 1. Goes red when a change refused for the instance's fence names no way out, or names its
+// commands in no order; a change refused for anything else has none.
+#[test]
+fn hot4_t5_a_change_refused_for_a_fence_names_the_way_out_in_order() {
+    let temp = TempDir::new().expect("tempdir");
+    for (case, answer, fenced) in [
+        ("fenced", FakeChange::Fenced(TARGET), true),
+        ("busy", FakeChange::Refused("instance_not_quiet"), false),
+    ] {
+        let host = FakeHost::new(&temp.path().join(format!("work-{case}")));
+        let root = running(temp.path(), case, &host, APPLIES);
+        let old = config_of(&root);
+        let (file, _) = changed_file(temp.path(), &root);
+        host.runtime
+            .changes
+            .borrow_mut()
+            .extend([FakeChange::Changed(TARGET, BACKENDS), answer]);
+
+        let (line, exit) = replace(&host, &root, &file);
+        assert_eq!(exit, 1, "{case}: {line}");
+        assert_eq!(
+            top_value(&line, "install_refusal"),
+            "config_refused_by_target",
+            "{case}: {line}"
+        );
+        let out = &line["way_out"];
+        if fenced {
+            assert_eq!(
+                out["steps"],
+                json!([["down"], again(&file), ["up"]]),
+                "{case}: {line}"
+            );
+            assert!(out["note"].is_string(), "{case}: {line}");
+        } else {
+            assert!(out.is_null(), "{case}: {line}");
+        }
+        assert_eq!(config_of(&root), old, "{case}");
+        assert_eq!(host.runtime.pause_of(TARGET), None, "{case}");
         assert!(!unfinished(&root), "{case}");
     }
 }

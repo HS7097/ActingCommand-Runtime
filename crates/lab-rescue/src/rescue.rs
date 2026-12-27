@@ -2871,7 +2871,8 @@ fn hot_change(
     );
     members.insert("runtime_running".to_owned(), Value::Bool(true));
     members.insert("changed".to_owned(), record);
-    for member in ["hold", "next"] {
+    // Workflow #513 hot slice 4: `backends`, whether the backends a changed entry names opened.
+    for member in ["hold", "next", instance_change::BACKENDS] {
         if let Some(value) = applied.members.get(member) {
             members.insert(member.to_owned(), value.clone());
         }
@@ -3299,7 +3300,7 @@ fn pause_own(
         let hold_owned = adding.registered && held_by == Some(&pause.reason);
         let lifted = hold_owned
             && match runtime.resume(&loaded.state_root, alias, &seen.owner_epoch, pause.revision) {
-                Ok(Resumed::Lifted) => true,
+                Ok(Resumed::Lifted(_)) => true,
                 Ok(Resumed::HeldAgain { .. }) => false,
                 Err(cause) => {
                     let result = PauseAddedResult {

@@ -30,8 +30,8 @@ use super::*;
 use crate::codes::{ConfigHostCode, ConfigHostLocation};
 use actingcommand_contract::{
     ApprovalTarget, CONFIG_CATALOG_FACT_KEY, CONFIG_OVERRIDES_FACT_KEY,
-    CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY, CatalogPayload, ConfigCatalog,
-    ConfigSelection, ConfigSettingChange, DeviceBackendSwitched, InstanceDeviceKind,
+    CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_START_FACT_KEY, CapacityThresholds, CatalogPayload,
+    ConfigCatalog, ConfigSelection, ConfigSettingChange, DeviceBackendSwitched, InstanceDeviceKind,
     InstanceStuckRecovery, config_parameters_fact_key,
 };
 use actingcommand_runtime_config::{
@@ -268,15 +268,23 @@ impl HostShared {
     /// Workflow #513 B1-1b (`instance_add.rs`): the configuration over the applied file in
     /// effect from now on, its facts recorded first ([`Self::record_applied_config`]); the
     /// caller holds `config_override_gate`. Its readers take it as after an instruction (the
-    /// ladder's section, the scrub's rate, the stream's chunk), and the instance `instance_alias`
-    /// takes its backends in effect when its registration names others, by the start's step for
-    /// one instance (`apply_restored_backends_of`).
+    /// ladder's section, the scrub's rate, the stream's chunk, the capacity thresholds), and the
+    /// instance `instance_alias` takes its backends in effect when its registration names others, by
+    /// the start's step for one instance (`apply_restored_backends_of`).
     pub(super) fn take_applied_config(
         &self,
         applied: EffectiveConfig,
         instance_alias: &str,
     ) -> RuntimeHostResult<()> {
         self.take_applied_config_of_no_instance(applied)?;
+        self.take_backends_in_effect(instance_alias)
+    }
+
+    /// Workflow #513 hot slice 4: the instance `instance_alias` takes its backends in effect when its
+    /// registration names others, by the start's step for one instance (`apply_restored_backends_of`):
+    /// one an apply adds ([`Self::take_applied_config`]) and one whose entry changed a backend
+    /// (`instance_edit.rs`), whose session was closed before. Nothing is opened.
+    pub(super) fn take_backends_in_effect(&self, instance_alias: &str) -> RuntimeHostResult<()> {
         for (alias, backends) in self.backends_in_effect()? {
             if alias == instance_alias {
                 self.apply_restored_backends_of(&alias, &backends)?;
@@ -292,6 +300,7 @@ impl HostShared {
         &self,
         applied: EffectiveConfig,
     ) -> RuntimeHostResult<()> {
+        let thresholds_before = self.capacity_thresholds_in_effect()?;
         *lock(
             &self.runtime_config,
             ConfigHostLocation::RecordRuntimeConfig,
@@ -299,23 +308,25 @@ impl HostShared {
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
         self.refresh_stream_admit_chunk()?;
-        Ok(())
+        self.refresh_capacity_thresholds(thresholds_before)
     }
 
     /// Workflow #513 B1-4 (`instance_edit.rs`): [`Self::take_applied_config`] of one instance's entry
     /// changed: the configuration over the applied file in effect as an instruction puts one in
     /// effect ([`Self::put_config_in_effect`], a resource book switch it turns noted with it), its
     /// facts recorded first ([`Self::record_applied_config`]) and its readers told; the caller holds
-    /// `config_override_gate`. The instance's backends in effect are those before (the change is
-    /// refused otherwise), so none is touched.
+    /// `config_override_gate`. No backend is touched here: a change of the instance's own takes them
+    /// next ([`Self::take_backends_in_effect`]), and any other leaves those in effect as they were.
     pub(super) fn take_applied_config_of_change(
         &self,
         applied: EffectiveConfig,
     ) -> RuntimeHostResult<()> {
+        let thresholds_before = self.capacity_thresholds_in_effect()?;
         self.put_config_in_effect(applied)?;
         self.refresh_ladder_config()?;
         self.refresh_ledger_scrub_rate()?;
-        self.refresh_stream_admit_chunk()
+        self.refresh_stream_admit_chunk()?;
+        self.refresh_capacity_thresholds(thresholds_before)
     }
 
     /// Workflow #454 (register §1.348): records `config.start`, what this start found: one row
@@ -629,8 +640,14 @@ impl HostShared {
             config, settings, ..
         } = applied;
         let config_version = config.version();
+        let thresholds_before = self
+            .capacity_thresholds_in_effect()
+            .map_err(RequestFailure::poison_without_terminal)?;
         self.put_config_in_effect(config)
             .map_err(RequestFailure::poison_without_terminal)?;
+        // Since 0.12.197: the adb gate is told its rules at the next tick of its watch.
+        self.adb_gate
+            .settings_changed(settings.iter().map(|setting| setting.key.as_str()));
         // Workflow #387 D1c (§5.8): the next trigger, admission and renewal read the new values;
         // a ladder already admitted keeps its snapshot (§4.7).
         self.refresh_ladder_config()
@@ -640,6 +657,10 @@ impl HostShared {
             .map_err(RequestFailure::poison_without_terminal)?;
         // Workflow #407 PF-1: a stream opened from now on takes the chunk in effect.
         self.refresh_stream_admit_chunk()
+            .map_err(RequestFailure::poison_without_terminal)?;
+        // Workflow #513: every capacity admission from here on is decided by the pair in effect;
+        // a change that left the pair as it was waits for no sample of the monitor's.
+        self.refresh_capacity_thresholds(thresholds_before)
             .map_err(RequestFailure::poison_without_terminal)?;
         // The console's live view, S6 (since 0.12.190): an instruction that sets the list of the
         // managed streams is told which of its entries do nothing, as a start is.
@@ -730,26 +751,9 @@ impl HostShared {
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?.clone();
         let mut backends = Vec::new();
         for (instance_id, instance_alias) in registered {
-            let instance = identity_text(&instance_id, ConfigHostLocation::ReadRuntimeConfig)?;
-            let name = |member: &str| match config.value(&instance_key(&instance, member)) {
-                Some(FactScalar::String(name)) => Some(name.clone()),
-                _ => None,
-            };
-            let (Some(touch), Some(capture)) = (
-                name(actingcommand_runtime_config::TOUCH_BACKEND),
-                name(actingcommand_runtime_config::CAPTURE_BACKEND),
-            ) else {
-                continue;
-            };
-            backends.push((
-                instance_alias,
-                SwitchBackends {
-                    touch: actingcommand_device::TouchBackendChoice::parse(&touch)
-                        .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
-                    capture: actingcommand_device::CaptureBackendChoice::parse(&capture)
-                        .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
-                },
-            ));
+            if let Some(named) = backends_named(&config, instance_id)? {
+                backends.push((instance_alias, named));
+            }
         }
         Ok(backends)
     }
@@ -1003,14 +1007,75 @@ impl HostShared {
         Ok(())
     }
 
+    /// Workflow #513: the `capacity_thresholds` pair in effect (settable); `None` when the
+    /// configuration does not carry it (a host started without actingd's manifest).
+    fn capacity_thresholds_in_effect(&self) -> RuntimeHostResult<Option<CapacityThresholds>> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .capacity_thresholds()
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
+    /// Workflow #513: hands the capacity monitor the pair in effect at start, once the instruction
+    /// values are restored (`before` `None`), and with a change of the configuration that moved
+    /// it, before the request that made the change is answered (`before` the pair in effect until
+    /// then, read under the same hold of `config_override_gate`). The pair is in force from its
+    /// own sample, taken and recorded at once (`PerformanceMonitor::take_capacity_thresholds`), so
+    /// no admission after it is decided by the pair before. A change that left the pair as it was
+    /// does not take the monitor's lock, which a sample holds for as long as the disks take to
+    /// answer, and samples nothing.
+    pub(super) fn refresh_capacity_thresholds(
+        &self,
+        before: Option<CapacityThresholds>,
+    ) -> RuntimeHostResult<()> {
+        let Some(thresholds) = self
+            .capacity_thresholds_in_effect()?
+            .filter(|thresholds| before != Some(*thresholds))
+        else {
+            return Ok(());
+        };
+        lock(&self.performance, HostLocation::AdmitCapacity)?.take_capacity_thresholds(
+            thresholds,
+            &self.ledger,
+            &self.events,
+        )
+    }
+
+    /// Workflow #513: `performance.monitor.sample_interval_ms` in effect (settable), read at each
+    /// performance tick; `None` when the configuration does not carry the key (a host started
+    /// without actingd's manifest), which keeps the monitor's own.
+    pub(super) fn performance_sample_interval(&self) -> RuntimeHostResult<Option<Duration>> {
+        lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?
+            .performance_sample_interval_ms()
+            .map(|interval| interval.map(Duration::from_millis))
+            .map_err(|failure| {
+                RuntimeHostError::fatal(
+                    failure.failure_code(),
+                    ConfigHostLocation::ReadRuntimeConfig,
+                    RuntimeErrorCode::RuntimeHalted,
+                )
+                .with_outcome_values(|outcome| failure.with_values(outcome))
+            })
+    }
+
     /// #422 LN-7c Q (`rd-1026/ln7c/final-query.md` §5): the frame cleaner's keys in effect, read at
     /// each of its rounds: `frame_retention_evidence_max_age_days` (settable; a pass takes it at
     /// its start), `ledger_observer.frame_query_steps_per_second` (settable; read after each
     /// statement) and `ledger_observer.frame_query_chunk_frames` (not settable); and
     /// `frame_retention_diagnostic_max_age_days` (settable, no default: a pass takes it at its
-    /// start, and without it removes no JSON object).
+    /// start, and without it removes no JSON object). Workflow #513: and the two dedup switches
+    /// (settable; a pass takes them at its start), each the one of `switches`, those the cleaner
+    /// holds, when the configuration does not carry its key (a host started without actingd's
+    /// manifest).
     pub(super) fn frame_cleaner_settings(
         &self,
+        switches: actingcommand_ledger::FrameRetentionSwitches,
     ) -> RuntimeHostResult<super::frame_retention::CleanerSettings> {
         let refused = |failure: actingcommand_runtime_config::ConfigFailure| {
             RuntimeHostError::fatal(
@@ -1022,7 +1087,12 @@ impl HostShared {
         };
         let config = lock(&self.runtime_config, ConfigHostLocation::ReadRuntimeConfig)?;
         let section = config.ledger_observer().map_err(refused)?;
+        let (dedup_error, dedup_lab) = config.frame_retention_dedup().map_err(refused)?;
         Ok(super::frame_retention::CleanerSettings {
+            switches: actingcommand_ledger::FrameRetentionSwitches {
+                dedup_error: dedup_error.unwrap_or(switches.dedup_error),
+                dedup_lab: dedup_lab.unwrap_or(switches.dedup_lab),
+            },
             evidence_max_age_days: config
                 .frame_retention_evidence_max_age_days()
                 .map_err(refused)?,
@@ -2547,6 +2617,32 @@ impl InstanceTemplates {
             .with_template_variants(&self.variants)
             .with_smoothed_retry(self.smoothed_retry)
     }
+}
+
+/// The backends `config` has in effect for `instance_id`; `None` when it does not name both. Workflow
+/// #513 hot slice 4 fix round 1: of the configuration in use (`backends_in_effect`) and of the one over
+/// a changed file (`instance_edit.rs`) alike.
+pub(super) fn backends_named(
+    config: &EffectiveConfig,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<Option<SwitchBackends>> {
+    let instance = identity_text(&instance_id, ConfigHostLocation::ReadRuntimeConfig)?;
+    let name = |member: &str| match config.value(&instance_key(&instance, member)) {
+        Some(FactScalar::String(name)) => Some(name.clone()),
+        _ => None,
+    };
+    let (Some(touch), Some(capture)) = (
+        name(actingcommand_runtime_config::TOUCH_BACKEND),
+        name(actingcommand_runtime_config::CAPTURE_BACKEND),
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(SwitchBackends {
+        touch: actingcommand_device::TouchBackendChoice::parse(&touch)
+            .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
+        capture: actingcommand_device::CaptureBackendChoice::parse(&capture)
+            .map_err(|_| value_type_invalid(ConfigHostLocation::ReadRuntimeConfig))?,
+    }))
 }
 
 /// The canonical text of an opaque identifier (an owner epoch, a request or instance id).

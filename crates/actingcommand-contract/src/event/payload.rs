@@ -2163,7 +2163,9 @@ pub enum RuntimeLifecyclePhase {
     /// observations of an emulator instance too, linked to its instance: `outcome` is
     /// `emulator_watch_state_changed` (info), `emulator_state_read_failed` (warning, once per
     /// failing streak), `emulator_autostart_queued` (info; the watch enqueued a restart) or
-    /// `emulator_watch_restart_exhausted` (warning); an emulator instance is its `alias`.
+    /// `emulator_watch_restart_exhausted` (warning); an emulator instance is its `alias`. Since
+    /// 0.12.197 what the adb gate the Runtime keeps did and refused too, each by its `adb_gate_*` code
+    /// (`contracts/runtime-config.md`, "What the Runtime records of the gate"), with system links.
     DeviceStateObserved {
         outcome: Outcome,
     },

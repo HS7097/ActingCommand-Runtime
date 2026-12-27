@@ -62,7 +62,7 @@
 //! Runtime never presses against a person who pauses the game. Two looks one after another must show a
 //! page outside the battle before the pause ends, since ending it early loses the battle: a look that
 //! shows anything else, and one that failed, starts the count again. The pauses then end as at their
-//! deadline, by the same step, claim and reconnect (`HostShared::lift_pauses_of_a_battle_left`).
+//! deadline, by the same step, claim and reconnect (`HostShared::end_pauses_early`).
 //!
 //! **Fault isolation.** A failure of a look is said once per code in the daemon's log and the next look
 //! comes an interval later; the deadline ends the pause whatever the looks do. One that poisons is
@@ -70,19 +70,41 @@
 //!
 //! Memory only: what the looks saw and the rounds left. After a restart the looks go on and press
 //! nothing (whether the battle was seen running is not known then), and the count starts again.
+//!
+//! Since 0.12.197:
+//!
+//! - A takeover nobody handed over is handed over at its deadline (`at_deadline.rs`), its holds replaced
+//!   by the same step ([`HostShared::begin_run_out`]). Where that came first, a `hand_over` still under
+//!   way finds that pause in the place of its hold and answers it as its own
+//!   ([`HostShared::run_out_begun_already`]).
+//! - An application the takeover only held beside the battle's is let go with it: once the battle's own
+//!   application has no pause any more, or a person's, the pause of every other one ends too
+//!   ([`HostShared::let_go_with_their_battles`]), its record `realtime_battle_let_go`. Which application
+//!   had the battle is its row of `host.realtime_holds`; without one (`realtime_hand_over_unwatched`)
+//!   the deadline ends them.
+//! - An agent's new takeover (a tool's hold with a deadline) takes the place of the pause
+//!   (`policy_dispatch.rs`, `pause_scheduling`): the looks end with it, and the pauses beside it stand,
+//!   until that takeover takes those applications too or their deadline comes, so that none of them
+//!   takes the agent's game from the front. One that cannot hold the device gives the place back
+//!   ([`HostShared::put_run_out_back`]): the pause it displaced comes back in the step that would have
+//!   lifted its hold, with its reason, its start and its deadline, and the battle's row where another
+//!   write dropped it meanwhile. The looks go on as after a restart: they press nothing, and count anew.
 
 use super::super::host_claims::{HostClaimWork, HostKey};
 use super::super::lease::HostClaim;
-use super::super::pause_expiry::{ExpiringPause, sweep_error};
+use super::super::pause_expiry::{EarlyEnd, ExpiringPause, sweep_error};
+use super::super::policy_dispatch::KeptPause;
 use super::super::scheduling_pause::PauseOrigin;
 use super::*;
 use crate::codes::HostLocation;
 use crate::time::RuntimeClockSample;
 use actingcommand_contract::{InstancePauseStage, LeasePriority, RealtimeRunOut};
+use actingcommand_runtime_config::RealtimeRunOutConfig;
 
 /// How many looks one after another must show a page outside the battle before its pause ends: never
-/// one frame alone, since ending it early loses the battle.
-const CLEAR_LOOKS: u32 = 2;
+/// one frame alone, since ending it early loses the battle. Since 0.12.197 also before a realtime
+/// takeover's hold ends at its deadline.
+pub(super) const CLEAR_LOOKS: u32 = 2;
 
 /// The reason of the pause under which a battle handed over runs out.
 fn running_out_reason() -> RuntimeHostResult<SchedulingPauseReason> {
@@ -121,7 +143,7 @@ fn running_out(table: &SchedulingPauseTable) -> Vec<ExpiringPause> {
 /// application of its device by one reason and one deadline. `realtime_hold_missing` when it does not
 /// hold `alias`; one of them whose own request still runs its stages refuses them all with the code a
 /// resume of it is refused with (`scheduling_pause_draining`, `scheduling_pause_releasing`).
-fn takeover_holds(
+pub(super) fn takeover_holds(
     table: &SchedulingPauseTable,
     alias: &str,
     device: &[String],
@@ -155,6 +177,14 @@ fn takeover_holds(
     Ok(held)
 }
 
+/// `realtime_hand_over_unwatched`: nothing looks at the battle of `alias`, whose pause ends at
+/// `due_unix_ms` and not before.
+fn unwatched_warning(alias: &str, due_unix_ms: u64) -> Outcome {
+    Outcome::new(RealtimeCode::HandOverUnwatched)
+        .alias(alias)
+        .due_at_unix_ms(due_unix_ms)
+}
+
 /// The pause that takes the place of a takeover's holds.
 struct RunOutPause {
     reason: SchedulingPauseReason,
@@ -181,6 +211,14 @@ fn replace_holds(
         table.set_expiry(member, pause.expires_at_unix_ms);
     }
     Ok(())
+}
+
+/// Since 0.12.197: the pause of one application under which a battle runs out, as a new takeover that took
+/// its place found it: the pause, and the row the looks go by where the battle is this application's
+/// own.
+pub(in crate::host) struct RunOutGivenWay {
+    kept: KeptPause,
+    row: Option<HoldRow>,
 }
 
 /// What one look at a battle that runs out saw.
@@ -280,8 +318,9 @@ impl Drop for LookInFlight<'_> {
 impl HostShared {
     /// `hand_over` of the realtime takeover of `alias` under `hold`, whose row is `row` (the module's
     /// description). Its holds are read before anything is looked at and again under the persist gate
-    /// that replaces them; a hold gone meanwhile (a person's pause, its deadline) replaces nothing, and
+    /// that replaces them; a hold gone meanwhile (a person's pause, a resume) replaces nothing, and
     /// after a press the request is then the resume's `realtime_unconfirmed` with that its `caused_by`.
+    /// Since 0.12.197 a hold its deadline replaced meanwhile is answered as replaced: it is.
     /// Once the holds were replaced the request is completed: a row or a terminal record that could not
     /// be written is a warning of it, said in the daemon's log too. Only a failure that stops the
     /// Runtime ends it then, Failed and without an answer: the reason of the application's pause says
@@ -314,42 +353,34 @@ impl HostShared {
         let mut unwatched = None;
         if !judgements.found_no_battle() {
             let pressed = judgements.pressed();
+            #[cfg(test)]
+            self.at_hand_over_moment_for_test(HandOverMoment::LeaseLetGo)?;
             let _persist = lock(&self.scheduling_pause_persist_gate, OPERATION)?;
-            match self.replace_takeover_holds((alias, hold), &device, config.run_out_within_ms) {
-                Ok(mut begun) => {
-                    // Seen running once, the battle's resume is never pressed again.
-                    let rounds_left = if ran {
-                        0
-                    } else {
-                        config.resume_rounds.saturating_sub(u32::from(pressed))
-                    };
-                    let watching = (config.look_interval_ms, rounds_left);
-                    match self.watch_running_battle(row, &begun, watching) {
-                        Ok(()) => {}
-                        Err(failure) if ends_request(&action, &failure) => {
-                            return Err(unanswered(failure));
-                        }
-                        // The holds are replaced all the same: the deadline ends that pause, and no
-                        // look does before it.
-                        Err(failure) => {
-                            begun.watched = false;
-                            let warning = Outcome::new(RealtimeCode::HandOverUnwatched)
-                                .alias(alias)
-                                .due_at_unix_ms(begun.expires_at_unix_ms)
-                                .caused_by(failure.error.outcome());
-                            self.fatal.report_warning(&warning);
-                            unwatched = Some(warning);
-                        }
-                    }
+            #[cfg(test)]
+            self.at_hand_over_moment_for_test(HandOverMoment::GateTaken)?;
+            match self.begin_run_out(row, &device, (pressed, ran), &config) {
+                Ok((begun, warning)) => {
                     run_out = Some(begun);
+                    unwatched = warning;
                 }
-                Err(failure) if !pressed || ends_request(&action, &failure) => return Err(failure),
+                Err(failure) if ends_request(&action, &failure) => return Err(failure),
                 Err(failure) => {
-                    judgements.unconfirm_last_press();
-                    fault = Some(match fault {
-                        Some(first) => followed_by(first, &failure),
-                        None => failure,
-                    });
+                    // The takeover's deadline came first and did all this request does.
+                    if let Some(begun) =
+                        self.run_out_begun_already(alias, &device, (pressed, ran))?
+                    {
+                        unwatched = (!begun.watched)
+                            .then(|| unwatched_warning(alias, begun.expires_at_unix_ms));
+                        run_out = Some(begun);
+                    } else if pressed {
+                        judgements.unconfirm_last_press();
+                        fault = Some(match fault {
+                            Some(first) => followed_by(first, &failure),
+                            None => failure,
+                        });
+                    } else {
+                        return Err(failure);
+                    }
                 }
             }
         }
@@ -379,8 +410,136 @@ impl HostShared {
         )
     }
 
+    /// The holds of the takeover `row` names on `device` replaced by the pause under which its battle runs
+    /// out, and that battle watched; `pressed` and `ran` say whether its resume was pressed and the battle
+    /// seen running already. Called under the persist gate: by a hand-over's request and, since
+    /// 0.12.197, at the takeover's deadline (`at_deadline.rs`). Answers the pause and, where the row the
+    /// looks go by could not be written, the warning that nothing looks at the battle, which the daemon's
+    /// log says too: the deadline ends that pause, and no look does before it. A refusal to replace the
+    /// holds leaves every one as it was; once they were replaced only a failure that stops the Runtime is
+    /// returned, Failed.
+    pub(super) fn begin_run_out(
+        &self,
+        row: &HoldRow,
+        device: &[String],
+        (pressed, ran): (bool, bool),
+        config: &RealtimeRunOutConfig,
+    ) -> Result<(RealtimeRunOut, Option<Outcome>), RequestFailure> {
+        let alias = row.instance_alias.as_str();
+        let mut begun =
+            self.replace_takeover_holds((alias, &row.hold), device, config.run_out_within_ms)?;
+        // Seen running once, the battle's resume is never pressed again.
+        let rounds_left = if ran {
+            0
+        } else {
+            config.resume_rounds.saturating_sub(u32::from(pressed))
+        };
+        match self.watch_running_battle(row, &begun, (config.look_interval_ms, rounds_left)) {
+            Ok(()) => Ok((begun, None)),
+            Err(failure) if ends_request(&RealtimeAction::HandOver, &failure) => {
+                Err(unanswered(failure))
+            }
+            Err(failure) => {
+                begun.watched = false;
+                let warning = unwatched_warning(alias, begun.expires_at_unix_ms)
+                    .caused_by(failure.error.outcome());
+                self.fatal.report_warning(&warning);
+                Ok((begun, Some(warning)))
+            }
+        }
+    }
+
+    /// Since 0.12.197: the pause under which the battle of `alias` runs out already, put in the place of
+    /// the takeover's holds by its deadline while a request to hand it over was under way; `None` where
+    /// `alias` has another pause or none. What that request pressed and saw counts for the looks too.
+    /// Called under the persist gate.
+    fn run_out_begun_already(
+        &self,
+        alias: &str,
+        device: &[String],
+        (pressed, ran): (bool, bool),
+    ) -> Result<Option<RealtimeRunOut>, RequestFailure> {
+        let reason = running_out_reason()?;
+        let (hold, instance_aliases) = {
+            let table = lock(&self.scheduling_pause, OPERATION)?;
+            let Some(hold) = hold_of(&seen_pause(&table, alias), &reason) else {
+                return Ok(None);
+            };
+            let held = takeover_holds(&table, alias, device, &hold)?;
+            (hold, held)
+        };
+        let watched = self.realtime_row(alias, &hold)?.is_some();
+        self.with_run_out_watch(alias, hold.due_unix_ms, |watch| {
+            if ran {
+                watch.rounds_left = 0;
+            } else if pressed {
+                watch.take_round();
+            }
+        })?;
+        Ok(Some(RealtimeRunOut {
+            pause_reason: hold.reason,
+            expires_at_unix_ms: hold.due_unix_ms,
+            instance_aliases,
+            watched,
+        }))
+    }
+
+    /// Since 0.12.197: what a new takeover of `alias` takes the place of: `kept`, its pause under which a
+    /// battle runs out until `due_unix_ms`. Called under the persist gate, before the change. Rows that
+    /// cannot be read give no row: no look reads them either, and the look says why.
+    pub(in crate::host) fn run_out_giving_way(
+        &self,
+        alias: &str,
+        due_unix_ms: u64,
+        kept: KeptPause,
+    ) -> Result<RunOutGivenWay, RequestFailure> {
+        let row = match self.realtime_row(alias, &running_out_until(due_unix_ms)?) {
+            Ok(row) => row,
+            Err(failure) if failure.poison_runtime => return Err(failure),
+            Err(_) => None,
+        };
+        Ok(RunOutGivenWay { kept, row })
+    }
+
+    /// Since 0.12.197: the new takeover of `alias` whose hold has `revision` could not hold the device:
+    /// `gave_way`, the pause it took the place of, takes its place again (the module's description).
+    /// `false` where that hold is gone already, ended by a person's pause or its deadline: nothing is
+    /// changed then. A row that cannot be written is the warning of every such row, said in the daemon's
+    /// log: the pause then ends at its deadline.
+    pub(in crate::host) fn put_run_out_back(
+        &self,
+        alias: &str,
+        revision: u64,
+        gave_way: &RunOutGivenWay,
+    ) -> RuntimeHostResult<bool> {
+        // A watch the sweep has not forgotten yet may have rounds left; the one it begins for the pause
+        // that comes back has none.
+        lock(&self.realtime_run_outs, OPERATION)?.remove(alias);
+        if !self.lift_failed_instance_pause(alias, revision, Some(&gave_way.kept))? {
+            return Ok(false);
+        }
+        let Some(row) = &gave_way.row else {
+            return Ok(true);
+        };
+        match self.write_realtime_holds(alias, &row.hold, Some(row.clone())) {
+            Ok(()) => Ok(true),
+            Err(failure) if ends_request(&RealtimeAction::HandOver, &failure) => {
+                Err(sweep_error(failure))
+            }
+            // The pause that came back ended meanwhile, and its battle's row counts for nothing.
+            Err(failure) if failure.error.code() == RealtimeCode::HoldMissing.as_str() => Ok(true),
+            Err(failure) => {
+                self.fatal.report_warning(
+                    &unwatched_warning(alias, row.hold.due_unix_ms)
+                        .caused_by(failure.error.outcome()),
+                );
+                Ok(true)
+            }
+        }
+    }
+
     /// The aliases of the applications of `alias`'s device, itself among them.
-    fn aliases_on_device_of(&self, alias: &str) -> Result<Vec<String>, RequestFailure> {
+    pub(super) fn aliases_on_device_of(&self, alias: &str) -> Result<Vec<String>, RequestFailure> {
         let instance_id = self.resolve_instance(alias)?.instance_id();
         Ok(self.device_aliases(instance_id)?)
     }
@@ -468,7 +627,11 @@ impl HostShared {
                 .any(|pause| pause.alias == *alias && pause.expires_at_unix_ms == watch.due_unix_ms)
         });
         // No battle runs out: the step reads not even the clock.
-        if held.is_empty() || all_held {
+        if held.is_empty() {
+            return Ok(());
+        }
+        self.let_go_with_their_battles(&held)?;
+        if all_held {
             return Ok(());
         }
         let now = self.runtime_clock_sample()?;
@@ -494,6 +657,46 @@ impl HostShared {
             }
         }
         Ok(())
+    }
+
+    /// Since 0.12.197: each pause of `held` that only stood beside a battle whose own application a person
+    /// let go or paused ends from the next tick on (the module's description). The battle's application
+    /// is the one its row of `host.realtime_holds` names under that same pause; it was let go when it has
+    /// no pause any more, or one without a deadline. One with a deadline keeps the others: the battle runs
+    /// out still, or an agent took the application over again.
+    fn let_go_with_their_battles(&self, held: &[ExpiringPause]) -> RuntimeHostResult<()> {
+        let rows = match self.realtime_hold_rows() {
+            Ok(rows) => rows,
+            Err(failure) if failure.poison_runtime => return Err(sweep_error(failure)),
+            // Rows that cannot be read say of no battle whose it is; the look at it says why.
+            Err(_) => return Ok(()),
+        };
+        let mut let_go = Vec::new();
+        for pause in held {
+            let hold = running_out_until(pause.expires_at_unix_ms)?;
+            let device = match self.aliases_on_device_of(&pause.alias) {
+                Ok(device) => device,
+                Err(failure) if failure.poison_runtime => return Err(sweep_error(failure)),
+                // An application no longer registered; its removal forgets its pause.
+                Err(_) => continue,
+            };
+            let battle = rows.iter().find(|row| {
+                row.hold == hold
+                    && row.instance_alias != pause.alias
+                    && device.contains(&row.instance_alias)
+            });
+            let Some(battle) = battle else {
+                continue;
+            };
+            let now_held = {
+                let table = lock(&self.scheduling_pause, HostLocation::QueueRealtimeLooks)?;
+                seen_pause(&table, &battle.instance_alias)
+            };
+            if !matches!(now_held, Some((_, Some(_)))) {
+                let_go.push(pause.clone());
+            }
+        }
+        self.end_pauses_early(&let_go, EarlyEnd::BattleLetGo)
     }
 
     /// One due look at the battle of `pause`: its claim queued once nothing holds or waits for the
@@ -764,7 +967,7 @@ impl HostShared {
                 pause.expires_at_unix_ms == due_unix_ms && device.contains(&pause.alias)
             })
             .collect::<Vec<_>>();
-        self.lift_pauses_of_a_battle_left(&ended)
+        self.end_pauses_early(&ended, EarlyEnd::BattleLeft)
     }
 
     /// A look that failed with `failure`: one that poisons is the payload's, contained at the worker's
@@ -825,7 +1028,7 @@ impl HostShared {
 }
 
 /// A claim of a look whose own request its contract check refuses: a failure of the Runtime.
-fn look_request_invalid() -> RuntimeHostError {
+pub(super) fn look_request_invalid() -> RuntimeHostError {
     RuntimeHostError::fatal(
         HostCode::HostKeyRequestInvalid,
         HostLocation::RunRealtimeLook,
@@ -833,9 +1036,55 @@ fn look_request_invalid() -> RuntimeHostError {
     )
 }
 
+/// Since 0.12.197, tests only: where a hand-over, its battle judged, runs the hook a test set.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HandOverMoment {
+    /// Its lease let go, before the persist gate is taken.
+    LeaseLetGo,
+    /// The persist gate taken, before the holds are read again.
+    GateTaken,
+    /// The look at a takeover's deadline judged its battle: its claim still holds the device, and
+    /// nothing follows from the look yet (`at_deadline.rs`).
+    LookedAtDeadline,
+}
+
+/// Since 0.12.197, tests only: a hook and the moment of a hand-over it runs at.
+#[cfg(test)]
+pub(in crate::host) type HandOverHook = (HandOverMoment, Box<dyn FnOnce() + Send>);
+
+#[cfg(test)]
+impl HostShared {
+    /// Runs, once, the hook a test set for `moment` of a hand-over.
+    pub(super) fn at_hand_over_moment_for_test(
+        &self,
+        moment: HandOverMoment,
+    ) -> RuntimeHostResult<()> {
+        let hook = lock(&self.hand_over_hook_for_test, OPERATION)?.take_if(|(at, _)| *at == moment);
+        if let Some((_, hook)) = hook {
+            hook();
+        }
+        Ok(())
+    }
+}
+
 /// Since 0.12.196, tests only.
 #[cfg(test)]
 impl RuntimeHost {
+    /// Since 0.12.197: `hook` run once, on the thread that gets there, when the next hand-over reaches
+    /// `moment` (a request's only with its battle on).
+    pub(crate) fn run_in_hand_over_for_test(
+        &self,
+        moment: HandOverMoment,
+        hook: Box<dyn FnOnce() + Send>,
+    ) -> RuntimeHostResult<()> {
+        *lock(
+            &self.shared_ref(OPERATION)?.hand_over_hook_for_test,
+            OPERATION,
+        )? = Some((moment, hook));
+        Ok(())
+    }
+
     /// What the looks at the battle of `alias` that runs out know: the rounds left, the looks one after
     /// another that showed a page outside it, and whether one is queued or runs; `None` when no battle
     /// of it runs out.

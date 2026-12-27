@@ -21,7 +21,8 @@ use actingcommand_contract::{
     CaptureBackendName, CaptureExtent, CaptureGeometryObservation, DIRECT_TASK_RUN_CLAIM_WAIT_MS,
     DesignatedEffectTally, InstanceRunReset, SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS,
     SchedulingDrainSummary, TaskGeometryConclusion, TaskGeometryFailure, TaskGeometryFrame,
-    TaskGeometryObservation, TaskGeometryPhase, TaskGeometryRecheckTrigger, TaskRunIdentity,
+    TaskGeometryObservation, TaskGeometryPhase, TaskGeometryRecheckTrigger,
+    TaskGeometryUnknownReason, TaskRunIdentity,
 };
 use actingcommand_execution_kernel::{
     CaptureGeometrySessionRef, ContainedTaskGuardEvaluation, DesignatedEffectCap,
@@ -46,6 +47,14 @@ const PREVIOUS_EPOCH_SETTLEMENT_OPERATION: HostLocation =
 /// #411 A65 (R3): the runtime fact (Runtime scope, an integer) that names the start event
 /// sequence of the start that last completed the previous-epoch settlement of direct runs.
 pub(super) const CONTAINED_SETTLEMENT_FACT_KEY: &str = "host.contained_settlement";
+
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook around the next cancel's read of the end of its run's lease
+    /// on this thread (`cancel_contained_task`).
+    pub(crate) static AROUND_CANCEL_LEASE_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// #405 N-2 (0.12.25): the start anchors a start's settlement reads and records: `previous`, the
 /// start `host.contained_settlement` named before this start (the last start that completed its
@@ -2996,7 +3005,17 @@ fn recognition_failure_code(error: &actingcommand_page_detector::PageDetectorErr
     }
 }
 
-fn task_geometry_error(code: impl Into<Code>) -> RuntimeHostError {
+/// A failure of the run's task geometry that no lost device link explains
+/// ([`RuntimeHostError::into_display_failure`]): the device delivered its frame, and the frame, its
+/// display's declaration or the run's own account of them is at fault.
+pub(super) fn task_geometry_error(code: impl Into<Code>) -> RuntimeHostError {
+    unread_geometry_error(code).into_display_failure()
+}
+
+/// Since 0.12.197: a read of the device's own geometry that failed, or that found the producer of
+/// the frame gone. The device may have left between the frame and the read, so this is a failure
+/// of the device, as a failed capture is.
+fn unread_geometry_error(code: impl Into<Code>) -> RuntimeHostError {
     RuntimeHostError::request(
         code,
         HostLocation::ObserveTaskGeometry,
@@ -3027,17 +3046,27 @@ fn display_change(
     }
 }
 
-fn task_geometry_conclusion_error(conclusion: TaskGeometryConclusion) -> RuntimeHostError {
-    task_geometry_error(match conclusion {
+pub(super) fn task_geometry_conclusion_error(
+    conclusion: TaskGeometryConclusion,
+) -> RuntimeHostError {
+    match conclusion {
         TaskGeometryConclusion::AspectMismatch { .. } => {
-            HostCode::ContainedTaskGeometryFrameDisplayMismatch
+            task_geometry_error(HostCode::ContainedTaskGeometryFrameDisplayMismatch)
         }
-        TaskGeometryConclusion::Unknown { .. } => HostCode::ContainedTaskGeometryUnknown,
-        TaskGeometryConclusion::Unavailable => HostCode::ContainedTaskGeometryUnavailable,
+        // The stream or the process that made the frame was gone when its display was read.
+        TaskGeometryConclusion::Unknown {
+            reason: TaskGeometryUnknownReason::ProducerUnavailable,
+        } => unread_geometry_error(HostCode::ContainedTaskGeometryUnknown),
+        TaskGeometryConclusion::Unknown { .. } => {
+            task_geometry_error(HostCode::ContainedTaskGeometryUnknown)
+        }
+        TaskGeometryConclusion::Unavailable => {
+            unread_geometry_error(HostCode::ContainedTaskGeometryUnavailable)
+        }
         TaskGeometryConclusion::Pass | TaskGeometryConclusion::FixtureNotApplicable => {
-            HostCode::ContainedTaskGeometryProducerBindingMismatch
+            task_geometry_error(HostCode::ContainedTaskGeometryProducerBindingMismatch)
         }
-    })
+    }
 }
 
 /// ISO-2 (#419 R1, ISO-M rows A03, E07): a geometry read or check of the run's own capture
@@ -3045,14 +3074,18 @@ fn task_geometry_conclusion_error(conclusion: TaskGeometryConclusion) -> Runtime
 /// run's capture and the read) fails only the run, as a task-geometry failure:
 /// `contained_task_geometry_unavailable`, caused by the read's failure. An unconfirmed close
 /// (its fence is the instance's) and a `Global` failure keep their fatality.
-fn geometry_read_failure(error: RuntimeHostError, instance_id: InstanceId) -> RuntimeHostError {
+pub(super) fn geometry_read_failure(
+    error: RuntimeHostError,
+    instance_id: InstanceId,
+) -> RuntimeHostError {
     if !error.is_fatal()
         || error.lifecycle.resource_quiescence == Some(ResourceQuiescence::Unconfirmed)
         || error.scope_at(Some(instance_id)) == crate::FailureScope::Global
     {
         return error;
     }
-    task_geometry_error(HostCode::ContainedTaskGeometryUnavailable).with_caused_by(error.outcome())
+    unread_geometry_error(HostCode::ContainedTaskGeometryUnavailable)
+        .with_caused_by(error.outcome())
 }
 
 /// Workflow #479 IOS-ENTRY (0.12.119): whether `error` is the frame gate's refusal of a frame of
@@ -3137,7 +3170,8 @@ pub(super) fn task_geometry_request_failure(
 /// send (`DisplayMap::send_input`), as the request's failure; nothing was sent.
 /// `display_map_unresolved` with its `display_problem`, `stage` and the frame's and the base's
 /// sizes; `display_map_stale` at `display_input_map`; a point outside the device frame or its box,
-/// `contained_task_input_out_of_bounds`.
+/// `contained_task_input_out_of_bounds`. None is a failure of the device
+/// ([`RuntimeHostError::into_display_failure`]).
 pub(super) fn input_send_failure(
     error: actingcommand_display_adapter::InputSendError,
 ) -> RequestFailure {
@@ -3169,7 +3203,7 @@ pub(super) fn input_send_failure(
             RuntimeErrorCode::BackendOperationFailed,
         ),
     };
-    task_geometry_request_failure(refused, None)
+    task_geometry_request_failure(refused.into_display_failure(), None)
 }
 
 impl RuntimeContainedTask<'_> {
@@ -10549,26 +10583,22 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 ))
             })?;
-            let lease_events = self
-                .ledger
-                .query(EventQuery {
+            // Only the lease's end is read, not every record of a long run's lease, which could take
+            // more than one read's budget each time it is asked.
+            let lease_terminals = {
+                #[cfg(test)]
+                let _around = super::around_read_for_test(&AROUND_CANCEL_LEASE_READ);
+                self.ledger.query(EventQuery {
                     lease_id: Some(lease_id),
+                    event_types: vec![EventType::LeaseReleased, EventType::LeaseExpired],
                     ..EventQuery::default()
                 })
-                .map_err(|_| {
-                    RequestFailure::poison_without_terminal(ledger_error(
-                        HostLocation::QueryContainedTaskLeaseTerminal,
-                    ))
-                })?;
-            let lease_terminals = lease_events
-                .iter()
-                .filter(|event| {
-                    matches!(
-                        event.event_type(),
-                        EventType::LeaseReleased | EventType::LeaseExpired
-                    )
-                })
-                .collect::<Vec<_>>();
+            }
+            // Incident 12-27: as the read above, one the writer did not answer in time fails only
+            // this request.
+            .map_err(|error| {
+                ledger_read_failure(&error, HostLocation::QueryContainedTaskLeaseTerminal)
+            })?;
             if lease_terminals.len() > 1 {
                 return Err(RequestFailure::poison_without_terminal(
                     RuntimeHostError::fatal(
@@ -12501,11 +12531,13 @@ impl HostShared {
         // a success its `Finalizing` did not announce is such a breach. A failure that poisons
         // stays.
         runtime.settle_breach(&mut execution);
-        // Workflow #398 RD-2 (model-398 v1.1 §4.4): a device failure met while the instance's
-        // handset is no longer `device` ends the run with `device_link_lost`, the device failure
-        // its `caused_by` link; the run sends nothing more to the device. The lost link explains
-        // the failure, so a device failure the device layer called fatal no longer poisons the
-        // Runtime (only this handset's run ends); a select record's poison below still joins.
+        // Workflow #398 RD-2 (model-398 v1.1 §4.4): a device failure met while the watch sees the
+        // instance's handset at another state than `device` ends the run with `device_link_lost`,
+        // the device failure its `caused_by` link; the run sends nothing more to the device. Since
+        // 0.12.197 a failure of the run's display map or task geometry, and any failure while the
+        // link is `unwatched`, keeps its own code. The lost link explains the failure, so a device
+        // failure the device layer called fatal no longer poisons the Runtime (only this handset's
+        // run ends); a select record's poison below still joins.
         // RUN-SCOPE: a breach of the run is no device failure and keeps its code.
         if let Err(
             ContainedTaskRunError::Boundary(failure)

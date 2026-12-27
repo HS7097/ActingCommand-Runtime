@@ -177,7 +177,8 @@ fn r4_t4_changing_one_key_leaves_every_other_key_s_value_and_source_as_it_was() 
 // Workflow #526 A1 each instance's `idle.return_home_min_gap_ms`, the tenth; Workflow #526 standby
 // each instance's `idle.standby_package`, the eleventh; Workflow #526 rest here each instance's
 // `idle.rest_device_here`, the twelfth) and
-// the eight advanced ones (#402 HS-1 adds each instance's two backends to the six); every other
+// the eight advanced ones (#402 HS-1 adds each instance's two backends to the six), and since 0.12.197
+// the developer's, which are the adb gate's and nobody else's; every other
 // key of the shipped configuration, a key the key table does not have and a malformed name are
 // hidden. The table holds exactly these rows, each a row of the key table, at most eight of them
 // advanced.
@@ -206,6 +207,9 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         ("host.process_io_priority".to_owned(), UiTier::Advanced),
         ("lab_module_authoring".to_owned(), UiTier::Advanced),
         ("lab_module_debugging".to_owned(), UiTier::Advanced),
+        ("adb_gate.server_port".to_owned(), UiTier::Developer),
+        ("adb_gate.mode".to_owned(), UiTier::Developer),
+        ("adb_gate.allow".to_owned(), UiTier::Developer),
     ];
     for instance in [INSTANCE_A, INSTANCE_B] {
         for member in [
@@ -227,6 +231,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
     }
     assert_eq!(UiTier::Daily.as_str(), "daily");
     assert_eq!(UiTier::Advanced.as_str(), "advanced");
+    assert_eq!(UiTier::Developer.as_str(), "developer");
     assert_eq!(UiTier::Hidden.as_str(), "hidden");
 
     let unlisted = [
@@ -255,7 +260,7 @@ fn r4_t5_ui_tier_key_by_key_and_an_unlisted_key_is_hidden() {
         }
     }
 
-    assert_eq!(UI_TIERS.len(), 20);
+    assert_eq!(UI_TIERS.len(), 23);
     for (name, _) in UI_TIERS {
         assert!(
             rows().any(|row| row.name == *name),

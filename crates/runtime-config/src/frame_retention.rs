@@ -18,6 +18,11 @@
 //! cleaner takes the value in effect at each pass start. Interface anchor `actingd-config` revision
 //! 50: a Runtime before it refuses a file that names the key; a file that does not keeps its
 //! revision.
+//!
+//! Workflow #513 (since 0.12.197): the frame classes' two dedup switches (`actingd-config` revision
+//! 4) are settable too, and the cleaner takes them at each pass start as it takes the two ages. The
+//! start-up assembly still parses them and holds their defaults, so their rows stay in
+//! `existing.rs`.
 
 use crate::codes::ConfigValueProblem;
 use crate::effective::ConfigFailure;
@@ -29,6 +34,12 @@ pub const EVIDENCE_MAX_AGE_DAYS: &str = "frame_retention_evidence_max_age_days";
 
 /// `frame_retention_diagnostic_max_age_days`: no default, `1..=3650`, settable.
 pub const DIAGNOSTIC_MAX_AGE_DAYS: &str = "frame_retention_diagnostic_max_age_days";
+
+/// `frame_retention_dedup_error`: whether each error window drops its interior near-duplicates.
+pub const DEDUP_ERROR: &str = "frame_retention_dedup_error";
+
+/// `frame_retention_dedup_lab`: whether Lab output drops its interior near-duplicates.
+pub const DEDUP_LAB: &str = "frame_retention_dedup_lab";
 
 /// A day at the least, ten years at the most.
 const EVIDENCE_MAX_AGE_DAYS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 3_650 };
@@ -72,6 +83,22 @@ pub(crate) fn evidence_max_age_days(
         }),
         _ => Err(ConfigFailure::invalid_value(
             EVIDENCE_MAX_AGE_DAYS,
+            ConfigValueProblem::WrongType,
+        )),
+    }
+}
+
+/// Workflow #513: the dedup switch `key` ([`DEDUP_ERROR`] or [`DEDUP_LAB`]) in effect; `None` when
+/// the configuration does not carry it (a host started without actingd's manifest).
+pub(crate) fn dedup(
+    key: &str,
+    value: &dyn Fn(&str) -> Option<FactScalar>,
+) -> Result<Option<bool>, ConfigFailure> {
+    match value(key) {
+        None => Ok(None),
+        Some(FactScalar::Boolean(on)) => Ok(Some(on)),
+        Some(_) => Err(ConfigFailure::invalid_value(
+            key,
             ConfigValueProblem::WrongType,
         )),
     }

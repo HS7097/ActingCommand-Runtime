@@ -1324,7 +1324,9 @@ data files beside its package directories, one directory per game below the conf
   and recognition targets the entry names; `sets` 1 to 8 sets `{id, battle_pages, paused_pages,
   pause, resume, confirm_within_ms, max_presses, repress_after_ms, resume_lead_ms,
   operable_while_paused}`, `id` and every page of the form of a page id, 1 to 8 pages per list,
-  no page in two parts within a server. `pause` and `resume` are a navigation edge's single click,
+  no page in two parts within a server. List every page a battle can show, its sub-pages too: a
+  page of the package that is in no set counts as outside the battle, so a takeover handed back on
+  one releases the application at once and the battle is lost. `pause` and `resume` are a navigation edge's single click,
   `{"kind": "target", "target_id"}`, `{"kind": "offset", "target_id", "offset": {x, y, width,
   height}}` or `{"kind": "rect", x, y, width, height}` (never `point`), a box within the package's
   base. A click that follows a target takes the box the Runtime's judgement presses, by the one

@@ -32,6 +32,7 @@ use std::path::PathBuf;
 mod gate_378_kept_entry;
 mod gate_411_e3;
 mod gate_503_fr1;
+mod gate_513_hot2;
 mod gate_diag_evict;
 mod gate_h5g13;
 mod gate_h5g14;
@@ -49,6 +50,10 @@ const SETTLE_MS: u64 = 60_000;
 const WINDOW_MS: u64 = 30_000;
 /// The settings of the tests' passes: the keys' defaults.
 const SETTINGS: CleanerSettings = CleanerSettings {
+    switches: FrameRetentionSwitches {
+        dedup_error: true,
+        dedup_lab: false,
+    },
     evidence_max_age_days: 15,
     steps_per_second: 500_000,
     chunk_frames: 256,
@@ -75,6 +80,8 @@ struct Fake {
     steps: u64,
     /// The frames each statement L asked about, with the time it was asked at.
     asked_live: Vec<(u64, Vec<ArtifactId>)>,
+    /// Workflow #513: the dedup switches each statement L was asked with, one a statement.
+    asked_switches: Vec<FrameRetentionSwitches>,
     asked_kept: Vec<Vec<ArtifactId>>,
     /// Statement W answers `Incomplete`, or `Stopped`.
     incomplete: bool,
@@ -226,6 +233,7 @@ impl FrameAnswers for Fake {
     ) -> RuntimeHostResult<FrameQueryOutcome<Vec<LiveFrameAnswer>>> {
         self.asked_live
             .push((settings.now_unix_ms, frames.to_vec()));
+        self.asked_switches.push(settings.switches);
         let answers = frames
             .iter()
             .filter_map(|id| self.frames.get(id))

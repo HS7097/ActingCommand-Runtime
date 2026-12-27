@@ -3,8 +3,9 @@
 //! Workflow #513 B1-1a (the coordinator's shape for changing instances while the Runtime runs):
 //! `ApplyInstanceChange`, its dry run. Workflow #513 B1-1b: its apply, of one instance added
 //! (`instance_add.rs`). Workflow #513 B1-3a: and of one instance removed (`instance_remove.rs`);
-//! a dry run of a removal answers it as of any change, but a removal of a handset, of a member of
-//! a device group, or of an instance the Runtime does not hold is `unsupported_change` naming it
+//! a dry run of a removal answers it as of any change, but a removal of an emulator in
+//! a device group, of a handset bound to no device or (since 0.12.197) one whose id is the device key
+//! of others, or of an instance the Runtime does not hold is `unsupported_change` naming it
 //! (`HostShared::removal_refusal`), in a dry run and an apply alike, so it takes the restart path.
 //! A dry run is not refused because the instance is not quiet: only an apply judges that. Workflow
 //! #501 E1: a file that differs in the section `external_runners` alone is a change too, of no
@@ -181,8 +182,9 @@ pub struct InstanceChangeRefusal {
     keys: Vec<String>,
     aliases: Vec<String>,
     generation: Option<u64>,
-    // Boxed, so the refusal stays below clippy's `result_large_err` size.
-    hold_reason: Option<Box<SchedulingPauseReason>>,
+    // Boxed, so the refusal stays below clippy's `result_large_err` size. Since 0.12.197 with the
+    // hold's deadline, where the refusal names it.
+    hold_reason: Option<Box<(SchedulingPauseReason, Option<u64>)>>,
     cause: Option<Outcome>,
 }
 
@@ -258,7 +260,17 @@ impl InstanceChangeRefusal {
     /// Workflow #513 B1-4 fix round 1: the refusal of a change the instance's realtime takeover
     /// stands in the way of, naming the reason of its hold (`instance_not_quiet`).
     pub(super) fn held_by(mut self, hold_reason: SchedulingPauseReason) -> Self {
-        self.hold_reason = Some(Box::new(hold_reason));
+        self.hold_reason = Some(Box::new((hold_reason, None)));
+        self
+    }
+
+    /// Since 0.12.197: [`Self::held_by`] with the hold's deadline (`due_at_unix_ms`).
+    pub(super) fn held_until(
+        mut self,
+        hold_reason: SchedulingPauseReason,
+        due_unix_ms: u64,
+    ) -> Self {
+        self.hold_reason = Some(Box::new((hold_reason, Some(due_unix_ms))));
         self
     }
 
@@ -299,8 +311,11 @@ impl InstanceChangeRefusal {
                 Some(generation) => outcome.generation(generation),
                 None => outcome,
             };
-            let outcome = match &hold_reason {
-                Some(hold_reason) => outcome.hold_reason(hold_reason.as_str()),
+            let outcome = match hold_reason.as_deref() {
+                Some((hold_reason, Some(due_unix_ms))) => outcome
+                    .hold_reason(hold_reason.as_str())
+                    .due_at_unix_ms(*due_unix_ms),
+                Some((hold_reason, None)) => outcome.hold_reason(hold_reason.as_str()),
                 None => outcome,
             };
             if aliases.is_empty() {

@@ -131,6 +131,10 @@ mod gate_realtime_s5;
 // (`resume_first_m1_the_four_presses_take_resume_first_and_run_ms`).
 #[cfg(test)]
 mod gate_realtime_resume_first;
+// Test-only: since 0.12.197, `ac_handback` answers what a battle still on runs out under, and the ways
+// on after a hand-over that failed (`hand_back_m1_ac_handback_answers_what_runs_out_and_the_ways_on`).
+#[cfg(test)]
+mod gate_realtime_hand_back;
 // Test-only: Workflow #503 LIST-A3, the offline list check's row is offered as
 // `ac_package_list_check`, served by a `serve` child
 // (`list_a3_the_list_check_is_offered_as_ac_package_list_check`).
@@ -140,6 +144,10 @@ mod gate_503_list_a3;
 // written to a file, even past the budget.
 #[cfg(test)]
 mod gate_pool_view;
+// Test-only: since 0.12.197, the answer of `frames`: every frame, its ledger records counted, and the
+// most frames written whole.
+#[cfg(test)]
+mod gate_frames_answer;
 // Test-only: the offline trial of an unknown screen is offered as `ac_unknown_screen_probe`, served by
 // a `serve` child, and the texts it read are never written to a file.
 #[cfg(test)]

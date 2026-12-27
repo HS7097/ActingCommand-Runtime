@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Since 0.12.196 (contracts/runtime-config.md, "The adb gate"): when a gate is started and when it is
-// left alone, on gates of the test's own, and what an installation's gate is started with, from a
-// temporary install root. No pipe is opened and nothing is started.
+// left alone, on gates of the test's own, whose gate is told anything, and what an installation's gate is
+// started with, from a temporary install root. No pipe is opened and nothing is started.
 
 use crate::codes::{AdbGateCode, AdbGateTrouble};
-use crate::keep::{Gates, Kept, keep_with, look};
+use crate::keep::{Gates, Kept, RulesFor, ask_own, keep_with, look};
 use crate::pipe::Unanswered;
 use crate::start::GateStart;
-use crate::words::{Closed, Mode, Place, Status, Trouble};
+use crate::words::{Answer, Ask, Closed, Place, Status, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use actingcommand_contract::outcome::{FileState, Outcome};
+use actingcommand_runtime_config::adb_gate::{AllowedProgram, Mode, Rules};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
@@ -34,6 +35,22 @@ fn wanted() -> GateStart {
     }
 }
 
+/// The rules every gate here is started with.
+fn rules() -> Rules {
+    Rules {
+        mode: Mode::Observe,
+        allow: vec![AllowedProgram {
+            program: PathBuf::from(r"C:\neutral apps\speaker.exe"),
+            sha256: "12".repeat(32),
+        }],
+    }
+}
+
+/// [`keep_with`] while a Runtime runs, which tells the gate that stands its rules itself.
+fn kept(gates: &dyn Gates) -> Kept {
+    keep_with(gates, SERVER_PORT, &rules(), RulesFor::AStart)
+}
+
 /// What a gate started with `start` answers as the process `process_id`.
 fn status(start: &GateStart, process_id: u32) -> Status {
     Status {
@@ -44,9 +61,12 @@ fn status(start: &GateStart, process_id: u32) -> Status {
         server_port: start.server_port,
         protected_adb: start.protected_adb.clone(),
         protected_sha256: start.protected_sha256.clone(),
+        began_ms: 1,
         mode: Mode::Enforce,
+        allow: Vec::new(),
         stand: Place::Held { process_id },
         server: Place::Held { process_id: 25 },
+        server_started: true,
         closed: Closed::default(),
     }
 }
@@ -58,6 +78,9 @@ struct FakeGates {
     /// What answers once one was started, or the number the system refuses the start with.
     then: Result<Result<Status, Unanswered>, i32>,
     starts: Cell<u32>,
+    /// The rules the gate that stands was told, and whether it answers then.
+    told: RefCell<Vec<Rules>>,
+    deaf: bool,
 }
 
 impl FakeGates {
@@ -67,6 +90,8 @@ impl FakeGates {
             wanted: Ok(wanted()),
             then: Ok(Ok(status(&wanted(), STARTED))),
             starts: Cell::new(0),
+            told: RefCell::default(),
+            deaf: false,
         }
     }
 }
@@ -82,8 +107,21 @@ impl Gates for FakeGates {
         self.wanted.clone()
     }
 
-    fn start(&self, gate: &GateStart) -> io::Result<u32> {
+    fn tell(&self, rules: &Rules) -> Result<Status, Unanswered> {
+        self.told.borrow_mut().push(rules.clone());
+        if self.deaf {
+            return Err(Unanswered::Silent);
+        }
+        self.there.clone().map(|status| Status {
+            mode: rules.mode,
+            allow: rules.allow.clone(),
+            ..status
+        })
+    }
+
+    fn start(&self, gate: &GateStart, with: &Rules) -> io::Result<u32> {
         assert_eq!(*gate, wanted());
+        assert_eq!(*with, rules());
         self.starts.set(self.starts.get() + 1);
         match self.then {
             Ok(_) => Ok(STARTED),
@@ -128,8 +166,12 @@ impl Gates for Untouched {
         panic!("the installed files were read");
     }
 
-    fn start(&self, _gate: &GateStart) -> io::Result<u32> {
+    fn start(&self, _gate: &GateStart, _rules: &Rules) -> io::Result<u32> {
         panic!("a gate was started");
+    }
+
+    fn tell(&self, _rules: &Rules) -> Result<Status, Unanswered> {
+        panic!("a gate was told something");
     }
 
     fn status_once(&self, _gate: &GateStart) -> Result<Status, Unanswered> {
@@ -141,7 +183,7 @@ impl Gates for Untouched {
 #[test]
 fn on_adbs_own_port_there_is_no_gate_and_nothing_is_touched() {
     for kept in [
-        keep_with(&Untouched, 5037),
+        keep_with(&Untouched, 5037, &rules(), RulesFor::WhoeverStands),
         look(PathBuf::from(r"C:\neutral"), 5037),
     ] {
         assert!(kept.status.is_none() && kept.said.is_empty(), "{kept:?}");
@@ -187,8 +229,9 @@ fn a_gate_is_started_where_none_answers_or_the_one_there_is_outdated() {
         ),
     ] {
         let gates = FakeGates::new(there);
-        let kept = keep_with(&gates, SERVER_PORT);
+        let kept = kept(&gates);
         assert_eq!(gates.starts.get(), starts, "{:?}", gates.there);
+        assert!(gates.told.borrow().is_empty(), "{:?}", gates.there);
         assert_eq!(said(&kept), expected, "{:?}", gates.there);
         let stands = kept.status.map(|status| status.process_id);
         let expected = match (starts, &gates.there) {
@@ -213,29 +256,32 @@ fn what_keeps_the_gate_from_standing_is_said() {
 
     let mut gates = FakeGates::new(Ok(earlier()));
     gates.wanted = Err(unready);
-    let kept = keep_with(&gates, SERVER_PORT);
+    let unlisted = kept(&gates);
     assert_eq!(gates.starts.get(), 0);
-    assert_eq!(said(&kept), [trouble(AdbGateTrouble::GateUnready)]);
-    assert_eq!(kept.said[0].value("state"), Some(&json!("sha256_mismatch")));
-    assert_eq!(kept.status, Some(earlier()));
+    assert_eq!(said(&unlisted), [trouble(AdbGateTrouble::GateUnready)]);
+    assert_eq!(
+        unlisted.said[0].value("state"),
+        Some(&json!("sha256_mismatch"))
+    );
+    assert_eq!(unlisted.status, Some(earlier()));
 
     let mut gates = FakeGates::new(Err(Unanswered::Nobody));
     gates.then = Err(5);
-    let kept = keep_with(&gates, SERVER_PORT);
-    assert_eq!(said(&kept), [trouble(AdbGateTrouble::StartRefused)]);
-    assert_eq!(kept.said[0].value("os_error"), Some(&json!(5)));
+    let refused = kept(&gates);
+    assert_eq!(said(&refused), [trouble(AdbGateTrouble::StartRefused)]);
+    assert_eq!(refused.said[0].value("os_error"), Some(&json!(5)));
 
     let mut gates = FakeGates::new(Err(Unanswered::Nobody));
     gates.then = Ok(Err(Unanswered::Nobody));
-    let kept = keep_with(&gates, SERVER_PORT);
-    assert_eq!(said(&kept), [trouble(AdbGateTrouble::Silent)]);
-    assert!(kept.status.is_none());
+    let silent = kept(&gates);
+    assert_eq!(said(&silent), [trouble(AdbGateTrouble::Silent)]);
+    assert!(silent.status.is_none());
 
     let mut gates = FakeGates::new(Ok(earlier()));
     gates.then = Ok(Ok(earlier()));
-    let kept = keep_with(&gates, SERVER_PORT);
-    assert_eq!(said(&kept), [trouble(AdbGateTrouble::NotReplaced)]);
-    assert_eq!(kept.status, Some(earlier()));
+    let stays = kept(&gates);
+    assert_eq!(said(&stays), [trouble(AdbGateTrouble::NotReplaced)]);
+    assert_eq!(stays.status, Some(earlier()));
 
     let mut troubled = status(&wanted(), EARLIER);
     troubled.stand = Place::Trouble(
@@ -244,9 +290,9 @@ fn what_keeps_the_gate_from_standing_is_said() {
             .with_program(Path::new(r"C:\neutral\other.exe")),
     );
     troubled.server = Place::Trouble(Trouble::of(AdbGateTrouble::ServerNotStarted));
-    let kept = keep_with(&FakeGates::new(Ok(troubled)), SERVER_PORT);
+    let troubled = kept(&FakeGates::new(Ok(troubled)));
     assert_eq!(
-        said(&kept),
+        said(&troubled),
         [
             trouble(AdbGateTrouble::PortOtherProgram),
             (
@@ -255,16 +301,130 @@ fn what_keeps_the_gate_from_standing_is_said() {
             ),
         ]
     );
-    assert_eq!(kept.said[0].value("pid"), Some(&json!(7)));
+    assert_eq!(troubled.said[0].value("pid"), Some(&json!(7)));
     assert_eq!(
-        kept.said[0].value("program"),
+        troubled.said[0].value("program"),
         Some(&json!(r"C:\neutral\other.exe"))
     );
 
     // Two starters at once: the gate that answers is the other one's, and nothing is said of a start.
     let mut gates = FakeGates::new(Err(Unanswered::Nobody));
     gates.then = Ok(Ok(status(&wanted(), 13)));
-    assert!(keep_with(&gates, SERVER_PORT).said.is_empty());
+    assert!(kept(&gates).said.is_empty());
+}
+
+// While no Runtime runs the gate that stands judges by the configuration file: it is told the file's
+// rules where it goes by others, once, and is left alone where it goes by them already; one that does
+// not take them is said, and stands on. Whatever the rules, they make no gate an outdated one. A gate
+// that is started is given them as its options, and another installation's is told nothing.
+#[test]
+fn while_no_runtime_runs_the_gate_that_stands_is_told_the_files_rules() {
+    let by_the_file =
+        |gates: &FakeGates| keep_with(gates, SERVER_PORT, &rules(), RulesFor::WhoeverStands);
+    let gates = FakeGates::new(Ok(status(&wanted(), EARLIER)));
+    let told = by_the_file(&gates);
+    assert_eq!(told.status.map(|status| status.rules()), Some(rules()));
+    assert!(told.said.is_empty());
+    assert_eq!(*gates.told.borrow(), [rules()]);
+    assert_eq!(gates.starts.get(), 0);
+
+    let mut goes_by_them = status(&wanted(), EARLIER);
+    goes_by_them.mode = rules().mode;
+    goes_by_them.allow = rules().allow;
+    let gates = FakeGates::new(Ok(goes_by_them.clone()));
+    assert_eq!(by_the_file(&gates).status, Some(goes_by_them));
+    assert!(gates.told.borrow().is_empty());
+
+    let mut deaf = FakeGates::new(Ok(status(&wanted(), EARLIER)));
+    deaf.deaf = true;
+    let stands = by_the_file(&deaf);
+    assert_eq!(said(&stands), [trouble(AdbGateTrouble::Silent)]);
+    assert_eq!(stands.status, Some(status(&wanted(), EARLIER)));
+
+    let mut another = wanted();
+    another.program = PathBuf::from(r"C:\another\tools\gate.exe");
+    let gates = FakeGates::new(Ok(status(&another, EARLIER)));
+    assert_eq!(
+        said(&by_the_file(&gates)),
+        [trouble(AdbGateTrouble::OtherInstallation)]
+    );
+    assert!(gates.told.borrow().is_empty());
+
+    let arguments = wanted().arguments(&rules());
+    let from_the_mode = &arguments[arguments.len() - 4..];
+    let listed = format!(r"{}=C:\neutral apps\speaker.exe", "12".repeat(32));
+    assert_eq!(
+        from_the_mode,
+        ["--mode", "observe", "--allow", listed.as_str()]
+    );
+}
+
+/// The answer to `ask`, for the gate started from `own`, of a gate that answers `there` when it is asked
+/// which one it is and that it is busy to all else, and what that gate heard.
+fn asked(
+    own: &Path,
+    ask: Ask,
+    there: Result<Answer, Unanswered>,
+) -> (Result<Answer, Trouble>, Vec<Ask>) {
+    let mut heard = Vec::new();
+    let answered = ask_own(own, ask, |ask| {
+        heard.push(ask.clone());
+        if ask == Ask::Status {
+            there.clone()
+        } else {
+            Ok(Answer::Busy)
+        }
+    });
+    (answered, heard)
+}
+
+// What the Runtime's host asks and tells goes to the gate of its own installation alone. Another
+// installation's on the port is asked which one it is and nothing more, whatever was to be asked or told,
+// and is said by its process and its file; so is the trouble where nobody answers which gate it is. The
+// installation's own, by whatever spelling of its place, is told and asked, and its answer is given.
+#[test]
+fn what_the_host_says_reaches_no_other_installations_gate() {
+    let own = wanted().program;
+    let mut another = status(&wanted(), EARLIER);
+    another.program = PathBuf::from(r"C:\another\tools\actingcommand-adb-gate.exe");
+    let mut ours = status(&wanted(), STARTED);
+    ours.program = PathBuf::from(r"c:\NEUTRAL\tools\actingcommand-adb-gate.exe");
+    let asks = [
+        Ask::Status,
+        Ask::JudgeBy { rules: rules() },
+        Ask::Counts,
+        Ask::Recorded { news: 1, lost: 0 },
+    ];
+    for ask in asks {
+        let there = Ok(Answer::Status(Box::new(another.clone())));
+        let (answered, heard) = asked(&own, ask.clone(), there);
+        let theirs = Trouble::of(AdbGateTrouble::OtherInstallation)
+            .with_process(EARLIER)
+            .with_program(&another.program);
+        assert_eq!(answered, Err(theirs), "{ask:?}");
+        assert_eq!(heard, [Ask::Status], "{ask:?}");
+
+        for (there, kind) in [
+            (Err(Unanswered::Nobody), AdbGateTrouble::Absent),
+            (Err(Unanswered::Silent), AdbGateTrouble::Silent),
+            (Err(Unanswered::Refused(5)), AdbGateTrouble::ChannelRefused),
+            (Ok(Answer::NotUnderstood), AdbGateTrouble::Silent),
+        ] {
+            let (answered, heard) = asked(&own, ask.clone(), there);
+            assert_eq!(answered.map_err(|trouble| trouble.kind), Err(kind));
+            assert_eq!(heard, [Ask::Status], "{ask:?}");
+        }
+
+        let it_is = Answer::Status(Box::new(ours.clone()));
+        let (answered, heard) = asked(&own, ask.clone(), Ok(it_is.clone()));
+        if ask == Ask::Status {
+            assert_eq!(answered, Ok(it_is));
+            assert_eq!(heard, [Ask::Status]);
+        } else {
+            assert_eq!(answered, Ok(Answer::Busy), "{ask:?}");
+            assert_eq!(heard, [Ask::Status, ask]);
+        }
+    }
 }
 
 // An installation's gate is started with the gate and the adb its Tools list, with the bytes they
@@ -325,7 +485,7 @@ fn a_start_goes_by_the_files_the_installed_tools_list() {
 /// What an outcome is made of here; kept to the words the catalog lists for its code.
 #[test]
 fn a_gate_that_was_started_is_named_by_its_process_and_its_file() {
-    let kept = keep_with(&FakeGates::new(Err(Unanswered::Nobody)), SERVER_PORT);
+    let kept = kept(&FakeGates::new(Err(Unanswered::Nobody)));
     let started: &Outcome = &kept.said[0];
     assert!(started.is(AdbGateCode::AdbGateStarted));
     assert_eq!(started.value("pid"), Some(&json!(STARTED)));

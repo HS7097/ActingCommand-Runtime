@@ -53,7 +53,7 @@ mod device_group;
 pub(crate) use device_group::DeviceGroups;
 // Workflow #384 D2-S2.
 pub(super) mod recognition_package;
-pub(crate) use device_binding::DeviceRefusal;
+pub(crate) use device_binding::{DeviceRefusal, SupposedBindings};
 // Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
 #[cfg(test)]
 pub(crate) use device_binding::write_private_file_for_test;
@@ -385,7 +385,8 @@ pub(super) struct ActingdConfigFile {
     #[serde(default)]
     host: Option<actingcommand_runtime_config::HostFile>,
     /// Since 0.12.195: the port of the adb server the Runtime and its programs use
-    /// (`adb_gate.server_port`), optional; the defaults file holds adb's own.
+    /// (`adb_gate.server_port`), optional; the defaults file holds adb's own. Since 0.12.197
+    /// (`actingd-config` revision 76): and what the gate before another port judges by.
     // Interface anchor `actingd-config` revision 72 (contracts/component-interfaces.md): a Runtime
     // before it refuses a file that names the section, because the file denies unknown members; a
     // file that does not name it keeps its revision.
@@ -448,6 +449,10 @@ pub(super) struct ActingdConfigFile {
     /// in place of the state root's private file; a start never sets it.
     #[serde(skip)]
     device_bindings_override: Option<PathBuf>,
+    /// Workflow #513 (`instance_change.rs`): what the dry run of a change of a handset supposes of the
+    /// private binding file; a start, check-config and an apply suppose nothing.
+    #[serde(skip)]
+    supposed_bindings: SupposedBindings,
     /// Workflow #513 B1-1a: the file `load_for` read, after the installation's selection.
     #[serde(skip)]
     config_path: PathBuf,
@@ -1337,9 +1342,10 @@ pub(super) struct RuntimeAssembly {
     /// RB-2: the `host` section in effect, the memory and I/O priority the start gives its own
     /// process before the Runtime host starts (`crate::process_priority`).
     pub(super) process_priority: actingcommand_runtime_config::HostProcessConfig,
-    /// Since 0.12.195: `adb_gate.server_port` in effect, the adb server every adb command of the
-    /// process uses from its start on (`actingcommand_device::use_adb_server_port`).
-    pub(super) adb_server_port: u16,
+    /// Since 0.12.195: the `adb_gate` section of the file: its port is the adb server's every adb
+    /// command of the process uses from its start on (`actingcommand_device::use_adb_server_port`);
+    /// its rules (since 0.12.197) are the ones a gate the Runtime starts begins with.
+    pub(super) adb_gate: actingcommand_runtime_config::adb_gate::AdbGateConfig,
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
@@ -1904,6 +1910,13 @@ impl ActingdConfigFile {
         self
     }
 
+    /// Workflow #513 (`instance_change.rs`): the dry run of a change of a handset: the private binding
+    /// file read as `supposed` says, as the change's own swap of that file will leave it.
+    pub(super) fn supposing(mut self, supposed: SupposedBindings) -> Self {
+        self.supposed_bindings = supposed;
+        self
+    }
+
     /// Workflow #513 B1-1a: the file `load_for` read (empty for a file it did not read).
     pub(super) fn config_path(&self) -> &Path {
         &self.config_path
@@ -2150,6 +2163,7 @@ impl ActingdConfigFile {
                     &self.state_root,
                     self.device_bindings_override.as_deref(),
                     &handsets,
+                    &self.supposed_bindings,
                 )
                 .map_err(|refused| refused.code())?;
                 for instance in &mut instances {
@@ -2477,14 +2491,14 @@ impl ActingdConfigFile {
                     external_runners
                         .refuse_unknown_instances(configured_aliases.iter().map(String::as_str))?;
                     // What the start applies to its own process.
-                    let process = (effective.host_process()?, effective.adb_server_port()?);
+                    let process = (effective.host_process()?, effective.adb_gate()?);
                     Ok((process, agent_wake_row, external_runners))
                 })
                 .map_err(|failure| {
                     *refused = Some(failure.outcome());
                     failure.failure_code().code()
                 })?;
-        let (process_priority, adb_server_port) = process;
+        let (process_priority, adb_gate) = process;
         // Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): each external
         // runner's program and files read here once, each with the digest the section writes for
         // it (a digest is optional). Fix round 2 of the review: a file that is not there, cannot
@@ -2577,7 +2591,7 @@ impl ActingdConfigFile {
             acib_missing,
             emulator_autostart,
             process_priority,
-            adb_server_port,
+            adb_gate,
             device_groups,
             external_runners_unavailable,
             external_runners_unattached,
@@ -2608,7 +2622,8 @@ impl ActingdConfigFile {
             return None;
         }
         let file = self.device_bindings_override.as_deref();
-        match device_binding::bind_handsets(&self.state_root, file, &handsets) {
+        let supposed = &self.supposed_bindings;
+        match device_binding::bind_handsets(&self.state_root, file, &handsets, supposed) {
             Err(refused) => Some(DeviceRefusal::BindingFile(refused)),
             // Workflow #479 F-2 fix round 1: a row of another device system than its handset's,
             // which a start ignores (that handset unbound, with a warning), is the refusal
@@ -4058,6 +4073,24 @@ mod tests {
                 )
             );
             assert_eq!(sample_interval.source, ConfigParameterSource::Default);
+            // Workflow #513 (since 0.12.197): an instruction may change it while the Runtime runs,
+            // as the dedup switches below and the capacity thresholds, whose rows are the pair the
+            // host's first capacity check reads.
+            assert!(sample_interval.settable);
+            let thresholds = assembly.host.capacity_thresholds();
+            for (key, bytes) in [
+                ("capacity_thresholds.hard_bytes", thresholds.hard_bytes),
+                ("capacity_thresholds.soft_bytes", thresholds.soft_bytes),
+            ] {
+                let parameter = parameter(key).expect("capacity threshold parameter");
+                assert_eq!(
+                    parameter.value,
+                    FactScalar::Integer(i64::try_from(bytes).expect("bytes")),
+                    "{key}"
+                );
+                assert_eq!(parameter.source, ConfigParameterSource::Default, "{key}");
+                assert!(parameter.settable, "{key}");
+            }
             // Workflow #375 R5c: a file without the dedup switches (the v0.11.4 form) keeps the
             // defaults, error windows on and Lab output off; each named key is applied.
             for (key, expected, effective) in [
@@ -4076,6 +4109,7 @@ mod tests {
                 assert_eq!(parameter.value, FactScalar::Boolean(expected));
                 assert_eq!(effective, expected);
                 assert_eq!(parameter.source, source);
+                assert!(parameter.settable, "{key}");
             }
             let scheduler = assembly.host.scheduler();
             assert_eq!(

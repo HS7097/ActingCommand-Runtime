@@ -809,3 +809,6 @@ fn b1_h1_14_an_old_watch_whose_stop_fails_has_the_new_one_stopped_and_halts() {
     assert!(bench.host.close().is_err(), "the Runtime halted");
     assert_eq!(phones.watches.log(), steps);
 }
+
+// Workflow #513 (since 0.12.197): the applications of one phone come and go, on this module's handsets.
+mod members;

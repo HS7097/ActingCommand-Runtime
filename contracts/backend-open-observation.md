@@ -374,6 +374,13 @@ An Android handset's touch and capture `acipb`
   is an info one whichever it says, and beside a second warning too: look for a
   stream that broke or got stuck in `warnings`, not by severity. Two breaks in one
   capture, or a third within a minute, are that capture's failure (below).
+- **How long the stream stays.** It is the session's, and ends with it. On a device
+  whose group has two or more applications a capture without a lease closes the
+  session once it is done ([device-group.md](device-group.md), "The session close of
+  a keyless observation"), so there the stream stays only within one lease: during a
+  run, a `do` with capture, a press with a recording, or one realtime request. On a
+  device with one application registered the session stays between operations, and the
+  stream with it until one of the ends above (10 s without a capture, for one).
 - **A run's geometry record of an ACIPB frame** names the capture backend
   `acipb`, the source `acipb_frame_header` and the rotation source
   `frame_header` (the frame header's width, height and rotation, the picture

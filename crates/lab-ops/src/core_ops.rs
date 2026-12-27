@@ -66,8 +66,8 @@ use actingcommand_contract::{
     RequestId, RuntimeReceiptState, RuntimeResult, SchedulingPauseReason, TaskPauseLiftReason,
 };
 use actingcommand_runtime_client::{
-    ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientError,
-    RuntimeFlowOutput,
+    ContainedTaskResetOutcome, PreparedContainedTask, RuntimeClient, RuntimeClientConfig,
+    RuntimeClientError, RuntimeFlowOutput,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -128,12 +128,12 @@ pub struct Caller<'a> {
     /// the command line prints. `Some`: handed to the step that shapes the answer of `status`,
     /// `diagnose`, `events`, `schedule`, `runs`, `run evidence`, `codes` and (POOL-VIEW) `pools`
     /// (each cuts it; `pools` is never exported) and of
-    /// `facts`, `config`, `packs`, `remedy` and `summary` (each writes it whole through the
-    /// budget's export and answers its header, `answer_exported` the line's one warning,
-    /// [`budget::line_members`]). Every other row answers whole whatever the budget. The
-    /// coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with `out`
-    /// writes into `out` as a directory with a budget (MCP's export directory), else to `out` as
-    /// a file, or into it when it is a folder that exists ([`frame_export`]).
+    /// `facts`, `config`, `packs`, `remedy`, `summary` and (since 0.12.197) `frames` (each writes
+    /// it whole through the budget's export and answers its header, `answer_exported` the line's
+    /// one warning, [`budget::line_members`]). Every other row answers whole whatever the budget.
+    /// The coordinator's rulings of 12-20 on the kept session, item 8 (0.12.183): `frame` with
+    /// `out` writes into `out` as a directory with a budget (MCP's export directory), else to
+    /// `out` as a file, or into it when it is a folder that exists ([`frame_export`]).
     pub budget: Option<&'a Budget<'a>>,
     /// Workflow #434 LAB-5G1b: the binding of the cursors `events` issues and takes and of the
     /// cursor of `diagnose`'s errors page: a session and a connection generation (actinglab: a
@@ -500,7 +500,14 @@ fn takeover_line(
     let client = connect(state_root, connection)?;
     let answered = match &given {
         Given::Take { minutes, mode } => takeover::take(&client, selector, *minutes, *mode, root),
-        Given::HandBack { id } => takeover::hand_back(&client, selector, id, root),
+        Given::HandBack { id } => takeover::hand_back(
+            &client,
+            selector,
+            id,
+            root,
+            &|| connect_again(state_root, connection),
+            &live_view_probe::MonotonicClock::default(),
+        ),
         Given::Switch { id, mode } => takeover::switch(&client, selector, id, *mode),
     };
     Ok(match answered {
@@ -977,7 +984,8 @@ fn handed_line(
 }
 
 /// The other operations, called with their parameters on `client`. Workflow #434 LAB-5G1b:
-/// `facts`, `config` and `schedule` shape their answer within the caller's `budget`.
+/// `facts`, `config`, `schedule` and (since 0.12.197) `frames` shape their answer within the
+/// caller's `budget`.
 fn served(
     name: &str,
     params: Params<'_>,
@@ -1153,7 +1161,13 @@ fn served(
                 .ok_or_else(|| usage("--count", ArgumentProblem::OutOfRange))?;
             let captured =
                 frames::capture(client, &alias, spec).map_err(|error| client_failed(&error))?;
-            reported(&captured, ActingctlCode::InstanceFramesCaptured)
+            // Since 0.12.197: without the request's ledger records, which are counted; past the
+            // caller's budget written whole, the frames too.
+            let answer = frames::answer(&captured).map_err(|error| output_failed(&error))?;
+            cli_line::success(
+                frames::line_members(answer, budget),
+                &Outcome::new(ActingctlCode::InstanceFramesCaptured),
+            )
         }
         "discover" => {
             let discovery = emulators::discover(client).map_err(|error| client_failed(&error))?;
@@ -2316,11 +2330,30 @@ fn expired(
 /// call so, or the caller's kept one, whose detail is the caller's).
 fn connect<'a>(state_root: &Path, connection: Connection<'a>) -> Result<Reached<'a>, Exit> {
     connection
-        .reach(state_root, |config| match cli_line::detail() {
-            Ok(Detail::Codes) => config.with_detail(Detail::Codes),
-            _ => config,
-        })
+        .reach(state_root, in_detail)
         .map_err(|error| client_failed(&error))
+}
+
+/// `config` in the detail `ACTINGCOMMAND_DETAIL` asks for.
+fn in_detail(config: RuntimeClientConfig) -> RuntimeClientConfig {
+    match cli_line::detail() {
+        Ok(Detail::Codes) => config.with_detail(Detail::Codes),
+        _ => config,
+    }
+}
+
+/// Since 0.12.197: one more connection to the Runtime of `state_root`, of its own, for a read after a
+/// request that failed on the call's (`takeover::hand_back`), which that failure may have ended: made as
+/// the call's was, or, for a call on a connection its caller keeps, as the program in force connects.
+fn connect_again(
+    state_root: &Path,
+    connection: Connection<'_>,
+) -> Result<RuntimeClient, RuntimeClientError> {
+    let own = match connection {
+        Connection::Connect(_) => connection,
+        Connection::Kept(_) => Connection::per_call(),
+    };
+    own.reach(state_root, in_detail).map(Reached::into_client)
 }
 
 /// The alias of the instance `selector` names (alias, `instance_id` or ADB port), after one

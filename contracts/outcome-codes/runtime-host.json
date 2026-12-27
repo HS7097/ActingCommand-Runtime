@@ -2666,7 +2666,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host could not resolve an instance for self-check facts or availability gating. A failed fact update or availability decision can halt the Runtime. Current paths take the instance from the registry or check it there first, so this is not normally emitted.",
+      "description": "The host could not resolve an instance for the self-check facts of an open of its backends. A failed fact update can halt the Runtime. Current paths take the instance from the registry or check it there first, so this is not normally emitted. Since 0.12.197 a decision of the availability of an instance the registry does not hold (one removed meanwhile) decides nothing and is no failure.",
       "common_causes": "A self-check or availability path would have to use an identity that is absent from the current instance registry despite that check.",
       "handling": "Compare the originating records with the registry and any host_halted flag, and report the mismatch as an internal defect. Restore consistent registration and verify self-check facts and availability after restart."
     },
@@ -10785,6 +10785,7 @@
         "keys": "optional",
         "generation": "optional",
         "hold_reason": "optional",
+        "due_at_unix_ms": "optional",
         "operation": "optional",
         "runtime_code": "optional",
         "host_halted": "optional",
@@ -10794,9 +10795,9 @@
       "review": "pending",
       "status": "active",
       "since": "0.12.131",
-      "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach (Workflow #513 B1-H1, unsupported_change: or whose private binding rows are not those in use; Workflow #501 E1, external_runner_in_use: or whose runs use an external runner the change removes or replaces, keys those runners), generation (Workflow #513 B1-1b, unsupported_change) the installation's generation an installed Runtime runs from, hold_reason (Workflow #513 B1-4, instance_not_quiet) the hold of the realtime takeover in the way of the members keys names, and a refusal behind it (the candidate's read, the start's refusal of it, the discovery's) is its caused_by. Denied. Nothing changed: the instances, their pauses and the configuration in effect as they were; a dry run's refusal records nothing, and (Workflow #513 B1-1b) an apply's records its command and its command.rejected alone (Workflow #513 B1-3a: and a removal refused closed no session). Workflow #513 B1-4: but for a changed application_id whose session's close left its resources unconfirmed: the configuration and the application stay as they were, and that close, its failure and the instance's fence are recorded as any such close's. A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does, and so does any failure once an apply began to record (a removal: once it began to close the instance's session).",
-      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery, or the last one removed); another instance's device group or instruction value would change; an iOS handset added, a handset removed, a changed instance_id or a member of an entry only a restart takes (a handset's application_id among them), which this Runtime does not apply (it applies one emulator or fixture instance added whose entry declares start_paused, Workflow #513 B1-3a, one emulator or fixture instance in no device group removed and, Workflow #513 B1-4, one instance's entry changed in the members contracts/runtime-interface.md lists; the removal of a handset or of a group's member is unsupported_change); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed); an instance removed, or changed in a member that needs it quiet, that is not quiet, or one changed in a setting its realtime takeover judges by (instance_not_quiet); Workflow #501 E1: an external runner removed or replaced while a run whose package names it is registered (external_runner_in_use), or changed beside anything else of the file (not_single_instance).",
-      "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs) and on an installed Runtime (generation); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid; after instance_not_quiet, pause the instance (until its pause is released), let what runs on it end and let what a person or a client asked of it be answered or withdrawn, then apply again; the Runtime's own routine claims its pause holds back (a ladder, a startup package) do not stand in the way: they go with a removal and (Workflow #513 B1-4) stay for a changed entry, by which they run after the pause; with hold_reason, have the realtime takeover handed back or declared normal, or wait for its deadline, then apply again; with the cause a close that left its resources unconfirmed, let the instance's fence be lifted first (a self-check that passes); after external_runner_in_use, let the runs on the instances aliases names end, or stop them, then apply again; caused by instance_resources_fenced, no run is in the way but what a program left running may be: end its processes on the host and let the instance's fence be lifted (a self-check that passes), then apply again."
+      "description": "An ApplyInstanceChange was refused (Workflow #513 B1-1a; contracts/runtime-interface.md, Changing one instance while the Runtime runs); instance_change_problem says why, alias names the instance a refusal is about, keys the key paths or configuration keys that differ or would be dropped (or, for subsystems_changed, the subsystems that differ), aliases the other instances a change would reach (Workflow #513 B1-H1, unsupported_change: or whose private binding rows are not those in use; Workflow #501 E1, external_runner_in_use: or whose runs use an external runner the change removes or replaces, keys those runners; since 0.12.197, instance_not_quiet: or the application that has the phone a handset would join or leave), generation (Workflow #513 B1-1b, unsupported_change) the installation's generation an installed Runtime runs from, hold_reason (Workflow #513 B1-4, instance_not_quiet) the hold of the realtime takeover in the way of the members keys names, or of the phone's change (since 0.12.197 the latter with due_at_unix_ms, its deadline; takeover.running_out is the hold a battle runs out under after its takeover was handed over, which nobody holds any more), and a refusal behind it (the candidate's read, the start's refusal of it, the discovery's) is its caused_by. Denied. Nothing changed: the instances, their pauses and the configuration in effect as they were; a dry run's refusal records nothing, and (Workflow #513 B1-1b) an apply's records its command and its command.rejected alone (Workflow #513 B1-3a: and a removal refused closed no session). Workflow #513 B1-4: but for a changed application_id whose session's close left its resources unconfirmed: the configuration and the application stay as they were, and that close, its failure and the instance's fence are recorded as any such close's. Since 0.12.197: and but for a handset that would join the application alone on its phone, when the close of the session that application kept left its resources unconfirmed: nothing is added, and the application on the phone (aliases) is fenced, recorded the same way. A failure of the Runtime's own while it judges (its configuration's lock, its own instruction rows) is not this refusal: it fails the request as any request's own failure does, and so does any failure once an apply began to record (a removal: once it began to close the instance's session).",
+      "common_causes": "The candidate changes more than one instance or a top-level key, or moves the one instance's entry or row; it changed after its hash was taken; it does not read or a start would refuse it; a subsystem would turn on or off (the first instance bound by discovery, or the last one removed); another instance's device group or instruction value would change (since 0.12.197: a handset added to its phone under an instance_id smaller than the others', which would key them anew, keys that member); a handset bound to no device added or removed, a handset removed whose id is the device key of others, a changed instance_id or a member of an entry only a restart takes (a handset's application_id among them), which this Runtime does not apply (it applies one emulator, fixture instance or bound handset added whose entry declares start_paused, Workflow #513 B1-3a, one emulator or fixture instance in no device group or, since 0.12.197, one bound handset removed and, Workflow #513 B1-4, one instance's entry changed in the members contracts/runtime-interface.md lists); a Runtime started from an installation's selection, which applies no change of an instance yet (unsupported_change with generation); an added entry bound by discovery that the discovery does not find, or whose discovered name or version a record does not take (discovery_failed); an instance removed, or changed in a member that needs it quiet, that is not quiet, one changed in a setting its realtime takeover judges by, or a handset added to a phone or removed from one while an application of it runs, holds it, is taken over realtime or runs its battle out after that (instance_not_quiet); Workflow #501 E1: an external runner removed or replaced while a run whose package names it is registered (external_runner_in_use), or changed beside anything else of the file (not_single_instance).",
+      "handling": "Take the restart path for a change that is not one instance's (the keys say what else differs) and on an installed Runtime (generation); write the candidate again and send its new hash after config_changed; fix what the cause names after candidate_unreadable or candidate_invalid; after other_instances_affected with an instance_id among keys, add the instance again under a new id; after instance_not_quiet with aliases, let what those applications of the phone run end, or pause them, then apply again; after instance_not_quiet, pause the instance (until its pause is released), let what runs on it end and let what a person or a client asked of it be answered or withdrawn, then apply again; the Runtime's own routine claims its pause holds back (a ladder, a startup package) do not stand in the way: they go with a removal and (Workflow #513 B1-4) stay for a changed entry, by which they run after the pause; with hold_reason, have the realtime takeover handed back or declared normal, or wait for its deadline, then apply again; with hold_reason takeover.running_out nobody holds the takeover any more, so there is nothing to hand back or declare normal: let the battle end (the Runtime lifts the hold once it sees the battle over), wait for due_at_unix_ms, or have a person resume the application it holds, then apply again; with the cause a close that left its resources unconfirmed, let the fence of the instance, or of the application aliases names, be lifted first (a self-check that passes); after external_runner_in_use, let the runs on the instances aliases names end, or stop them, then apply again; caused by instance_resources_fenced, no run is in the way but what a program left running may be: end its processes on the host and let the instance's fence be lifted (a self-check that passes), then apply again."
     },
     "nemu_input_task_deadline_missing": {
       "category": "error",
@@ -11880,8 +11881,8 @@
       "status": "active",
       "since": "0.12.0",
       "description": "The host could not represent a performance control duration in milliseconds. A failed control tick can halt the Runtime.",
-      "common_causes": "The cooldown or clock jump conversion would have to overflow, which nothing in this build can cause: the cooldown is fixed at 4,000 ms and the clock jump threshold is configured in unsigned 64-bit milliseconds. The freshness product also has a guard, but monitor setup normally rejects that overflow first.",
-      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. Preserve any contradictory freshness result and verify current control levels after restart before resuming work."
+      "common_causes": "The cooldown or clock jump conversion would have to overflow, which nothing in this build can cause: the cooldown is fixed at 4,000 ms and the clock jump threshold is configured in unsigned 64-bit milliseconds.",
+      "handling": "Seeing it means an internal invariant is broken: keep the ledger and the performance configuration in effect and report a defect. Verify current control levels after restart before resuming work."
     },
     "performance_control_instance_invalid": {
       "category": "error",
@@ -16269,9 +16270,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Proposal compilation halted the host because the active generation lacked standalone catalog sources. No preview was produced.",
-      "common_causes": "A composed generation can be active without retaining standalone source documents.",
-      "handling": "Check host_halted if available. After restart verify the active generation and its source mode. Use the composition workflow for a composed catalog instead of repeating this request."
+      "description": "Proposal compilation halted the host because, with a configured catalog (policy.catalog), the active generation lacked standalone catalog sources. No preview was produced. In composer mode the request is refused with proposal_catalog_composed instead and the host goes on.",
+      "common_causes": "A configured generation always keeps its source documents. An active one without them is a composed generation left from an earlier run in composer mode, before the configured catalog replaced it, or an internal inconsistency.",
+      "handling": "Check host_halted if available. After restart verify that the active generation is the configured catalog's before a new preview. If it is and the code returns, preserve the generation directory and report an internal defect."
     },
     "proposal_catalog_compile_failed": {
       "category": "error",
@@ -16292,6 +16293,26 @@
       "description": "The policy compiler rejected the catalog produced by a template or declaration diff. No ready preview or activation followed.",
       "common_causes": "The transformed documents may violate catalog rules or contain inconsistent cross-references.",
       "handling": "Validate the candidate documents together. Correct the template arguments or patch set and compile a fresh preview before promotion."
+    },
+    "proposal_catalog_composed": {
+      "category": "error",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "operation": "optional",
+        "runtime_code": "optional",
+        "host_halted": "optional",
+        "receipt_state": "optional",
+        "request_id": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.197",
+      "description": "The host refused to compile or promote a proposal because it runs in composer mode, where the catalog is composed only from the packages' schedule files. Only this request was refused: its reports were not read, no preview was produced, nothing was activated and the active catalog is unchanged.",
+      "common_causes": "The configuration's policy section names no catalog, so the scheduler workbench is the only writer of the active generation, which keeps no source document a proposal could change.",
+      "handling": "Do not repeat the request in this mode. Change the schedule.json of the game root concerned instead; the workbench composes the catalog from it at its next check."
     },
     "proposal_catalog_shape_invalid": {
       "category": "error",
@@ -16509,9 +16530,9 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "The host refused direct promotion under a composed schedule or halted while validating the assembled promotion. Neither path activated the proposal.",
-      "common_causes": "The scheduler owns catalog composition, or the assembled approval set fails the promotion contract, for example by exceeding 64 entries.",
-      "handling": "Check the schedule mode and approval records. Use the composition workflow for a composed schedule. If host_halted is true, verify the active generation and approval set after restart before reconsidering promotion."
+      "description": "The host halted while validating the promotion assembled from the preview and its approvals. The proposal was not activated.",
+      "common_causes": "The assembled approval set fails the promotion contract, for example by exceeding 64 entries.",
+      "handling": "Check the approval records. After restart verify the active generation and the approval set before reconsidering promotion."
     },
     "proposal_report_unverified": {
       "category": "error",
@@ -22960,8 +22981,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause.",
-      "common_causes": "The handset was no longer linked when the host checked a failing operation or recovery guard.",
+      "description": "A handset link hold interrupted work. A qualifying task failure carries the original backend or capture error as its cause. Since 0.12.197 a task failure qualifies only while the link watch sees the handset at a state other than device, not while the handset is unwatched, and a failure of the run's display map or task geometry never does.",
+      "common_causes": "The handset was no longer linked when the host checked a failing operation or recovery guard. A recovery guard also stops on a handset that is unwatched.",
       "handling": "Check device_link_state and the linked failure when available. Verify reconnection and actual task state before any further input; do not replay the failed action blindly."
     },
     "device_link_waiting": {
@@ -23047,7 +23068,7 @@
       "status": "active",
       "since": "0.12.0",
       "description": "A device watch operation failed. With device_watch_problem and no device_label the watch itself failed: every watched handset is unwatched and unavailable. With device_label only that handset is, and the running watch goes on. While the host runs, an old watch whose stop is not confirmed or a reader that cannot start halts it.",
-      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list.",
+      "common_causes": "The watch or reader could not start or stop, or the watch failed while monitoring or refreshing the device list. With device_watch_problem protocol_invalid, adb track-devices wrote an output the watch cannot read: until 0.12.196 that was every output of a Windows adb, which writes a carriage return before each newline and leaves it out of the frame's length; since 0.12.197 the watch reads that, so it is another adb's own format.",
       "handling": "Check device_watch_problem, device_label and any linked cause when present. After fixing the cause, run a self-check of the named handset, or of any watched handset when none is named; the host then tries the watch again. If host_halted is true, verify the replacement reader and fresh handset observations after restart before allowing work."
     },
     "device_link_reconnect_failed": {
@@ -26497,7 +26518,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.74",
-      "description": "The host lifted a failed quiet-or-lift pause without confirming the instance was quiet. The pause request still failed.",
+      "description": "The host lifted a failed quiet-or-lift pause without confirming the instance was quiet. The pause request still failed. Since 0.12.197 the pause takeover.running_out that such a hold had displaced holds the instance again.",
       "common_causes": "A drain or handback obstacle remained when the attempt ended and the matching pause was removed.",
       "handling": "Inspect in_the_way, pause_reason and the original failure. Confirm a new quiet pause and released ownership before accessing the device."
     },
@@ -26791,8 +26812,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.169",
-      "description": "A standing pause displaced an existing timed instance pause. Scheduling remains paused under the new request. The displaced pause request can also complete with this cause, which does not show that the device is quiet or released.",
-      "common_causes": "The host accepted a standing request for an instance already paused until a deadline.",
+      "description": "A standing pause displaced an existing timed instance pause. Scheduling remains paused under the new request. The displaced pause request can also complete with this cause, which does not show that the device is quiet or released. Since 0.12.197 an agent's new takeover displaces one such pause too: the Runtime's own takeover.running_out, which holds the instance again when that takeover fails.",
+      "common_causes": "The host accepted a standing request for an instance already paused until a deadline, or (since 0.12.197) a timed tool's hold of one paused with takeover.running_out.",
       "handling": "Use pause_reason, due_at_unix_ms and any pause_stage to identify the old pause. Do not treat a completed pause request with this cause as a quiet device; check current ownership before using it. Check the current revision before requesting resume."
     },
     "scheduling_pause_ended_unnoted": {
@@ -27367,8 +27388,8 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.196",
-      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed.",
-      "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed).",
+      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed. Since 0.12.197 also of a takeover that its deadline handed over: there is no request then, so it is the cause of the application's realtime_hand_over_at_deadline and one line in the daemon's log.",
+      "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed). At a deadline also a failure before anything was seen: no frame could be captured, or the package did not load.",
       "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
     },
     "realtime_hand_over_unwatched": {
@@ -27384,7 +27405,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.196",
-      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written.",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written. Since 0.12.197 also of a takeover that its deadline handed over, then linked to the application's realtime_hand_over_at_deadline in place of a request's success code; and of a battle whose pause came back because a new takeover failed, the row having to be written again, then in the daemon's log alone.",
       "common_causes": "The fact store refused the row, or the stored host.realtime_holds is not a record this version writes (invalid_runtime_state_fact).",
       "handling": "Do not hand the takeover over again: it is over. Nothing has to be done for the application to come back; it does at due_at_unix_ms. To have it back sooner, make sure the battle is over and resume the application's scheduling. Settle the linked cause before the next realtime takeover, whose declaration writes the same fact."
     },
@@ -27422,6 +27443,42 @@
       "description": "The battle a handed-over application was left in is over: two looks one after another showed a page outside it, and the pause it ran out under (pause_reason takeover.running_out) was lifted before its deadline due_at_unix_ms. Every application of the device the takeover had held writes one, whether or not the battle was its own. Other holds may remain.",
       "common_causes": "The battle ended by itself, or somebody left it, and the declaration's package recognised the page that followed.",
       "handling": "Nothing to do: the application is back with the scheduler after its reconnect. If the game was still in its battle, a page that also shows during a battle stands in the declaration's package outside its sets; move it into the set or out of the package."
+    },
+    "realtime_battle_let_go": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.197",
+      "description": "This application had no battle of its own: its pause takeover.running_out (pause_reason) only stood beside the battle of another application of the same device, so that nothing took that game from the front. That other application is no longer paused for its battle, so this pause was lifted before its deadline due_at_unix_ms. Whether the battle was over was not looked at. Other holds may remain.",
+      "common_causes": "A person resumed the scheduling of the application whose battle ran out, or paused it.",
+      "handling": "Nothing to do: the application is back with the scheduler after its reconnect. To keep it away from the device while the other game is played by hand, pause its scheduling too."
+    },
+    "realtime_hand_over_at_deadline": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "presses": "optional"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.197",
+      "description": "A realtime takeover reached its deadline due_at_unix_ms before anybody handed it over, and its battle was not seen over. The Runtime did what a hand-over does: it resumed the game if it was paused and replaced the application's hold (pause_reason) by its own pause takeover.running_out, so nothing is dispatched to the application until the battle is over or that pause's own deadline comes. Every application of the device the takeover held writes one; only the battle's own carries presses, how often the resume was pressed (0: the battle ran already, or nothing could be pressed). A linked warning says what fell short.",
+      "common_causes": "The agent ended, lost its connection or forgot the takeover, or its battle lasted longer than the takeover.",
+      "handling": "Nothing to do: the application comes back by itself. To play on, take it over again; that takes the place of the Runtime's pause. To have it back with the scheduler sooner, make sure the battle is over and resume its scheduling. If agents' battles often outlast their takeovers, take over for longer."
     },
     "contained_task_unknown_screen_pressed": {
       "category": "warning",
@@ -34930,6 +34987,14 @@
       "since": "0.12.159",
       "description": "Draining vendor output warnings and recording each as a Runtime diagnostic for the native backend."
     },
+    "record_adb_gate": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.197",
+      "description": "Watching the adb gate the Runtime keeps: telling it the rules in effect, recording what it did and whom it refused, and how it stands."
+    },
     "resume_defer_reconnect": {
       "owner": "runtime-host",
       "layer": "host",
@@ -34976,7 +35041,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.169",
-      "description": "Running a granted pause expiry claim and preparing a reconnect after the matching pause is lifted."
+      "description": "Running a granted pause expiry claim and preparing a reconnect after the matching pause is lifted. Since 0.12.197 the claim first looks at the battle of a realtime takeover whose deadline came, and may replace its holds instead."
     },
     "queue_realtime_looks": {
       "owner": "runtime-host",

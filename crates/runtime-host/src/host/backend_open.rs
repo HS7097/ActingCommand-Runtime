@@ -16,6 +16,7 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
     ) -> RuntimeHostResult<()> {
+        let instance_id = links.instance_id().copied();
         let landed = error
             .failure_context()
             .acipb_failure()
@@ -33,7 +34,8 @@ impl HostShared {
                 crate::error::RuntimeFailureRelation::DiagnosticArchive,
                 RuntimeHostError::execution(HostLocation::BackendOpenSource, error),
             )
-        })
+        })?;
+        self.note_backends_opened_in_use(instance_id)
     }
 
     /// Workflow #479 IOS-BLACK fix round 1 (the coordinator's ruling 8 of 12-05;
@@ -77,7 +79,31 @@ impl HostShared {
         source: EventSource,
         module: OriginModule,
     ) -> RuntimeHostResult<()> {
-        self.append_backend_open_records(observations, links, source, module, true, None)
+        let instance_id = links.instance_id().copied();
+        self.append_backend_open_records(observations, links, source, module, true, None)?;
+        self.note_backends_opened_in_use(instance_id)
+    }
+
+    /// Workflow #513 hot slice 4 fix round 2: the one place that ends `instance_id`'s wait for the first
+    /// open of backends a changed file gave it (`await_first_backend_open`) when a use of it opened them:
+    /// a run, an input, an observation, a monitor's probe. Its stored self-check says so once it passes,
+    /// the change having dropped that of the backends before. A preparation both of whose backends opened
+    /// records them without coming here: it ends the wait only by passing, its close with it
+    /// (`record_preparation_finished`); one of whose backends one did not open leaves no self-check that
+    /// passes.
+    fn note_backends_opened_in_use(
+        &self,
+        instance_id: Option<InstanceId>,
+    ) -> RuntimeHostResult<()> {
+        let Some(instance_id) = instance_id else {
+            return Ok(());
+        };
+        let at = HostLocation::RecordBackendSelfcheckFacts;
+        let awaited = lock(&self.stability_counter, at)?.awaits_backends(instance_id);
+        if awaited && self.backend_selfcheck_passed(instance_id)? {
+            lock(&self.stability_counter, at)?.backends_opened(instance_id);
+        }
+        Ok(())
     }
 
     /// The records of `observations`; with `self_check`, each recorded open then becomes its
@@ -85,7 +111,7 @@ impl HostShared {
     /// code a failed ACIPB touch open's cause landed on, is the code its instance is unavailable
     /// with. Every one is an info record, a failed open's too: it carries no outcome, so the ledger
     /// gives it its event type's category (`record_severity`), and what went wrong is in its report.
-    fn append_backend_open_records(
+    pub(super) fn append_backend_open_records(
         &self,
         observations: &[BackendOpenObservation],
         links: EventLinksDraft,

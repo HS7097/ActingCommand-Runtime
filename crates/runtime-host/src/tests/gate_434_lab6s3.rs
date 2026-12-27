@@ -4,7 +4,8 @@
 // step 5, §2.6, §3): the `ui` part of `gate_two_entries` and `ui_settings_within_tiers`. On a
 // connection bound to `ui`, by its `BindChannel` or by its first request's envelope, the door takes
 // a handshake kind and a kind of the UI list, and a `ConfigureSettings` only when every change's
-// key has the console tier `daily` or `advanced` and is settable. Every other request there is
+// key has the console tier `daily`, `advanced` or (since 0.12.197) `developer` and is settable. Every
+// other request there is
 // Denied `channel_request_refused` with `channel` `ui`, `operation` the kind and, for a setting,
 // `config_key` the first key refused, in the request's order; nothing of it is applied. A refused
 // request that G14 copies (a write, a read that records) leaves one `command.rejected` with the
@@ -439,8 +440,9 @@ fn lab6s3_a_ui_connection_is_refused_a_kind_off_the_list_however_it_was_bound() 
 }
 
 // ui_settings_within_tiers: for every key of the key table (a per-instance key for a neutral
-// instance) the `ui` channel may change it exactly when its console tier is `daily` or `advanced`
-// and its row is settable; the eleven keys the released console sends are among them; a key of
+// instance) the `ui` channel may change it exactly when it has a console tier, `daily`, `advanced` or
+// `developer`, and its row is settable; the eleven keys the released console sends are among them, and
+// so are the rules of the adb gate, though not its port; a key of
 // no tier, a key of the third tier that is not settable and a key the key table does not have are
 // not. On a `ui` connection a request naming an allowed key and then a refused one is refused
 // naming the refused one, and applies nothing (the settings' version stays and no override is
@@ -459,8 +461,11 @@ fn lab6s3_ui_settings_within_tiers() {
             .iter()
             .find(|(name, _)| *name == found.name)
             .map(|(_, tier)| *tier);
-        let expected =
-            matches!(tier, Some(UiTier::Daily | UiTier::Advanced)) && found.settable.is_settable();
+        let shown = matches!(
+            tier,
+            Some(UiTier::Daily | UiTier::Advanced | UiTier::Developer)
+        );
+        let expected = shown && found.settable.is_settable();
         assert_eq!(ui_may_set(&key), expected, "{key}");
         if expected {
             allowed.insert(key);
@@ -473,10 +478,12 @@ fn lab6s3_ui_settings_within_tiers() {
         instance_key(FIXTURE_INSTANCE, STUCK_RECOVERY),
         "mumu_root".to_owned(),
         "lab_module_debugging".to_owned(),
+        "adb_gate.server_port".to_owned(),
         "no_such.key".to_owned(),
     ] {
         assert!(!ui_may_set(&key), "{key}");
     }
+    assert!(ui_may_set("adb_gate.mode") && ui_may_set("adb_gate.allow"));
 
     let root = TempDir::new().expect("tempdir");
     let (host, stuck) = start_with_settings(&root);

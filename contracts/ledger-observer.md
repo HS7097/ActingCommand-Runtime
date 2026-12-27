@@ -457,9 +457,10 @@ waits at most `close_timeout_ms` for the probe and at most that again for the wr
 seal wakes (it waited for a spill), or one that went on after all, ends by itself and leaves the rest
 of its wait to a dump that is not done. The run index's fill (§11.9) and then the write-ahead log's
 background copy (§15) are waited for last, within what is left of that second wait, so they never
-make the close longer. The replies of the deferred appends are awaited before the writer's, at most
-`writer_reply_timeout_ms`; for all of these together a close therefore waits at most twice
-`close_timeout_ms` and once `writer_reply_timeout_ms`, 130 s at the defaults. A copy of the log left
+make the close longer. The replies of the deferred appends are awaited before the writer's; since
+0.12.197 they too are awaited within that second wait, no longer at most `writer_reply_timeout_ms`,
+so a writer slow for longer than that limit fails no close; for all of these together a close
+therefore waits at most twice `close_timeout_ms`, 120 s at the defaults. A copy of the log left
 behind is no failure of the close (§15). The close leaves behind what else has not ended, the spill
 thread included, and ends with `ledger_close_timeout`: `stage` is the writer's command or, when only
 the probe is left, `write_ledger_dump`, `elapsed_ms` how long the close last waited for it. That code
@@ -557,7 +558,14 @@ its own.
   completed runs, an admission's but for its approvals, a run's terminal check, a settlement's (the
   reconciliation's only after it wrote), a catalogue's as it is composed or recorded, a Lab input's
   evidence and a forward projection's. Every other read keeps the limit, on the same thread too: a
-  client's, and those a tick or an admission can do without.
+  client's, and those a tick or an admission can do without. Since 0.12.197 a client's
+  `CancelContainedTask`, `ProjectInterface` or `AssessPredictiveMaintenance` one of whose reads runs
+  out, or is stopped at its work budget (`ledger_read_budget_exceeded`), fails alone: it is answered
+  `failed` with that code (`runtime_unavailable`), nothing latches, and it may be sent again with a
+  new request id (the same id on the same connection is answered with the failed receipt again); a
+  cancel has asked the run to stop all the same. Since 0.12.197 too, a read that runs out behind a
+  writer that is sealed (§9.2) is no late one: it is `ledger_write_failed`, fatal, as every command
+  of a sealed writer.
 - **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
   no limit of their own with the Runtime's writer: the caller waits until the record is written,
   or until the writer is sealed (§9.2; T8 judges a stuck writer), which is `ledger_write_failed`,
@@ -1526,7 +1534,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `request_index_records` | 4 096 | integer | ring size of `request` rows (X3) | AO-2 (rows), AO-6 (read), v0.12.0 |
 | `status_gap_window_ms` | 86 400 000 | ms | window of "recent gaps" in status | AO-8, 0.12.x |
 | `read_budget_ms` | 1 000 | ms | work budget of one read on the writer's thread; a page it stops answers incomplete (`read_budget`), any other read `ledger_read_budget_exceeded`; below the writer's 10 s reply limit (#411 A51) | A51, 0.12.9 |
-| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, and since 0.12.193, within the same wait, for the end of the log's background copy (§15); then `ledger_close_timeout` (#411 A51); since 0.12.193 also how long it waits, before the writer, for a probe at its dump (§8.2) | A51, 0.12.9 |
+| `close_timeout_ms` | 60 000 | ms | how long the Runtime's close waits for the writer's answer and its end, since 0.12.197 the replies of the deferred appends included, and since 0.12.193, within the same wait, for the end of the log's background copy (§15); then `ledger_close_timeout` (#411 A51); since 0.12.193 also how long it waits, before the writer, for a probe at its dump (§8.2) | A51, 0.12.9 |
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); since 0.12.193 it does not hold the read of every owner record, which ends with the history and says how far it is in the daemon's log (ledger-store.md, "Open, ownership and append durability"); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
@@ -1626,7 +1634,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   `writer_reply_timeout_ms` is the wait of every caller of the writer, its replay pages and the
   confirmations of deferred appends included; it was the ledger's fixed 10 s. Since 0.12.193 it is
   not the wait for a write, nor for a read of a start, nor since 0.12.195 for a read the running
-  Runtime cannot go on without (§9.1). It is read when the
+  Runtime cannot go on without (§9.1), nor since 0.12.197 for the deferred appends at the ledger's
+  close (§8.2). It is read when the
   ledger opens (`false`); the section's check refuses a `read_budget_ms` not below it, as A51's
   check did against the fixed 10 s. A paged history read with a limit asks the store for no more
   rows than it can still return (at most `history_page_rows`), so each row is read and

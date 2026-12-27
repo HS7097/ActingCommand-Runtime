@@ -468,6 +468,17 @@ pub struct SchedulingResumeAnswer {
     pub outcome: Outcome,
 }
 
+/// Since 0.12.197 (no wire change): what `realtime_control_as` answers, in the shape of
+/// [`SchedulingPauseAnswer`]: the Runtime's answer and its completed receipt's outcome, unchanged. A
+/// `hand_over` completed with a warning (`realtime_hand_over_unresumed`,
+/// `realtime_hand_over_unwatched`, `realtime_hand_over_unrecorded`) carries it as the success code's
+/// cause; the last one the answer does not say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RealtimeControlCompleted {
+    pub answer: actingcommand_contract::RealtimeControlAnswer,
+    pub outcome: Outcome,
+}
+
 /// The result of `instance_fact_snapshot_by_prefix` (Workflow #428 S168-LB1a): the view, the
 /// read's state source, and the instance's records before the request's key prefix kept some of
 /// them (`None` for a read without one).
@@ -2333,8 +2344,9 @@ impl RuntimeClient {
     /// judgement, 42 or later for the action `press`, 44 or later for `hand_over`, whose answer says
     /// itself where it is completed with a warning, `RealtimeControlAnswer::handed_over_unresumed` and
     /// `handed_over_unwatched`; that its terminal record was not written is in the receipt and the
-    /// daemon's log alone, not in what this call answers): one that does not know the request or the
-    /// action drops the connection, which this call reports as `runtime_operation_unsupported`.
+    /// daemon's log alone, not in what this call answers, but in [`Self::realtime_control_as`]'s): one
+    /// that does not know the request or the action drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
     pub fn realtime_control(
         &self,
         instance_alias: &str,
@@ -2342,8 +2354,22 @@ impl RuntimeClient {
         hold_reason: SchedulingPauseReason,
         action: actingcommand_contract::RealtimeAction,
     ) -> RuntimeClientResult<actingcommand_contract::RealtimeControlAnswer> {
+        self.realtime_control_as(instance_alias, holder_id, hold_reason, action)
+            .map(|completed| completed.answer)
+    }
+
+    /// Since 0.12.197: [`Self::realtime_control`], the same request, receipt wait, refusals and
+    /// failures, returning the answer with its completed receipt's outcome
+    /// ([`RealtimeControlCompleted`]), whose cause is the warning a `hand_over` was completed with.
+    pub fn realtime_control_as(
+        &self,
+        instance_alias: &str,
+        holder_id: HolderId,
+        hold_reason: SchedulingPauseReason,
+        action: actingcommand_contract::RealtimeAction,
+    ) -> RuntimeClientResult<RealtimeControlCompleted> {
         const OPERATION: Location = ContractLocation::RealtimeControl.location();
-        match self.send_or_dropped(
+        let receipt = match self.send_or_dropped_receipt(
             OPERATION,
             RuntimeOperation::RealtimeControl {
                 instance_alias: instance_alias.to_owned(),
@@ -2352,18 +2378,24 @@ impl RuntimeClient {
                 action,
             },
         )? {
-            SentOutcome::Answered(result) => match *result {
-                RuntimeResult::RealtimeControlled { answer }
-                    if answer.instance_alias == instance_alias =>
-                {
-                    match answer.validate() {
-                        Ok(()) => Ok(*answer),
-                        Err(invalid) => Err(RuntimeClientError::fatal(invalid.code(), OPERATION)),
-                    }
+            SentReceipt::Answered(receipt) => receipt,
+            SentReceipt::Dropped(error) => {
+                return Err(self.unsupported_after_drop(OPERATION, error));
+            }
+        };
+        match receipt.result() {
+            Some(RuntimeResult::RealtimeControlled { answer })
+                if answer.instance_alias == instance_alias =>
+            {
+                match answer.validate() {
+                    Ok(()) => Ok(RealtimeControlCompleted {
+                        answer: answer.as_ref().clone(),
+                        outcome: receipt.outcome().clone(),
+                    }),
+                    Err(invalid) => Err(RuntimeClientError::fatal(invalid.code(), OPERATION)),
                 }
-                _ => Err(self.unexpected_result(OPERATION)),
-            },
-            SentOutcome::Dropped(error) => Err(self.unsupported_after_drop(OPERATION, error)),
+            }
+            _ => Err(self.unexpected_result(OPERATION)),
         }
     }
 
@@ -3554,9 +3586,10 @@ impl RuntimeClient {
                 )
             })?;
         loop {
-            let status = self.contained_task_cancellation(
+            let status = self.contained_task_cancellation_by(
                 original.request_id(),
                 ClientLocation::RecoverContainedTaskTimeout.location(),
+                recovery_deadline,
             )?;
             match status {
                 ContainedTaskCancellationStatus::Terminal { .. } => break,
@@ -3625,7 +3658,8 @@ impl RuntimeClient {
 
     /// Stops a run another client may have submitted and lifts the touches it may still hold
     /// (Workflow #338 R2). It sends `CancelContainedTask` while the run is `Pending` until it is
-    /// `Terminal` or `wait` has elapsed; a still pending run is returned with no reset. The
+    /// `Terminal` or `wait` has elapsed; a still pending run is returned with no reset. A cancel
+    /// the Runtime's busy ledger did not answer in time is sent again within `wait` too. The
     /// instance is reset (`safe_reset`) only when this call saw the run pending and it ended
     /// cancelled by a client. `RecoveryRequired` is `runtime_contained_task_recovery_required`:
     /// the original request belongs to another process and cannot be resubmitted here.
@@ -3641,7 +3675,8 @@ impl RuntimeClient {
         })?;
         let mut saw_pending = false;
         loop {
-            let status = self.contained_task_cancellation(task_request_id, OPERATION)?;
+            let status =
+                self.contained_task_cancellation_by(task_request_id, OPERATION, deadline)?;
             match status {
                 ContainedTaskCancellationStatus::Pending { .. } => {
                     saw_pending = true;
@@ -3680,6 +3715,26 @@ impl RuntimeClient {
                         reset: Some(reset),
                     });
                 }
+            }
+        }
+    }
+
+    /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): [`Self::contained_task_cancellation`]
+    /// for a caller that waits for the run's end until `deadline`, to reset the instance after it. An
+    /// answer that a ledger read was not answered in time ends no such wait: the cancel is sent
+    /// again, each time with a request id of its own. At the deadline that answer is the failure.
+    fn contained_task_cancellation_by(
+        &self,
+        task_request_id: RequestId,
+        operation: Location,
+        deadline: Instant,
+    ) -> RuntimeClientResult<ContainedTaskCancellationStatus> {
+        loop {
+            match self.contained_task_cancellation(task_request_id, operation) {
+                Err(error) if ledger_read_unanswered(&error) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                answered => return answered,
             }
         }
     }
@@ -8034,6 +8089,19 @@ const fn contained_task_cancelled_code(reason: ContainedTaskCancellationReason) 
         }
         ContainedTaskCancellationReason::PausedByOperator => ClientCode::RuntimeContainedTaskPaused,
     }
+}
+
+/// Incident 12-27 (`contracts/ledger-observer.md` §9.1): whether the Runtime answered a cancel that
+/// its ledger did not answer a read of it in time: `failed`, `runtime_unavailable`, not fatal. A
+/// Runtime that takes no more work answers that code too, but `denied`.
+fn ledger_read_unanswered(error: &RuntimeClientError) -> bool {
+    !error.is_fatal()
+        && error
+            .projection()
+            .is_some_and(|projection| projection.code == RuntimeErrorCode::RuntimeUnavailable)
+        && error.received_receipt().is_some_and(|receipt| {
+            receipt.state() == actingcommand_contract::RuntimeReceiptState::Failed
+        })
 }
 
 fn contained_task_recovery_outcome(

@@ -2013,7 +2013,6 @@ const KEPT: &[(&str, &str, &[Kept])] = &[
         "HostCode::ContainedTaskIdentityMissing",
         &[Kept::Ledger],
     ),
-    ("cancel_contained_task", "ledger_error", &[Kept::Ledger]),
     (
         "cancel_contained_task",
         "HostCode::ContainedTaskLeaseTerminalStateInconsistent",

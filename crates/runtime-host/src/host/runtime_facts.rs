@@ -484,11 +484,16 @@ impl HostShared {
     /// Drops every `backend.selfcheck.*` fact the store holds for one instance with
     /// `device_closed`: the session they describe is closed and the instance endpoint was
     /// rebound (or returned to pending). A gated physical instance is then unavailable until
-    /// its next self-check passes (Workflow #317 sc3). Every refusal is returned.
+    /// its next self-check passes (Workflow #317 sc3). Nothing for an instance the Runtime does not
+    /// hold (since 0.12.197: one removed meanwhile), whose facts stay as a restart leaves them. Every
+    /// refusal is returned.
     pub(super) fn invalidate_backend_selfcheck_facts(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<()> {
+        if self.registered_selfcheck(instance_id)?.is_none() {
+            return Ok(());
+        }
         lock(
             &self.recovery_ladders,
             HostLocation::InvalidatePreparationAttempt,
@@ -728,15 +733,15 @@ impl HostShared {
     /// The alias and configured `available` seed of a registered physical policy instance, or
     /// `None` when the instance is not gated (not device self-checked, see
     /// `RegisteredInstance::device_self_checked`; no policy inputs; or not a configured policy
-    /// instance).
+    /// instance). Since 0.12.197 `None` too for an instance the Runtime does not hold: one removed
+    /// while a step that had it in hand still ran has no availability to decide, and nothing stops.
     fn gated_policy_instance(
         &self,
         instance_id: InstanceId,
     ) -> RuntimeHostResult<Option<(String, bool)>> {
-        let (instance_alias, self_checked) = self.selfcheck_instance(instance_id)?;
-        if !self_checked {
+        let Some((instance_alias, true)) = self.registered_selfcheck(instance_id)? else {
             return Ok(None);
-        }
+        };
         let seed_available = lock(&self.policy_inputs, HostLocation::ReadGatedPolicyInstance)?
             .as_ref()
             .and_then(|inputs| {
@@ -947,10 +952,25 @@ impl HostShared {
         self.publish_device_link_unavailable(instance_alias, DEVICE_LINK_UNBOUND)
     }
 
-    /// The alias of a registered instance and whether its device connection is self-checked
-    /// (`RegisteredInstance::device_self_checked`).
+    /// [`Self::registered_selfcheck`] of an instance whose open is recorded; one the Runtime does
+    /// not hold is its own failure (nothing opens a session of it).
     fn selfcheck_instance(&self, instance_id: InstanceId) -> RuntimeHostResult<(String, bool)> {
-        lock(
+        self.registered_selfcheck(instance_id)?.ok_or_else(|| {
+            RuntimeHostError::fatal(
+                HostCode::BackendSelfcheckInstanceUnregistered,
+                HostLocation::RecordBackendSelfcheckFacts,
+                RuntimeErrorCode::RuntimeHalted,
+            )
+        })
+    }
+
+    /// The alias of a registered instance and whether its device connection is self-checked
+    /// (`RegisteredInstance::device_self_checked`); `None` for an instance the Runtime does not hold.
+    fn registered_selfcheck(
+        &self,
+        instance_id: InstanceId,
+    ) -> RuntimeHostResult<Option<(String, bool)>> {
+        Ok(lock(
             &self.registered_instances,
             HostLocation::ReadBackendSelfcheckInstance,
         )?
@@ -960,14 +980,7 @@ impl HostShared {
                 instance.instance_alias.clone(),
                 instance.device_self_checked(),
             )
-        })
-        .ok_or_else(|| {
-            RuntimeHostError::fatal(
-                HostCode::BackendSelfcheckInstanceUnregistered,
-                HostLocation::RecordBackendSelfcheckFacts,
-                RuntimeErrorCode::RuntimeHalted,
-            )
-        })
+        }))
     }
 
     /// Appends `runtime.fact_recorded` first, then accepts the record into

@@ -182,6 +182,9 @@ pub(super) struct InstanceWorkers {
     /// runs, whose senders are gone, so each ends once its channel is empty; the shutdown joins
     /// them with the others. They are no worker of a configured instance.
     retired: Vec<JoinHandle<RuntimeHostResult<()>>>,
+    /// By device key, the thread of that device's worker: its name says who was on the device when it
+    /// was spawned, which a member that joins or leaves the device does not change.
+    device_threads: BTreeMap<InstanceId, thread::ThreadId>,
     /// #503 ISO-A, tests: by device key, the failure the next host claim of that device's worker
     /// ends with instead of its work (`RuntimeHost::fail_next_host_claim_for_test`).
     #[cfg(test)]
@@ -283,13 +286,16 @@ fn spawn_device_worker(
         .spawn(move || instance_worker_loop(&worker_shared, &receiver))
         .map_err(|_| worker_spawn_failed(location))?;
     workers.senders.insert(device, sender);
+    workers.device_threads.insert(device, thread.thread().id());
     workers.threads.push(thread);
     Ok(())
 }
 
 /// Workflow #513 B1-1b (`instance_add.rs`): the worker of an instance added while the Runtime
 /// runs, alone on its device (`instance_id` its own device key), by the start's step for one
-/// device. A device that has a worker already is the Runtime's own failure.
+/// device. A device that has a worker already is the Runtime's own failure. Since 0.12.197: a handset
+/// that joined others on their device is served by that device's worker, which goes on under the name
+/// it has (a start names a device of several after its group); one without a worker is that failure.
 pub(super) fn spawn_added_instance_worker(
     shared: &Arc<HostShared>,
     instance_id: InstanceId,
@@ -298,8 +304,12 @@ pub(super) fn spawn_added_instance_worker(
     let device = shared.device_key(instance_id);
     let group_names = shared.device_group_names()?;
     let mut workers = lock(&shared.instance_workers, HostLocation::SpawnInstanceWorkers)?;
-    if device != instance_id || workers.senders.contains_key(&device) {
+    let joined = device != instance_id;
+    if joined != workers.senders.contains_key(&device) {
         return Err(worker_spawn_failed(HostLocation::ApplyInstanceChange));
+    }
+    if joined {
+        return Ok(());
     }
     spawn_device_worker(
         shared,
@@ -312,17 +322,16 @@ pub(super) fn spawn_added_instance_worker(
 }
 
 /// Workflow #513 B1-3a (`instance_remove.rs`): the worker of an instance removed while the
-/// Runtime runs, alone on its device (`instance_id` its own device key, `instance_alias` its
-/// name's alias): its sender dropped, so the worker ends as at the shutdown once its channel is
+/// Runtime runs, alone on its device (`instance_id` its own device key): its sender dropped, so the
+/// worker ends as at the shutdown once its channel is
 /// empty (the removal found nothing queued, leased or handed to it), and its thread set apart
 /// from the workers of the configured instances, to be joined at the shutdown. Nothing waits for
-/// it here. A device without a worker is the Runtime's own failure.
+/// it here. A device without a worker is the Runtime's own failure. The worker of a device others are
+/// still on is theirs, and stays: the caller asks nothing here then.
 pub(super) fn retire_instance_worker(
     shared: &HostShared,
     instance_id: InstanceId,
-    instance_alias: &str,
 ) -> RuntimeHostResult<()> {
-    let name = format!("actingd-instance-{instance_alias}");
     let mut workers = lock(&shared.instance_workers, HostLocation::StopInstanceWorkers)?;
     if workers.senders.remove(&instance_id).is_none() {
         return Err(RuntimeHostError::fatal(
@@ -331,10 +340,11 @@ pub(super) fn retire_instance_worker(
             RuntimeErrorCode::RuntimeHalted,
         ));
     }
+    let retired = workers.device_threads.remove(&instance_id);
     if let Some(at) = workers
         .threads
         .iter()
-        .position(|thread| thread.thread().name() == Some(name.as_str()))
+        .position(|thread| Some(thread.thread().id()) == retired)
     {
         let thread = workers.threads.remove(at);
         workers.retired.push(thread);
