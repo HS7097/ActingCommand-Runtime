@@ -458,7 +458,12 @@ edges or the gate ("Undo and resume", below).
   `swap_file` step that replaced a file whose kept copy is gone while the path still holds the
   operation's version refuses the undo before anything is moved or written: `swap_not_reversed`
   (`files`: the file, the copy, the part, each as it is now), caused by `build_invalid` naming the
-  copy; put the copy back, then undo again.
+  copy; put the copy back, then undo again. Since 0.12.198 (Workflow #513) the undo of a `config_replace`
+  with the private binding file whose one file another hand replaced since is refused alike while the two
+  would not agree after it on an application the operation put in or took out: `swap_not_reversed`
+  (`alias`, `files`), `pair` saying what each file would have, `next` `op resume` of an unfinished
+  operation, else the `instance remove` or `instance add` that changes both; an undo that goes on names
+  the files it leaves to that hand (`left`).
 - `resume` continues an unfinished operation: each step's postcondition is checked on disk, a
   step already true is done, a missing half is finished. Result: done (`install_operation_id`)
   with the operation's own result members, and the operation's own result as its `related`
@@ -1374,15 +1379,11 @@ restore` ([lab-operations.json](lab-operations.json)).
     <alias>`. A refused apply puts both files back, the configuration's swap first, then the
     binding file's, each recorded undone; `unsupported_change` then takes the restart path with the
     same pair of parts. A file of the two another hand replaced since its swap is left as it is,
-    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05): a binding file
-    so replaced still has the configuration put back (what stays is a row of no instance in that
-    file, which a start only notes); a configuration so replaced leaves both files as they are
-    (that configuration may hold the entry the binding file binds). Either way the operation ends
-    `config_refused_by_target` with nothing unfinished and no restart, its `files` listing both
-    files as they are now (each against its version from before the operation, then its
-    `.prev-<ms>` and its part), and `next` names `undo`, which puts back what is still the
-    operation's own and sets its parts aside, another hand's file left as it is. `next` naming
-    `instance add` again names the command and the alias alone: the journal keeps no device key.
+    `swap_not_reversed` naming it (fix round 1, the coordinator's rulings of 12-05), and since 0.12.198
+    what that file has of the handset says where the other one goes ("Another hand's file", below); the
+    operation ends `config_refused_by_target` with no restart, its `files` listing both files as they are
+    now (each against its version from before the operation, then its `.prev-<ms>` and its part). `next`
+    naming `instance add` again names the command and the alias alone: the journal keeps no device key.
     **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
     12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
     added without a restart, and since Runtime 0.12.197 so is a later one, while nobody has the phone
@@ -1462,17 +1463,31 @@ restore` ([lab-operations.json](lab-operations.json)).
     group, the phone is refused `duplicate_serial` as before. `added` names what was written (`grouped`
     `[{alias, written}]`). Two entries change then, which the Runtime takes only with a restart
     (`not_single_instance`; the step `dry_run` has the keys in `restart_keys`): one, and none for the
-    next application of that phone. An iOS handset's add takes the restart as before.
+    next application of that phone. That restart is not taken while an application of the phone is under a
+    takeover, of either mode, or `takeover.running_out`: refused before anything is held, `waiting_for`
+    saying who and until when (as "Not free now", below). An iOS handset's add takes the restart as
+    before.
     **One that leaves** (`instance remove`, of an iOS handset too) takes its row of the private binding
     file with it: check-config judges both parts (`--device-bindings`), one journal swaps the
     configuration, then the binding file, then sends the apply. A swap that fails puts the other back; a
-    refused apply puts both back, the binding file first, unless another hand replaced one of them since:
-    then both stay, `files` naming them. A stop between the two leaves a row of no handset ("An Android
-    handset without a restart", above, says what that means at a start). The application whose id keys the
-    others is refused (`restart_keys` its `device_group`), `next` naming `config replace` of the
-    candidate; `config replace` and `config restore` take out, in the same operation, the row of a
-    handset the file no longer has where it stands beside another handset's of the same phone (before,
-    check-config refused such a file).
+    refused apply puts both back, the binding file first. A stop between the two leaves a row of no
+    handset: beside another application of the phone no start succeeds until `op resume` or `undo`, else a
+    start only notes it. The application whose id keys the others is refused (`restart_keys` its
+    `device_group`), `next` naming `config replace` of the candidate; `config replace` and `config
+    restore` take out, in the same operation, the row of a handset the file has not where its phone is
+    bound to another alias too, configured or not (before, check-config refused such a file), and name
+    those aliases (`unbound` `{aliases, note}`, and in the step `check_config`): `undo` brings the rows
+    back, `config restore` of the backup alone does not.
+    **Another hand's file.** A file of the two that another hand replaced between its swap and the refused
+    apply is never touched. What it has of the application, not who wrote it, says where the other one
+    goes: both have it, or neither (`pair` `{alias, in_configuration, in_device_bindings, note}`). Neither
+    has the change: `next` names the command again. Both have it already: `next` names nothing, the
+    Runtime runs as before until its next start, which takes it. One exception: a row that is the only one
+    of its phone may stay without its handset, as a start only notes it (`next` the `undo`, which then
+    moves nothing). Two files that cannot be made to agree (both replaced, or one unreadable) are no end:
+    `install_operation_interrupted`, `pair` saying which has it, `next` `op resume` alone, which ends the
+    operation once a person made the two agree; so with a base changed meanwhile ("The base, looked at
+    again").
     **Not free now** (`instance_not_quiet`) is never answered with a restart: `waiting_for` `{aliases,
     hold_reason?, due_at_unix_ms?, note}` names the applications that have the phone and, of a takeover,
     its hold and deadline (so does a removal of an application that is itself held until a deadline);

@@ -111,7 +111,10 @@
 //!   is removed as any instance, its binding file's swap after the configuration's and put back before
 //!   it ([`ApplyIntent::put_back_order`]); and an addition or a removal the Runtime refuses because the
 //!   instance or its phone is not free now never restarts it: the answer says who has the phone and until
-//!   when ([`waits_for`]).
+//!   when ([`waits_for`]). Fix round 1: with one of a handset's two files replaced by another hand, the
+//!   two end agreeing on the instance, or the operation does not end ([`fitted`], [`end_replaced`]); and
+//!   the restart that gives an application its group is not taken while somebody has its phone
+//!   ([`phone_in_use`]).
 
 use super::config_swap::{self, BY_HAND, Candidate, PAIR, PairSaid};
 use super::deploy::StepEnd;

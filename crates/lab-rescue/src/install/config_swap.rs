@@ -287,7 +287,9 @@ pub(crate) struct Staged {
 /// not bind, which a Runtime started in between would hold unbound until its next start; `op
 /// resume` then swaps the configuration in and asks the apply of both. Workflow #513 hot slice 5: a
 /// handset removed without a restart is the same the other way round, for the same reason: the
-/// configuration first, then the file without its row.
+/// configuration first, then the file without its row. Such a row beside another alias's of the same
+/// phone is one no start takes (`duplicate_serial`), as the other order's unbound member of a group is:
+/// neither order leaves a phone of several startable in between, and the operation is unfinished then.
 #[derive(Clone)]
 pub(crate) struct BindingsSwap {
     pub(crate) live: PathBuf,

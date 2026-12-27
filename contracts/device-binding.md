@@ -369,13 +369,16 @@ phones is kept. scrcpy, MaaTouch, minitouch and adb screencap are unchanged.
   `instance add --handset android` while a Runtime runs that applies it without a restart: that
   path swaps the file first and the configuration after it ([install-cli.md](install-cli.md),
   "An Android handset without a restart"), so a stop between the two leaves a row of an alias no
-  handset has yet, which a start notes (`device_binding_unused`) and binds nothing, and `op
+  handset has yet, which a start notes (`device_binding_unused`) and binds nothing where it is the
+  only row of its phone, and refuses (`duplicate_serial`) beside another alias's, and `op
   resume` swaps the configuration in and asks the Runtime to apply both; never a handset a
   running Runtime would hold unbound until its next start. `instance remove` of a handset (since
-  0.12.198) leaves the same by the other order, the configuration first and the file after it. The
+  0.12.198) leaves the same by the other order, the configuration first and the file after it. A file of
+  the two another hand (`devices bind`, a person) replaced meanwhile is judged by what it has of the
+  handset ([install-cli.md](install-cli.md), "The applications of one phone"). The
   restart path of `instance add` keeps the order above. Workflow #437 AG-2 (since 0.12.135; the coordinator's rulings of 12-05):
-  so does every member added to a group of Android handsets that has one (the Runtime refuses its
-  dry run `unsupported_change`), and `instance device --handset android --device-group`: a stop
+  so does a member added to a group of Android handsets that has one where that takes the restart (before
+  Runtime 0.12.197 always), and `instance device --handset android --device-group`: a stop
   between their two swaps leaves the new member unbound beside bound members, the case of a
   group of several above, until `op resume` or `undo`.
 - Readers: actingd's configuration assembly, once per start and per check-config, and only when
