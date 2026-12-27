@@ -102,7 +102,7 @@ pub(crate) fn look_after(server_port: u16, install_root: Option<&Path>) {
 
 /// [`look_after`] on `upkeep`. What is said once is not said again while it lasts.
 pub(crate) fn look_after_with(upkeep: &dyn Upkeep) {
-    let mut said = Vec::new();
+    let mut said: Vec<Outcome> = Vec::new();
     let mut early = 0;
     while upkeep.goes_on() {
         let kept = upkeep.keep();
