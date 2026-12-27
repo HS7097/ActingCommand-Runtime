@@ -190,7 +190,9 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   are retired, and a file that names one is refused as an unknown member; a file of revisions 5
 ///   to 73 that names none is still read, so [5, 74]. A realtime takeover handed over (0.12.196):
 ///   revision 75 adds the member `scheduling.realtime`, which an earlier Runtime refuses; revisions 5
-///   to 74 are still read, so [5, 75].
+///   to 74 are still read, so [5, 75]. The adb gate, S3 (0.12.197), raises it to 76: the members `mode`
+///   and `allow` of the `adb_gate` section, which an earlier Runtime refuses; revisions 5 to 75 are
+///   still read, so [5, 76].
 /// - `install-control` was [0, 1] (model-378 §16 A-7). Workflow #434 LAB-6S4a (0.12.63, register
 ///   §1.287, "Slice LAB-6S4a") lowers it to [0, 0]: the request kind `InstallTransition` and
 ///   actingd's `--install-held` start, which revision 1 named, are gone; an installer that speaks
@@ -570,7 +572,7 @@ const SCHEMA_VERSION: &str = "actingcommand.component-interfaces.v1";
 ///   handshake's `protocol` checks at each run; a component that does not declare it is taken as
 ///   [0, 0].
 const V0120: &[(&str, [u64; 2])] = &[
-    ("actingd-config", [5, 75]),
+    ("actingd-config", [5, 76]),
     ("external-proxy", [1, 1]),
     ("install-control", [0, 0]),
     ("install-selection", [1, 1]),

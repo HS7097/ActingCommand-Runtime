@@ -7832,6 +7832,21 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, S3 (since 0.12.197; contracts/runtime-config.md, "What the Runtime records of the gate"), on a gate of the test's own. The section: without a word a gate refuses strangers and lists nobody; the start's read and the watchdog's agree; a mode that is none, a list or an entry that is none, an unknown or missing member, a relative path, a broken digest, an adb, a program listed twice and one past sixty-four are config_value_invalid naming the key. The host's watch: an instruction that changes the mode or the list is told the gate by the very next tick, another key asks nothing, and a gate started anew has the rules in effect at the next look; each thing the gate did and each first refusal is one record by its own code and severity, the warnings in the daemon's log too, the same program from another place none, what was lost one; who is refused again is one record an hour, those let through by observe by a code of their own, twenty apart and the others together; a gate that does not answer, has not its port or not its server is one record once it lasted half a minute and again when it comes back; how it stands is one row, which a count alone does not record anew; without a gate, as on adb's own port, nothing is asked or recorded and an earlier row is recorded empty; the watch asks by itself and ends with the Runtime
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::adb_gate::tests::the_gate_refuses_strangers_unless_the_file_says_otherwise",
+    "actingcommand-runtime-config::lib::adb_gate::tests::rules_the_gate_could_not_judge_by_are_refused_naming_their_key",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::what_the_gate_did_and_first_refused_is_recorded_once",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::who_is_refused_again_is_counted_in_one_record_an_hour",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_gate_that_does_not_answer_is_recorded_once_it_has_lasted",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime",
+]
+incident = ["another program's adb stops the shared server"]
+
 # Workflow #522 S1 (the coordinator's ruling of 12-14 on board #522, items 1 to 3, 6 and 9; contracts/display-adapter.md sections 2.3, 8 and 10; contracts/runtime-config.md, "An instance's display layout"): an instance whose entry writes the rule by the factor 1735 on the screen, on a game root without display-layout.json, on 2400x1080: the gate passes the translation of 347/200 (scale frame 1383x622, rooms 103 and -98), the run of four inputs completes, every input the device receives is the base input by the hand rule, the record names factor, 347/200, 1383x622 and no scale area, and the task evidence pairs every input linked with no source_mismatch (1). A game root's display-layout.json keeps its shape: scale.by factor is display_layout_invalid at /scale/by, a member factor_milli malformed at /scale/factor_milli, by the parser and by the root reader (2)
 [[gate]]
 coverage = "Y"

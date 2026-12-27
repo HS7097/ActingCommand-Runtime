@@ -1533,6 +1533,14 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
+# The adb gate, S3 (since 0.12.197; contracts/runtime-config.md, "The adb gate"), on gates of the test's own: while no Runtime runs the gate that stands is told the configuration file's rules where it goes by others, once, and is left alone where it goes by them; one that does not take them is said and stands on, another installation's is told nothing, and a gate that is started has them in its options
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-gate-link::lib::gate_adb_gate_keep::while_no_runtime_runs_the_gate_that_stands_is_told_the_files_rules",
+]
+incident = ["another program's adb stops the shared server"]
+
 # The adb gate, S2 (since 0.12.196), its control channel on real pipes of the test's own ports: one holder at a time, a line each way, a wait that ends, the end of the gate seen by its client; the access list the system keeps for both ends holds one entry, full access for the current user's SID, and nobody else
 [[gate]]
 coverage = "Y"

@@ -452,7 +452,10 @@ budget; the Runtime is started without a gate too. The log gets one line for a g
 (`adb_gate_started`, INFO), one, once, for the adb server the gate ended last
 (`adb_gate_server_closed`, WARN) and, at every tick for as long as it lasts, one for whatever keeps the
 gate from standing or its adb server from its port (`adb_gate_not_standing`, `adb_gate_server_unready`,
-WARN). The report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
+WARN). Since 0.12.197 the gate is started with the configuration file's `adb_gate.mode` and
+`adb_gate.allow`, and while no process holds the owner lock the one that stands is told them where it
+goes by others; the `status` of the gate's own answer has them (`mode`, `allow`), and whether that gate
+started its adb server (`server_started`) and when it began (`began_ms`). The report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
 `said` these outcomes); `status` asks the gate too, starts nothing and gives them as attention
 outcomes. While the port is 5037, the default, a tick does and says nothing of a gate, and the
 report has no such member. A value that is no port is `watchdog_misconfigured`, as a start window

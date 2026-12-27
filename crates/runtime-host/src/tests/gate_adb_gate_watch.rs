@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Since 0.12.197 (contracts/runtime-config.md, "What the Runtime records of the gate"): the host's watch
+// of the adb gate the Runtime keeps, on a gate of the test's own that answers over no channel. Its ticks
+// are the test's, on a clock the test moves; one test lets the watch run on its own thread. No gate, no
+// pipe and no adb is touched.
+
+use super::*;
+use actingcommand_adb_gate_link::{
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Closed, ClosedServer, Counted,
+    Counts, KeptGate, Mode, News, Place, Refused, Rules, Status, Trouble,
+};
+use actingcommand_contract::adb_request::AdbRequestClass;
+use actingcommand_contract::outcome::Outcome;
+use actingcommand_contract::{
+    ConfigParameter, ConfigParameterSource, ConfigSettingChange, FactScalar, RuntimeConfigManifest,
+    RuntimePayload,
+};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+
+/// The bound of the one positive wait here; it only ends a broken run.
+const GATE_WAIT: Duration = Duration::from_secs(60);
+const LOOK_MS: u64 = 10_000;
+const HOUR_MS: u64 = 3_600_000;
+const SPEAKER: &str = "C:/apps/speaker.exe";
+const OTHER_KEY: &str = "frame_retention_evidence_max_age_days";
+
+/// What the test's gate says of itself, and what it was told.
+struct Said {
+    status: Status,
+    rows: Vec<Counted>,
+    news: Vec<News>,
+    news_lost: u64,
+    /// Why it does not answer.
+    trouble: Option<AdbGateTrouble>,
+    told: Vec<Rules>,
+    asked: usize,
+}
+
+struct FakeGate {
+    said: Mutex<Said>,
+    /// Where each question is told.
+    heard: Option<mpsc::Sender<()>>,
+}
+
+impl FakeGate {
+    /// A gate that has its port and its server and goes by the rules of a file that names none.
+    fn new() -> Self {
+        Self {
+            said: Mutex::new(Said {
+                status: Status {
+                    program: PathBuf::from("C:/ours/tools/gate.exe"),
+                    program_sha256: "ab".repeat(32),
+                    process_id: 12,
+                    port: 5037,
+                    server_port: 25_037,
+                    protected_adb: PathBuf::from("C:/ours/tools/platform-tools/adb.exe"),
+                    protected_sha256: "cd".repeat(32),
+                    began_ms: 1_000,
+                    mode: Mode::Enforce,
+                    allow: Vec::new(),
+                    stand: Place::Held { process_id: 12 },
+                    server: Place::Held { process_id: 25 },
+                    server_started: true,
+                    closed: Closed::default(),
+                },
+                rows: Vec::new(),
+                news: Vec::new(),
+                news_lost: 0,
+                trouble: None,
+                told: Vec::new(),
+                asked: 0,
+            }),
+            heard: None,
+        }
+    }
+
+    fn said(&self) -> std::sync::MutexGuard<'_, Said> {
+        self.said.lock().expect("the gate")
+    }
+}
+
+impl KeptGate for FakeGate {
+    fn ask(&self, ask: Ask) -> Result<Answer, Trouble> {
+        if let Some(heard) = &self.heard {
+            // The test ends once it heard one.
+            let _ = heard.send(());
+        }
+        let mut said = self.said();
+        said.asked += 1;
+        if let Some(trouble) = said.trouble {
+            return Err(Trouble::of(trouble));
+        }
+        match ask {
+            Ask::Counts => {
+                return Ok(Answer::Counts(Box::new(Counts {
+                    rows: said.rows.clone(),
+                    rest: None,
+                    news: said.news.clone(),
+                    news_lost: said.news_lost,
+                })));
+            }
+            Ask::JudgeBy { rules } => {
+                said.status.mode = rules.mode;
+                said.status.allow.clone_from(&rules.allow);
+                said.told.push(rules);
+            }
+            Ask::Recorded { news, lost } => {
+                let news = usize::try_from(news).expect("a count");
+                said.news.drain(..news);
+                said.news_lost -= lost;
+            }
+            Ask::Status => {}
+            other => panic!("the Runtime asks no gate {other:?}"),
+        }
+        Ok(Answer::Status(Box::new(said.status.clone())))
+    }
+}
+
+/// The warnings of the gate the daemon's log takes.
+#[derive(Default)]
+struct DaemonLog(Mutex<Vec<String>>);
+
+impl RuntimeDaemonReporter for DaemonLog {
+    fn fatal_latched(&self, outcome: &Outcome) {
+        panic!("the Runtime stopped: {outcome:?}");
+    }
+
+    fn step_skipped(&self, _outcome: &Outcome) {}
+
+    fn warning_recorded(&self, outcome: &Outcome) {
+        let code = outcome.code().as_str();
+        if code.starts_with("adb_gate_") {
+            self.0.lock().expect("the log").push(code.to_owned());
+        }
+    }
+}
+
+/// A Runtime whose adb server is on a port of its own, or on adb's own without a gate.
+struct Runs {
+    host: RuntimeHost,
+    instance: InstanceId,
+    clock: Arc<ManualRuntimeClock>,
+    log: Arc<DaemonLog>,
+}
+
+fn started(
+    root: &TempDir,
+    gate: Option<Arc<FakeGate>>,
+    instance: InstanceId,
+    clock: Arc<ManualRuntimeClock>,
+) -> Runs {
+    let port = if gate.is_some() { 25_037 } else { 5037 };
+    let mut parameters = [
+        ("adb_gate.server_port", FactScalar::Integer(port)),
+        ("adb_gate.mode", FactScalar::String("enforce".to_owned())),
+        ("adb_gate.allow", FactScalar::String("[]".to_owned())),
+        (OTHER_KEY, FactScalar::Integer(15)),
+    ]
+    .into_iter()
+    .map(|(key, value)| ConfigParameter {
+        key: key.to_owned(),
+        value,
+        source: ConfigParameterSource::Default,
+        settable: false,
+    })
+    .collect::<Vec<_>>();
+    actingcommand_runtime_config::annotate_settable(&mut parameters)
+        .expect("the keys are in the key table");
+    let log = Arc::new(DaemonLog::default());
+    let mut host = config(root)
+        .with_runtime_clock(clock.clone())
+        .with_daemon_reporter(log.clone())
+        .with_config_manifest(RuntimeConfigManifest {
+            subsystems: Vec::new(),
+            parameters,
+        });
+    if let Some(gate) = gate {
+        host = host.with_adb_gate(gate);
+    }
+    let host = RuntimeHost::start(
+        host,
+        Arc::new(FakeProvider::one(
+            "node.a",
+            instance,
+            Arc::new(FakeState::default()),
+        )),
+    )
+    .expect("a Runtime");
+    Runs {
+        host,
+        instance,
+        clock,
+        log,
+    }
+}
+
+fn runs(root: &TempDir, gate: &Arc<FakeGate>) -> Runs {
+    let clock = Arc::new(ManualRuntimeClock::new(1_800_000_000_000, 0));
+    started(root, Some(Arc::clone(gate)), instance_id(), clock)
+}
+
+impl Runs {
+    fn tick(&self) {
+        self.host.adb_gate_tick_for_test().expect("a tick");
+    }
+
+    /// The next look, once it is due.
+    fn look(&self) {
+        self.clock.advance(LOOK_MS);
+        self.tick();
+    }
+
+    fn configure(&self, changes: &[(&str, Option<Value>)]) {
+        let ids = IdentifierIssuer::new().expect("identifier issuer");
+        let changes = changes
+            .iter()
+            .map(|(key, value)| ConfigSettingChange {
+                key: (*key).to_owned(),
+                value: value.clone(),
+            })
+            .collect();
+        let operation = RuntimeOperation::ConfigureSettings {
+            changes,
+            expected_version: None,
+        };
+        let receipt = self
+            .host
+            .process_request_for_test(
+                &runtime_request(&ids, operation),
+                ConnectionId::new(1_228).expect("connection"),
+            )
+            .expect("a receipt");
+        assert_eq!(
+            receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{receipt:?}"
+        );
+    }
+
+    /// The records of the gate, in order.
+    fn recorded(&self) -> Vec<(EventSeverity, Outcome)> {
+        self.host
+            .query_persisted_events_for_test(EventQuery {
+                event_type: Some(EventType::RuntimeFailed),
+                ..EventQuery::default()
+            })
+            .expect("the ledger's records")
+            .iter()
+            .filter_map(|event| match event.payload() {
+                EventPayload::Runtime(RuntimePayload::Failed(payload))
+                    if payload.outcome().code().as_str().starts_with("adb_gate_") =>
+                {
+                    Some((event.severity(), payload.outcome().clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn codes(&self) -> Vec<String> {
+        self.recorded()
+            .iter()
+            .map(|(_, outcome)| outcome.code().as_str().to_owned())
+            .collect()
+    }
+
+    /// The one row of how the gate stands.
+    fn row(&self) -> BTreeMap<String, FactScalar> {
+        let rows = self.host.adb_gate_rows_for_test().expect("the store");
+        match rows.as_deref() {
+            Some([row]) => row.clone(),
+            other => panic!("one row: {other:?}"),
+        }
+    }
+
+    fn close(self) {
+        self.host.close().expect("it ends");
+    }
+}
+
+fn text(text: &str) -> FactScalar {
+    FactScalar::String(text.to_owned())
+}
+
+/// How often the program at `path`, whose digest repeats `byte`, was refused for being on no list, or
+/// `passed` because the gate only observes.
+fn counted(path: &str, byte: u8, passed: bool, count: u64) -> Counted {
+    Counted {
+        program: Some(PathBuf::from(path)),
+        sha256: Some(format!("{byte:02x}").repeat(32)),
+        class: Some(AdbRequestClass::Server),
+        passed,
+        refusal: Some(AdbGateRefusal::NotListed),
+        count,
+        first_ms: 1_000,
+        last_ms: 1_000 + count,
+        ..Counted::default()
+    }
+}
+
+fn first_refusal(path: &str, byte: u8) -> News {
+    News::Refused(Refused {
+        program: Some(PathBuf::from(path)),
+        sha256: Some(format!("{byte:02x}").repeat(32)),
+        class: AdbRequestClass::Server,
+        refusal: AdbGateRefusal::NotListed,
+        at_ms: 1_001,
+    })
+}
+
+// The gate goes by the rules in effect: an instruction that changes the mode or the list is told it by
+// the very next tick, whole, one that changes anything else is not, and a gate that goes by them already
+// is told nothing. One that was started anew, which begins with the file's, is told them at the next
+// look; and with the instruction cleared the file's are in effect again.
+#[test]
+fn the_gate_is_told_the_rules_in_effect_at_once_and_after_it_was_started_anew() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    runtime.tick();
+    assert!(gate.said().told.is_empty());
+    let asked = gate.said().asked;
+    runtime.configure(&[(OTHER_KEY, Some(json!(30)))]);
+    runtime.tick();
+    assert_eq!(gate.said().asked, asked, "no look is due");
+
+    runtime.configure(&[("adb_gate.mode", Some(json!("off")))]);
+    runtime.tick();
+    let off = Rules {
+        mode: Mode::Off,
+        allow: Vec::new(),
+    };
+    assert_eq!(gate.said().told, std::slice::from_ref(&off));
+    assert_eq!(runtime.row()["mode"], text("off"));
+
+    let sha256 = "04".repeat(32);
+    let entry = json!({"program": SPEAKER, "sha256": sha256});
+    runtime.configure(&[("adb_gate.allow", Some(json!([entry])))]);
+    runtime.tick();
+    let listed = Rules {
+        allow: vec![AllowedProgram {
+            program: PathBuf::from(SPEAKER),
+            sha256,
+        }],
+        ..off.clone()
+    };
+    assert_eq!(gate.said().told, [off.clone(), listed.clone()]);
+    runtime.look();
+    assert_eq!(gate.said().told.len(), 2, "it goes by them");
+
+    {
+        let mut said = gate.said();
+        said.status.process_id = 13;
+        said.status.began_ms = 2_000;
+        said.status.mode = Mode::Enforce;
+        said.status.allow.clear();
+    }
+    runtime.look();
+    assert_eq!(gate.said().told, [off, listed.clone(), listed]);
+
+    runtime.configure(&[("adb_gate.mode", None), ("adb_gate.allow", None)]);
+    runtime.tick();
+    assert_eq!(gate.said().told.last(), Some(&Rules::default()));
+    assert_eq!(runtime.codes(), Vec::<String>::new());
+    runtime.close();
+}
+
+// What the gate did is one record each, in its order, by a code of its own and with the severity of that,
+// and the gate need not say it again; the first refusal of a program is a warning in the ledger and in
+// the daemon's log, with who it was, what it wanted, why it was refused and the adb it could have used.
+// The same program from another place is not said once more, for another reason it is; and what the gate
+// had no room for is said to be lost.
+#[test]
+fn what_the_gate_did_and_first_refused_is_recorded_once() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    let server = |process_id, started| News::Server {
+        process_id,
+        started,
+        at_ms: 1_002,
+    };
+    gate.said().news = vec![
+        News::Relieved {
+            process_id: Some(11),
+            at_ms: 1_000,
+        },
+        News::Closed {
+            server: ClosedServer {
+                process_id: 9,
+                program: PathBuf::from("C:/old/adb.exe"),
+                at_ms: 1_001,
+            },
+            count: 1,
+        },
+        server(25, true),
+        server(26, false),
+        first_refusal(SPEAKER, 4),
+    ];
+    runtime.tick();
+    assert!(gate.said().news.is_empty());
+    let recorded = runtime.recorded();
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|(severity, outcome)| (outcome.code().as_str(), *severity))
+            .collect::<Vec<_>>(),
+        [
+            ("adb_gate_relieved", EventSeverity::Info),
+            ("adb_gate_server_closed", EventSeverity::Warning),
+            ("adb_gate_server_started", EventSeverity::Info),
+            ("adb_gate_server_taken_on", EventSeverity::Info),
+            ("adb_gate_program_refused", EventSeverity::Warning),
+        ]
+    );
+    for (at, key, value) in [
+        (0, "pid", json!(12)),
+        (0, "replaced_pid", json!(11)),
+        (1, "pid", json!(9)),
+        (1, "program", json!("C:/old/adb.exe")),
+        (1, "adb_port", json!(5037)),
+        (2, "pid", json!(25)),
+        (2, "adb_port", json!(25_037)),
+        (3, "pid", json!(26)),
+        (4, "program", json!(SPEAKER)),
+        (4, "actual_sha256", json!("04".repeat(32))),
+        (4, "adb_request", json!("asks_the_server")),
+        (4, "adb_gate_refusal", json!("not_listed")),
+        (4, "adb_path", json!("C:/ours/tools/platform-tools/adb.exe")),
+        (4, "at_unix_ms", json!(1_001)),
+    ] {
+        assert_eq!(recorded[at].1.value(key), Some(&value), "{at} {key}");
+    }
+    let warnings = ["adb_gate_server_closed", "adb_gate_program_refused"];
+    assert_eq!(*runtime.log.0.lock().expect("the log"), warnings);
+
+    let whole_server = News::Refused(Refused {
+        program: Some(PathBuf::from(SPEAKER)),
+        sha256: Some("04".repeat(32)),
+        class: AdbRequestClass::WholeServer,
+        refusal: AdbGateRefusal::WholeServer,
+        at_ms: 1_005,
+    });
+    {
+        let mut said = gate.said();
+        said.news = vec![
+            first_refusal("C:/unpacked/1/Speaker.exe", 4),
+            whole_server,
+            first_refusal(SPEAKER, 5),
+        ];
+        said.news_lost = 3;
+    }
+    runtime.look();
+    let later = &runtime.recorded()[recorded.len()..];
+    let codes = later
+        .iter()
+        .map(|(_, outcome)| outcome.code().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [
+            "adb_gate_program_refused",
+            "adb_gate_program_refused",
+            "adb_gate_news_lost"
+        ]
+    );
+    assert_eq!(
+        later[0].1.value("adb_gate_refusal"),
+        Some(&json!("whole_server"))
+    );
+    assert_eq!(later[2].1.value("count"), Some(&json!(3)));
+    assert_eq!(gate.said().news_lost, 0);
+    runtime.look();
+    assert_eq!(runtime.recorded().len(), recorded.len() + later.len());
+    runtime.close();
+}
+
+// A program that is refused over and over is one record an hour with how often by then, not one a time:
+// its copies at other places count with it, one that was refused once has its record already, and one
+// nothing became of since has none. Those the gate let through because it only observes have a code of
+// their own. Past twenty programs the ones that grew least are one record together.
+#[test]
+fn who_is_refused_again_is_counted_in_one_record_an_hour() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    gate.said().rows = vec![
+        counted(SPEAKER, 4, false, 40),
+        counted("C:/unpacked/1/speaker.exe", 4, false, 2),
+        counted("C:/apps/once.exe", 6, false, 1),
+        counted("C:/apps/observed.exe", 7, true, 3),
+        Counted {
+            refusal: None,
+            ..counted("C:/apps/passes.exe", 8, true, 900)
+        },
+    ];
+    runtime.tick();
+    runtime.look();
+    assert_eq!(runtime.codes(), Vec::<String>::new());
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    let recorded = runtime.recorded();
+    let of = |outcome: &Outcome| {
+        (
+            outcome.code().as_str().to_owned(),
+            outcome.value("program").cloned(),
+            outcome.value("count").cloned(),
+        )
+    };
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|(_, outcome)| of(outcome))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "adb_gate_refusals_counted".to_owned(),
+                Some(json!(SPEAKER)),
+                Some(json!(42))
+            ),
+            (
+                "adb_gate_refusals_observed".to_owned(),
+                Some(json!("C:/apps/observed.exe")),
+                Some(json!(3))
+            ),
+        ]
+    );
+    assert!(
+        recorded
+            .iter()
+            .all(|(severity, _)| *severity == EventSeverity::Info)
+    );
+
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    assert_eq!(runtime.recorded().len(), 2, "nothing was refused since");
+
+    for number in 0..22_u8 {
+        let path = format!("C:/apps/{number}.exe");
+        let count = 100 + u64::from(number);
+        gate.said()
+            .rows
+            .push(counted(&path, 20 + number, false, count));
+    }
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    let later = &runtime.recorded()[2..];
+    assert_eq!(later.len(), 21);
+    assert_eq!(
+        later[0].1.value("program"),
+        Some(&json!("C:/apps/21.exe")),
+        "the one that grew most"
+    );
+    let together = &later[20].1;
+    assert_eq!(of(together).1, None);
+    assert_eq!(together.value("adb_gate_refusal"), None);
+    assert_eq!(together.value("count"), Some(&json!(100 + 101)));
+    runtime.close();
+}
+
+// A gate that does not answer is no gate that refused nobody: once it has not answered for half a minute
+// that is one warning, with why, and the row says so; it is not said again while it lasts, and is when it
+// comes back after the gate answered. One that is away for shorter, as one that is replaced, is not said.
+// The same goes for a gate that answers and has not its port, and for its server.
+#[test]
+fn a_gate_that_does_not_answer_is_recorded_once_it_has_lasted() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    runtime.tick();
+    assert_eq!(runtime.row()["answers"], FactScalar::Boolean(true));
+    for (away, expected) in [(2, 0), (6, 1), (6, 2)] {
+        gate.said().trouble = Some(AdbGateTrouble::Absent);
+        for _ in 0..away {
+            runtime.look();
+        }
+        let recorded = runtime.recorded();
+        assert_eq!(recorded.len(), expected);
+        let answers = FactScalar::Boolean(expected == 0);
+        assert_eq!(runtime.row()["answers"], answers);
+        if let Some((severity, outcome)) = recorded.last() {
+            assert_eq!(*severity, EventSeverity::Warning);
+            assert_eq!(outcome.code().as_str(), "adb_gate_not_standing");
+            assert_eq!(outcome.value("adb_gate_trouble"), Some(&json!("absent")));
+            let row = runtime.row();
+            assert_eq!(row["stand"], text("trouble"));
+            assert_eq!(row["stand_trouble"], text("absent"));
+            assert_eq!(row["server_port"], FactScalar::Integer(25_037));
+            assert!(!row.contains_key("refused_programs"), "nobody can say");
+        }
+        gate.said().trouble = None;
+        runtime.look();
+        assert_eq!(runtime.row()["answers"], FactScalar::Boolean(true));
+    }
+
+    {
+        let mut said = gate.said();
+        let trouble = Trouble::of(AdbGateTrouble::PortOtherProgram).with_process(7);
+        said.status.stand = Place::Trouble(trouble);
+        said.status.server = Place::Trouble(Trouble::of(AdbGateTrouble::ServerWithheld));
+    }
+    for _ in 0..6 {
+        runtime.look();
+    }
+    let recorded = runtime.recorded();
+    assert_eq!(
+        runtime.codes()[2..],
+        ["adb_gate_not_standing", "adb_gate_server_unready"]
+    );
+    assert_eq!(recorded[2].1.value("pid"), Some(&json!(7)));
+    let row = runtime.row();
+    assert_eq!(row["stand_trouble"], text("port_other_program"));
+    assert_eq!(row["stand_process_id"], FactScalar::Integer(7));
+    assert_eq!(row["server_trouble"], text("server_withheld"));
+    runtime.close();
+}
+
+// How the gate stands is one row of a fact: that it answers, by which mode and how many programs on its
+// list, who has its port and its server and whether it started that one, and how many programs it refused
+// and servers it ended. A program that goes on being refused alone does not record it anew before the
+// counts are due. In a Runtime that keeps no gate, as with the adb server on adb's own port, there is no
+// row, no question and no record; what an earlier start recorded of one is recorded empty.
+#[test]
+fn how_the_gate_stands_is_one_row_and_there_is_none_without_a_gate() {
+    let root = TempDir::new().expect("a state root");
+    let gate = Arc::new(FakeGate::new());
+    let runtime = runs(&root, &gate);
+    gate.said().rows = vec![
+        counted(SPEAKER, 4, false, 5),
+        counted("C:/apps/observed.exe", 7, true, 3),
+    ];
+    gate.said().status.closed = Closed {
+        count: 2,
+        last: Some(ClosedServer {
+            process_id: 9,
+            program: PathBuf::from("C:/old/adb.exe"),
+            at_ms: 1_500,
+        }),
+    };
+    runtime.tick();
+    let row = BTreeMap::from(
+        [
+            ("answers", FactScalar::Boolean(true)),
+            ("server_port", FactScalar::Integer(25_037)),
+            ("mode", text("enforce")),
+            ("allowed_programs", FactScalar::Integer(0)),
+            ("began_at_unix_ms", FactScalar::TimestampMs(1_000)),
+            ("stand", text("held")),
+            ("stand_process_id", FactScalar::Integer(12)),
+            ("server", text("held")),
+            ("server_process_id", FactScalar::Integer(25)),
+            ("server_started", FactScalar::Boolean(true)),
+            ("refused_programs", FactScalar::Integer(1)),
+            ("refused_requests", FactScalar::Integer(5)),
+            ("last_refused_at_unix_ms", FactScalar::TimestampMs(1_005)),
+            ("closed_servers", FactScalar::Integer(2)),
+            ("last_closed_at_unix_ms", FactScalar::TimestampMs(1_500)),
+        ]
+        .map(|(member, value)| (member.to_owned(), value)),
+    );
+    assert_eq!(runtime.row(), row);
+    gate.said().rows[0] = counted(SPEAKER, 4, false, 9);
+    runtime.look();
+    assert_eq!(runtime.row(), row, "the count alone is no news");
+    runtime.clock.advance(HOUR_MS);
+    runtime.tick();
+    assert_eq!(runtime.row()["refused_requests"], FactScalar::Integer(9));
+
+    let (clock, instance) = (Arc::clone(&runtime.clock), runtime.instance);
+    runtime.close();
+    let without = started(&root, None, instance, clock);
+    let rows = |runtime: &Runs| runtime.host.adb_gate_rows_for_test().expect("the store");
+    let before = without.recorded().len();
+    assert!(rows(&without).is_some_and(|rows| rows.len() == 1));
+    without.host.start_adb_gate_watch().expect("no watch");
+    assert_eq!(rows(&without), Some(Vec::new()));
+    without.configure(&[("adb_gate.mode", Some(json!("off")))]);
+    without.look();
+    assert_eq!(rows(&without), Some(Vec::new()));
+    assert_eq!(without.recorded().len(), before);
+    without.close();
+
+    let fresh = TempDir::new().expect("a state root");
+    let clock = Arc::new(ManualRuntimeClock::new(1_800_000_000_000, 0));
+    let without = started(&fresh, None, instance_id(), clock);
+    without.host.start_adb_gate_watch().expect("no watch");
+    without.look();
+    assert_eq!(rows(&without), None);
+    assert!(without.recorded().is_empty());
+    without.close();
+}
+
+// The watch runs on a thread of its own once the Runtime starts it, asks the gate without being told to,
+// and ends with the Runtime.
+#[test]
+fn the_watch_asks_the_gate_by_itself_and_ends_with_the_runtime() {
+    let root = TempDir::new().expect("a state root");
+    let (heard, asked) = mpsc::channel();
+    let gate = Arc::new(FakeGate {
+        heard: Some(heard),
+        ..FakeGate::new()
+    });
+    let runtime = runs(&root, &gate);
+    runtime.host.start_adb_gate_watch().expect("a watch");
+    asked.recv_timeout(GATE_WAIT).expect("a question");
+    runtime.host.start_adb_gate_watch().expect("the same one");
+    runtime.close();
+}

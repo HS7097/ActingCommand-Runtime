@@ -34930,6 +34930,14 @@
       "since": "0.12.159",
       "description": "Draining vendor output warnings and recording each as a Runtime diagnostic for the native backend."
     },
+    "record_adb_gate": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "pending",
+      "status": "active",
+      "since": "0.12.197",
+      "description": "Watching the adb gate the Runtime keeps: telling it the rules in effect, recording what it did and whom it refused, and how it stands."
+    },
     "resume_defer_reconnect": {
       "owner": "runtime-host",
       "layer": "host",

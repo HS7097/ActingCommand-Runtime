@@ -875,6 +875,22 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `applied_at_unix_ms`) fails the start (`invalid_runtime_state_fact`,
   operation `hold_start_instance_pause`), as a malformed `host.scheduling_pause`
   does. A build before it never reads or writes it.
+- `provider.adb_gate` (since 0.12.197; [runtime-config.md](runtime-config.md), "What the Runtime
+  records of the gate") — runtime scope, `record_list`, no lifetime, source `runtime`: how the adb gate
+  stands that the Runtime keeps, one row; no record while the adb server is on adb's own port, and an
+  empty list where an earlier start recorded one. The words are those of the gate's own answer in
+  `actingwatch status`, each member flat. Always there: `answers` (boolean: whether the gate answers),
+  `server_port` (integer) and `stand` (who has adb's own port: `held` the gate, `pending`, or `trouble`
+  with `stand_trouble`, a word of `adb_gate_trouble`; `stand_process_id` where one is known). While it
+  answers also `mode` (`enforce`, `observe` or `off`), `allowed_programs` (how many are on its list),
+  `server`, `server_trouble` and `server_process_id` of the real adb server in the same form,
+  `server_started` (boolean: whether this gate started that server; it found it there otherwise),
+  `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
+  `last_refused_at_unix_ms`, and `closed_servers` with `last_closed_at_unix_ms` (the times absent where
+  there was none). Recorded when it changes; `refused_requests` and its time alone do not count as a
+  change and are as old as the record, an hour at most while programs go on being refused. A gate that
+  does not answer is recorded once that lasted half a minute. Its family is observed anew by every
+  start (`tag.reobserve_prefixes`), so it is never tagged.
 - `host.realtime_holds` (Realtime S2, 0.12.181, `runtime-client` 33; the
   coordinator's rulings of 12-20; [runtime-interface.md](runtime-interface.md),
   `RealtimeControl`) — runtime scope, `record_list`, no lifetime, source
