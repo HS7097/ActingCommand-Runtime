@@ -876,7 +876,7 @@ fn kept(entry: Value) -> NewEntry {
     let bytes = files_of(&entry)
         .map(|(path, _)| {
             let found = std::fs::metadata(path?).ok()?;
-            found.is_file().then(|| found.len())
+            found.is_file().then_some(found.len())
         })
         .sum::<Option<u64>>();
     NewEntry {
