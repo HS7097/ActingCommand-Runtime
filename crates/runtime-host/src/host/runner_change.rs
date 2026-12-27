@@ -70,9 +70,12 @@
 //!   one application lets go nothing of another's, and one attached to none nothing. A pair its own
 //!   rule paused over such a failure stays paused: the answer names it when the request asks
 //!   (`paused_tasks`, by the same application and kind), for a person to lift. Neither is recorded,
-//!   as no release of a pair is; both memories are read after the configuration's gate is let go. A
-//!   run that read the section before the change and is settled after the release sets its pair's
-//!   wait as any failure does.
+//!   as no release of a pair is; both memories are read after the configuration's gate is let go.
+//!   Since 0.12.195 a released pair whose failures in a row were all for want of that runner starts
+//!   from nothing, and a run that found the runner not registered, settled once it is, sets no wait
+//!   (`HostShared::runner_registered_since`). One that found a file of it not the registered one sets
+//!   its pair's wait as any failure does, settled after the release too: its record does not say which
+//!   entry it read.
 //! - **Lock order**: `instance_change_gate` -> the configuration's gate -> `runner_change_gate` ->
 //!   each of these, let go before the next is taken: the registered set, the contained runs and then
 //!   the fences (the look; External runners R2: in that order, since a run marks its fence before it

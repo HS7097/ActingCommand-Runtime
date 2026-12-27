@@ -53,11 +53,21 @@ fn configuration(base: &Path) -> Vec<u8> {
 /// The line of `actinglab --json external-runner remove engine_a --config <config>`, run at `program`
 /// with the working folder `folder`.
 fn removed(program: &Path, folder: &Path, config: &Path) -> Value {
+    removal(program, folder, config, &[])
+}
+
+/// The line of the same with `--plan`, which writes nothing.
+fn planned(program: &Path, folder: &Path, config: &Path) -> Value {
+    removal(program, folder, config, &["--plan"])
+}
+
+fn removal(program: &Path, folder: &Path, config: &Path, more: &[&str]) -> Value {
     let output = Command::new(program)
         .env_remove("ACTINGCOMMAND_INITIATOR")
         .env_remove("ACTINGCOMMAND_DETAIL")
         .args(["--json", "external-runner", "remove", ENGINE, "--config"])
         .arg(config)
+        .args(more)
         .current_dir(folder)
         .stdin(Stdio::null())
         .output()
@@ -87,6 +97,28 @@ fn assert_changed(line: &Value, file: &Path) {
     let changed = serde_json::from_slice::<Value>(&fs::read(file).expect("the configuration"))
         .expect("the configuration's JSON");
     assert_eq!(changed["external_runners"], json!({}), "{line}");
+}
+
+/// The owner lock of the state root the configurations of `base` name, held as a Runtime holds it until
+/// the file is dropped.
+fn owner_lock(base: &Path) -> fs::File {
+    let state_root = base.join("state");
+    fs::create_dir_all(&state_root).expect("the state root");
+    let mut owner = fs::File::create(state_root.join("owner.lock")).expect("the owner journal");
+    owner.write_all(b"{}\n").expect("write the owner journal");
+    owner.lock().expect("hold the owner lock");
+    owner
+}
+
+/// `line` refuses the file for the owner lock that is held.
+#[track_caller]
+fn assert_lock_held(line: &Value) {
+    let outcome = &line["outcome"];
+    assert_eq!(outcome["code"], "install_command_refused", "{line}");
+    assert_eq!(
+        outcome["values"]["install_refusal"], "owner_lock_held",
+        "{line}"
+    );
 }
 
 // From a program inside a root. Before the root has a configuration there is none of its own, and a
@@ -162,22 +194,54 @@ fn a_file_beside_a_runtime_that_runs_is_no_candidate_from_outside_its_root_eithe
     let bytes = configuration(base);
     write(&config, &bytes);
     write(&candidate, &bytes);
-    let state_root = base.join("state");
-    fs::create_dir_all(&state_root).expect("the state root");
-    let mut owner = fs::File::create(state_root.join("owner.lock")).expect("the owner journal");
-    owner.write_all(b"{}\n").expect("write the owner journal");
-    owner.lock().expect("hold the owner lock");
+    let owner = owner_lock(base);
 
     let line = removed(program, base, &config);
-    let outcome = &line["outcome"];
-    assert_eq!(outcome["code"], "install_command_refused", "{line}");
-    assert_eq!(
-        outcome["values"]["install_refusal"], "owner_lock_held",
-        "{line}"
-    );
+    assert_lock_held(&line);
     assert_eq!(fs::read(&config).expect("the file"), bytes, "{line}");
     assert_changed(&removed(program, base, &candidate), &candidate);
 
     drop(owner);
     assert_changed(&removed(program, base, &config), &config);
+}
+
+// Since 0.12.195, while the owner lock of the state root is held, from a program of the root and from
+// one outside any. A copy in the root's folder, beside the configuration its Runtime uses, is a
+// candidate: planned, with nothing written, and then changed, the root's own file as it was. Once the
+// root's own file has another name, the root no longer says which file its Runtime uses: the renamed one
+// is refused, planned or not, as it was.
+#[test]
+fn a_copy_beside_the_file_a_runtime_runs_on_is_a_candidate_and_one_that_may_be_that_file_is_none() {
+    let temp = TempDir::new().expect("tempdir");
+    let base = temp.path();
+    let root = root_in(base);
+    let outside = PathBuf::from(env!("CARGO_BIN_EXE_actinglab"));
+    let placed = root.join("tools").join("actinglab.exe");
+    fs::copy(&outside, &placed).expect("actinglab placed in the root");
+    let own = root.join("actingd.config.json");
+    let copy = root.join("candidate.json");
+    let renamed = root.join("renamed.json");
+    let bytes = configuration(base);
+    write(&own, &bytes);
+    let _owner = owner_lock(base);
+
+    for program in [&placed, &outside] {
+        write(&copy, &bytes);
+        let plan = planned(program, base, &copy);
+        assert_eq!(plan["outcome"]["code"], "install_command_done", "{plan}");
+        assert_eq!(fs::read(&copy).expect("the copy"), bytes, "{plan}");
+        assert_changed(&removed(program, base, &copy), &copy);
+        assert_eq!(fs::read(&own).expect("the root's own"), bytes);
+    }
+
+    fs::rename(&own, &renamed).expect("give the file in use another name");
+    for program in [&placed, &outside] {
+        for line in [
+            planned(program, base, &renamed),
+            removed(program, base, &renamed),
+        ] {
+            assert_lock_held(&line);
+            assert_eq!(fs::read(&renamed).expect("the file"), bytes, "{line}");
+        }
+    }
 }

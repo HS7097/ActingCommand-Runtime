@@ -2068,16 +2068,22 @@ fn failed_over(decision_id: &str, unix_ms: u64, runner: &str) -> PacedSettlement
 /// over the runner `one`; on another instance it waits after its second failure over it. Four more
 /// pairs do not: a first failure over `one`, which waits for nothing; one that waits over the runner
 /// `two`; one that waits over another failure; and one whose latest failure is another, after one over
-/// `one`. The runner `one` registered releases the first two, whose gates then hold them no more, their
-/// failures in a row and against them kept, and leaves the four exactly as they were; a change that
+/// `one`. The runner `one` registered releases the first two, whose gates then hold them no more, and
+/// leaves the four exactly as they were; a change that
 /// registers none releases nothing. External runners R2: it is attached to the first instance first,
-/// which leaves every pair of the other as it was, and then to the other.
+/// which leaves every pair of the other as it was, and then to the other. Since 0.12.195 the two
+/// released keep none of their failures, in a row or against them, all of which ended over `one`:
+/// after a success of `OTHER` the next failure of each, another one, is a first, with no wait, no
+/// record and not set aside. Two more pairs that wait with a latest failure over `one` are released
+/// with theirs kept, one other failure and one over `two` being among them.
 #[test]
 fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_waiting_alone() {
     const FIRST: &str = "fixture.first_failure";
     const ANOTHER_RUNNER: &str = "fixture.another_runner";
     const ANOTHER_FAILURE: &str = "fixture.another_failure";
     const LATEST_IS_ANOTHER: &str = "fixture.latest_is_another";
+    const AFTER_ANOTHER_FAILURE: &str = "fixture.after_another_failure";
+    const AFTER_ANOTHER_RUNNER: &str = "fixture.after_another_runner";
     let longest_at_once = UnavailableProbeConfig {
         first_interval_ms: LONGEST_MS,
         ..shipped()
@@ -2123,11 +2129,17 @@ fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_wait
         (ANOTHER_FAILURE, failed("failure-2", latest, false)),
         (LATEST_IS_ANOTHER, failed_over("latest-1", latest, "one")),
         (LATEST_IS_ANOTHER, failed("latest-2", latest, false)),
+        (AFTER_ANOTHER_FAILURE, failed("mixed-1", latest, false)),
+        (AFTER_ANOTHER_FAILURE, failed_over("mixed-2", latest, "one")),
+        (OTHER, PacedSettlement::Succeeded),
+        (AFTER_ANOTHER_FAILURE, failed_over("mixed-3", latest, "one")),
+        (AFTER_ANOTHER_RUNNER, failed_over("both-1", latest, "two")),
+        (AFTER_ANOTHER_RUNNER, failed_over("both-2", latest, "one")),
     ] {
         pairs.settle(elsewhere, task, settlement, under, longest_at_once);
     }
     let before = pairs.pairs().clone();
-    assert_eq!(before.len(), 6);
+    assert_eq!(before.len(), 8);
     pairs.release_of_runners(&BTreeSet::new());
     assert_eq!(pairs.pairs(), &before, "no runner registered");
 
@@ -2145,16 +2157,33 @@ fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_wait
     let now = latest + 1_000;
     for (key, was) in &before {
         let is = &pairs.pairs()[key];
-        if key.1 != TASK {
+        let mixed = [AFTER_ANOTHER_FAILURE, AFTER_ANOTHER_RUNNER].contains(&key.1.as_str());
+        if key.1 != TASK && !mixed {
             assert_eq!(is, was, "{}", key.1);
             continue;
         }
         assert_eq!(was.set_aside, key.0 == instance, "one of each");
         assert_eq!((is.until_unix_ms, is.set_aside), (0, false));
         assert_eq!(
-            (is.in_a_row, is.against, is.window_end, &is.decision_id),
-            (was.in_a_row, was.against, was.window_end, &was.decision_id),
-            "its evidence is kept"
+            (is.window_end, &is.decision_id),
+            (was.window_end, &was.decision_id)
+        );
+        assert!(was.in_a_row > 1, "{}", key.1);
+        assert_eq!(
+            was.against > 0,
+            was.in_a_row == 3,
+            "{}: a third failure after a success counts against it",
+            key.1
+        );
+        assert_eq!(
+            (is.in_a_row, is.against),
+            if mixed {
+                (was.in_a_row, was.against)
+            } else {
+                (0, 0)
+            },
+            "{}: kept only with another failure among them",
+            key.1
         );
         for (pair, held) in [(was, true), (is, false)] {
             let gates = FailurePacingGates::new(BTreeMap::from([(
@@ -2163,5 +2192,24 @@ fn pace_e4_a_registered_runner_releases_the_pairs_held_over_it_set_aside_or_wait
             )]));
             assert_eq!(gates.deferral(ALIAS, TASK, now, false).is_some(), held);
         }
+    }
+
+    // The program is there again and the task fails for something else, others succeeding meanwhile.
+    for (place, next) in [(instance, "next-aside"), (elsewhere, "next-waits")] {
+        for (task, settlement, in_a_row) in [
+            (OTHER, PacedSettlement::Succeeded, None),
+            (TASK, failed(next, now, false), Some(1)),
+        ] {
+            let told = pairs.settle(place, task, settlement, under, longest_at_once);
+            assert_eq!(told, None, "{next}: a first failure writes none");
+            let pair = pairs.pair(place, task);
+            assert_eq!(pair.map(|pair| pair.in_a_row), in_a_row, "{next}");
+        }
+        let pair = pairs.pair(place, TASK).expect("the pair");
+        assert_eq!(
+            (pair.against, pair.until_unix_ms, pair.set_aside),
+            (0, 0, false),
+            "{next}: reruns as after any first failure"
+        );
     }
 }
