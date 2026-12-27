@@ -10,7 +10,9 @@
 //! [`HostShared::stored_factor`]) and map by it as a run does, or answer `calibration_missing`.
 //! They sweep nothing and store nothing.
 
-use super::contained_task::{RuntimeContainedTask, task_geometry_request_failure};
+use super::contained_task::{
+    RuntimeContainedTask, task_geometry_error, task_geometry_request_failure,
+};
 use super::facts::FactPublicationPurpose;
 use super::runtime_facts::{TASK_GAME_FACT_KEY, TASK_SERVER_FACT_KEY};
 use super::standard_pack::{LabFrameRule, RegisteredPack, display_calibration_missing};
@@ -87,7 +89,8 @@ fn analysis_failed(error: ContainedTaskError) -> RequestFailure {
             HostLocation::ObserveTaskGeometry.as_str(),
             RuntimeErrorCode::CaptureFailed,
         )
-        .with_outcome_values(|_| outcome.operation(HostLocation::ObserveTaskGeometry)),
+        .with_outcome_values(|_| outcome.operation(HostLocation::ObserveTaskGeometry))
+        .into_display_failure(),
     )
 }
 
@@ -112,6 +115,7 @@ fn unresolved(
         };
         outcome.base_width(base.0).base_height(base.1)
     })
+    .into_display_failure()
 }
 
 /// Why the calibration of an instance's game cannot be loaded.
@@ -238,10 +242,8 @@ impl Features {
             shape.insets,
         )
         .map_err(|_| {
-            refused(RuntimeHostError::request(
+            refused(task_geometry_error(
                 HostCode::ContainedTaskGeometryFrameExtentInvalid,
-                HostLocation::ObserveTaskGeometry,
-                RuntimeErrorCode::CaptureFailed,
             ))
         })
     }
@@ -610,10 +612,8 @@ impl RuntimeContainedTask<'_> {
             .display_base
             .map(|extent| (extent.width(), extent.height()))
             .ok_or_else(|| {
-                refused(RuntimeHostError::request(
+                refused(task_geometry_error(
                     HostCode::ContainedTaskGeometryFrameExtentInvalid,
-                    HostLocation::ObserveTaskGeometry,
-                    RuntimeErrorCode::CaptureFailed,
                 ))
             })?;
         let deadline = self

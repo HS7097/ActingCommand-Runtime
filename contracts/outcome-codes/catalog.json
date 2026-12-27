@@ -8990,7 +8990,7 @@
           "description": "The watch process ended, or its output closed."
         },
         "protocol_invalid": {
-          "description": "The watch's output has a shape the parser does not know."
+          "description": "The watch's output has a shape the parser does not know. Until 0.12.196 every output of a Windows adb was one, for the carriage return it writes before each newline; since 0.12.197 the parser reads that pair as the newline."
         },
         "restart_budget_spent": {
           "description": "The watch ended more often within the restart window than the restart limit allows."

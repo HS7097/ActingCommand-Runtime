@@ -36,8 +36,12 @@
 //!   reads an output of unknown shape, or ends more than `watch.restart_limit` times within
 //!   `watch.restart_window_ms` is failed (`device_watch_failed`): every handset is `unwatched`
 //!   and unavailable, emulators go on, and a person's self-check of a handset starts it again.
-//! - **In flight.** A run whose device failed while its handset is not `device` ends with
-//!   `device_link_lost` (the device failure its cause, [`HostShared::device_link_lost`]); a
+//!   Since 0.12.197 each `device_watch_failed` record is also a line of the daemon's log, an
+//!   error ([`HostShared::record_watch_failure`]).
+//! - **In flight.** A run whose device failed while the watch sees its handset at another state
+//!   than `device` ends with `device_link_lost` (the device failure its cause,
+//!   [`HostShared::device_link_lost`]); since 0.12.197 one that failed while its handset is
+//!   `unwatched`, and one whose display map or task geometry failed, keeps its own code. A
 //!   climbing ladder is interrupted (A9, `device_link_hold`).
 //! - **A handset added while the Runtime runs** (Workflow #513 B1-H1, the coordinator's rulings of
 //!   12-05; [`add_handset`]). A bound Android handset an `ApplyInstanceChange` adds joins the
@@ -209,6 +213,22 @@ const fn reported_by_adb(state: DeviceLinkState) -> bool {
         state,
         DeviceLinkState::Unwatched | DeviceLinkState::Unbound | DeviceLinkState::Device
     )
+}
+
+/// Whether a lost device link can be why a run failed with `error`
+/// ([`HostShared::device_link_lost`]): a failure of the device itself, told by its projection. A
+/// failure of the run's display map or task geometry has that projection too and is none
+/// ([`RuntimeHostError::into_display_failure`]): the device delivered its frame.
+fn lost_link_explains(error: &RuntimeHostError) -> bool {
+    error.lifecycle.resource_quiescence != Some(ResourceQuiescence::Unconfirmed)
+        && error.code() != HostCode::ExternalAdbServerChanged.as_str()
+        && !error.is_display_failure()
+        && matches!(
+            error.projection().code,
+            RuntimeErrorCode::BackendOperationFailed
+                | RuntimeErrorCode::BackendOpenFailed
+                | RuntimeErrorCode::CaptureFailed
+        )
 }
 
 /// The link state machine of the bound handsets and their watch (model-398 §4.2, §4.3). Pure:
@@ -1116,20 +1136,15 @@ impl HostShared {
     /// Since 0.12.194 so does an external step during which the adb server changed
     /// (`external_adb_server_changed`): that is what lost the link, not the other way round, and it
     /// holds the run's task for a person, which a lost link does not.
+    /// Since 0.12.197 only a state adb reports is a lost link: while the link is `unwatched` nobody
+    /// knows whether the handset left, and the failure keeps its own code. So does a failure of the
+    /// run's display map or task geometry, whatever the link ([`lost_link_explains`]).
     pub(super) fn device_link_lost(
         &self,
         instance_id: InstanceId,
         error: &RuntimeHostError,
     ) -> RuntimeHostResult<Option<RuntimeHostError>> {
-        if error.lifecycle.resource_quiescence == Some(ResourceQuiescence::Unconfirmed)
-            || error.code() == HostCode::ExternalAdbServerChanged.as_str()
-            || !matches!(
-                error.projection().code,
-                RuntimeErrorCode::BackendOperationFailed
-                    | RuntimeErrorCode::BackendOpenFailed
-                    | RuntimeErrorCode::CaptureFailed
-            )
-        {
+        if !lost_link_explains(error) {
             return Ok(None);
         }
         let held = {
@@ -1137,6 +1152,7 @@ impl HostShared {
             links
                 .machine
                 .hold(instance_id)
+                .filter(|state| reported_by_adb(*state))
                 .zip(links.machine.alias(instance_id).map(str::to_owned))
         };
         Ok(held.map(|(state, alias)| {
@@ -1421,13 +1437,26 @@ impl HostShared {
         cause: Option<Outcome>,
     ) -> RuntimeHostResult<()> {
         let outcome = Outcome::new(HostCode::DeviceWatchFailed).device_watch_problem(problem);
-        self.record_device_link_observed(
+        self.record_watch_failure(
             self.events.system_links()?,
             match cause {
                 Some(cause) => outcome.caused_by(cause),
                 None => outcome,
             },
         )
+    }
+
+    /// Since 0.12.197: a `device_watch_failed` record under `links`, handed to the daemon's log too
+    /// (its developer line `ERROR actingd: device_watch_failed …` and its outcome): until a
+    /// person's self-check no task runs on the handsets it leaves `unwatched`.
+    fn record_watch_failure(
+        &self,
+        links: EventLinksDraft,
+        outcome: Outcome,
+    ) -> RuntimeHostResult<()> {
+        self.record_device_link_observed(links, outcome.clone())?;
+        self.fatal.report_warning(&outcome);
+        Ok(())
     }
 
     /// Workflow #513 B1-H1 (the coordinator's ruling 45): `device_watch_failed` (`spawn_failed`)
@@ -1444,7 +1473,7 @@ impl HostShared {
         let outcome = Outcome::new(HostCode::DeviceWatchFailed)
             .device_watch_problem(DeviceWatchProblem::SpawnFailed)
             .device_label(handset_label(alias));
-        self.record_device_link_observed(
+        self.record_watch_failure(
             self.device_link_links(instance_id)?,
             match cause {
                 Some(cause) => outcome.caused_by(cause),

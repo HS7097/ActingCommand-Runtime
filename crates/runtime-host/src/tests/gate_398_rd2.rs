@@ -9,6 +9,7 @@
 // neutral fake, distinct from the other test modules', and no record names it.
 
 use super::gate_398_rd1b::{bound, last_availability, resolved_handset};
+use super::gate_external_adb::DaemonLines;
 use super::instance_workers::phases;
 use super::*;
 use crate::codes::HostCode;
@@ -26,13 +27,14 @@ const DEVICE_CONNECTED: &str = "device.connected";
 const SELFCHECK_PREFIX: &str = "backend.selfcheck.";
 
 // A started host whose policy instance is a handset bound to `SERIAL`, beside an emulator
-// instance, with a device-link watch.
+// instance, with a device-link watch; `log` is what it handed the daemon's log.
 struct HandsetHost {
     _root: TempDir,
     host: RuntimeHost,
     state: Arc<FakeState>,
     watches: Arc<FakeLinkWatches>,
     handset: InstanceId,
+    log: Arc<DaemonLines>,
 }
 
 fn handset_host() -> HandsetHost {
@@ -43,11 +45,14 @@ fn handset_host() -> HandsetHost {
     emulator_state.observed_open.store(true, Ordering::Release);
     let watches = Arc::new(FakeLinkWatches::default());
     let handset = instance_id();
+    let log = Arc::new(DaemonLines::default());
     let host = RuntimeHost::start(
-        config(&root).with_policy_inputs(PolicyInputSnapshot::new(
-            pending_policy_facts(),
-            pending_policy_resources(),
-        )),
+        config(&root)
+            .with_policy_inputs(PolicyInputSnapshot::new(
+                pending_policy_facts(),
+                pending_policy_resources(),
+            ))
+            .with_daemon_reporter(Arc::clone(&log) as Arc<dyn RuntimeDaemonReporter>),
         Arc::new(
             FakeProvider::from_entries([
                 (
@@ -80,6 +85,7 @@ fn handset_host() -> HandsetHost {
         state,
         watches,
         handset,
+        log,
     }
 }
 
@@ -310,6 +316,24 @@ fn rd2_t3_a_handset_back_at_device_is_prepared_after_the_settle_wait_and_restore
     run.host.close().expect("close host");
 }
 
+// The receipt of a direct run of `package` on the handset.
+fn direct_run(run: &HandsetHost, package: &str) -> RuntimeReceipt {
+    let ids = IdentifierIssuer::new().expect("identifier issuer");
+    run.host
+        .process_request_for_test(
+            &runtime_request(
+                &ids,
+                RuntimeOperation::run_contained_task(
+                    POLICY_INSTANCE_ALIAS,
+                    ids.mint_holder_id().expect("holder"),
+                    ContainedTaskRequest::new(package).expect("task request"),
+                ),
+            ),
+            ConnectionId::new(399).expect("connection"),
+        )
+        .expect("the run's receipt")
+}
+
 // T4 (§4.4; spec §5, the condition is the result): a run whose device fails while its handset
 // is not `device` ends with `device_link_lost`, the handset's label and link state its values
 // and the device failure (a capture backend operation failure) its `caused_by` link; no input
@@ -323,20 +347,7 @@ fn rd2_t4_a_run_whose_device_fails_after_the_cable_left_ends_with_device_link_lo
     list(host, DeviceLinkState::Device);
     list(host, DeviceLinkState::Absent);
     run.state.fail_capture.store(true, Ordering::Release);
-    let ids = IdentifierIssuer::new().expect("identifier issuer");
-    let failed = host
-        .process_request_for_test(
-            &runtime_request(
-                &ids,
-                RuntimeOperation::run_contained_task(
-                    POLICY_INSTANCE_ALIAS,
-                    ids.mint_holder_id().expect("holder"),
-                    ContainedTaskRequest::new(package).expect("task request"),
-                ),
-            ),
-            ConnectionId::new(399).expect("connection"),
-        )
-        .expect("the run's receipt");
+    let failed = direct_run(&run, &package);
 
     assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
     assert!(!failed.error_projection().expect("the run's failure").fatal);
@@ -355,5 +366,71 @@ fn rd2_t4_a_run_whose_device_fails_after_the_cable_left_ends_with_device_link_lo
     assert_eq!(run.state.input_count.load(Ordering::Acquire), 0);
     assert!(host.fatal_error().expect("runtime health").is_none());
     assert_no_serial(&all_events(host));
+    run.host.close().expect("close host");
+}
+
+// Since 0.12.197 (production, 2026-12-28): the watch read an output of a shape it does not know, so
+// every handset is `unwatched` and nobody knows whether one left. The same capture failure as T4's
+// then ends the run with its own code and names no link state. The failed watch itself is one
+// `device_watch_failed` record and one line of the daemon's log.
+#[test]
+fn rd2_t4_a_device_failure_on_an_unwatched_handset_keeps_its_own_code() {
+    let run = handset_host();
+    let host = &run.host;
+    let package = super::gate_369s5::direct_run_package(&run._root, &run.state);
+    list(host, DeviceLinkState::Device);
+    assert_eq!(run.log.count(HostCode::DeviceWatchFailed), 0);
+    host.device_link_event_for_test(DeviceLinkWatchEvent::ProtocolInvalid)
+        .expect("the host applies the watch's end");
+    assert_eq!(
+        fact(&instance_facts(host, run.handset), DEVICE_LINK),
+        Some(ContractFactValue::String("unwatched".to_owned()))
+    );
+    let watch = records_of(&all_events(host), HostCode::DeviceWatchFailed);
+    let [watch] = watch.as_slice() else {
+        panic!("one failed watch: {watch:?}");
+    };
+    assert_eq!(
+        outcome_str(watch, "device_watch_problem"),
+        Some("protocol_invalid")
+    );
+    assert_eq!(run.log.count(HostCode::DeviceWatchFailed), 1);
+
+    run.state.fail_capture.store(true, Ordering::Release);
+    let failed = direct_run(&run, &package);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    assert!(!failed.error_projection().expect("the run's failure").fatal);
+    let outcome = failed.outcome();
+    assert_eq!(outcome.code().as_str(), "capture_backend_operation_failed");
+    assert_eq!(outcome_str(outcome, "device_link_state"), None);
+    assert_eq!(run.state.input_count.load(Ordering::Acquire), 0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
+    assert_no_serial(&all_events(host));
+    run.host.close().expect("close host");
+}
+
+// Since 0.12.197: on a handset the watch sees gone, a frame the device delivered and the run could
+// not measure (here one without an extent) is no failure of the device: the run ends with the
+// geometry's own code. (A refused display map: `gate_522_c3`.)
+#[test]
+fn rd2_t4_a_geometry_failure_after_the_cable_left_keeps_its_own_code() {
+    let run = handset_host();
+    let host = &run.host;
+    let package = super::gate_369s5::direct_run_package(&run._root, &run.state);
+    list(host, DeviceLinkState::Device);
+    list(host, DeviceLinkState::Absent);
+    host.inject_frame_extent_fault_for_test()
+        .expect("inject a frame without an extent");
+    let failed = direct_run(&run, &package);
+    assert_eq!(failed.state(), RuntimeReceiptState::Failed, "{failed:?}");
+    assert!(!failed.error_projection().expect("the run's failure").fatal);
+    let outcome = failed.outcome();
+    assert_eq!(
+        outcome.code().as_str(),
+        HostCode::ContainedTaskGeometryFrameExtentInvalid.as_str()
+    );
+    assert_eq!(outcome_str(outcome, "device_link_state"), None);
+    assert_eq!(run.state.input_count.load(Ordering::Acquire), 0);
+    assert!(host.fatal_error().expect("runtime health").is_none());
     run.host.close().expect("close host");
 }

@@ -9,17 +9,21 @@ use super::gate_373_nav6::GameRoot;
 use super::gate_392_da2a::{ALIAS, HOME, TERMINAL, package_at};
 use super::gate_392_da2b_b::{configure_key, failed_terminals, manifest};
 use super::gate_392_da3::{InputRun, run};
+use super::gate_398_rd1b::{bound, resolved_handset};
 use super::gate_412_b3_s2::lab_client;
 use super::*;
 use crate::display_calibration::{CalibrationDefect, Calibrations, KEY, Measurement, Shape};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{
-    CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DisplayArea,
-    DisplayScaleBy, FactScalar, RuntimePayload,
+    CaptureRotation, ContainedTaskCancellationReason, ContainedTaskLeaseTerminal, DeviceLinkState,
+    DisplayArea, DisplayScaleBy, FactScalar, RuntimePayload,
 };
+use actingcommand_execution_kernel::DeviceLinkWatchEvent;
 use serde_json::{Value, json};
 
 const FEATURES: &str = "neutral.test.features";
+/// The handset's neutral fake serial, distinct from the other test modules'.
+const SERIAL: &str = "TESTSERIAL0523";
 pub(super) const FRAME: (u32, u32) = (280, 112);
 const MARKS: [[&str; 3]; 2] = [["#.#", ".##", "#.."], ["##.", "..#", ".#."]];
 
@@ -145,21 +149,45 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
-        let temp = TempDir::new().expect("temporary root");
-        let state = Arc::new(FakeState::default());
-        state.physical_task_geometry.store(true, Ordering::Release);
-        *state.physical_task_extent.lock().expect("extent") = Some(FRAME);
-        let instance = instance_id();
-        let resolved =
-            actingcommand_execution_kernel::ResolvedExecutionInstance::new(
+        Self::driven_by(|instance, _, provider| {
+            let resolved = actingcommand_execution_kernel::ResolvedExecutionInstance::new(
                 instance,
                 "127.0.0.1:16384",
             )
             .with_adb_endpoint(
                 actingcommand_execution_kernel::ResolvedAdbEndpoint::new("127.0.0.1", 16384, false),
             );
-        let provider = FakeProvider::one(ALIAS, instance, state.clone())
-            .with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)));
+            provider.with_resolved_override(Arc::new(std::sync::Mutex::new(resolved)))
+        })
+    }
+
+    /// The instance a bound handset, with a device-link watch that reports nothing by itself.
+    fn on_handset() -> Self {
+        Self::driven_by(|instance, state, provider| {
+            state.observed_open.store(true, Ordering::Release);
+            provider
+                .with_resolved_for(
+                    ALIAS,
+                    resolved_handset(ALIAS, instance, bound(ALIAS, SERIAL)),
+                )
+                .with_link_watch(Arc::default())
+        })
+    }
+
+    /// The host whose instance is the device `device` gives the provider.
+    fn driven_by(
+        device: impl FnOnce(InstanceId, &FakeState, FakeProvider) -> FakeProvider,
+    ) -> Self {
+        let temp = TempDir::new().expect("temporary root");
+        let state = Arc::new(FakeState::default());
+        state.physical_task_geometry.store(true, Ordering::Release);
+        *state.physical_task_extent.lock().expect("extent") = Some(FRAME);
+        let instance = instance_id();
+        let provider = device(
+            instance,
+            &state,
+            FakeProvider::one(ALIAS, instance, state.clone()),
+        );
         let clock = Arc::new(ManualRuntimeClock::new(
             POLICY_NOW_UNIX_MS,
             POLICY_NOW_UNIX_MS,
@@ -356,6 +384,60 @@ fn c3_refused_measurements_never_send_an_input_or_write_a_factor() {
             "{outcome:?}"
         );
         assert_eq!(outcome.value("stage"), Some(&json!("display_calibration")));
+        fixture.host.close().expect("close");
+    }
+}
+
+/// Since 0.12.197 (production, 2026-12-28: such a refusal on a handset nobody watched was told as
+/// `device_link_lost`): the calibration a run on a bound handset is refused keeps that refusal as
+/// the run's end and names no link state, whether the watch sees the handset gone or nobody
+/// watches it. The handset delivered the frame that was refused.
+#[test]
+fn c3_a_refused_measurement_on_a_handset_whose_link_is_away_or_unwatched_keeps_its_code() {
+    for (case, event) in [
+        (
+            "absent",
+            DeviceLinkWatchEvent::Links(BTreeMap::from([(
+                ALIAS.to_owned(),
+                DeviceLinkState::Absent,
+            )])),
+        ),
+        ("unwatched", DeviceLinkWatchEvent::ProtocolInvalid),
+    ] {
+        let fixture = Fixture::on_handset();
+        fixture.clock.advance(1_000);
+        fixture
+            .host
+            .device_link_event_for_test(event)
+            .expect("the host applies the watch's event");
+        let run = fixture.run(FRAME, Picture::Shifted);
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Failed,
+            "{case}: {:?}",
+            run.receipt
+        );
+        fixture.assert_no_input_or_write(&run);
+        let outcome = run.receipt.outcome();
+        assert_eq!(
+            outcome.code().as_str(),
+            "display_map_unresolved",
+            "{case}: {outcome:?}"
+        );
+        assert_eq!(
+            outcome.value("display_problem"),
+            Some(&json!("calibration_misplaced")),
+            "{case}: {outcome:?}"
+        );
+        assert_eq!(outcome.value("device_link_state"), None, "{case}");
+        assert!(
+            fixture
+                .host
+                .fatal_error()
+                .expect("runtime health")
+                .is_none(),
+            "{case}"
+        );
         fixture.host.close().expect("close");
     }
 }

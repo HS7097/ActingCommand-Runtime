@@ -8830,3 +8830,23 @@ tests = [
     "actingcommand-runtime-host::lib::host::device_link::tests::hot5_l1_a_removed_handset_is_read_no_more_and_its_alias_waits_for_a_watch_that_lists_it",
 ]
 incident = ["#513"]
+
+# The device-link watch under a Windows adb (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: every handset unwatched from each start on): the 121 bytes a Windows adb 37.0.1 wrote for six devices, its serials replaced, whose length counts each newline once while each is written as a carriage return and a newline, decode into the six at device whole, cut anywhere and a byte at a time, alike between other frames, an empty one and one written with newlines alone; a carriage return without its newline and a length that counts the carriage returns are refused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_windows_adbs_carriage_returns_decode_alike_wherever_the_reads_cut",
+    "actingcommand-device::lib::tests::gate_398_rd2::rd2_t1_a_carriage_return_without_its_newline_is_protocol_invalid",
+]
+incident = ["12-28 handsets unwatched"]
+
+# What is told as a lost device link (since 0.12.197; contracts/runtime-config.md, "The device_link section"; production, 2026-12-28: a refused display map on a handset nobody watched ended its run with device_link_lost): a capture that fails while the handset is unwatched ends the run with its own code and no link state, the failed watch one device_watch_failed record and one line of the daemon's log; on a handset the watch sees gone a frame without an extent, and there and on an unwatched one a calibration the run is refused (display_map_unresolved, calibration_misplaced), keep their own code; by their constructors, a failed capture, a failed read of the display's geometry and a frame's producer found gone are the device's, and a refused display map, an input outside its box, a frame of another ratio than its display, a source without a rotation and the run's own account are not
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t4_a_device_failure_on_an_unwatched_handset_keeps_its_own_code",
+    "actingcommand-runtime-host::lib::tests::gate_398_rd2::rd2_t4_a_geometry_failure_after_the_cable_left_keeps_its_own_code",
+    "actingcommand-runtime-host::lib::tests::gate_522_c3::c3_a_refused_measurement_on_a_handset_whose_link_is_away_or_unwatched_keeps_its_code",
+    "actingcommand-runtime-host::lib::host::device_link::tests::rd2_t4_a_lost_link_explains_the_devices_failures_and_none_of_the_display",
+]
+incident = ["12-28 handsets unwatched"]
