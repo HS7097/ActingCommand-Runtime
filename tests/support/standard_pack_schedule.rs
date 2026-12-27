@@ -2,7 +2,11 @@
 
 //! ROUT-L RL-1c (#411): neutral standard-pack game root fixtures shared by actingd's and
 //! actingctl's composer-mode tests: rules, a `schedule.json` and a bundle index v4, built from the
-//! scheduling examples' catalog-a as runtime-host's `gate_rl1b` builds them.
+//! scheduling examples' catalog-a as runtime-host's `gate_rl1b` builds them. And for the tests that
+//! dispatch what they compose: a valued pool, rules that produce into it, and a package that runs.
+
+// Each test target that includes this file uses its own part of it.
+#![allow(dead_code)]
 
 use serde_json::{Value, json};
 use std::fs;
@@ -95,6 +99,108 @@ pub fn schedule(rules: &[Value]) -> Value {
         "timeline": [],
         "held": []
     })
+}
+
+/// catalog-a's pool as the pool `id` of `server`, with a valuation (as `gate_rl1b` gives its own):
+/// a composed rule is dispatched only for a known positive net benefit, which a rule that produces
+/// into this pool has.
+pub fn pool(id: &str, server: &str) -> Value {
+    let pools = parse(include_str!(
+        "../../contracts/scheduling/examples/catalog-a/pools.json"
+    ));
+    let mut pool = pools["pools"][0].clone();
+    strip_scopes(&mut pool);
+    pool["id"] = json!(id);
+    pool["server"] = json!(server);
+    pool["valuation"] =
+        json!({"name": "Fixture", "unit": "unit", "scale": 1, "base_weight_milli": 1000});
+    pool
+}
+
+/// `rule` with catalog-a's product: one unit of `pool` a run.
+pub fn producing(mut rule: Value, pool: &str) -> Value {
+    let tasks = parse(include_str!(
+        "../../contracts/scheduling/examples/catalog-a/tasks.json"
+    ));
+    let mut produces = tasks["tasks"][0]["produces"].clone();
+    produces[0]["pool_id"] = json!(pool);
+    rule["produces"] = produces;
+    rule
+}
+
+/// [`schedule`] of `rules` with `pools` and one activity profile, catalog-a's first (its window
+/// 08:00 to 22:00 UTC).
+pub fn schedule_with_pools(rules: &[Value], pools: &[Value]) -> Value {
+    let mut document = schedule(rules);
+    document["pools"] = json!(pools);
+    document["activity"] = json!([document["activity"][0].clone()]);
+    document
+}
+
+/// Writes a package that runs, at `directory` as the standard packs place one (a source package
+/// directory, compiled as it is read): one click from the page `home` (the screen's first pixel
+/// red) to `terminal` (blue), on a screen of `resolution`, for `game` and `server`.
+pub fn write_route_package(
+    directory: &Path,
+    package_id: &str,
+    (game, server): (&str, &str),
+    (width, height): (u32, u32),
+) {
+    let probe = |page: &str, expected: [u8; 3]| {
+        json!({
+            "id": format!("first_{page}"),
+            "region": {"mode": "rect", "rect": {"x": 0, "y": 0, "width": 1, "height": 1}},
+            "expected": expected
+        })
+    };
+    write_json(
+        &directory.join("control.json"),
+        &json!({
+            "schema_version": "Lab-1y.control.v2",
+            "package_id": package_id,
+            "execution_mode": "navigable_route",
+            "game": game,
+            "server": server,
+            "resolution": {"width": width, "height": height},
+            "entry_task_id": "task",
+            "capture_interval_ms": 50,
+            "step_timeout_ms": 50,
+            "timeout_ms": 10_000,
+            "max_steps": 2
+        }),
+    );
+    write_json(
+        &directory.join("resources/operations/resources.json"),
+        &json!({"schema_version": "1.0", "resources": [], "resource_count": 0}),
+    );
+    write_json(
+        &directory.join("resources/operations/task/task.json"),
+        &json!({
+            "schema_version": "0.9",
+            "task_id": "task",
+            "game": game,
+            "server_scope": [server],
+            "locale": "en-US",
+            "goal": "composed rule fixture",
+            "coordinate_space": {"width": width, "height": height},
+            "defaults": {"template_threshold": 0.9, "color_max_distance": 0.0},
+            "color_probes": [probe("home", [255, 0, 0]), probe("terminal", [0, 0, 255])],
+            "page_rules": {
+                "home": {"required": ["first_home"]},
+                "terminal": {"required": ["first_terminal"]}
+            },
+            "entry_page": "home",
+            "target_page": "terminal",
+            "operations": [{
+                "id": "open_terminal",
+                "from": "home",
+                "to": "terminal",
+                "click": {"kind": "point", "x": 1, "y": 0},
+                "unguarded_trusted_coordinate": true,
+                "retryable": false
+            }]
+        }),
+    );
 }
 
 /// A bundle index v4 of `game` registering `packages` on `server`.

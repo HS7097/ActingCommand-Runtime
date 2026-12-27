@@ -2,7 +2,8 @@
 
 // Workflow #427-A (plan r2, comment 6460013989; brief rd-1028/brief-427a-lanes.md, "Tests"): the
 // policy round with the per-instance lanes on, on the APPS-I7 cycle harness of gate_382_a4_cycle
-// (an in-process Runtime, fake devices, catalog-a). The round is actingd's own
+// (an in-process Runtime in composer mode, fake devices, rules made of catalog-a's task, which the
+// first round composes). The round is actingd's own
 // (`execute_policy_cycle_on` with the driver's lane sink, `DriverLaneSink`); the interleavings are
 // forced with the host's lane hook (a run held on its worker when the worker took it, or after its
 // terminal and lease release and before its settlement) and the C1 hook between an evaluation's
@@ -33,7 +34,7 @@
 //   goes ahead and is settled as a success while the pause waits for it, then the pause completes.
 
 use super::gate_382_a4_cycle::{
-    Screen, activate, dispatch_record, dispatch_records, ledger_events, run_of, run_records, start,
+    Screen, dispatch_record, dispatch_records, ledger_events, run_of, run_records, start,
     start_with,
 };
 use super::*;
@@ -281,7 +282,6 @@ fn driver_wake(control: &PolicyDriverControl) -> Option<(PolicyTrigger, usize)> 
 fn lanes_t1_a_long_run_on_one_instance_holds_neither_the_round_nor_the_other_instance() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, _clock) = start(root.path(), &[Screen::Opens, Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
     let held = hold_at(&host, A, PolicyLanePoint::Taken);
@@ -339,7 +339,6 @@ fn lanes_t1_a_long_run_on_one_instance_holds_neither_the_round_nor_the_other_ins
 fn lanes_t2_frozen_after_the_terminal_no_second_dispatch_one_settlement_and_the_wake() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, clock) = start(root.path(), &[Screen::Opens, Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
     let held = hold_at(&host, A, PolicyLanePoint::Ran);
@@ -428,7 +427,6 @@ fn lanes_t2_frozen_after_the_terminal_no_second_dispatch_one_settlement_and_the_
 fn lanes_t3_a_failed_run_on_one_instance_leaves_the_other_running() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, _clock) = start(root.path(), &[Screen::Stuck, Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
 
@@ -465,7 +463,6 @@ fn lanes_t3_a_failed_run_on_one_instance_leaves_the_other_running() {
 fn lanes_t4_a_settlement_between_sample_and_validation_is_judged_again() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, _clock) = start(root.path(), &[Screen::Opens, Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
     let held = hold_at(&host, A, PolicyLanePoint::Ran);
@@ -522,7 +519,6 @@ fn lanes_t4_a_settlement_between_sample_and_validation_is_judged_again() {
 fn lanes_t5_past_the_resample_limit_the_round_is_given_up_and_the_driver_goes_on() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, clock) = start(root.path(), &[Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, _ended) = lanes(&control);
     let limit = u64::try_from(MAX_POLICY_RESAMPLES).expect("the limit");
@@ -583,7 +579,6 @@ fn lanes_t6_a_shutdown_refuses_a_run_not_taken_and_finishes_a_run_taken() {
     ] {
         let root = TempDir::new().expect("tempdir");
         let (host, policy, _clock) = start(root.path(), &[Screen::Opens], None, false);
-        activate(&host, &policy);
         let control = Arc::new(PolicyDriverControl::default());
         let (lanes, ended) = lanes(&control);
         let held = hold_at(&host, A, point);
@@ -642,7 +637,6 @@ fn lanes_t6_a_shutdown_refuses_a_run_not_taken_and_finishes_a_run_taken() {
 fn lanes_t7_a_worker_panic_drops_the_run_and_leaves_its_instance_occupied() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, clock) = start(root.path(), &[Screen::Opens, Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
     let hook: PolicyLaneHook = Arc::new(|at: PolicyLanePoint, instance: &str| {
@@ -728,7 +722,6 @@ fn lanes_t8_the_switch_off_in_the_file_is_turned_on_by_an_instruction_at_the_nex
     let (host, policy, clock) = start_with(root.path(), &[Screen::Opens], None, false, |config| {
         config.with_config_manifest(switch_manifest())
     });
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     assert!(
         !host.scheduling_parallel_enabled().expect("the switch"),
@@ -812,7 +805,6 @@ fn lanes_t8_the_switch_off_in_the_file_is_turned_on_by_an_instruction_at_the_nex
 fn lanes_t9_a_pause_after_the_hand_off_does_not_fail_the_run_handed_off() {
     let root = TempDir::new().expect("tempdir");
     let (host, policy, _clock) = start(root.path(), &[Screen::Opens], None, false);
-    activate(&host, &policy);
     let control = Arc::new(PolicyDriverControl::default());
     let (lanes, ended) = lanes(&control);
     let held = hold_at(&host, A, PolicyLanePoint::Taken);
