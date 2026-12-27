@@ -2653,10 +2653,10 @@ which an adb prints and ends at.
   goes by the file's or by what it was told last. **So a mode or a list that `config set` alone set does
   not hold while the Runtime is restarted or a version is installed: the file's do, and a program they do
   not let pass is refused meanwhile, with its warning. The same goes for `off`: a gate that goes by a
-  file that says `enforce` or `observe` ends another program's adb server on 5037 as those modes do,
-  though an instruction had set `off`, each time the Runtime is restarted, a version is installed, no
-  Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to hold for good
-  belongs in the configuration file.**
+  file that says `enforce` or `observe` ends other programs' adb servers, on 5037 and on other ports, as
+  those modes do, though an instruction had set `off`, each time the Runtime is restarted, a version is
+  installed, no Runtime ran for a tick of the watchdog, or the gate itself was started again. What is to
+  hold for good belongs in the configuration file.**
 - **The real server** is the one on the configured port. The gate takes it on where the protected adb
   listens there, whoever started it, and has the protected adb start one (`start-server`, with the port
   and the switch above) where nobody listens, at most once a minute and after it saw to 5037. It starts
@@ -2689,6 +2689,31 @@ which an adb prints and ends at.
   them is ten minutes ago: something starts it again, which ending it does not stop. Every server ended
   is a line of `adb-gate.log`, and the last one of the watchdog's log (`adb_gate_server_closed`). Nothing
   but the mode `off` turns this off.
+- **Other programs' servers on other ports** (since 0.12.198). An adb server another program starts on
+  any other port would take the phones on USB from the real one, so the gate looks every five seconds, as
+  long as it has its own port, at every process of the machine that listens, and ends such a server. **What
+  another program needs an adb server of its own for does not work then, the tools an emulator brings
+  along with an adb of theirs among it**; the Runtime is not affected, since its own adb goes to the
+  configured port directly. Whoever uses the protected adb instead reaches the real server through the
+  gate. A client is never ended. All of this has to be known, twice, the second time while the gate holds
+  the process:
+  - its mode is `enforce` or `observe`; by `off` it does not even look;
+  - its file goes by adb's own name and is not the protected adb, whose servers are never ended here, on
+    whichever port;
+  - its command line has an adb server's words before any command: `server` with `fork-server`, as an adb
+    starts its server, or with `nodaemon`;
+  - it listens on a TCP port, and none of its ports is the configured one. Another adb there may be what
+    the Runtime speaks to and is only said (`server_other_program`);
+  - its adb is not the one another installation of this software has, as above.
+
+  With one of them missing it is no such server and nothing is said. Where one cannot be told of what may
+  be one, it is left and said (`elsewhere_untold`): an adb whose process, file or command line cannot be
+  read, as another user's, and a program of another name that was started with an adb server's words. A
+  program whose servers were ended at three looks within an hour (`elsewhere_keeps_coming`), and one the
+  system does not let the gate end, tried as often (`elsewhere_close_refused`; the gate takes no more
+  rights than it has), is left until the first of the three is an hour ago. Each server ended is
+  `adb_gate_server_closed` with its port, and what is left `adb_gate_server_left`, once a day at most for
+  each program and reason; `left_servers` of the gate's own answer has what the last look left.
 - **An update** replaces the gate's file while it runs ([install-cli.md](install-cli.md), "the
   short-lived helpers"). The gate of the new build then takes the earlier one's place: that one stops
   listening and ends every connection it has, and ends itself once the new one has the port; when the
@@ -2703,8 +2728,8 @@ which an adb prints and ends at.
   which starts no adb server any more, and prints the process id of the one behind it, which runs on.
   Exit 0 once no gate stands, 1 with the reason else. Whoever keeps a gate starts another, so this is
   for when neither the Runtime nor the watchdog's task does.
-- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the server on
-  a port other than 5037; it does not end on request (above), only with its process.
+- **Changing the port, the adb, or removing the installation.** Nothing but a person ends the protected
+  adb's server on a port other than 5037; it does not end on request (above), only with its process.
   - *From 5037 to a port of its own.* The gate ends the server on 5037 itself, takes the port and then
     starts one on the new port; only a server it leaves (`port_other_installation`, and with
     `adb_gate.mode` `off` any, `port_mode_off`) has to be ended by hand. So that there are never two
@@ -2762,8 +2787,9 @@ which an adb prints and ends at.
   did wait there until a Runtime recorded them, a thousand at most; how many more there were, with every
   refusal that is new to full first ones, is counted as lost.
 - **What it does not stop**: a program that looks for the real server's port, one that reaches a
-  device without an adb server, a server another adb is told to start on a third port, and one that
-  ends processes. It is no sandbox.
+  device without an adb server, a server another adb starts on a third port until the next look finds it,
+  one the protected adb is told to start there, one of an adb under another name, and a program that ends
+  processes. It is no sandbox.
 
 ### What the Runtime records of the gate
 
@@ -2785,7 +2811,9 @@ Runtime's:
   most one record an hour for each program and reason, the twenty that grew most apart and the others
   together. An hour after its start a Runtime records each count there is, also one the Runtime before it
   recorded. Under `observe` it is `adb_gate_refusals_observed`, of who would have been refused.
-- `adb_gate_server_closed` (warning), each adb server the gate ended; `adb_gate_server_started` and
+- `adb_gate_server_closed` (warning), each adb server the gate ended; `adb_gate_server_left` (warning,
+  since 0.12.198), another program's it left on another port, once a day at most for each program and
+  reason, while the fact below says for as long as it stands there; `adb_gate_server_started` and
   `adb_gate_server_taken_on`, the real server it started or found; `adb_gate_relieved`, the earlier gate
   whose place it took; `adb_gate_news_lost` (warning), how much it had no room to keep, when that is first
   heard of and at most once an hour from then on. Past a thousand programs, each new place of one that

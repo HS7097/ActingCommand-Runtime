@@ -889,7 +889,11 @@ the backend self-check facts (source `device-proxy` or `capture`).
   `began_at_unix_ms`, and since then `refused_programs` and `refused_requests` with
   `last_refused_at_unix_ms`, `counts_incomplete` (boolean: whether the gate judged requests its full table
   of a thousand rows has no row for, so that the two may be more than they say), and `closed_servers` with
-  `last_closed_at_unix_ms` (the times absent where there was none).
+  `last_closed_at_unix_ms` (the times absent where there was none). Since 0.12.198 also `left_servers`:
+  how many adb servers, or what may be one, of other programs stand on other ports than adb's own that the
+  gate did not end, and of one of them, one that is another program's for sure first,
+  `left_server_trouble` (why, a word of `adb_gate_trouble`), `left_server_program` (its full path) and
+  `left_server_port`, each absent where it is not known.
 
   *Each further row, 20 at most, only while the gate answers*: a program it refused since it began and
   the reason, the last one refused first; past 20 the one refused longest ago is left out. `program` (its

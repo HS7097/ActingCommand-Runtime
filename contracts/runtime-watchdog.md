@@ -438,10 +438,11 @@ tick looks after the adb gate once it has observed the root and before it decide
 asks the gate that stands, two seconds at most.
 
 **While a process holds the owner lock** (what the tick observed already, whether it answers or not) that
-is all: a gate that is started ends the adb server on 5037, unless its mode is `off`, and the port in the
-file may be one the Runtime that runs does not use yet, since it reads it at its start alone. That Runtime keeps the gate
-itself, by its own port, once its start has opened its ledger. A gate that is missing then is said
-(`absent`) at every tick; after a change of the port that lasts until the Runtime is restarted.
+is all: a gate that is started ends the adb server on 5037 and, since 0.12.198, other programs' on other
+ports, unless its mode is `off`, and the port in the file may be one the Runtime that runs does not use
+yet, since it reads it at its start alone. That Runtime keeps the gate itself, by its own port, once its
+start has opened its ledger. A gate that is missing then is said (`absent`) at every tick; after a change
+of the port that lasts until the Runtime is restarted.
 
 **Without one** the tick starts a gate where none answers or the one there is outdated. It waits ten
 seconds for it and asks once more at their end, so all of it takes about fourteen seconds at the worst.
@@ -455,7 +456,9 @@ gate from standing or its adb server from its port (`adb_gate_not_standing`, `ad
 WARN). Since 0.12.197 the gate is started with the configuration file's `adb_gate.mode` and
 `adb_gate.allow`, and while no process holds the owner lock the one that stands is told them where it
 goes by others; the `status` of the gate's own answer has them (`mode`, `allow`), and whether that gate
-started its adb server (`server_started`) and when it began (`began_ms`). The report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
+started its adb server (`server_started`) and when it began (`began_ms`); since 0.12.198 also what it
+left of other programs' adb servers on other ports (`left_servers`), which is no line of this log. The
+report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
 `said` these outcomes); `status` asks the gate too, starts nothing and gives them as attention
 outcomes. While the port is 5037, the default, a tick does and says nothing of a gate, and the
 report has no such member. A value that is no port is `watchdog_misconfigured`, as a start window
