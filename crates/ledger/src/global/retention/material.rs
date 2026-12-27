@@ -153,10 +153,11 @@ impl LedgerRunFactsReset {
 /// reason=<reason>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerReadFull {
-    /// The bounded read could not place a retained owner in a start's epoch: its first block
-    /// holds no start record (a start that stopped before it wrote its start record), or
-    /// reading an owner back reached the start before its own (an epoch with no owner record
-    /// after its start record).
+    /// The bounded read could not tell that it reached a retained owner's first record: the
+    /// owner's first block in it holds no start record, and that block's first record is not the
+    /// first its writer captured (records a later start imported from a dump after another
+    /// start's). Since 0.12.193 the owner of a start that stopped before it wrote its start
+    /// record is told by its first record's capture number and is no such owner.
     OwnerInNoStartEpoch,
     /// A ledger dump an earlier run left is at the dump path or the fallback path. The open
     /// imports it, and the owner it names may precede the bounded read.

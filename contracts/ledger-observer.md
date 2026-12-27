@@ -1516,6 +1516,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   `history_page_rows` is the rows of their pages too. A link-set page picks its rows in each link
   dimension's own index, ordered and limited there, so its work does not grow with the linked
   records after it (ledger-store.md, "Open, ownership and append durability"). No key is added.
+  Since 0.12.193 one read is not held to it: the read of every owner record, which an open makes
+  only when it cannot bound its owner read (`ledger_open owner_read=full`, same section); the time
+  it takes is not counted, so such an open can take longer than `open_timeout_ms`.
 - #422 P32 A-1 (since 0.12.26): a history page with an equality on a per-run link (every link
   but the instance, whose index drives the statement since #419 DIAG-RUN) is ordered by the link
   row's sequence, which that index gives, so the statement stops at the page's limit; ordered by

@@ -312,10 +312,36 @@ impl LabRelations {
     }
 }
 
+/// The clock the open's retention reads are timed by.
+#[cfg(not(test))]
+pub(super) fn read_clock() -> Instant {
+    Instant::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how far this thread's `read_clock` is ahead of the wall clock.
+    static CLOCK_AHEAD: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Tests: the wall clock and the time a test let pass on this thread.
+#[cfg(test)]
+pub(super) fn read_clock() -> Instant {
+    Instant::now() + CLOCK_AHEAD.with(std::cell::Cell::get)
+}
+
+/// Tests: sets this thread's `read_clock` `ahead` of the wall clock, so that time passes in a
+/// read without a wait.
+#[cfg(test)]
+pub(super) fn set_read_clock_ahead_for_test(ahead: std::time::Duration) {
+    CLOCK_AHEAD.with(|cell| cell.set(ahead));
+}
+
 /// LN-8d (#422): fails `ledger_read_budget_exceeded` when `deadline` is reached.
 pub(super) fn check_deadline(deadline: Option<Instant>) -> GlobalLedgerResult<()> {
     match deadline {
-        Some(deadline) if Instant::now() >= deadline => Err(super::GlobalLedgerError::request(
+        Some(deadline) if read_clock() >= deadline => Err(super::GlobalLedgerError::request(
             crate::codes::LedgerCode::LedgerReadBudgetExceeded.code(),
             crate::codes::LedgerLocation::OpenRuntimeLedger.location(),
         )

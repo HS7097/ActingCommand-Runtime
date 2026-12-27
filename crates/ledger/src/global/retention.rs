@@ -36,7 +36,8 @@ pub use material::{LedgerFrameRefsNote, LedgerOpenTiming, LedgerRunFactsReset, O
 pub(super) use material::{PendingMaterial, elapsed_ms};
 #[cfg(test)]
 pub(super) use owner_read::{
-    OwnerState, read_every_owner_record_for_test, take_opened_owner_state_for_test,
+    OwnerState, full_owner_read_takes_for_test, read_every_owner_record_for_test,
+    take_opened_owner_state_for_test,
 };
 pub(in crate::global) use proof_levels::ProofLevels;
 pub use resident::live_frame_ids;
@@ -95,7 +96,8 @@ pub(super) struct RetentionIndex {
     known_runs: BTreeSet<RunId>,
     through_sequence: u64,
     /// #422 LN-7c O: why the open read every owner record (`retention/owner_read.rs`): its
-    /// bounded read did not place a retained owner in a start's epoch, or a dump was present.
+    /// bounded read did not reach a retained owner's first record for certain, or a dump was
+    /// present.
     owner_read_full: Option<OwnerReadFull>,
     /// #422 QR-1: moves whenever an object's eviction proof is set, completed or taken in, so the
     /// writer publishes its proofs for the reader pool anew only when they changed
