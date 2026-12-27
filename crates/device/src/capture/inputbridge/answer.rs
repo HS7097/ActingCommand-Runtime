@@ -54,6 +54,9 @@
 //! the rest), of which the five above are read; a binding generation, a bound package or user is
 //! none of them and read nowhere. The words are the module's current ones: the three a binding
 //! gave are gone, and a `code` that is one of them is read as none.
+//!
+//! Workflow #515 S2b: beside the answer itself, the phone's own time a done answer carries is read
+//! ([`read_inputbridge_phone_time`]), for [`super::clock`]; an answer without one is as good.
 
 use super::command::INPUTBRIDGE_EXIT_MARKER;
 use serde_json::{Map, Value, json};
@@ -1056,6 +1059,19 @@ pub fn read_inputbridge_plain_answer(
     id: &InputBridgeRequestId,
 ) -> Result<InputBridgeAnswer<()>, InputBridgeUnreadable> {
     answer_of(line, id, |_| Ok(()))
+}
+
+/// Workflow #515 S2b: the phone's own time, in nanoseconds of its monotonic clock, that the answer
+/// `line` to `request` carries: a `ping`'s `now_ns`, a frame of a gesture's
+/// `kernel_dispatch_completed_ns`, each a whole number written as text (the module's
+/// `time_units`). `None` when the answer has none the Runtime reads: no answer is refused for it.
+pub fn read_inputbridge_phone_time(line: &[u8], request: &InputBridgeRequest) -> Option<u64> {
+    let member = match request {
+        InputBridgeRequest::Ping => "now_ns",
+        InputBridgeRequest::Touch { .. } => "kernel_dispatch_completed_ns",
+        InputBridgeRequest::Capabilities => return None,
+    };
+    object_of(line).ok()?.get(member)?.as_str()?.parse().ok()
 }
 
 /// ACIPB-T1A: the answer `line` to the session's `capabilities` sent under `id`: its `id`, then

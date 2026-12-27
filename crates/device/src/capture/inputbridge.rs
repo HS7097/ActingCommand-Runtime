@@ -4,8 +4,8 @@
 //! what an Android handset's touch and frames through its InputBridge module are built from
 //! (Workflow #515 ACIPB-WIRE wires it in: [`acipb`]).
 //!
-//! - **The closed command set** ([`command`]): the six commands the Runtime may send, each with
-//!   its adb arguments. No other InputBridge command line can be built.
+//! - **The closed command set** ([`command`]): the seven commands the Runtime may send (six before
+//!   Workflow #515 S2c), each with its adb arguments. No other InputBridge command line can be built.
 //! - **The runner** ([`run`]): one adb child per command, started through a launcher
 //!   ([`InputBridgeLauncher`]: the system's processes, or a test's scripted ones), after the iOS
 //!   handset's `acib` runner. A one-shot command has its standard input from nowhere and its
@@ -84,15 +84,26 @@
 //! presses. A session that may no longer be used (its child ended, a line nobody asked for, a
 //! connection closing, its idle time nearly passed, its requests at their count) is closed before
 //! another is opened, by its handshake alone. No `ping` keeps it alive ([`acipb`], [`run`]).
+//!
+//! Workflow #515 S2b (since 0.12.193): the phone's own time that the touch's answers carry is kept
+//! ([`clock`]), one clock for each application ([`InputBridgeSource::with_clock`]), so that a later
+//! slice can tell when a frame was taken on the host's clock. Nothing reads it yet.
+//!
+//! Workflow #515 S2c (since 0.12.193): the frames as one stream instead of one command each
+//! ([`stream`]): the seventh command of the set, its frames read as they come ([`frame`]), and a
+//! capture given only a frame taken after its floor, told by [`clock`]. Wired into no backend yet:
+//! the capture `acipb` still takes each frame by its own command.
 
 pub mod acipb;
 pub mod answer;
 pub mod check;
 pub mod class;
+pub mod clock;
 pub mod command;
 pub mod frame;
 pub mod gesture;
 pub mod run;
+pub mod stream;
 
 // Workflow #515 ACIPB-T4: the device crate's gate of this slice (exec gate map row "#515
 // ACIPB-T4").
@@ -108,6 +119,7 @@ mod gate_437_ib_s0;
 mod gate_437_ib_s1a;
 
 use crate::{DeviceResourceCloseOutcome, DeviceResult, DeviceSerial};
+use clock::InputBridgePhoneClock;
 use command::InputBridgeCommand;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -214,25 +226,35 @@ impl InputBridgeBounds {
 }
 
 /// Where an Android handset's InputBridge is reached: the installation's adb, the phone's serial,
-/// the bounds and the launcher. Its commands run through [`run`].
+/// the bounds and the launcher. Its commands run through [`run`]. Workflow #515 S2b: and what is
+/// known of the phone's clock.
 #[derive(Clone)]
 pub struct InputBridgeSource {
     adb: String,
     serial: DeviceSerial,
     bounds: InputBridgeBounds,
     launcher: Arc<dyn InputBridgeLauncher>,
+    clock: Arc<InputBridgePhoneClock>,
 }
 
 impl InputBridgeSource {
-    /// The phone `serial` through the adb at `adb`, the Runtime's bounds and the system's
-    /// processes.
+    /// The phone `serial` through the adb at `adb`, the Runtime's bounds, the system's processes
+    /// and a clock of its own nothing is known of yet.
     pub fn new(adb: impl Into<String>, serial: DeviceSerial) -> Self {
         Self {
             adb: adb.into(),
             serial,
             bounds: InputBridgeBounds::runtime(),
             launcher: Arc::new(SystemInputBridgeLauncher),
+            clock: Arc::new(InputBridgePhoneClock::new()),
         }
+    }
+
+    /// Workflow #515 S2b: the same source on `clock`, the one the application's other sources of
+    /// this phone tell and read.
+    pub fn with_clock(mut self, clock: Arc<InputBridgePhoneClock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// The same source starting its children through `launcher` (a test's scripted adb).

@@ -44,15 +44,21 @@
 //! nothing, it never sends a `ping`. A session dropped while its child may still run has its input
 //! closed and its child ended (its `Drop`); one whose end was read, or whose child the Runtime
 //! ended, is left as it is.
+//!
+//! Workflow #515 S2b: the phone's own time that a done answer carries goes, with the host's time
+//! read before the request was written, to the source's clock ([`super::clock`]). An answer
+//! without one is as good, and nothing of the session depends on it.
 
 use super::answer::{
     InputBridgeAnswer, InputBridgeCapabilities, InputBridgeConnection, InputBridgeDispatch,
     InputBridgeFailure, InputBridgeGestureId, InputBridgeHello, InputBridgeRequest,
     InputBridgeRequestId, InputBridgeTouch, InputBridgeUnreadable,
     read_inputbridge_capabilities_answer, read_inputbridge_handshake_answer,
-    read_inputbridge_hello, read_inputbridge_touch_answer, split_inputbridge_exit,
+    read_inputbridge_hello, read_inputbridge_phone_time, read_inputbridge_touch_answer,
+    split_inputbridge_exit,
 };
 use super::class::InputBridgeSessionExit;
+use super::clock::InputBridgePhoneClock;
 use super::command::{InputBridgeCommand, InputBridgeWay};
 use super::frame::INPUTBRIDGE_FRAME_HEADER_BYTES;
 use super::gesture::INPUTBRIDGE_IDLE_MARGIN_MS;
@@ -63,7 +69,7 @@ use super::{
 use crate::{DeviceError, DeviceResourceClosePhase, DeviceResourceKind, DeviceResourceQuiescence};
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -319,7 +325,7 @@ fn is_exit_marker(line: &[u8]) -> bool {
 }
 
 /// The resource error of streams that did not end after their child did, or was ended.
-fn unconfirmed_readers() -> DeviceError {
+pub(super) fn unconfirmed_readers() -> DeviceError {
     DeviceError::fatal("inputbridge output reader remains open at close deadline")
         .with_resource_close_cause(
             DeviceResourceKind::PipeReader,
@@ -449,6 +455,7 @@ impl InputBridgeSource {
             input: Some(input),
             readers,
             bounds: self.bounds,
+            clock: Arc::clone(&self.clock),
             asked: 0,
             gestures: 0,
             refused: false,
@@ -587,6 +594,8 @@ pub struct InputBridgeSession {
     input: Option<Box<dyn Write + Send>>,
     readers: Readers,
     bounds: InputBridgeBounds,
+    /// Workflow #515 S2b: where the phone's own time of its done answers goes.
+    clock: Arc<InputBridgePhoneClock>,
     asked: u64,
     /// ACIPB-T1A: the gestures begun ([`Self::next_gesture`]).
     gestures: u64,
@@ -630,6 +639,7 @@ impl InputBridgeSession {
     /// its cause given. ACIPB-T1A's fix: an exit marker in the answer's place is a session that
     /// ended at the handshake, its exit kept ([`InputBridgeProblem::HandshakeEnded`]).
     pub fn handshake(mut self) -> Result<Self, InputBridgeRefused> {
+        let asked_at = self.clock.now();
         let (id, written) = self.send(&InputBridgeRequest::Ping);
         let not_written = InputBridgeProblem::Child(InputBridgeChildProblem::RequestNotWritten);
         let answer = match self.line_within(self.bounds.answer_wait) {
@@ -646,7 +656,10 @@ impl InputBridgeSession {
             return Err(self.refuse(not_written));
         }
         match read {
-            Ok(InputBridgeAnswer::Done(())) => Ok(self),
+            Ok(InputBridgeAnswer::Done(())) => {
+                self.note_phone_time(asked_at, &InputBridgeRequest::Ping, &answer);
+                Ok(self)
+            }
             Ok(InputBridgeAnswer::Failed(failure)) => {
                 let problem = InputBridgeProblem::HandshakeRefused { failure };
                 Err(match self.tail(Vec::new()) {
@@ -775,6 +788,7 @@ impl InputBridgeSession {
         if self.ending.is_some() {
             return Err(self.unwritten_closing());
         }
+        let asked_at = self.clock.now();
         let (id, written) = self.send(request);
         if !written {
             return Err(self.refuse(InputBridgeProblem::Child(
@@ -791,8 +805,11 @@ impl InputBridgeSession {
         }
         match read(&answer, &id) {
             Ok(read) => {
-                if let InputBridgeAnswer::Failed(failure) = &read {
-                    self.note(*failure);
+                match &read {
+                    InputBridgeAnswer::Failed(failure) => self.note(*failure),
+                    InputBridgeAnswer::Done(_) => {
+                        self.note_phone_time(asked_at, request, &answer);
+                    }
                 }
                 Ok((self, read))
             }
@@ -808,6 +825,14 @@ impl InputBridgeSession {
             InputBridgeConnection::Closing => {
                 self.ending = Some(InputBridgeSessionExit::closed_by(failure));
             }
+        }
+    }
+
+    /// Workflow #515 S2b: hands the phone's own time that the done `answer` to `request` carries,
+    /// when it has one, to the clock, with the host's time read before the request was written.
+    fn note_phone_time(&self, asked_at: Instant, request: &InputBridgeRequest, answer: &[u8]) {
+        if let Some(phone_ns) = read_inputbridge_phone_time(answer, request) {
+            self.clock.touch_answered(asked_at, phone_ns);
         }
     }
 
