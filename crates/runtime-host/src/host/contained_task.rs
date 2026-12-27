@@ -7616,10 +7616,10 @@ impl RuntimeContainedTask<'_> {
         // nonce) in the runner's working directory, and the variables a lent program's guard
         // reads; a proxy program gets none.
         let refusals = work_dir.join(format!("adb-guard-{nonce}.txt"));
-        let adb_port = actingcommand_device::adb_server_port();
+        let adb_source = host.external_steps.adb_server();
         let environment = match (&own_device, refusals.to_str()) {
             (Some(own), Some(refusals)) if !proxy_form => {
-                adb::guard_environment(own, adb_port, refusals)
+                adb::guard_environment(own, adb_source.port(), refusals)
             }
             _ => Vec::new(),
         };
@@ -7720,23 +7720,23 @@ impl RuntimeContainedTask<'_> {
         };
         // Since 0.12.194: the machine's adb server right before the program starts. The check of
         // the application in front above ran an adb command where an adb reaches the device, so
-        // there is a server then: one that is not found cannot be watched, and nothing starts.
-        let adb_server =
-            match adb::AdbServerWatch::begin(&actingcommand_device::SystemAdbServer, adb_port) {
-                Ok(watch) if watch.found() || own_device.is_none() => watch,
-                Ok(_) => {
-                    return Ok(spawn_failed(
-                        actingcommand_execution_kernel::ExternalRunStage::AdbServer,
-                        None,
-                    ));
-                }
-                Err(os_error) => {
-                    return Ok(spawn_failed(
-                        actingcommand_execution_kernel::ExternalRunStage::AdbServer,
-                        Some(os_error),
-                    ));
-                }
-            };
+        // there is a server then: one that is not found cannot be watched, and nothing starts. That
+        // is said in the daemon's log, and a scheduled run's task is held at it
+        // (`adb_server_untold`).
+        let adb_server = match adb_source.watch() {
+            Ok(watch) if watch.found() || own_device.is_none() => watch,
+            untold => {
+                let os_error = untold.err();
+                host.warn_adb_server_untold(
+                    os_error,
+                    Some((request.operation_label.as_str(), request.runner.as_str())),
+                );
+                return Ok(spawn_failed(
+                    actingcommand_execution_kernel::ExternalRunStage::AdbServer,
+                    os_error,
+                ));
+            }
+        };
         // What the guard refused and what became of the server, once the program's tree ended.
         let settle_adb = || {
             host.settle_step_adb(
@@ -8000,12 +8000,17 @@ impl RuntimeContainedTask<'_> {
             }
             // Since 0.12.194: whatever the program answered, every connection through the adb
             // server was dropped while it ran: the step failed, and its result says what the
-            // program did.
-            StepDisposition::AdbServerChanged { process_id } => {
+            // program did. A scheduled run's task is held at this first failure: each run of it
+            // may drop them all again.
+            StepDisposition::AdbServerChanged {
+                replaced,
+                process_id,
+            } => {
                 self.external_terminal_result = Some(result);
-                Err(external::run_failure(adb::adb_server_changed(
+                Err(external::holding_failure(adb::adb_server_changed(
                     &request.operation_label,
                     &request.runner,
+                    replaced,
                     process_id,
                 )))
             }
@@ -13238,9 +13243,12 @@ impl HostShared {
                 // first occurrence"): a linear task that met a screen its package never recorded
                 // pauses its task at once. The kernel raises the code only in a task's own run,
                 // outside a restart segment; this is the failure point's verdict, which the policy
-                // class follows (`scheduled_failure_class`), whatever the task's `on_failure`.
+                // class follows (`scheduled_failure_class`), whatever the task's `on_failure`. Since
+                // 0.12.194 so does one whose external step ended for want of the adb server's
+                // process: its device has no fault, and another run would meet the same server.
                 let pauses_task = error.code().as_str()
-                    == ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.as_str();
+                    == ExecutionKernelCode::ContainedTaskLinearUnrecordedScreen.as_str()
+                    || super::external_adb::adb_server_untold(&task_outcome);
                 let event = self.append_contained_task_terminal(
                     request,
                     &token,

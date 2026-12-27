@@ -1930,28 +1930,41 @@ adb, by itself or after a `=`. The guard is no member of the configuration and c
 **It is no sandbox.** A program that brings an adb of its own, or speaks to the adb server's port
 itself, does not go through it, and its environment names the real adb, which the guard needs. It
 stops what such programs do by themselves when they start, lose their device or end; the check of
-the server below finds the rest and prevents none of it.
+the server below finds the rest and prevents none of it. Two limits follow. The computer's side of a
+`push` or a `pull` is any path: the program runs as the same user as the Runtime and reads and writes
+those files without the guard as well. And a program that starts an adb with an environment of its
+own making is out of the guard's reach: another adb than the one it was handed runs unseen, with no
+record, and the guard itself, without its variables, refuses everything and records nothing.
 
 - **What runs**, each with `-s` naming the lent device: `shell`, `exec-out`, `push`, `pull`,
   `get-state`, `wait-for-device` (one more command of the list may follow it, as adb takes it),
   `reverse`, and `forward` for a local end no other device holds (the guard reads adb's list of
-  forwards first); `forward --list` shows the lent device's alone. Without `-s`: `version`;
+  forwards first); `forward --list` shows the lent device's alone, and `forward --remove` takes away
+  only a forward this step's program made and the lent device still holds. Without `-s`: `version`;
   `connect` to the lent device's own address, the value of `{device_address}` letter for letter;
   `devices`, in adb's own form with the heading and the lent device's row alone. What a program
   runs through `shell` or `exec-out` is not looked at. An allowed command keeps its words, its
   standard streams and its exit code.
 - **What is refused**: every other subcommand, `kill-server`, `start-server`, `reconnect`,
   `disconnect` (the lent device's too: it is the Runtime's own connection), `install` and one the
-  guard does not know among them; `--remove-all`; another device's `-s`, none, and an option by
-  which adb would choose one (`-d`, `-e`, `-t`); any other global option, `-H`, `-P` and `-L` unless
-  they spell out the server the Runtime uses. Nothing is run, the exit code is 1, and standard
-  error holds one line.
+  guard does not know among them; `--remove-all`; a `forward` or a `reverse` that names the adb
+  server's own port on either side, a removal by that name included (adb keeps the server's listener
+  among the forwards, so taking it away stops the server for everyone, and its list does not show
+  it); another device's `-s`, none, and an option by which adb would choose one (`-d`, `-e`, `-t`);
+  any other global option, `-H`, `-P` and `-L` unless they spell out the server the Runtime uses.
+  Nothing is run, the exit code is 1, and standard error holds one line.
+- **No server, no command.** adb's client starts a server where it finds none, and one started under
+  the guard ends with it, dropping every device that came back through it. So every command of the
+  list but `version`, which asks no server, is refused while nothing listens on the server's port,
+  looked up right before it as the host looks it up. A server that ends between that look and the
+  command is not seen.
 - **A refusal fails nothing** by itself. Once the program's tree ended the host tells each in one
   warning `external_adb_command_refused` for each command and class (`subcommand` adb's word for
   it, else `other`; `adb_refusal` `command_not_allowed`, `option_not_allowed`, `form_not_allowed`,
-  `device_not_named` or `device_not_lent`; `count`), in the ledger and in the daemon's log, never an
-  argument. The guard leaves them in a file of the step's own in the runner's working directory
-  (`adb-guard-<nonce>.txt`), which the host reads and removes.
+  `device_not_named`, `device_not_lent` or `server_not_found`; `count`), in the ledger and in the
+  daemon's log, never an argument. The guard leaves them in a file of the step's own in the runner's
+  working directory (`adb-guard-<nonce>.txt`), beside its notes of the forwards it made, which the
+  host reads and removes.
 - **The variables.** A `lent` program starts with four besides the user's environment, which the
   guard it starts inherits: `ACTINGCOMMAND_ADB_GUARD_ADB`, `ACTINGCOMMAND_ADB_GUARD_DEVICE`,
   `ACTINGCOMMAND_ADB_GUARD_SERVER_PORT` and `ACTINGCOMMAND_ADB_GUARD_REFUSALS`. Without them, as for a
@@ -1960,12 +1973,24 @@ the server below finds the rest and prevents none of it.
 - **The adb server** is watched over every step: the process that listens on its port
   (`ANDROID_ADB_SERVER_PORT` of the Runtime's environment, else 5037), by its id and creation time,
   right before the program starts and once its tree ended, however it ended. Another process, or
-  none, in its place is `external_adb_server_changed` (`pid` the one there now), an error in the
-  ledger and in the daemon's log, and the failure of a step that ended by an answer of its own,
-  whatever that was; a stop or a fence of the run stays its end. The Runtime only says so: it starts
-  no server for it. A server that is not found before the start starts no program
+  none, in its place is `external_adb_server_changed` (`replaced_pid` the one before, `pid` the one
+  there now), an error in the ledger and in the daemon's log, and the failure of a step that ended by
+  an answer of its own, whatever that was; a stop or a fence of the run stays its end. The Runtime
+  only says so: it starts no server for it. **It cannot tell who did it.** A server somebody else
+  restarted meanwhile (another tool, an adb of another version), one that ended by itself, or one
+  another external step running beside it stopped looks the same, and the step fails for it: two
+  steps at once both fail for what one of them did.
+- **A server that cannot be told.** One that is not found before the start starts no program
   (`external_run_spawn_failed`, `external_run_stage` `adb_server`), and one the system does not name
-  after it fails the step (`external_run_wait_failed`, the same stage).
+  after it fails the step (`external_run_wait_failed`, the same stage). Each is a line of the
+  daemon's log too, `external_adb_server_unknown` (`adb_port`, `os_error`, the step's operation and
+  runner), and so is one at the start of a Runtime whose configuration names a runner, once its
+  instances are prepared; at the start nothing is refused for it.
+- **Held for a person.** A scheduled run that fails by either (the server changed, or it could not be
+  told) pauses its task at this first failure, with no rerun
+  ([policy-suspension.md](policy-suspension.md), "A failure that pauses at its first occurrence"):
+  another run could drop every connection again, or would meet the same server, and nothing is wrong
+  with the task's device.
 - **No guard, no external step.** A guard that is not there, or not the file the Tools' manifest
   lists by its SHA-256, refuses every run whose package has an external step where an unknown runner
   is refused, before any layer of it: `external_run_spawn_failed`, `external_run_stage` `adb_guard`,
@@ -2407,7 +2432,8 @@ dispatched from. A `fresh_frame` recheck's refusal is the guard's own and carrie
 | Workflow #501 S4: an external step's process tree not confirmed empty once ended | `instance_resources_fenced` caused by `external_run_tree_unconfirmed` (class `environment_fault`, values `pack_operation_id`, `external_runner`): the instance alone fenced; no `EffectCompleted` | none |
 | Workflow #501 P2: a `proxy` runner on a handset (fix round 1: before the first frame, as "The runner" asks), or a `proxy` program's input on another frame than the last one handed ("External steps", "The host", 9) | `external_proxy_backend_unsupported`, `external_proxy_input_frame_stale` (each class `declaration_error`, values `pack_operation_id`, `external_runner`), detail `operation=<id> runner=<id>`; no `EffectCompleted` | none |
 | Since 0.12.194: the adb guard is not ready ("External steps", "The adb guard") | `external_run_spawn_failed`, values `external_run_stage` `adb_guard` and `state` beside the step's, before the first frame, as "The runner" asks | none |
-| Since 0.12.194: the machine's adb server is not the same process once an external step ended | `external_adb_server_changed` (class `environment_fault`, values `pack_operation_id`, `external_runner`, `pid` where there is one); no `EffectCompleted`, the program's result on the run's terminal | none |
+| Since 0.12.194: the machine's adb server is not the same process once an external step ended | `external_adb_server_changed` (class `none`, values `pack_operation_id`, `external_runner`, `replaced_pid`, `pid` where there is one); no `EffectCompleted`, the program's result on the run's terminal; a scheduled run's task is paused at once | none |
+| Since 0.12.194: the machine's adb server is not found right before an external step's program starts, or the system does not name it before or after ("External steps", "The adb guard") | `external_run_spawn_failed` or `external_run_wait_failed`, values `external_run_stage` `adb_server` and `os_error` where there is one; a scheduled run's task is paused at once | none |
 | Workflow #501 S3: after an external step's exit with 0, the next step's page does not pass in its budget | `contained_task_linear_external_unconfirmed` (class `pack_logic_mismatch`), detail `operation=<id> runner=<id> attempts=1 transition=none intermediate_seen=false` (with `awaited=` as below), values `pack_operation_id` and `external_runner`, and the loading values where its wait ended on its allowance | `postcondition` / `postcondition`, `limit_ms` the spent budget |
 | The adb command of an application effect fails | `application_backend_operation_failed` | none |
 | A guard refusal | `contained_task_guard_refused`, its outcome naming `page_id` (the page of the frame the guard judged on) and `artifact_id` (that frame, the run's `GuardRejection` pin) on the terminal and the receipt (#411 A30), and (Workflow #469 K2) why, `guard_problem` `page_mismatch` or `target_not_passed` with the target's reason as `failure_code` (above) | none |

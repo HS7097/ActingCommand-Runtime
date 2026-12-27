@@ -30,7 +30,9 @@ pub const ADB_GUARD_ADB_ENV: &str = "ACTINGCOMMAND_ADB_GUARD_ADB";
 pub const ADB_GUARD_DEVICE_ENV: &str = "ACTINGCOMMAND_ADB_GUARD_DEVICE";
 /// The port of the adb server the Runtime's own adb commands use.
 pub const ADB_GUARD_SERVER_PORT_ENV: &str = "ACTINGCOMMAND_ADB_GUARD_SERVER_PORT";
-/// The file the guard appends one line to for each command it refuses.
+/// The file the guard appends one line to for each command it refuses. Beside them it keeps there,
+/// for itself, one line for each port forward it made, which is no refusal and which the host does
+/// not read ([`RefusedAdbCommand::of_line`]).
 pub const ADB_GUARD_REFUSALS_ENV: &str = "ACTINGCOMMAND_ADB_GUARD_REFUSALS";
 
 /// Where the guard is: `<install root>\tools\actingcommand-adb-guard.exe`, the one place; no
@@ -51,8 +53,12 @@ crate::outcome_vocabulary! {
         /// A command for a device, without `-s`.
         DeviceNotNamed => "device_not_named",
         /// It names another device than the lent one, or a port forward another device holds (or
-        /// whose holder could not be read).
+        /// whose holder could not be read), or the removal of one the step's own program did not
+        /// make on the lent device.
         DeviceNotLent => "device_not_lent",
+        /// The command is on the list, and no adb server listens on the Runtime's port (or the
+        /// system did not say): adb would have started one, which ends with the guard.
+        ServerNotFound => "server_not_found",
     }
 }
 

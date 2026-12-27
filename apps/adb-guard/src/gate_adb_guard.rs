@@ -5,21 +5,31 @@
 // it hands on of adb's two lists. No program is started; the process test (`tests/guard_process.rs`)
 // runs the guard itself.
 
-use crate::allow::{Allowed, Lent, held_by_another, judge, own_rows};
+use crate::allow::{Allowed, Lent, held, judge, made, made_end, made_line, own_rows, subcommand};
 use actingcommand_contract::external_adb::{AdbRefusal, RefusedAdbCommand};
 
 const LENT: &str = "127.0.0.1:16384";
 const OTHER: &str = "127.0.0.1:16416";
 
 fn judged(line: &str) -> Result<Allowed, RefusedAdbCommand> {
+    judged_at(line, 5037)
+}
+
+/// The judgment of `line` where the adb server listens on `server_port`; a refusal after it would
+/// be told by the same word.
+fn judged_at(line: &str, server_port: u16) -> Result<Allowed, RefusedAdbCommand> {
     let words = line.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    judge(
-        &words,
-        &Lent {
-            device: LENT,
-            server_port: 5037,
-        },
-    )
+    let lent = Lent {
+        device: LENT,
+        server_port,
+    };
+    let judgment = judge(&words, &lent);
+    if let Err(refused) = &judgment
+        && !words.iter().any(|word| word == "wait-for-device")
+    {
+        assert_eq!(subcommand(&words, &lent), refused.word, "{line}");
+    }
+    judgment
 }
 
 #[track_caller]
@@ -31,7 +41,8 @@ fn refused(line: &str, word: &str, refusal: AdbRefusal) {
 }
 
 // Each command of the list on the lent device, and the ones that need none, run; the server the
-// Runtime uses may be spelled out.
+// Runtime uses may be spelled out. `version` alone asks no server; behind `wait-for-device`, which
+// does, it is one of the others.
 #[test]
 fn every_command_of_the_list_runs_on_the_lent_device() {
     for line in [
@@ -47,14 +58,19 @@ fn every_command_of_the_list_runs_on_the_lent_device() {
         "-s 127.0.0.1:16384 reverse --remove localabstract:tool",
         "-s 127.0.0.1:16384 reverse localabstract:tool tcp:27183",
         "-s 127.0.0.1:16384 reverse --no-rebind localabstract:tool tcp:27183",
-        "version",
+        "-s 127.0.0.1:16384 wait-for-device version",
         "connect 127.0.0.1:16384",
         "-H localhost -P 5037 -s 127.0.0.1:16384 shell id",
+    ] {
+        assert_eq!(judged(line), Ok(Allowed::Forwarded), "{line}");
+    }
+    for line in [
+        "version",
         "-H 127.0.0.1 version",
         "-L tcp:5037 version",
         "-L tcp:localhost:5037 version",
     ] {
-        assert_eq!(judged(line), Ok(Allowed::Forwarded), "{line}");
+        assert_eq!(judged(line), Ok(Allowed::WithoutServer), "{line}");
     }
     for line in ["devices", "devices -l", "-s 127.0.0.1:16384 devices"] {
         assert_eq!(judged(line), Ok(Allowed::DeviceList), "{line}");
@@ -63,20 +79,85 @@ fn every_command_of_the_list_runs_on_the_lent_device() {
         judged("-s 127.0.0.1:16384 forward --list"),
         Ok(Allowed::ForwardList)
     );
-    for (line, local) in [
-        ("-s 127.0.0.1:16384 forward tcp:1717 localabstract:tool", 3),
+    for (line, local, removed) in [
+        (
+            "-s 127.0.0.1:16384 forward tcp:1717 localabstract:tool",
+            3,
+            false,
+        ),
         (
             "-s 127.0.0.1:16384 forward --no-rebind tcp:1717 localabstract:tool",
             4,
+            false,
         ),
-        ("-s 127.0.0.1:16384 forward --remove tcp:1717", 4),
+        ("-s 127.0.0.1:16384 forward --remove tcp:1717", 4, true),
         (
             "-s 127.0.0.1:16384 wait-for-device forward tcp:1717 tcp:1",
             4,
+            false,
         ),
     ] {
-        assert_eq!(judged(line), Ok(Allowed::Forward { local }), "{line}");
+        let allowed = if removed {
+            Allowed::ForwardRemoved { local }
+        } else {
+            Allowed::ForwardMade { local }
+        };
+        assert_eq!(judged(line), Ok(allowed), "{line}");
         assert_eq!(line.split(' ').nth(local), Some("tcp:1717"), "{line}");
+    }
+}
+
+// No form of `forward` or `reverse` names the adb server's port, on either side and however it is
+// spelled: adb keeps the server's own listener among the forwards, so a removal of it by name would
+// stop the server for everyone. Every other end goes through: another port, the one the system is
+// to choose, a host, and the names that are no TCP port at all.
+#[test]
+fn no_forward_and_no_reverse_names_the_adb_servers_port() {
+    for (form, word) in [
+        ("--remove END", "forward"),
+        ("END localabstract:tool", "forward"),
+        ("tcp:1717 END", "forward"),
+        ("--no-rebind END tcp:1", "forward"),
+        ("--no-rebind tcp:1717 END", "forward"),
+        ("--remove END", "reverse"),
+        ("END tcp:8000", "reverse"),
+        ("localabstract:tool END", "reverse"),
+        ("--no-rebind END tcp:8000", "reverse"),
+        ("--no-rebind localabstract:tool END", "reverse"),
+    ] {
+        let line = |end: &str| format!("-s {LENT} {word} {}", form.replace("END", end));
+        for end in [
+            "tcp:5037",
+            "tcp:05037",
+            "tcp:+5037",
+            "tcp:0x13ad",
+            "tcp:4294972333",
+            "tcp:localhost:5037",
+            "tcp:127.0.0.1:5037",
+            "tcp:[::1]:5037",
+            "TCP:5037",
+            "norebind:tcp:5037",
+            "tcp:1718;tcp:5037",
+            "tcp:5037\r",
+            "",
+        ] {
+            refused(&line(end), word, AdbRefusal::FormNotAllowed);
+        }
+        for end in [
+            "tcp:0",
+            "tcp:5038",
+            "tcp:50370",
+            "tcp:localhost:1718",
+            "tcp:127.0.0.1:1718",
+            "localabstract:tool-5037",
+            "localfilesystem:/data/local/tmp/tool",
+            "jdwp:5037",
+        ] {
+            assert!(judged(&line(end)).is_ok(), "{}", line(end));
+        }
+        // The port is the one the Runtime's server listens on, not a fixed one.
+        assert!(judged_at(&line("tcp:5037"), 5038).is_ok());
+        assert!(judged_at(&line("tcp:5038"), 5038).is_err());
     }
 }
 
@@ -255,12 +336,40 @@ fn the_device_list_keeps_its_heading_and_the_lent_row_alone() {
 fn a_forward_is_another_devices_when_its_row_says_so() {
     let forwards = b"127.0.0.1:16416 tcp:1717 localabstract:tool\n\
                      127.0.0.1:16384 tcp:1718 localabstract:tool\n";
-    assert!(held_by_another(forwards, LENT, "tcp:1717"));
-    assert!(!held_by_another(forwards, LENT, "tcp:1718"));
-    assert!(!held_by_another(forwards, LENT, "tcp:1719"));
-    assert!(!held_by_another(b"", LENT, "tcp:1717"));
+    let by_another = |list: &[u8], local: &str| held(list, local, |holder| holder != LENT);
+    assert!(by_another(forwards, "tcp:1717"));
+    assert!(!by_another(forwards, "tcp:1718"));
+    assert!(!by_another(forwards, "tcp:1719"));
+    assert!(!by_another(b"", "tcp:1717"));
+    let by_the_lent = |local: &str| held(forwards, local, |holder| holder == LENT);
+    assert!(by_the_lent("tcp:1718"));
+    assert!(!by_the_lent("tcp:1717"));
+    assert!(!by_the_lent("tcp:1719"));
     assert_eq!(
         own_rows(forwards, LENT),
         b"127.0.0.1:16384 tcp:1718 localabstract:tool\n"
     );
+}
+
+// What the step made: the end adb gave the forward, which is the port it printed (the one `tcp:0`
+// left to the system among them) or, where it printed none, the end as written; noted in a line that
+// is no refusal and that names that very end alone.
+#[test]
+fn a_forward_the_step_made_is_noted_by_the_end_adb_gave_it() {
+    assert_eq!(made_end("tcp:0", b"41234\r\n"), "tcp:41234");
+    assert_eq!(made_end("tcp:01717", b"1717\n"), "tcp:1717");
+    assert_eq!(made_end("tcp:1717", b""), "tcp:1717");
+    assert_eq!(made_end("localabstract:tool", b"\n"), "localabstract:tool");
+
+    let line = made_line("tcp:41234");
+    assert_eq!(RefusedAdbCommand::of_line(&line), None);
+    let refusal = RefusedAdbCommand {
+        word: "forward",
+        refusal: AdbRefusal::DeviceNotLent,
+    };
+    let notes = [refusal.line(), line].concat();
+    assert!(made(&notes, "tcp:41234"));
+    assert!(!made(&notes, "tcp:4123"));
+    assert!(!made(&notes, "device_not_lent"));
+    assert!(!made("", "tcp:41234"));
 }

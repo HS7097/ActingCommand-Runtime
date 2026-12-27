@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Test helper of `tests/guard_process.rs`: stands for the real adb. It notes each start of it in
-//! the file `FAKE_ADB_LOG` names, one line: its words, then, after ` | `, the values of adb's own
-//! variables it was given. It answers `devices` and `forward --list` with the texts `FAKE_ADB_DEVICES`
-//! and `FAKE_ADB_FORWARDS`, every other command with `ran <the command>`, then hands its standard
-//! input on once that ended, and ends with the exit code `FAKE_ADB_EXIT`. It is no adb: it reaches no
+//! Test helper of `tests/guard_process.rs` and `tests/external_step.rs`: stands for the real adb. It
+//! notes each start of it in the file `FAKE_ADB_LOG` names, one line: its words, then, after ` | `,
+//! the values of adb's own variables it was given. It answers `devices` and `forward --list` with the
+//! texts `FAKE_ADB_DEVICES` and `FAKE_ADB_FORWARDS`, every other command with the text
+//! `FAKE_ADB_ANSWER` where one is given, else with `ran <the command>`, then hands its standard input
+//! on once that ended, and ends with the exit code `FAKE_ADB_EXIT`. It is no adb: it reaches no
 //! device, no server and no network. Never shipped.
 
 use std::fs::OpenOptions;
@@ -36,7 +37,7 @@ fn main() {
     } else if line.ends_with("forward --list") {
         variable("FAKE_ADB_FORWARDS")
     } else {
-        format!("ran {line}\n")
+        std::env::var("FAKE_ADB_ANSWER").unwrap_or_else(|_| format!("ran {line}\n"))
     };
     let mut output = io::stdout();
     output

@@ -656,6 +656,9 @@ pub struct RuntimeHostConfig {
     /// Workflow #513 A1, tests only: see [`RuntimeHostConfig::with_frame_cleaner_held_for_test`].
     #[cfg(any(test, feature = "test-hooks"))]
     frame_cleaner_held_for_test: bool,
+    /// Since 0.12.194, tests only: see [`RuntimeHostConfig::with_adb_server_for_test`].
+    #[cfg(any(test, feature = "test-hooks"))]
+    adb_server_for_test: Option<external_adb::AdbServerSource>,
     /// #503 PERF-GATE-T, tests only: see `RuntimeHostConfig::with_performance_ticks_held_for_test`.
     #[cfg(test)]
     performance_ticks_held_for_test: bool,
@@ -878,6 +881,8 @@ impl RuntimeHostConfig {
             capacity_thresholds: actingcommand_contract::CapacityThresholds::default(),
             #[cfg(any(test, feature = "test-hooks"))]
             frame_cleaner_held_for_test: false,
+            #[cfg(any(test, feature = "test-hooks"))]
+            adb_server_for_test: None,
             #[cfg(test)]
             performance_ticks_held_for_test: false,
             frame_retention_dedup_error: true,
@@ -1243,6 +1248,28 @@ impl RuntimeHostConfig {
     pub fn with_frame_cleaner_held_for_test(mut self) -> Self {
         self.frame_cleaner_held_for_test = true;
         self
+    }
+
+    /// Since 0.12.194, tests: the host reads the machine's adb server through `system` on `port`, and
+    /// hands the adb guard that port, in place of the system's own read on the port of this
+    /// process's adb commands. No adb command of the host's goes elsewhere for it.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn with_adb_server_for_test(
+        mut self,
+        system: Arc<dyn actingcommand_device::AdbServerSystem + Send + Sync>,
+        port: u16,
+    ) -> Self {
+        self.adb_server_for_test = Some(external_adb::AdbServerSource::new(system, port));
+        self
+    }
+
+    /// Since 0.12.194: where the host reads the machine's adb server.
+    fn adb_server(&self) -> external_adb::AdbServerSource {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if let Some(source) = &self.adb_server_for_test {
+            return source.clone();
+        }
+        external_adb::AdbServerSource::of_this_machine()
     }
 
     /// Workflow #513 A1: whether the frame cleaner runs: always, but in a test that holds it.
@@ -2558,6 +2585,7 @@ impl RuntimeHost {
             external_steps: external_step::ExternalSteps::new(
                 config.state_root.join("private"),
                 config.adb_guard_root.clone(),
+                config.adb_server(),
             ),
             instance_activities: instance_activity::InstanceActivities::default(),
             routine_summary: routine_summary::RoutineSummaryShared::new(started_at_unix_ms),
@@ -3377,6 +3405,10 @@ impl RuntimeHost {
             // so a failed preparation's ladder already has one.
             host_claims::spawn_instance_workers(&shared)?;
             shared.prepare_physical_instances_on_start()?;
+            // Since 0.12.194 (`contracts/linear-steps.md`, "The adb guard"): with an external runner
+            // configured, an adb server that cannot be told is said now, after the instances'
+            // preparation, whose adb commands start one where there is none.
+            shared.check_adb_server_on_start()?;
             // #411 A67-R: a preparation whose frame store opened on the floor is in the daemon's
             // log and the ledger before the start goes on.
             shared.record_frame_store_floor_entries()?;

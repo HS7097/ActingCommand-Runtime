@@ -163,16 +163,28 @@ pub(super) struct ExternalSteps {
     private_root: PathBuf,
     /// Since 0.12.194: the install root whose Tools hold the adb guard (`external_adb.rs`).
     install_root: Option<PathBuf>,
+    /// Since 0.12.194: where the machine's adb server is read (`external_adb.rs`).
+    adb_server: super::external_adb::AdbServerSource,
     lent: Mutex<BTreeMap<InstanceId, LendState>>,
 }
 
 impl ExternalSteps {
-    pub(super) fn new(private_root: PathBuf, install_root: Option<PathBuf>) -> Self {
+    pub(super) fn new(
+        private_root: PathBuf,
+        install_root: Option<PathBuf>,
+        adb_server: super::external_adb::AdbServerSource,
+    ) -> Self {
         Self {
             private_root,
             install_root,
+            adb_server,
             lent: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// Since 0.12.194: where the machine's adb server is read.
+    pub(super) const fn adb_server(&self) -> &super::external_adb::AdbServerSource {
+        &self.adb_server
     }
 
     /// Since 0.12.194: the install root the Runtime runs from, if any.
@@ -1833,9 +1845,12 @@ pub(crate) enum StepDisposition {
     /// own failure ([`LentRun::gate_failure`]).
     GateRefused,
     /// Since 0.12.194 (`external_adb.rs`): the machine's adb server was not the same process once
-    /// the program's tree ended: the step fails with `external_adb_server_changed`, `process_id`
-    /// the process that listens in its place, if any.
-    AdbServerChanged { process_id: Option<u32> },
+    /// the program's tree ended: the step fails with `external_adb_server_changed`, `replaced` the
+    /// process it was, `process_id` the one that listens in its place, if any.
+    AdbServerChanged {
+        replaced: u32,
+        process_id: Option<u32>,
+    },
 }
 
 /// The disposition of `run`: a tree not confirmed empty first, whatever else ended the program.
@@ -2304,6 +2319,17 @@ pub(super) fn run_failure(error: RuntimeHostError) -> RequestFailure {
         outcome,
         severe: false,
     });
+    failure
+}
+
+/// Since 0.12.194 (`contracts/policy-suspension.md`, "A failure that pauses at its first
+/// occurrence"): as [`run_failure`], and the failure point's verdict that a scheduled run's task is
+/// held at it: no rerun before a person looked and lifted the pause (or its package changed).
+pub(super) fn holding_failure(error: RuntimeHostError) -> RequestFailure {
+    let mut failure = run_failure(error);
+    if let Some(evidence) = &mut failure.task_failure {
+        evidence.severe = true;
+    }
     failure
 }
 

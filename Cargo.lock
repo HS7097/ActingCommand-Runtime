@@ -118,6 +118,11 @@ name = "actingcommand-adb-guard"
 version = "0.1.0"
 dependencies = [
  "actingcommand-contract",
+ "actingcommand-device",
+ "actingcommand-runtime-client",
+ "actingcommand-runtime-host",
+ "serde_json",
+ "sha2",
  "tempfile",
  "windows-sys 0.61.2",
 ]

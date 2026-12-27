@@ -3,7 +3,9 @@
 //! Since 0.12.194 (`contracts/linear-steps.md`, "External steps", "The adb guard"): the guard itself,
 //! started as an external program starts the adb it was handed, with the variables the Runtime gives
 //! that program. Behind it stands `actingcommand-adb-guard-fake-adb`, which notes each start of it in a
-//! file: what the real adb would have been asked. No adb, no device and no server is reached.
+//! file: what the real adb would have been asked. The adb server the guard looks for is a socket the
+//! test itself listens on, at a port the system chose, and nobody speaks to it. No adb, no device and
+//! no adb server is reached.
 
 #![cfg(windows)]
 
@@ -13,6 +15,7 @@ use actingcommand_contract::external_adb::{
 };
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -28,20 +31,32 @@ const FORWARDS: &str = "127.0.0.1:16416 tcp:1717 localabstract:tool\n\
 /// How long the last test waits at most for the real adb to end with the guard.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// A step's working directory: the file the fake adb notes its starts in, and the guard's refusals.
-struct Step(TempDir);
+/// A step: its working directory, with the file the fake adb notes its starts in and the guard's
+/// refusals, and what listens where the adb server would.
+struct Step {
+    folder: TempDir,
+    server: TcpListener,
+}
 
 impl Step {
     fn new() -> Self {
-        Self(TempDir::new().expect("a temporary folder"))
+        Self {
+            folder: TempDir::new().expect("a temporary folder"),
+            server: TcpListener::bind(("127.0.0.1", 0)).expect("a local listener"),
+        }
+    }
+
+    /// The port of the step's adb server.
+    fn port(&self) -> u16 {
+        self.server.local_addr().expect("its address").port()
     }
 
     fn log(&self) -> PathBuf {
-        self.0.path().join("adb.log")
+        self.folder.path().join("adb.log")
     }
 
     fn refusals(&self) -> PathBuf {
-        self.0.path().join("adb-guard-nonce.txt")
+        self.folder.path().join("adb-guard-nonce.txt")
     }
 
     /// The guard with `words`, as a program of this step starts it; the program's own choice of a
@@ -55,7 +70,7 @@ impl Step {
                 env!("CARGO_BIN_EXE_actingcommand-adb-guard-fake-adb"),
             )
             .env(ADB_GUARD_DEVICE_ENV, LENT)
-            .env(ADB_GUARD_SERVER_PORT_ENV, "5037")
+            .env(ADB_GUARD_SERVER_PORT_ENV, self.port().to_string())
             .env(ADB_GUARD_REFUSALS_ENV, self.refusals())
             .env("ANDROID_SERIAL", "SERIAL01")
             .env("ADB_SERVER_SOCKET", "tcp:10.0.0.9:5037")
@@ -82,11 +97,13 @@ impl Step {
             .collect()
     }
 
-    /// What the guard left for the Runtime, in order.
+    /// What the guard left for the Runtime, in order; its own notes of the forwards it made are
+    /// none of it.
     fn told(&self) -> Vec<RefusedAdbCommand> {
         fs::read_to_string(self.refusals())
             .unwrap_or_default()
             .lines()
+            .filter(|line| !line.starts_with("forward_made "))
             .map(|line| RefusedAdbCommand::of_line(line).expect("one of the guard's lines"))
             .collect()
     }
@@ -123,7 +140,8 @@ fn an_allowed_command_reaches_adb_as_it_came_and_its_answer_comes_back() {
             fs::read_to_string(step.log()).expect("the fake adb ran"),
             format!(
                 "{line} | ANDROID_SERIAL= ADB_SERVER_SOCKET= ANDROID_ADB_SERVER_ADDRESS= \
-                 ANDROID_ADB_SERVER_PORT=5037\n"
+                 ANDROID_ADB_SERVER_PORT={}\n",
+                step.port()
             )
         );
         assert!(!step.refusals().exists(), "{line}");
@@ -161,7 +179,9 @@ fn a_refused_command_never_reaches_adb_and_is_told_by_its_word_and_class() {
     use AdbRefusal::{
         CommandNotAllowed, DeviceNotLent, DeviceNotNamed, FormNotAllowed, OptionNotAllowed,
     };
-    let refused: [(&[&str], &'static str, AdbRefusal); 13] = [
+    let step = Step::new();
+    let server = format!("tcp:{}", step.port());
+    let refused: [(&[&str], &'static str, AdbRefusal); 16] = [
         (&["kill-server"], "kill-server", CommandNotAllowed),
         (&["start-server"], "start-server", CommandNotAllowed),
         (&["reconnect", "offline"], "reconnect", CommandNotAllowed),
@@ -183,8 +203,23 @@ fn a_refused_command_never_reaches_adb_and_is_told_by_its_word_and_class() {
             "forward",
             FormNotAllowed,
         ),
+        // The server's own listener, by the name adb keeps it under.
+        (
+            &["-s", LENT, "forward", "--remove", &server],
+            "forward",
+            FormNotAllowed,
+        ),
+        (
+            &["-s", LENT, "forward", "tcp:1717", &server],
+            "forward",
+            FormNotAllowed,
+        ),
+        (
+            &["-s", LENT, "reverse", "localabstract:tool", &server],
+            "reverse",
+            FormNotAllowed,
+        ),
     ];
-    let step = Step::new();
     for (index, (words, word, refusal)) in refused.into_iter().enumerate() {
         let output = step.run(words);
         assert_eq!(output.status.code(), Some(1), "{words:?}");
@@ -223,33 +258,34 @@ fn the_device_list_shows_the_lent_device_alone() {
     assert!(step.told().is_empty());
 }
 
-// A port forward whose local end another device holds is not taken over or taken away: the guard
-// only read the list. One that nobody or the lent device holds goes through.
+/// The exit code of the guard with `words`, the real adb ending every command with 0.
+fn forwards(step: &Step, words: &[&str]) -> Option<i32> {
+    step.guard(words)
+        .env("FAKE_ADB_EXIT", "0")
+        .output()
+        .expect("the guard runs")
+        .status
+        .code()
+}
+
+const FORWARD_NOT_OWN: RefusedAdbCommand = RefusedAdbCommand {
+    word: "forward",
+    refusal: AdbRefusal::DeviceNotLent,
+};
+
+// A port forward whose local end another device holds is not taken over: the guard only read the
+// list. One that nobody or the lent device holds goes through.
 #[test]
 fn a_port_forward_of_another_device_is_left_alone() {
-    let forwards = |step: &Step, words: &[&str]| {
-        step.guard(words)
-            .env("FAKE_ADB_EXIT", "0")
-            .output()
-            .expect("the guard runs")
-            .status
-            .code()
-    };
     let step = Step::new();
     for words in [
-        ["-s", LENT, "forward", "--remove", "tcp:1717"],
-        ["-s", LENT, "forward", "tcp:1717", "localabstract:tool"],
+        &["-s", LENT, "forward", "--remove", "tcp:1717"][..],
+        &["-s", LENT, "forward", "tcp:1717", "localabstract:tool"][..],
     ] {
-        assert_eq!(forwards(&step, &words), Some(1), "{words:?}");
+        assert_eq!(forwards(&step, words), Some(1), "{words:?}");
     }
-    assert_eq!(step.asked(), ["forward --list", "forward --list"]);
-    assert_eq!(
-        step.told(),
-        [RefusedAdbCommand {
-            word: "forward",
-            refusal: AdbRefusal::DeviceNotLent,
-        }; 2]
-    );
+    assert_eq!(step.asked(), ["forward --list"]);
+    assert_eq!(step.told(), [FORWARD_NOT_OWN; 2]);
     for local in ["tcp:1718", "tcp:1719"] {
         let step = Step::new();
         let words = ["-s", LENT, "forward", local, "localabstract:tool"];
@@ -262,6 +298,84 @@ fn a_port_forward_of_another_device_is_left_alone() {
     let output = step.run(&["-s", LENT, "forward", "tcp:1719", "localabstract:tool"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(step.asked(), ["forward --list"]);
+}
+
+// A port forward is removed only by the step that made it, and only while the lent device holds it:
+// one of the lent device that was there before (the Runtime's own, it may be) is refused, and so is
+// one that nobody holds. The step's own is known by the port adb printed, also where the program
+// left it to the system (`tcp:0`).
+#[test]
+fn a_port_forward_is_removed_by_the_step_that_made_it_alone() {
+    let step = Step::new();
+    let remove = ["-s", LENT, "forward", "--remove", "tcp:1718"];
+    assert_eq!(forwards(&step, &remove), Some(1));
+    assert!(step.asked().is_empty(), "adb was never started");
+    assert_eq!(step.told(), [FORWARD_NOT_OWN]);
+
+    let make = ["-s", LENT, "forward", "tcp:0", "localabstract:tool"];
+    let made = step
+        .guard(&make)
+        .env("FAKE_ADB_EXIT", "0")
+        .env("FAKE_ADB_ANSWER", "1718\n")
+        .output()
+        .expect("the guard runs");
+    assert_eq!(made.status.code(), Some(0));
+    assert_eq!(text(&made.stdout), "1718\n", "the program reads the port");
+    assert_eq!(forwards(&step, &remove), Some(0));
+    assert_eq!(
+        step.asked(),
+        [
+            "forward --list".to_owned(),
+            make.join(" "),
+            "forward --list".to_owned(),
+            remove.join(" "),
+        ]
+    );
+
+    let gone = step
+        .guard(&remove)
+        .env("FAKE_ADB_EXIT", "0")
+        .env("FAKE_ADB_FORWARDS", "")
+        .output()
+        .expect("the guard runs");
+    assert_eq!(gone.status.code(), Some(1), "nobody holds it any more");
+    assert_eq!(step.told(), [FORWARD_NOT_OWN; 2]);
+}
+
+// While no adb server listens, a command that asks one is refused before adb runs, as adb would
+// start a server that ends with the guard, and it is told in a class of its own by its word;
+// `version`, which asks none, runs.
+#[test]
+fn without_an_adb_server_nothing_that_asks_one_runs() {
+    let step = Step::new();
+    // A port no program of this machine listens on: the lowest, which the system gives to nobody.
+    let without = |words: &[&str]| {
+        step.guard(words)
+            .env(ADB_GUARD_SERVER_PORT_ENV, "1")
+            .output()
+            .expect("the guard runs")
+    };
+    let asking: [(&[&str], &'static str); 6] = [
+        (&["devices"], "devices"),
+        (&["connect", LENT], "connect"),
+        (&["-s", LENT, "shell", "id"], "shell"),
+        (&["-s", LENT, "wait-for-device"], "wait-for-device"),
+        (&["-s", LENT, "forward", "--list"], "forward"),
+        (&["-s", LENT, "forward", "tcp:1718", "tcp:1"], "forward"),
+    ];
+    for (index, (words, word)) in asking.into_iter().enumerate() {
+        let output = without(words);
+        assert_eq!(output.status.code(), Some(1), "{words:?}");
+        assert_eq!(text(&output.stdout), "", "{words:?}");
+        assert_eq!(text(&output.stderr).lines().count(), 1, "{words:?}");
+        let refusal = AdbRefusal::ServerNotFound;
+        let told = step.told();
+        assert_eq!(told.len(), index + 1, "{words:?}");
+        assert_eq!(told[index], RefusedAdbCommand { word, refusal });
+    }
+    assert!(step.asked().is_empty(), "adb was never started");
+    assert_eq!(without(&["version"]).status.code(), Some(7));
+    assert_eq!(step.asked(), ["version"]);
 }
 
 // Started by no step, so without the Runtime's variables, it refuses what it would allow.

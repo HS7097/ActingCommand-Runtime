@@ -20,6 +20,13 @@
 //!   `external_adb_server_changed`: recorded, told in the daemon's log, and the end of a step that
 //!   ended by an answer of its own ([`settled_disposition`]); a step that ended by a stop or a
 //!   fence of its run keeps that end. Nothing here starts or ends a server.
+//! - **A server that cannot be told** (`external_adb_server_unknown`, the daemon's log alone) is
+//!   said at the start of a Runtime that names a runner ([`HostShared::check_adb_server_on_start`]),
+//!   and each time a step is refused for it or fails by it.
+//! - **Held for a person**: a scheduled run that a step ended by either (the server changed,
+//!   [`super::external_step::holding_failure`]; it could not be told, [`adb_server_untold`]) pauses
+//!   its task at this first failure. Another run could drop every connection again, or meet the same
+//!   server; neither is the task's device's fault, so no rerun and no restart of it helps.
 
 use super::external_step::{ExternalSteps, StepDisposition};
 use super::*;
@@ -28,7 +35,7 @@ use actingcommand_contract::external_adb::{
     RefusedAdbCommand,
 };
 use actingcommand_contract::outcome::{FileState, IoOp};
-use actingcommand_device::{AdbServerProcess, AdbServerSystem};
+use actingcommand_device::{AdbServerProcess, AdbServerSystem, SystemAdbServer, adb_server_port};
 use actingcommand_execution_kernel::{ExternalRunStage, ExternalRunnerDevice, ExternalStepAnswer};
 use std::io::BufRead;
 
@@ -126,6 +133,34 @@ pub(crate) fn read_refusals(file: &Path) -> std::io::Result<BTreeMap<RefusedAdbC
     Ok(refused)
 }
 
+/// Where the host reads the machine's adb server: what reads it and the port it listens on, which
+/// the adb guard is handed too.
+#[derive(Clone)]
+pub(super) struct AdbServerSource {
+    system: Arc<dyn AdbServerSystem + Send + Sync>,
+    port: u16,
+}
+
+impl AdbServerSource {
+    pub(super) fn new(system: Arc<dyn AdbServerSystem + Send + Sync>, port: u16) -> Self {
+        Self { system, port }
+    }
+
+    /// The system's own read, on the port the Runtime's own adb commands use.
+    pub(super) fn of_this_machine() -> Self {
+        Self::new(Arc::new(SystemAdbServer), adb_server_port())
+    }
+
+    pub(super) const fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The server as it is now, to be read again once a step's program ended.
+    pub(super) fn watch(&self) -> Result<AdbServerWatch<'_>, u32> {
+        AdbServerWatch::begin(&*self.system, self.port)
+    }
+}
+
 /// The machine's adb server as it was right before an external program started.
 pub(crate) struct AdbServerWatch<'a> {
     system: &'a dyn AdbServerSystem,
@@ -138,8 +173,11 @@ pub(crate) struct AdbServerWatch<'a> {
 pub(crate) enum AdbServerEnd {
     /// It is the same process (or none was there before either).
     Same,
-    /// Another process is in its place, `process_id`, or none.
-    Changed { process_id: Option<u32> },
+    /// Another process is in the place of `replaced`: `process_id`, or none.
+    Changed {
+        replaced: u32,
+        process_id: Option<u32>,
+    },
     /// The system did not say which process it is, with this error.
     Unread { os_error: u32 },
 }
@@ -167,6 +205,7 @@ impl<'a> AdbServerWatch<'a> {
         match self.system.listening(self.port) {
             Ok(Some(now)) if before.is_same(&now) => AdbServerEnd::Same,
             Ok(now) => AdbServerEnd::Changed {
+                replaced: before.process_id,
                 process_id: now.map(|process| process.process_id),
             },
             Err(os_error) => AdbServerEnd::Unread { os_error },
@@ -179,9 +218,16 @@ impl<'a> AdbServerWatch<'a> {
 /// a stop, a fence, a refused lend or a gate of the run stays its end.
 pub(crate) fn settled_disposition(own: StepDisposition, server: AdbServerEnd) -> StepDisposition {
     match (own, server) {
-        (StepDisposition::Answer(_), AdbServerEnd::Changed { process_id }) => {
-            StepDisposition::AdbServerChanged { process_id }
-        }
+        (
+            StepDisposition::Answer(_),
+            AdbServerEnd::Changed {
+                replaced,
+                process_id,
+            },
+        ) => StepDisposition::AdbServerChanged {
+            replaced,
+            process_id,
+        },
         (StepDisposition::Answer(_), AdbServerEnd::Unread { os_error }) => {
             StepDisposition::Answer(ExternalStepAnswer::WaitFailed {
                 stage: ExternalRunStage::AdbServer,
@@ -193,11 +239,24 @@ pub(crate) fn settled_disposition(own: StepDisposition, server: AdbServerEnd) ->
     }
 }
 
-/// The failure of a step during which the adb server changed: `process_id` the process that listens
-/// in its place, none when none does.
+/// Whether `outcome`, a run's failure, is an external step that ended for want of the adb server's
+/// process: it was not found, or the system did not say it, before the program started
+/// (`external_run_spawn_failed`) or after it ended (`external_run_wait_failed`), each at the stage
+/// `adb_server`.
+pub(crate) fn adb_server_untold(outcome: &Outcome) -> bool {
+    outcome
+        .value("external_run_stage")
+        .and_then(serde_json::Value::as_str)
+        == Some(ExternalRunStage::AdbServer.as_str())
+}
+
+/// The failure of a step during which the adb server changed: `replaced` the process it was before,
+/// `process_id` the one that listens in its place, none when none does. The two tell a person
+/// whether it was this step or somebody else's restart of the server.
 pub(crate) fn adb_server_changed(
     operation_label: &str,
     runner: &str,
+    replaced: u32,
     process_id: Option<u32>,
 ) -> RuntimeHostError {
     RuntimeHostError::request(
@@ -208,7 +267,8 @@ pub(crate) fn adb_server_changed(
     .with_outcome_values(|outcome| {
         let outcome = outcome
             .pack_operation_id(operation_label)
-            .external_runner(runner);
+            .external_runner(runner)
+            .replaced_pid(replaced);
         match process_id {
             Some(process_id) => outcome.pid(process_id),
             None => outcome,
@@ -217,10 +277,48 @@ pub(crate) fn adb_server_changed(
 }
 
 impl HostShared {
+    /// Reads the machine's adb server once at the start of a Runtime whose configuration names an
+    /// external runner: one that is not found, or that the system does not name, is one warning in
+    /// the daemon's log. Nothing is refused for it: each step reads the server anew. Only a failure
+    /// the Runtime does not survive (the configuration's lock) is the error.
+    pub(super) fn check_adb_server_on_start(&self) -> RuntimeHostResult<()> {
+        let runners = match self.external_runners_in_effect() {
+            Ok(runners) => runners,
+            Err(error) if error.is_fatal() => return Err(error),
+            // A section that does not read refuses each run that reads it, which says so.
+            Err(_) => return Ok(()),
+        };
+        if runners.runners().is_empty() {
+            return Ok(());
+        }
+        match self.external_steps.adb_server().watch() {
+            Ok(watch) if watch.found() => {}
+            untold => self.warn_adb_server_untold(untold.err(), None),
+        }
+        Ok(())
+    }
+
+    /// One warning in the daemon's log that the machine's adb server is not known: `os_error` the
+    /// system's, none when nothing listens on the port; `step` the operation and the runner of the
+    /// step it refused or failed, none at the start. The ledger holds that step's own failure.
+    pub(super) fn warn_adb_server_untold(&self, os_error: Option<u32>, step: Option<(&str, &str)>) {
+        let mut outcome = Outcome::new(HostCode::ExternalAdbServerUnknown)
+            .adb_port(self.external_steps.adb_server().port());
+        if let Some((operation_label, runner)) = step {
+            outcome = outcome
+                .pack_operation_id(operation_label)
+                .external_runner(runner);
+        }
+        if let Some(os_error) = os_error {
+            outcome = outcome.os_error(os_error);
+        }
+        self.fatal.report_warning(&outcome);
+    }
+
     /// Once the tree of a step's program ended, however it ended: reads the adb server again, then
     /// records a change of it and what the guard refused (`refusals`, its file, read and taken
-    /// away), each told in the daemon's log too. What became of the server; the failure of a
-    /// record is the run's.
+    /// away), each told in the daemon's log too, as is a server the system does not name now. What
+    /// became of the server; the failure of a record is the run's.
     pub(super) fn settle_step_adb(
         &self,
         operation_label: &str,
@@ -230,12 +328,19 @@ impl HostShared {
         links: &EventLinksDraft,
     ) -> Result<AdbServerEnd, RequestFailure> {
         let end = server.end();
-        if let AdbServerEnd::Changed { process_id } = end {
-            self.record_external_step(
+        match end {
+            AdbServerEnd::Same => {}
+            AdbServerEnd::Changed {
+                replaced,
+                process_id,
+            } => self.record_external_step(
                 EventSeverity::Error,
-                adb_server_changed(operation_label, runner, process_id).outcome(),
+                adb_server_changed(operation_label, runner, replaced, process_id).outcome(),
                 links.clone(),
-            )?;
+            )?,
+            AdbServerEnd::Unread { os_error } => {
+                self.warn_adb_server_untold(Some(os_error), Some((operation_label, runner)));
+            }
         }
         let refused = match read_refusals(refusals) {
             Ok(refused) => refused,
@@ -274,7 +379,7 @@ impl HostShared {
 impl RuntimeHost {
     /// Settles a step of `runner` that ended as `own` says, as [`HostShared::settle_step_adb`] and
     /// the step's end do: the disposition, and the code the run then fails with when the server
-    /// changed.
+    /// changed, which holds a scheduled run's task.
     pub(crate) fn settle_step_adb_for_test(
         &self,
         runner: &str,
@@ -295,13 +400,10 @@ impl RuntimeHost {
             .map_err(|failure| *failure.error)?;
         let settled = settled_disposition(own, end);
         let failed = match settled {
-            StepDisposition::AdbServerChanged { process_id } => Some(
-                super::external_step::run_failure(adb_server_changed(
-                    "external", runner, process_id,
-                ))
-                .error
-                .code(),
-            ),
+            StepDisposition::AdbServerChanged {
+                replaced,
+                process_id,
+            } => Some(adb_server_changed("external", runner, replaced, process_id).code()),
             _ => None,
         };
         Ok((settled, failed))

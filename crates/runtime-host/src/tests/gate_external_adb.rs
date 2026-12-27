@@ -10,8 +10,8 @@
 use super::instance_workers::all_events;
 use super::*;
 use crate::host::external_adb::{
-    AdbServerEnd, AdbServerWatch, guard_environment, handed_device, read_refusals,
-    settled_disposition, without_own_adb,
+    AdbServerEnd, AdbServerWatch, adb_server_untold, guard_environment, handed_device,
+    read_refusals, settled_disposition, without_own_adb,
 };
 use crate::host::external_step::{
     Filled, LendDevice, LentEnd, LentStep, ProbeKeeper, ProbeWriter, ProxyDenied, ProxyFrame,
@@ -31,7 +31,8 @@ use actingcommand_device::{
     ProcessTreeStartError, ProcessTreeStartFailure, ProcessTreeSystem, StartedProcessTree,
 };
 use actingcommand_execution_kernel::{
-    ExternalArgument, ExternalRunStage, ExternalRunnerDevice, ExternalStepAnswer,
+    ExecutionKernelCode, ExternalArgument, ExternalRunStage, ExternalRunnerDevice,
+    ExternalStepAnswer,
 };
 use serde_json::json;
 use std::cell::RefCell;
@@ -154,26 +155,30 @@ fn greeting(device_access: DeviceAccess) -> (ServerState, proxy::WireFrame) {
     .expect("the greeting")
 }
 
-/// The adb server's process at each read of it, in order; `Err` the system's error.
-struct Servers(RefCell<VecDeque<Result<Option<AdbServerProcess>, u32>>>);
+/// What one read of the adb server answers: its process, none, or the system's error.
+pub(super) type ServerRead = Result<Option<AdbServerProcess>, u32>;
+
+/// The adb server's process at each read of it, in order.
+pub(super) struct Servers(std::sync::Mutex<VecDeque<ServerRead>>);
 
 impl Servers {
-    fn reads(reads: impl IntoIterator<Item = Result<Option<AdbServerProcess>, u32>>) -> Self {
-        Self(RefCell::new(reads.into_iter().collect()))
+    pub(super) fn reads(reads: impl IntoIterator<Item = ServerRead>) -> Self {
+        Self(std::sync::Mutex::new(reads.into_iter().collect()))
     }
 }
 
 impl AdbServerSystem for Servers {
-    fn listening(&self, port: u16) -> Result<Option<AdbServerProcess>, u32> {
+    fn listening(&self, port: u16) -> ServerRead {
         assert_eq!(port, 5037);
         self.0
-            .borrow_mut()
+            .lock()
+            .expect("the reads")
             .pop_front()
             .expect("no more reads than the test gives")
     }
 }
 
-fn server(process_id: u32, created: u64) -> Option<AdbServerProcess> {
+pub(super) fn server(process_id: u32, created: u64) -> Option<AdbServerProcess> {
     Some(AdbServerProcess {
         process_id,
         created: Some(created),
@@ -295,7 +300,7 @@ fn a_lent_program_starts_with_the_guards_variables_and_a_proxy_one_with_none() {
 
 /// The daemon's log: the outcomes the host hands its reporter.
 #[derive(Default)]
-struct DaemonLines(std::sync::Mutex<Vec<Outcome>>);
+pub(super) struct DaemonLines(std::sync::Mutex<Vec<Outcome>>);
 
 impl RuntimeDaemonReporter for DaemonLines {
     fn fatal_latched(&self, _outcome: &Outcome) {}
@@ -309,7 +314,7 @@ impl RuntimeDaemonReporter for DaemonLines {
 
 impl DaemonLines {
     /// How many of the lines say `code`.
-    fn count(&self, code: HostCode) -> usize {
+    pub(super) fn count(&self, code: HostCode) -> usize {
         self.0
             .lock()
             .expect("daemon log")
@@ -427,8 +432,8 @@ fn what_the_guard_refused_is_told_with_its_count_and_fails_nothing() {
 
 /// Another process where the adb server was, one of the same id made later, and none: the step
 /// fails with `external_adb_server_changed`, an error in the ledger and in the daemon's log naming
-/// the process there now, and the Runtime goes on. A step that a stop of its run ended keeps that
-/// end; the change is told all the same.
+/// the process it was and the one there now, and the Runtime goes on. A step that a stop of its run
+/// ended keeps that end; the change is told all the same.
 #[test]
 fn another_adb_server_after_the_step_fails_it() {
     let root = TempDir::new().expect("tempdir");
@@ -462,7 +467,10 @@ fn another_adb_server_after_the_step_fails_it() {
             assert_eq!(
                 settled,
                 (
-                    StepDisposition::AdbServerChanged { process_id },
+                    StepDisposition::AdbServerChanged {
+                        replaced: 7,
+                        process_id,
+                    },
                     Some(changed.as_str())
                 )
             );
@@ -472,6 +480,7 @@ fn another_adb_server_after_the_step_fails_it() {
         let (severity, outcome) = &records[told_so_far];
         assert_eq!(*severity, EventSeverity::Error);
         assert_eq!(outcome.value("external_runner"), Some(&json!(RUNNER)));
+        assert_eq!(outcome.value("replaced_pid"), Some(&json!(7)));
         assert_eq!(
             outcome.value("pid"),
             process_id.map(|process_id| json!(process_id)).as_ref()
@@ -485,6 +494,8 @@ fn another_adb_server_after_the_step_fails_it() {
 /// The reads of the server: the same process is no change, whatever its creation time says when it
 /// was not read; a read that fails before the step is its caller's to refuse, after it the step's
 /// failure, which names the stage and the error; a step with no server before it watches nothing.
+/// A failure at that stage, before the program or after it, is one that holds the task; at another
+/// stage, or without one, it is none.
 #[test]
 fn a_server_that_cannot_be_read_is_said() {
     let exited = StepDisposition::Answer(ExternalStepAnswer::Exited { exit_code: 0 });
@@ -520,6 +531,19 @@ fn a_server_that_cannot_be_read_is_said() {
     let watch = AdbServerWatch::begin(&none, 5037).expect("the first read");
     assert!(!watch.found());
     assert_eq!(watch.end(), AdbServerEnd::Same);
+
+    for code in [
+        ExecutionKernelCode::ExternalRunSpawnFailed,
+        ExecutionKernelCode::ExternalRunWaitFailed,
+    ] {
+        let at = |stage: ExternalRunStage| {
+            adb_server_untold(&Outcome::new(code).external_run_stage(stage))
+        };
+        assert!(at(ExternalRunStage::AdbServer), "{code:?}");
+        assert!(!at(ExternalRunStage::AdbGuard), "{code:?}");
+        assert!(!at(ExternalRunStage::Create), "{code:?}");
+        assert!(!adb_server_untold(&Outcome::new(code)), "{code:?}");
+    }
 }
 
 /// The guard as a run's question and the step read it, each time anew: the installed one passes

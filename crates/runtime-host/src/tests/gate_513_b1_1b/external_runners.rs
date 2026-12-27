@@ -17,16 +17,21 @@
 // Runtime clock, its tasks due at every evaluation in the activity window of `gate_372k2`; each run is
 // evaluated, admitted and settled at once as the test says, with the outcome the kernel gives a run
 // that ended for want of its runner. No program, no device is reached and nothing sleeps.
+// The adb guard (since 0.12.194; `contracts/linear-steps.md`, "The adb guard"): (10) runs the external
+// step itself, on that same instance, over an adb server whose reads the test gives.
 
 use super::super::gate_372k2::{SlotTask, at, slot_sources};
-use super::super::gate_external_adb::installed_adb_guard;
+use super::super::gate_external_adb::{
+    DaemonLines, ServerRead, Servers, installed_adb_guard, server,
+};
 use super::super::instance_workers::{admit_ladder_run, wait_until};
 use super::*;
 use crate::codes::HostCode;
 use crate::failure_identity::{FailureIdentity, IdentityFrame, IdentityPackage};
 use actingcommand_contract::codes::SharedCode;
-use actingcommand_contract::outcome::FileState;
+use actingcommand_contract::outcome::{Code, FileState};
 use actingcommand_contract::{InstanceChange, RunnerPausedTask};
+use actingcommand_execution_kernel::{ExecutionKernelCode, ExternalRunnerDevice};
 use actingcommand_policy::PolicyEvaluation;
 use actingcommand_runtime_config::EXTERNAL_RUNNERS;
 use actingcommand_scheduler::ClaimKind;
@@ -958,6 +963,136 @@ fn e1_7_a_run_the_policy_dispatched_uses_its_runner() {
     assert_ne!(code, RUNNER_UNKNOWN, "its runner stayed");
     assert!(host.fatal_error().expect("runtime health").is_none());
     bench.host.close().expect("close the host");
+}
+
+// (10) A run the policy dispatched whose external step fails by the machine's adb server holds its
+// task at that first failure: settled class severe, `paused_task` with no rerun, and told in the
+// daemon's log as every pause is. Either the server is another process once the step ended (the
+// runner's program is a file of a few bytes, so its start fails and nothing runs):
+// `external_adb_server_changed`, naming the process it was and the one there now. Or it is not found
+// right before the program would start: `external_run_spawn_failed` at the stage `adb_server`, with
+// one `external_adb_server_unknown` in the daemon's log at the Runtime's start and one at the step.
+#[test]
+fn a_run_that_fails_by_the_adb_server_holds_its_task_at_once() {
+    /// The reads of the server (the start's, the step's before its program and after it), the
+    /// failure they give the run, and how many lines of the daemon's log say the server changed
+    /// and that it is not known.
+    struct Case {
+        name: &'static str,
+        reads: Vec<ServerRead>,
+        code: Code,
+        values: [(&'static str, Value); 2],
+        changed: usize,
+        unknown: usize,
+    }
+    let was = Ok(server(7, 1));
+    let cases = [
+        Case {
+            name: "changed",
+            reads: vec![was, was, Ok(server(8, 2))],
+            code: HostCode::ExternalAdbServerChanged.code(),
+            values: [("replaced_pid", json!(7)), ("pid", json!(8))],
+            changed: 1,
+            unknown: 0,
+        },
+        Case {
+            name: "not found",
+            reads: vec![Ok(None), Ok(None)],
+            code: ExecutionKernelCode::ExternalRunSpawnFailed.code(),
+            values: [
+                ("external_run_stage", json!("adb_server")),
+                ("external_runner", json!(ONE)),
+            ],
+            changed: 0,
+            unknown: 2,
+        },
+    ];
+    for Case {
+        name: case,
+        reads,
+        code,
+        values,
+        changed,
+        unknown,
+    } in cases
+    {
+        let root = TempDir::new().expect("tempdir");
+        let programs = TempDir::new().expect("tempdir");
+        let id = instance_id();
+        let state = Arc::new(FakeState::default());
+        stays_at_home(&state);
+        // The tap of the package's first step reaches its second page.
+        *state.pixel_script.lock().expect("pixel script") =
+            Some(Arc::new(|_: usize, inputs: usize| match inputs {
+                0 => Vec::<(usize, [u8; 3])>::new(),
+                _ => vec![(0_usize, [255_u8, 255, 255])],
+            }));
+        *state.external_runner_device.lock().expect("the device") = Some(ExternalRunnerDevice {
+            adb_path: programs.path().join("adb.exe").display().to_string(),
+            address: "127.0.0.1:16384".to_owned(),
+        });
+        let package = external_package(&root);
+        let log = Arc::new(DaemonLines::default());
+        let bench = start_file(
+            &root,
+            FakeProvider::one(POLICY_INSTANCE_ALIAS, id, Arc::clone(&state)),
+            config(&root)
+                .with_config_selection(selection(IN_USE))
+                .with_daemon_reporter(Arc::clone(&log) as Arc<dyn RuntimeDaemonReporter>)
+                .with_adb_server_for_test(Arc::new(Servers::reads(reads)), 5037),
+            policy_file(id, &json!({ONE: runner(&programs, "one.bin", "lent")})),
+        );
+        let host = &bench.host;
+        let request = ContainedTaskRequest::new(package).expect("task request");
+        let context = admit_ladder_run(host, &request);
+        let error = host
+            .run_scheduled_contained_task(&context, &request)
+            .expect_err("the run fails at its external step");
+        assert_eq!(error.code(), code.as_str(), "{case}: {error:?}");
+        assert!(!error.is_fatal(), "{case}: {error:?}");
+
+        let failure = host
+            .query_persisted_events_for_test(EventQuery {
+                run_id: Some(context.run_id()),
+                ..EventQuery::default()
+            })
+            .expect("the run's records")
+            .iter()
+            .find_map(|event| match event.payload() {
+                EventPayload::Policy(PolicyPayload::ExecutionRecorded(payload)) => {
+                    match payload.policy_result() {
+                        PolicyExecutionOutcome::Failed { failure } => Some(failure.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("the failed execution record");
+        assert_eq!(failure.outcome.code().as_str(), code.as_str(), "{case}");
+        for (key, value) in &values {
+            assert_eq!(failure.outcome.value(key), Some(value), "{case}: {key}");
+        }
+        assert_eq!(failure.original_class, PolicyFailureClass::Severe, "{case}");
+        assert_eq!(
+            failure.disposition,
+            PolicyFailureDisposition::PausedTask,
+            "{case}"
+        );
+        assert_eq!(failure.retry_at_unix_ms, None, "{case}: no rerun");
+        assert_eq!(log.count(HostCode::PolicyTaskPauseHeld), 1, "{case}");
+        assert_eq!(
+            log.count(HostCode::ExternalAdbServerChanged),
+            changed,
+            "{case}"
+        );
+        assert_eq!(
+            log.count(HostCode::ExternalAdbServerUnknown),
+            unknown,
+            "{case}"
+        );
+        assert!(host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
 }
 
 /// The tasks of (8) and (9).

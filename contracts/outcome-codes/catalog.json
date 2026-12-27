@@ -364,7 +364,7 @@
     },
     "replaced_pid": {
       "type": "integer",
-      "description": "The process id of the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115)."
+      "description": "The process id that another process, or none, took the place of: the emulator host program the Runtime ended to start it again on the setting's desktop (Workflow #511 HOSTDESK-3, since 0.12.115); on external_adb_server_changed the adb server before the step (since 0.12.194)."
     },
     "placement_hold": {
       "type": "vocab:host_placement_hold",
@@ -13134,13 +13134,16 @@
           "description": "A global option before the subcommand that is not on the list, or one that points at another adb server."
         },
         "form_not_allowed": {
-          "description": "The subcommand is on the list, but not in this form, such as forward --remove-all."
+          "description": "The subcommand is on the list, but not in this form, such as forward --remove-all, or a forward or reverse that names the adb server's own port."
         },
         "device_not_named": {
           "description": "A command for a device without -s, so which device it would reach is adb's to choose."
         },
         "device_not_lent": {
-          "description": "It names another device than the one the step lends, or a port forward another device holds or whose holder could not be read."
+          "description": "It names another device than the one the step lends, a port forward another device holds or whose holder could not be read, or the removal of a port forward the step's program did not make."
+        },
+        "server_not_found": {
+          "description": "The command is on the list, but no adb server listens on the Runtime's port, or the system did not say: adb would have started a server that ends with the guard."
         }
       }
     },

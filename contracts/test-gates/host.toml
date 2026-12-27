@@ -7643,6 +7643,14 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb guard (since 0.12.194; contracts/policy-suspension.md, "A failure that pauses at its first occurrence"), a run the policy dispatched on a fake device whose adb server's reads the test gives, no program started: a server that is another process once the external step ended fails the run with external_adb_server_changed, replaced_pid and pid the two processes; one that is not found right before the program would start fails it with external_run_spawn_failed at the stage adb_server, one external_adb_server_unknown in the daemon's log at the Runtime's start and one at the step. Each settles class severe and pauses its task at this first failure, no rerun scheduled, the pause told once in the daemon's log
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::external_runners::a_run_that_fails_by_the_adb_server_holds_its_task_at_once",
+]
+incident = ["external programs and adb, 12-27"]
+
 # The adb guard (since 0.12.194), what the device crate reads and starts for it: the adb server is the owner of its port's listener in the system's table, told from a later process of its id by its creation time, on the port adb's own variable names or 5037, and on Windows the system names this test as the owner of a socket it listens on; a real program starts with the variables of its request, one of them in place of the user's of the same name, beside the user's others
 [[gate]]
 coverage = "Y"

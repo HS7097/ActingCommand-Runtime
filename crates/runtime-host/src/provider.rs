@@ -38,11 +38,11 @@ use actingcommand_device::{AdbTrackDevices, DeviceSerial, TrackDevicesEvent, Tra
 pub use actingcommand_execution_kernel::{
     DeviceLinkWatch, DeviceLinkWatchEvent, DeviceLinkWatchStop, DeviceProcessPresence,
     DiscoveredInstanceBinding, EmulatorControlFailure, EmulatorControlOutcome,
-    EmulatorControlResult, ExecutionBackendProvider, ForegroundApplicationObservation,
-    HandsetBinding, HandsetEndpoint, InstanceDiscoveryFailure, InstanceState, KeyedHandsetBinding,
-    PendingAdbEndpoint, ProviderDiscoveredInstance, ProviderInstanceDiscovery,
-    RecognitionVisionProvider, ResolvedAdbEndpoint, ResolvedExecutionInstance,
-    ResolvedInstanceEndpoint, VisionFfiProvider, VisionModelIdentity,
+    EmulatorControlResult, ExecutionBackendProvider, ExternalRunnerDevice,
+    ForegroundApplicationObservation, HandsetBinding, HandsetEndpoint, InstanceDiscoveryFailure,
+    InstanceState, KeyedHandsetBinding, PendingAdbEndpoint, ProviderDiscoveredInstance,
+    ProviderInstanceDiscovery, RecognitionVisionProvider, ResolvedAdbEndpoint,
+    ResolvedExecutionInstance, ResolvedInstanceEndpoint, VisionFfiProvider, VisionModelIdentity,
 };
 #[cfg(feature = "fixture-backends")]
 pub use fixtures::FixtureInstanceSpec;

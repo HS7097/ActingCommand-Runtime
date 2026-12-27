@@ -3689,7 +3689,7 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), the guard's list by itself: shell, exec-out, push, pull, get-state, wait-for-device (and one command of the list behind it), forward and reverse without --remove-all for the lent device, version, devices and connect to the lent device's own address run; every other command is refused whatever device it names, by adb's word for it or other; another device, none, an option that chooses one, another server and a form outside the list are refused each with its class; of the device list the heading, the lent device's row and the empty line come back byte for byte, the heading alone where the device is not in it; a port forward is another device's when its row says so
+# The adb guard (since 0.12.194; contracts/linear-steps.md, "External steps", "The adb guard"), the guard's list by itself: shell, exec-out, push, pull, get-state, wait-for-device (and one command of the list behind it), forward and reverse without --remove-all for the lent device, version, devices and connect to the lent device's own address run; every other command is refused whatever device it names, by adb's word for it or other; another device, none, an option that chooses one, another server and a form outside the list are refused each with its class; of the device list the heading, the lent device's row and the empty line come back byte for byte, the heading alone where the device is not in it; a port forward is another device's when its row says so; no form of forward or reverse names the adb server's own port, on either side and however adb would read it (a leading zero, a host before it, another base, a number past the last port, another word before it), while every other port, tcp:0, a host and the names that are no TCP port go through; a forward the step made is noted by the port adb printed, else by its end as written, in a line that is no refusal
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3699,10 +3699,12 @@ tests = [
     "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::another_server_and_a_form_outside_the_list_are_refused",
     "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::the_device_list_keeps_its_heading_and_the_lent_row_alone",
     "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::a_forward_is_another_devices_when_its_row_says_so",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::no_forward_and_no_reverse_names_the_adb_servers_port",
+    "actingcommand-adb-guard::bin:actingcommand-adb-guard::gate_adb_guard::a_forward_the_step_made_is_noted_by_the_end_adb_gave_it",
 ]
 incident = ["external programs and adb, 12-27"]
 
-# The adb guard (since 0.12.194), the guard itself started as an external program starts the adb it was handed, before a fake adb that notes each start of it: each allowed command reaches it as it came, on the Runtime's server and without the program's own choices of a device or a server, its output, its exit code and the program's standard input going through; each refused class never starts it, ends with exit code 1 and one line on standard error and leaves the command's word and class for the Runtime, no text of the program's; devices without -s shows the lent device alone, or the heading; a port forward another device holds is left alone; without the Runtime's variables everything is refused; a guard that is ended ends the real adb
+# The adb guard (since 0.12.194), the guard itself started as an external program starts the adb it was handed, before a fake adb that notes each start of it: each allowed command reaches it as it came, on the Runtime's server and without the program's own choices of a device or a server, its output, its exit code and the program's standard input going through; each refused class never starts it, ends with exit code 1 and one line on standard error and leaves the command's word and class for the Runtime, no text of the program's; devices without -s shows the lent device alone, or the heading; a port forward another device holds is left alone; one is removed only by the step that made it, and only while the lent device holds it; while no adb server listens every command that asks one is refused before adb runs, server_not_found with its word, and version runs; without the Runtime's variables everything is refused; a guard that is ended ends the real adb
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3711,8 +3713,18 @@ tests = [
     "actingcommand-adb-guard::guard_process::a_refused_command_never_reaches_adb_and_is_told_by_its_word_and_class",
     "actingcommand-adb-guard::guard_process::the_device_list_shows_the_lent_device_alone",
     "actingcommand-adb-guard::guard_process::a_port_forward_of_another_device_is_left_alone",
+    "actingcommand-adb-guard::guard_process::a_port_forward_is_removed_by_the_step_that_made_it_alone",
+    "actingcommand-adb-guard::guard_process::without_an_adb_server_nothing_that_asks_one_runs",
     "actingcommand-adb-guard::guard_process::without_the_runtimes_variables_everything_is_refused",
     "actingcommand-adb-guard::guard_process::a_guard_that_is_ended_ends_the_real_adb",
+]
+incident = ["external programs and adb, 12-27"]
+
+# The adb guard (since 0.12.194), the whole way: a Runtime host runs a package whose second step is external, its program a real process of the host's own process tree that answers the line protocol and runs the adb it was handed, on an instance of the test's own whose own adb is a fake one, with the guard installed and listed as the Tools list it and a socket of the test's for the adb server. The program was handed the guard's path; the one command the list allows reached the instance's own adb, on the server's port, and its answer and exit code came back; two kill-server never reached it and ended with 1; the run completes, the daemon's log holds one external_adb_command_refused with the command, its class and the count 2 and nothing else of the step, and the guard's file is gone
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-adb-guard::external_step::an_external_step_runs_adb_through_the_guard_and_its_refusals_come_back",
 ]
 incident = ["external programs and adb, 12-27"]
 
