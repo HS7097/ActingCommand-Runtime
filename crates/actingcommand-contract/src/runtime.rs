@@ -250,6 +250,13 @@ pub use task_pause_lift::*;
 // `RealtimeControl` with the answer member `RealtimeControlAnswer.run_out` (`realtime.rs`), which no
 // client of 43 sends or gets (every other action and its answer are byte for byte those of 43); `min`
 // stays 18, declared [18, 44].
+// Revision 45 (four reads of a client, since 0.12.198): the request member `DisplayRuleView.frame_id`
+// with the answer member `frame_rotation` (`display_rule.rs`), and the request member
+// `ScheduleExplanation.with_paused_tasks` with the answer member `paused_tasks`
+// (`schedule_explanation.rs`), which only a request that asks sends and gets (one without them is byte
+// for byte that of 44, its answer too); the member `until_unix_ms` of a live view's status, there since
+// 34, has a value under `following_work` too; and a live view's slot names its run and its frame in
+// bytes that were zero (`contracts/live-view-surface.md`); `min` stays 18, declared [18, 45].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4491,10 +4498,18 @@ pub enum RuntimeOperation {
     /// and records nothing in the ledger. `instance` is a registered instance alias (every
     /// instance without it); `candidates: false` leaves out the candidate rows. The answer is
     /// `RuntimeResult::ScheduleExplanation`.
+    ///
+    /// Since 0.12.198 (`runtime-client` 45): `with_paused_tasks` asks for every task a pause holds
+    /// too, on `instance` or on every one ([`SchedulePausedTasks`], the answer's `paused_tasks`),
+    /// whatever the evaluation said of it. Absent (false), the request serializes, and is answered,
+    /// byte for byte as under revision 44. A Runtime of 44 or lower cannot decode a request with it: a
+    /// client sends it only to a Runtime whose manifest declares `runtime-client` 45 or later.
     ScheduleExplanation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instance: Option<String>,
         candidates: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_paused_tasks: bool,
     },
     /// Reads what the Runtime knows about its own start (Workflow #421 INST-2; #421 deploy
     /// design §4): a general read from memory that reads and records nothing in the ledger. The
@@ -4942,6 +4957,16 @@ pub enum RuntimeOperation {
     /// find the insets its declaration gives such a frame; absent, or
     /// `not_provided_by_source`, it is unknown. A general read that records nothing and touches
     /// no device.
+    ///
+    /// Since 0.12.198 (`runtime-client` 45): `frame_id`, in place of `rotation`, the frame the size
+    /// is of, by the identity the Runtime answered an observation of the instance with
+    /// (`ReadonlyObservation`'s artifact). The Runtime takes the rotation that frame's producer
+    /// recorded with it, which no answer to a client carries, and the answer says it
+    /// (`DisplayRuleView.frame_rotation`). It holds the latest frames of each instance in memory; of
+    /// one it does not hold, or of another size, the rotation stays unknown, as without the member.
+    /// With `rotation` too the request is refused. Absent, the request serializes, and is answered,
+    /// byte for byte as under revision 44. A Runtime of 44 or lower cannot decode a request with it: a
+    /// client sends it only to a Runtime whose manifest declares `runtime-client` 45 or later.
     DisplayRuleView {
         instance_alias: String,
         game: String,
@@ -4953,6 +4978,8 @@ pub enum RuntimeOperation {
         base_height: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rotation: Option<crate::CaptureRotationObservation>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_id: Option<FrameId>,
     },
     // POOL-VIEW (`runtime-client` 23; `pool_view.rs`): one application's pools read now, a read no
     // client of revision 22 sends.
@@ -5520,7 +5547,9 @@ impl RuntimeOperation {
             // Workflow #392: the alias, a game a root's directory may be named (one path segment),
             // a frame of at least one pixel a side and a base of both sides, each at least one
             // pixel, or none (the coordinator's rulings of 12-05: one side alone is refused). Any
-            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal).
+            // `rotation` of the closed form is taken (item 19: an unknown one is no refusal). Since
+            // 0.12.198: a rotation stated beside the frame it would be read from is refused, so the
+            // two never disagree.
             Self::DisplayRuleView {
                 instance_alias,
                 game,
@@ -5528,10 +5557,13 @@ impl RuntimeOperation {
                 frame_height,
                 base_width,
                 base_height,
-                rotation: _,
+                rotation,
+                frame_id,
             } => {
                 validate_instance_alias(instance_alias)?;
-                if !crate::package::bundle_identifier(game) {
+                if !crate::package::bundle_identifier(game)
+                    || (rotation.is_some() && frame_id.is_some())
+                {
                     return Err(RuntimeContractError::new(SharedCode::InvalidArguments));
                 }
                 let base_well_formed = match (base_width, base_height) {
@@ -8086,6 +8118,11 @@ mod gate_fact_prefix;
 // `ledger_check` (`runtime-client` 43).
 #[cfg(test)]
 mod gate_ledger_check;
+
+// Since 0.12.198: the request members `DisplayRuleView.frame_id` and
+// `ScheduleExplanation.with_paused_tasks` and their answers' members (`runtime-client` 45).
+#[cfg(test)]
+mod gate_client_reads_45;
 
 // PAUSE-EXPIRY: the request member `PauseScheduling.expires_at_unix_ms` and the status member
 // `InstancePauseState.expires_at_unix_ms` (`runtime-client` 28).

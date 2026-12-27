@@ -67,7 +67,16 @@ zero. Times are Unix milliseconds, 0 for none.
 | `crop_x`, `crop_y`, `crop_width`, `crop_height` | 108 to 120 | 4 each | the crop, when the transform is one |
 | `safe_insets_present`, `inset_left` to `inset_bottom` | 124, 128 to 140 | 4 each | 0, or 1 and the safe area's insets, device pixels |
 | `session_alias_len`, `session_alias` | 144, 148 | 4, 256 | the alias of the instance (the console's application) whose session took the frame, UTF-8, at most 256 bytes as any instance alias; length 0 when not known. A view is the device's, so any application on it may have taken a frame (the coordinator's rulings of 12-20, 8) |
+| `run_id` | 404 | 36 | since 0.12.198 (`runtime-client` 45): the run whose capture took the frame, its identifier's text as the ledger's records spell it (`run_` and 32 lowercase hexadecimal digits), ASCII; all zero when no run took it (an observation's or a Lab operation's frame, a picture of a stream) |
+| `frame_id` | 440 | 38 | since 0.12.198: the frame's identity in the ledger, the `frame_id` its records link, the same way (`frame_` and 32 digits); all zero for a picture of a stream and a monitor probe's frame |
 | picture | 512 | `image_height × stride` | RGBA8, top row first |
+
+`run_id` and `frame_id` lie in bytes that were zero before 0.12.198, so the layout keeps its name: a
+reader that does not know them reads every other member as before, and one that does reads a surface
+an earlier Runtime writes as naming neither. The frame reaches the surface before its
+`capture.completed` is recorded, so a reader that asks the ledger at once may find the frame's
+records a moment later. Bytes that are neither all zero nor such a text are reported, never read as an
+identifier.
 
 ## Words
 

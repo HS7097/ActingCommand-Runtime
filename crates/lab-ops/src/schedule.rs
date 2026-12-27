@@ -364,6 +364,7 @@ mod k427b_tests {
                 candidates_total: 2,
                 candidates: vec![exhausted, waiting],
             }],
+            paused_tasks: None,
         };
         assert_eq!(explanation.validate(), Ok(()), "setup: a valid answer");
 

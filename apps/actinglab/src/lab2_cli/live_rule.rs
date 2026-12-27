@@ -10,7 +10,9 @@
 //!   (`crate::runtime_revision`): the form asks it how its own frame gate judges a frame of that
 //!   size on the instance, for the game the package's control names and the package's base
 //!   (`DisplayRuleView`, on the connection the instance's settings were read on; no rotation: the
-//!   Runtime capture the form reads records none), and judges by the answer. The identity and a
+//!   Runtime capture the form reads records none; since 0.12.198 a Runtime whose manifest declares
+//!   `runtime-client` 45 or later is given the frame's identity instead, and takes the rotation the
+//!   frame recorded), and judges by the answer. The identity and a
 //!   pure scale are evaluated as before; a translation is refused `display_map_unresolved`
 //!   (`translation_unsupported`) at `display_map_build` with both sizes, as under the instance's
 //!   own rule; a frame the gate refuses is refused with the answer's outcome, its code and values
@@ -22,7 +24,7 @@
 use super::*;
 use crate::session_backend::LiveRule;
 use actingcommand_contract::outcome::Outcome;
-use actingcommand_contract::{DisplayMapKind, DisplayRuleSource};
+use actingcommand_contract::{DisplayMapKind, DisplayRuleSource, FrameId};
 use actingcommand_runtime_client::{RuntimeClient, RuntimeClientError};
 
 /// The rule a `--capture` client form judges each of its frame sets by: where it is learnt from
@@ -34,6 +36,8 @@ pub(super) struct FrameRule {
     /// The `game` of the package's control, which `DisplayRuleView` names; `None` when it names
     /// none.
     game: Option<String>,
+    /// Since 0.12.198: whether the Runtime asked takes the identity of the frame it is asked about.
+    takes_frame: bool,
 }
 
 impl FrameRule {
@@ -49,34 +53,48 @@ impl FrameRule {
             .and_then(|control| control.get("game"))
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let takes_frame = matches!(rule, LiveRule::Runtime(_))
+            && crate::runtime_revision::takes_frame_of_display_rule_view();
         Self {
             rule,
             instance: instance.to_owned(),
             game,
+            takes_frame,
         }
     }
 
     /// Whether the form may evaluate a frame of `device` size (width, height) on the package's
     /// base `base` itself (see the module header): `Ok` under the identity and a pure scale, and
     /// where the instance's own rule is read and it declares none; otherwise the refusal, before
-    /// anything is decided or sent.
-    pub(super) fn judge(&self, base: (u32, u32), device: (u32, u32)) -> CliOutcome<()> {
+    /// anything is decided or sent. `frame` is the frame's identity, where the Runtime gave one.
+    pub(super) fn judge(
+        &self,
+        base: (u32, u32),
+        device: (u32, u32),
+        frame: Option<FrameId>,
+    ) -> CliOutcome<()> {
         match &self.rule {
             LiveRule::Instance(None) => Ok(()),
             LiveRule::Instance(Some(rule)) => {
                 actingcommand_lab::client_frame_under_rule(base, device, rule)
                     .map_err(|refused| super::refused_under_rule(&refused, base, device))
             }
-            LiveRule::Runtime(client) => {
-                judged_by_the_runtime(client, &self.instance, self.game.as_deref(), base, device)
-            }
+            LiveRule::Runtime(client) => judged_by_the_runtime(
+                client,
+                &self.instance,
+                self.game.as_deref(),
+                base,
+                device,
+                frame.filter(|_| self.takes_frame),
+            ),
         }
     }
 }
 
 /// The Runtime's own judgement of a frame of `device` size on `instance` for the package of `game`
 /// whose base is `base` (`DisplayRuleView`), and what the form does by it (see the module header).
-/// A package whose control names no game is refused `package_invalid`; a request the Runtime
+/// With `frame`, its identity, the Runtime judges it at the rotation it recorded, else at an unknown
+/// one. A package whose control names no game is refused `package_invalid`; a request the Runtime
 /// refuses, with the Runtime's own code ([`view_refused`]).
 fn judged_by_the_runtime(
     client: &RuntimeClient,
@@ -84,6 +102,7 @@ fn judged_by_the_runtime(
     game: Option<&str>,
     base: (u32, u32),
     device: (u32, u32),
+    frame: Option<FrameId>,
 ) -> CliOutcome<()> {
     let Some(game) = game else {
         return Err(CliError::package_invalid(
@@ -91,9 +110,11 @@ fn judged_by_the_runtime(
              layout rule its frames are judged under; nothing was decided or sent",
         ));
     };
-    let view = client
-        .display_rule_view(instance, game, device, Some(base), None)
-        .map_err(|error| view_refused(instance, error))?;
+    let view = match frame {
+        Some(frame) => client.display_rule_view_of_frame(instance, game, device, Some(base), frame),
+        None => client.display_rule_view(instance, game, device, Some(base), None),
+    }
+    .map_err(|error| view_refused(instance, error))?;
     match (view.map_kind, view.unresolved.as_ref()) {
         (Some(DisplayMapKind::Identity | DisplayMapKind::Scale), None) => Ok(()),
         (Some(DisplayMapKind::Translate), None) => {

@@ -419,6 +419,7 @@ fn run_session_app_recorded(global: &GlobalOptions, args: &[String]) -> CliOutco
         Ok(ApplicationFrames {
             endpoint: RuntimeCaptureEndpoint::new(instance_id.clone(), runtime_state_root()?),
             origin: started,
+            latest: None,
         })
     };
     // #463 S1-7 (`contracts/lab-recording.md`, "A recording holds its instance"): whether the
@@ -750,10 +751,12 @@ fn with_operation_record(
 /// `origin`, the command's start (a monotonic clock, as `wait` sleeps on it), so that the after
 /// loop of #463 S1-2 times its captures. The fix round after the train's review: on the Runtime's
 /// capture endpoint of the command's instance (`endpoint`), as a recorded press takes its frames
-/// (`runtime_captured_frame`), so no local device configuration is read.
+/// (`runtime_captured_frame`), so no local device configuration is read. Since 0.12.198 `latest` is
+/// the frame of the latest capture, the one a judgement of the display is about.
 struct ApplicationFrames {
     endpoint: RuntimeCaptureEndpoint,
     origin: Instant,
+    latest: Option<actingcommand_contract::InputFrameReference>,
 }
 
 impl RecordFramePorts for ApplicationFrames {
@@ -766,13 +769,15 @@ impl RecordFramePorts for ApplicationFrames {
     }
 
     fn capture(&mut self) -> CliOutcome<CapturedFrame> {
-        runtime_captured_frame(&self.endpoint)
+        let captured = runtime_captured_frame(&self.endpoint)?;
+        self.latest = captured.input_frame;
+        Ok(captured)
     }
 
     /// The owner's direction of 12-20: the Runtime asked, on a connection of its own, how it maps
     /// the recording's first frame of a display that is a pure scale of its base.
     fn judge_display(&mut self, question: &actingcommand_lab::DisplayQuestion) -> CliOutcome<()> {
-        crate::commands::judge_recorded_display(question)
+        crate::commands::judge_recorded_display(question, self.latest.map(|frame| frame.frame_id))
     }
 }
 

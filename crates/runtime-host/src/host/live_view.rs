@@ -53,7 +53,8 @@
 //!   Without a stream: `paused` `instance_fenced` while an application of the device is fenced,
 //!   `device_lent` while one is lent, `host_busy` at a level of 0 frames; `capture_failed`, with
 //!   the time of the next try, once the managed stream the view could have failed (the rulings on
-//!   S6, item 5); otherwise `following_work` while a lease holds the device, else `paused`
+//!   S6, item 5); otherwise `following_work` while a lease holds the device (since 0.12.198 with the
+//!   host deadline of the run that executes under it, when one does), else `paused`
 //!   `session_closed` when the named application's latest frame (before its first, the backend its
 //!   open answered) is scrcpy's, whose session has a stream while it is open (the rulings on S3,
 //!   item 5), and `backend_not_streaming` for any other. A pause means the view's own source gives
@@ -86,10 +87,10 @@
 //! other view and the Runtime go on.
 //!
 //! **Locks** (the rulings on S2, item 10). Every lock of the host a view reads (the registry, the
-//! instance table, fences, lends, the performance directives, the scheduler) and each tap point's
-//! stream are taken alone, each released before the next and before any lock below; so are the
-//! locks of the managed streams (`display_stream.rs`), never under a view's. The table lock is not
-//! a leaf: an open holds it while it subscribes the view's mailbox to the device's tap
+//! instance table, fences, lends, the performance directives, the scheduler, the runs in flight) and
+//! each tap point's stream are taken alone, each released before the next and before any lock below;
+//! so are the locks of the managed streams (`display_stream.rs`), never under a view's. The table
+//! lock is not a leaf: an open holds it while it subscribes the view's mailbox to the device's tap
 //! points (each point's list of mailboxes, a leaf), when the view's writer does not start, while it
 //! ends the view (the view's state lock, then the mailbox's own locks), and while it hands the
 //! view's open to the ledger's capture queue (S5; the queue's lock, a leaf no commit is waited for
@@ -122,7 +123,7 @@ use actingcommand_device::{
     CaptureBackendChoice, LiveStream, LiveStreamGeometry, LiveStreamWait, PixelFormat,
 };
 use actingcommand_execution_kernel::{
-    FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
+    CaptureLinks, FrameMailbox, FrameTapPoint, LatestFrame, TappedFrame, TappedGeometry,
 };
 use actingcommand_runtime_config::LiveViewConfig;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -181,7 +182,9 @@ impl ViewTable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Live,
-    FollowingWork,
+    /// Work holds the device, until this Unix time at the latest: the host deadline of the run that
+    /// holds it (since 0.12.198); `None` for work that has none.
+    FollowingWork(Option<u64>),
     Paused(LiveViewPause),
     /// `paused` `capture_failed` until this Unix time: the managed stream failed and is tried
     /// again then (S6).
@@ -245,6 +248,9 @@ struct Picture<'a> {
     /// The application whose session took the frame or handed the stream; none for a picture of
     /// the managed stream.
     session_alias: Option<&'a str>,
+    /// What the ledger names a session's frame by, the run that took it included (since 0.12.198);
+    /// neither for a picture of a stream, which no record names.
+    links: CaptureLinks,
     captured_at_unix_ms: u64,
     written_at_unix_ms: u64,
     device: CaptureExtent,
@@ -341,6 +347,9 @@ struct Conditions {
     level_cap: u32,
     /// A lease holds the device.
     working: bool,
+    /// The host deadline, on the Runtime's monotonic clock, of the run that executes under that
+    /// lease; `None` when none does.
+    work_deadline_monotonic_ms: Option<u64>,
     /// The application the view named is no longer registered.
     removed: bool,
 }
@@ -410,13 +419,14 @@ fn cap_of(request: &LiveViewRequest, level_cap: u32) -> (u32, LiveViewFpsCapReas
 /// The status `conditions` give a view of `request`: while the device streams (`streaming`),
 /// `live`, or `paused` `host_busy` at a cap of 0 (the rulings on S3, item 3); without a stream,
 /// the pause they name, `capture_failed` while the managed stream waits for its next try (the
-/// rulings on S6, item 5), `following_work` while a lease holds the device, else the idle pause
-/// (the rulings on S3, item 5).
+/// rulings on S6, item 5), `following_work` while a lease holds the device, with the run's host
+/// deadline as the clocks stand at `now`, else the idle pause (the rulings on S3, item 5).
 fn shown_of(
     conditions: &Conditions,
     request: &LiveViewRequest,
     streaming: bool,
     idle: Idle,
+    now: RuntimeClockSample,
 ) -> ShownStatus {
     let phase = if streaming {
         if conditions.level_cap == 0 {
@@ -428,7 +438,11 @@ fn shown_of(
         match (conditions.pause, idle.next_try_unix_ms) {
             (Some(pause), _) => Phase::Paused(pause),
             (None, Some(next_try_unix_ms)) => Phase::Retrying(next_try_unix_ms),
-            (None, None) if conditions.working => Phase::FollowingWork,
+            (None, None) if conditions.working => Phase::FollowingWork(
+                conditions
+                    .work_deadline_monotonic_ms
+                    .map(|deadline| unix_ms_at(deadline, now)),
+            ),
             (None, None) => Phase::Paused(idle.pause),
         }
     };
@@ -438,6 +452,16 @@ fn shown_of(
         fps_cap,
         fps_cap_reason,
         level: conditions.level,
+    }
+}
+
+/// The instant `monotonic_ms` of the Runtime's monotonic clock, past or to come, in Unix
+/// milliseconds as the two clocks stand at `now`.
+const fn unix_ms_at(monotonic_ms: u64, now: RuntimeClockSample) -> u64 {
+    if monotonic_ms >= now.monotonic_ms {
+        now.unix_ms.saturating_add(monotonic_ms - now.monotonic_ms)
+    } else {
+        now.unix_ms.saturating_sub(now.monotonic_ms - monotonic_ms)
     }
 }
 
@@ -757,7 +781,7 @@ impl View {
     fn entry(&self, state: &ViewState, now_unix_ms: u64) -> LiveViewStatusEntry {
         let (view_state, pause, end) = match state.shown.phase {
             Phase::Live => (LiveViewState::Live, None, None),
-            Phase::FollowingWork => (LiveViewState::FollowingWork, None, None),
+            Phase::FollowingWork(_) => (LiveViewState::FollowingWork, None, None),
             Phase::Paused(pause) => (LiveViewState::Paused, Some(pause), None),
             Phase::Retrying(_) => (
                 LiveViewState::Paused,
@@ -768,7 +792,8 @@ impl View {
         };
         let until_unix_ms = match state.shown.phase {
             Phase::Retrying(next_try_unix_ms) => Some(next_try_unix_ms),
-            _ => None,
+            Phase::FollowingWork(deadline_unix_ms) => deadline_unix_ms,
+            Phase::Live | Phase::Paused(_) | Phase::Ended(_) => None,
         };
         LiveViewStatusEntry {
             view_id: self.id,
@@ -914,6 +939,7 @@ impl HostShared {
                 pause: idle_pause(named_latest, capture_backend),
                 next_try_unix_ms: managed.next_try_unix_ms,
             },
+            now,
         );
         // The spares the first copies go into, made here, never on a session's worker, the device's
         // very first frame's too. A view that follows the device's stream takes no frame of the tap
@@ -1238,8 +1264,8 @@ impl HostShared {
 
     /// What a view of the application `instance_alias` (`instance_id`) follows now, each read
     /// under its own lock alone: whether the application is still registered, a fence, a lend
-    /// and the highest performance level among the device's applications, and whether a lease
-    /// holds the device.
+    /// and the highest performance level among the device's applications, whether a lease holds the
+    /// device, and the host deadline of the run that executes under that lease.
     fn live_view_conditions(
         &self,
         instance_id: InstanceId,
@@ -1260,9 +1286,13 @@ impl HostShared {
         for alias in self.device_aliases(instance_id)? {
             level = level.max(self.performance_control_directive(&alias)?.level);
         }
-        let working = lock(&self.scheduler, operation)?
+        let lease_id = lock(&self.scheduler, operation)?
             .active_lease(instance_id)
-            .is_some();
+            .map(|lease| lease.token().lease_id());
+        let work_deadline_monotonic_ms = match lease_id {
+            Some(lease_id) => self.run_deadline_of_lease(lease_id)?,
+            None => None,
+        };
         let level_cap = settings.level_cap(level);
         let pause = if fenced {
             Some(LiveViewPause::InstanceFenced)
@@ -1277,7 +1307,8 @@ impl HostShared {
             pause,
             level,
             level_cap,
-            working,
+            working: lease_id.is_some(),
+            work_deadline_monotonic_ms,
             removed,
         })
     }
@@ -1402,7 +1433,7 @@ impl HostShared {
         if taken.failed {
             return Err(LiveViewEnd::InternalFailure);
         }
-        let shown = shown_of(conditions, &view.request, streaming, idle);
+        let shown = shown_of(conditions, &view.request, streaming, idle, now);
         let state = &mut *state;
         let surface = state.surface.as_mut().ok_or(LiveViewEnd::InternalFailure)?;
         if shown != state.shown {
@@ -1426,6 +1457,7 @@ impl HostShared {
                     source: LiveViewSource::Work,
                     source_seq: None,
                     session_alias: Some(&frame.session_alias),
+                    links: frame.links,
                     captured_at_unix_ms: unix_ms_of(frame.captured_at),
                     written_at_unix_ms: now.unix_ms,
                     device: CaptureExtent::new(frame.width, frame.height)
@@ -1499,7 +1531,7 @@ impl HostShared {
             follow.stream = Some(stream.clone());
             follow.last_sequence = None;
         }
-        let shown = shown_of(conditions, &view.request, true, idle);
+        let shown = shown_of(conditions, &view.request, true, idle, now);
         let due_in_ms = {
             let mut state = view.state();
             if matches!(state.shown.phase, Phase::Ended(_)) {
@@ -1579,6 +1611,7 @@ impl HostShared {
             source: LiveViewSource::Stream,
             source_seq: Some(sequence),
             session_alias: followed.session.as_ref().map(|tap| tap.alias()),
+            links: CaptureLinks::default(),
             captured_at_unix_ms: unix_ms_of(picture.captured_at()),
             written_at_unix_ms: now.unix_ms,
             device,
@@ -1867,9 +1900,7 @@ mod surface {
         ViewStatus {
             state: match shown.phase {
                 Phase::Live => ViewState::Live,
-                Phase::FollowingWork => ViewState::FollowingWork {
-                    until_unix_ms: None,
-                },
+                Phase::FollowingWork(until_unix_ms) => ViewState::FollowingWork { until_unix_ms },
                 Phase::Paused(pause) => ViewState::Paused {
                     pause: pause_word(pause),
                     until_unix_ms: None,
@@ -1961,6 +1992,8 @@ mod surface {
                 scale: ImageScale { num, den },
                 geometry: picture.geometry.map(geometry),
                 session_alias: picture.session_alias.map(str::to_owned),
+                run_id: picture.links.run_id,
+                frame_id: picture.links.frame_id,
             };
             self.writer
                 .write_frame(&meta, picture.pixels)

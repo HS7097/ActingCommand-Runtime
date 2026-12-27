@@ -24,6 +24,10 @@ use std::path::{Path, PathBuf};
 /// The `runtime-client` revision from which a Runtime answers `DisplayRuleView`.
 pub(crate) const DISPLAY_RULE_VIEW_REVISION: u64 = 22;
 
+/// The `runtime-client` revision from which a `DisplayRuleView` may name the frame it asks about
+/// (`frame_id`, since 0.12.198), whose own recorded rotation the Runtime then judges it by.
+pub(crate) const DISPLAY_RULE_VIEW_FRAME_REVISION: u64 = 45;
+
 /// The Runtime member's folder of a root or of a slot, and its manifest there.
 const RUNTIME_DIRECTORY: &str = "runtime";
 const BUILD_MANIFEST: &str = "BUILD-MANIFEST.json";
@@ -55,6 +59,25 @@ pub(crate) enum Declared {
 /// From no installation, no; from one whose place, manifest or declaration cannot be read, no, and
 /// the developer line says why.
 pub(crate) fn serves_display_rule_view() -> bool {
+    declares(
+        DISPLAY_RULE_VIEW_REVISION,
+        "judges each frame by the instance's own display layout rule",
+    )
+}
+
+/// Since 0.12.198: whether that Runtime takes a `DisplayRuleView` that names its frame, read the same
+/// way: [`DISPLAY_RULE_VIEW_FRAME_REVISION`] or later. Where it does not, the frame is asked about
+/// without its identity, its rotation unknown, as before.
+pub(crate) fn takes_frame_of_display_rule_view() -> bool {
+    declares(
+        DISPLAY_RULE_VIEW_FRAME_REVISION,
+        "asks the Runtime about each frame without its rotation",
+    )
+}
+
+/// Whether the Runtime this program works with declares `runtime-client` `revision` or later (see
+/// [`serves_display_rule_view`]); `otherwise` is what the form does when that is not known.
+fn declares(revision: u64, otherwise: &str) -> bool {
     let declared = match place::installation_location() {
         None => return false,
         Some(Err(outcome)) => {
@@ -63,12 +86,11 @@ pub(crate) fn serves_display_rule_view() -> bool {
         Some(Ok(location)) => declared(&runtime_manifest_of(&location)),
     };
     match declared {
-        Declared::Revision(max) => max >= DISPLAY_RULE_VIEW_REVISION,
+        Declared::Revision(max) => max >= revision,
         Declared::Unreadable(why) => {
             eprintln!(
                 "{} {}: {why}; the Runtime's runtime-client revisions are not known, so the form \
-                 judges each frame by the instance's own display layout rule, as with a Runtime \
-                 before runtime-client {DISPLAY_RULE_VIEW_REVISION}",
+                 {otherwise}, as with a Runtime before runtime-client {revision}",
                 cli_line::level(Category::Warning),
                 crate::cli_module::PROGRAM
             );

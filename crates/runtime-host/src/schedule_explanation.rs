@@ -820,7 +820,9 @@ impl ScheduleExplanationTable {
     /// The answer of `ScheduleExplanation`: the entry of `instance` (none when the latest
     /// evaluation had no decision for it), else every entry, by alias; candidate rows only when
     /// `candidates` asks for them, at most [`MAX_SCHEDULE_EXPLANATION_CANDIDATES`] per entry.
-    /// `dispatch_state` reads where a selected decision's dispatch stands now.
+    /// `dispatch_state` reads where a selected decision's dispatch stands now. The paused tasks are
+    /// no part of an evaluation: the read adds them where they are asked for
+    /// (`PolicyHost::paused_tasks`).
     pub(crate) fn answer(
         &self,
         instance: Option<&str>,
@@ -832,6 +834,7 @@ impl ScheduleExplanationTable {
                 evaluated_at_unix_ms: None,
                 catalog_hash: None,
                 instances: Vec::new(),
+                paused_tasks: None,
             };
         };
         let instances = latest
@@ -866,6 +869,7 @@ impl ScheduleExplanationTable {
             evaluated_at_unix_ms: Some(latest.evaluated_at_unix_ms),
             catalog_hash: Some(latest.catalog_hash.clone()),
             instances,
+            paused_tasks: None,
         }
     }
 }

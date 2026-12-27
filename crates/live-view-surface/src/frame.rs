@@ -5,10 +5,11 @@
 //! and never a pixel.
 
 use crate::error::{Inconsistency, ReadError, WriteError};
-use crate::layout::{BYTES_PER_PIXEL, SESSION_ALIAS_BYTES};
+use crate::layout::{BYTES_PER_PIXEL, FRAME_ID_BYTES, RUN_ID_BYTES, SESSION_ALIAS_BYTES};
 use crate::words::{self, FrameSource, PixelFormat};
 use actingcommand_contract::{
-    CaptureExtent, CaptureFrameTransform, CaptureInsets, CaptureRotation, validate_instance_alias,
+    CaptureExtent, CaptureFrameTransform, CaptureInsets, CaptureRotation, FrameId, RunId,
+    validate_instance_alias,
 };
 use std::fmt;
 
@@ -52,6 +53,12 @@ pub struct FrameMeta {
     /// when not known. A view is the device's, so any application on it may have taken a frame
     /// (the coordinator's rulings of 12-20, 8).
     pub session_alias: Option<String>,
+    /// The run that took the frame (since 0.12.198), by which the console finds it in the ledger;
+    /// `None` for a frame no run took and one of a surface a Runtime before 0.12.198 writes.
+    pub run_id: Option<RunId>,
+    /// The frame's identity in the ledger (since 0.12.198); `None` for a picture of a stream, a
+    /// monitor probe's frame and one of a surface a Runtime before 0.12.198 writes.
+    pub frame_id: Option<FrameId>,
 }
 
 /// One frame copied out of a surface.
@@ -112,6 +119,34 @@ pub(crate) struct SlotWire {
     pub(crate) insets: [u32; 4],
     pub(crate) session_alias_len: u32,
     pub(crate) session_alias: [u8; SESSION_ALIAS_BYTES],
+    /// The run's identifier as text; all zero for none.
+    pub(crate) run_id: [u8; RUN_ID_BYTES],
+    /// The frame's identifier as text; all zero for none.
+    pub(crate) frame_id: [u8; FRAME_ID_BYTES],
+}
+
+/// The bytes of a slot's member that holds the identifier's text `text`: `text` itself, or all zero
+/// without one. A text of another length than the member's holds none; the layout's checks give an
+/// identifier's text the member's length.
+fn identifier_to_wire<const BYTES: usize>(text: Option<String>) -> [u8; BYTES] {
+    text.and_then(|text| text.as_bytes().try_into().ok())
+        .unwrap_or([0; BYTES])
+}
+
+/// The identifier in a slot's member `bytes`, read back by `parse`: none when all zero; bytes that
+/// are neither zero nor an identifier's text are an [`Inconsistency::Identity`].
+fn identifier_from_wire<Id>(
+    bytes: &[u8],
+    parse: fn(&str) -> Option<Id>,
+) -> Result<Option<Id>, ReadError> {
+    if bytes.iter().all(|byte| *byte == 0) {
+        return Ok(None);
+    }
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(parse)
+        .map(Some)
+        .ok_or(ReadError::Inconsistent(Inconsistency::Identity))
 }
 
 impl SlotWire {
@@ -161,6 +196,8 @@ impl SlotWire {
             insets: [0; 4],
             session_alias_len,
             session_alias,
+            run_id: identifier_to_wire(meta.run_id.map(|run_id| run_id.text())),
+            frame_id: identifier_to_wire(meta.frame_id.map(|frame_id| frame_id.text())),
         };
         if let Some(geometry) = meta.geometry {
             let (transform, crop) = words::transform_to_wire(geometry.transform);
@@ -214,8 +251,8 @@ impl SlotWire {
     }
 
     /// The frame's members and its pixel format: a number no word has is its `UnknownWord`;
-    /// an empty size, a scale with a 0, a stride other than the width × 4 or an alias that is no
-    /// instance alias is an `Inconsistency`.
+    /// an empty size, a scale with a 0, a stride other than the width × 4, an alias that is no
+    /// instance alias or an identifier that is no run's or no frame's is an `Inconsistency`.
     pub(crate) fn decode(&self) -> Result<(FrameMeta, PixelFormat), ReadError> {
         let inconsistent = ReadError::Inconsistent;
         let device = CaptureExtent::new(self.device_width, self.device_height)
@@ -265,6 +302,8 @@ impl SlotWire {
             },
             geometry,
             session_alias: self.session_alias()?,
+            run_id: identifier_from_wire(&self.run_id, RunId::from_text)?,
+            frame_id: identifier_from_wire(&self.frame_id, FrameId::from_text)?,
         };
         Ok((meta, pixel_format))
     }

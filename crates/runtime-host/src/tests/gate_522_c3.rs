@@ -150,7 +150,7 @@ pub(super) fn pixels(
 
 pub(super) struct Fixture {
     pub(super) host: RuntimeHost,
-    state: Arc<FakeState>,
+    pub(super) state: Arc<FakeState>,
     clock: Arc<ManualRuntimeClock>,
     instance: InstanceId,
     pub(super) temp: TempDir,

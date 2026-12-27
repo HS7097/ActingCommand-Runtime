@@ -56,3 +56,6 @@ mod gate_live_view_s1;
 // read without its picture, and not read while the writer is in its slot.
 #[cfg(test)]
 mod gate_live_view_probe;
+// Test-only: the run a frame is of (since 0.12.198): a slot's `run_id` and `frame_id`.
+#[cfg(test)]
+mod gate_live_view_run;

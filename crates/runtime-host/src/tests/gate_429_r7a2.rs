@@ -281,6 +281,7 @@ impl Gates {
         let request = client.request(RuntimeOperation::ScheduleExplanation {
             instance: Some(ALIAS.to_owned()),
             candidates: true,
+            with_paused_tasks: false,
         });
         let receipt = client.send(&request);
         assert_eq!(

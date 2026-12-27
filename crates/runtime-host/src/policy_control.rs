@@ -1201,6 +1201,18 @@ impl PolicyControlState {
             )
     }
 
+    /// Since 0.12.198: whether `task_id` reads on `instance_id`, under `catalog`, the failure state of
+    /// the id `kept_under` (`failure_key`), so that a pause of that id holds it.
+    pub(crate) fn reads_failure_of(
+        &self,
+        catalog: &CompiledCatalog,
+        task_id: &str,
+        instance_id: &str,
+        kept_under: &str,
+    ) -> bool {
+        self.failure_key(catalog, task_id, instance_id).0 == kept_under
+    }
+
     /// Workflow #372 K5: the failure streak `task_id` reads on `instance_id` (`failure_key`).
     fn group_failure(
         &self,

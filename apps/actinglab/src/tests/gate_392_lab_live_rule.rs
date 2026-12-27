@@ -210,7 +210,7 @@ fn game_root(base: &Path) -> PathBuf {
 
 /// A Runtime declaration (`contracts/component-interfaces.md`) whose `runtime-client` range is
 /// `[12, client]`, beside the other five v1 interfaces.
-fn declaration(client: u64) -> Value {
+pub(super) fn declaration(client: u64) -> Value {
     json!({
         "schema_version": "actingcommand.component-interfaces.v1",
         "speaks": {

@@ -433,6 +433,7 @@ fn not_running(host: &RuntimeHost) -> Outcome {
     let request = client.request(RuntimeOperation::ScheduleExplanation {
         instance: Some(ALIAS.to_owned()),
         candidates: false,
+        with_paused_tasks: false,
     });
     let receipt = client.send(&request);
     let Some(RuntimeResult::ScheduleExplanation { explanation }) = receipt.result() else {

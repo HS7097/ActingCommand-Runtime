@@ -23,6 +23,10 @@ and of 12-25 on the S6 review, shaped what follows.
   observation, a monitor probe) is handed by the session's worker to its frame tap the moment the
   backend gave it (`crates/execution-kernel`, `frame_tap.rs`). Its width, height and backend are
   noted then, with or without a view: three numbers, nothing copied.
+- Since 0.12.198 a frame a view shows names itself and, when a run's capture took it, the run, by the
+  identifiers the ledger's records link (`run_id` and `frame_id` of its slot,
+  [live-view-surface.md](live-view-surface.md)): two numbers handed over with the frame, by which the
+  console finds the picture in the ledger. Nothing is recorded for it.
 - Without a view the worker reads one flag beyond that and looks at its backend's stream (S3, one
   call and one comparison with no stream) and does nothing else. With one, the frame is
   copied into a spare frame the view's writer made beforehand (two of the device's size kept
@@ -294,8 +298,12 @@ name.
   open, **else `paused` `backend_not_streaming`** (the coordinator's rulings of 12-20 on S3, item
   5). Under every pause a frame another reader takes of the device (an observation, a monitor
   probe) is still shown, within the cap: only `host_busy`, whose cap is 0, shows none.
-  `until_unix_ms` comes with `capture_failed` alone; under `following_work` it is not known yet. The
-  heartbeat a view shows never goes back.
+  `until_unix_ms` comes with `capture_failed` and, since 0.12.198, with `following_work` while the
+  lease that holds the device is a run's: the run's host deadline, the instant its answer gives as
+  `response_deadline_monotonic_ms`, in Unix time by the Runtime's two clocks as the view reads them.
+  The run's own end (its records, its device handed back) may come a little after it. Work without
+  such a deadline (a Lab operation, a client's own lease, a run that waits for its application's
+  switch) has none, and a passed one stays where it was. The heartbeat a view shows never goes back.
 - A view ends `closed`, `expired`, `connection_closed`, `instance_removed` (the application it named
   was removed), `geometry_outgrew`, `runtime_stopping` (the shutdown, before the connections end)
   or `internal_failure` (its mailbox, its spares, its buffer, its writer or its thread failed, or a
