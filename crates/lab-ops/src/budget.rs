@@ -12,7 +12,7 @@
 //! own order and with its own markers, `pools` never through the export; `facts`, `packs`, `remedy`
 //! and `summary` (`routine_summary`) write the whole answer through the caller's export and answer
 //! its header beside the export reference, one way for the four ([`exported`]), as the payload
-//! page of `events` does with its own header. MCP's
+//! page of `events` and (since 0.12.197) `frames` do with a header of their own. MCP's
 //! server (`actingctl mcp-serve`) passes its measure of an answer as it sends it and its export
 //! directory; that measure, and the cursors bound to its connection, stay its own.
 //!
