@@ -786,10 +786,13 @@ impl<B: DurableStorage> EventStore<B> {
     ///
     /// Callers provide policy-owned outcome semantics, never links, identifiers, release reasons,
     /// or an event draft. This method revalidates the persisted source chain and can append at
-    /// most one execution and one completion for that decision.
+    /// most one execution and one completion for that decision. Incident 12-27: the read of the
+    /// decision's records begins at `intent_sequence`, the sequence of its dispatch intent, when it
+    /// is given (`decision_records`).
     pub(super) fn reconcile_scheduled_policy_settlement(
         &mut self,
         execution: PolicyExecutionEventData,
+        intent_sequence: Option<u64>,
     ) -> GlobalLedgerResult<(PersistedEvent, Vec<PersistedEvent>)> {
         #[cfg(any(test, feature = "test-hooks"))]
         if super::take_settlement_refusal_for_test(&execution.decision_id) {
@@ -802,7 +805,7 @@ impl<B: DurableStorage> EventStore<B> {
         // LN-5 (#422, LEAN-L §3.4): the decision's dispatch and execution records, read once by
         // their payload's decision through the event type index; the records this continuation
         // appends join them.
-        let mut decision = self.decision_records(&execution.decision_id)?;
+        let mut decision = self.decision_records(&execution.decision_id, intent_sequence)?;
         // Workflow #385 P-k (register P6): a settlement the live run already recorded on its
         // budget time keeps its wall and budget time, which the policy's projection does not
         // carry; the recovered draft is then that record again.
@@ -824,8 +827,23 @@ impl<B: DurableStorage> EventStore<B> {
     }
 
     /// LN-5 (§3.4): the policy dispatch and execution records of `decision_id`, in ledger order.
-    fn decision_records(&self, decision_id: &str) -> GlobalLedgerResult<Vec<PersistedEvent>> {
+    ///
+    /// Incident 12-27: with `from`, the sequence of the decision's dispatch intent, the read begins
+    /// there. No column names a decision: the statement parses every record of the four types it
+    /// spans, so from the ledger's start it took as long as the whole policy history (over 10 s on
+    /// the production ledger) for records that all lie at the history's end. The records are the
+    /// same: a decision's admission, execution and completion are written after its intent, which
+    /// is written once (a decision id is unique, and the dispatch journal, whose sequence `from`
+    /// is, refuses a second intent of a decision it holds). The read is by the decision and not by
+    /// its run's links, so a record of the decision under other links is still found and refused.
+    /// Without `from` the whole history is read.
+    pub(super) fn decision_records(
+        &self,
+        decision_id: &str,
+        from: Option<u64>,
+    ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
         let query = EventQuery {
+            from_sequence: from,
             event_types: vec![
                 EventType::PolicyDispatchIntent,
                 EventType::PolicyDispatchAdmitted,
@@ -860,15 +878,20 @@ impl<B: DurableStorage> EventStore<B> {
 
     /// LN-5 (§3.4): the records that may end the lease of `granted` without a run-linked
     /// release (`unique_lease_end`): the lease transfers on its instance and its lease's
-    /// expiries and releases, in ledger order.
-    fn lease_end_candidates(
+    /// expiries and releases, in ledger order. Incident 12-27: a transfer names the lease it hands
+    /// on in its payload alone, so the instance's transfers are read from `from`, the sequence of
+    /// the lease's grant, on: a lease is handed on after it was granted, so no earlier transfer
+    /// names it, and `unique_lease_end` takes the same end.
+    pub(super) fn lease_end_candidates(
         &self,
         granted: &EventLinks,
+        from: u64,
     ) -> GlobalLedgerResult<Vec<PersistedEvent>> {
         let Some(lease_id) = granted.lease_id() else {
             return Ok(Vec::new());
         };
         let mut events = self.lookup(&EventQuery {
+            from_sequence: Some(from),
             event_type: Some(EventType::LeaseTransferred),
             instance_id: granted.instance_id().copied(),
             ..EventQuery::default()
@@ -1173,7 +1196,7 @@ impl<B: DurableStorage> EventStore<B> {
         // released without run links has no run-linked release; that end ends its lease
         // (`unique_lease_end`), whether the run is settled from its terminal or interrupted.
         let lease_ends = if releases.is_empty() {
-            self.lease_end_candidates(lease_granted.links())?
+            self.lease_end_candidates(lease_granted.links(), lease_granted.sequence())?
         } else {
             Vec::new()
         };
@@ -1382,7 +1405,7 @@ impl<B: DurableStorage> EventStore<B> {
         // end (`unique_lease_end`); no release is written for a lease that already ended. With
         // a terminal the run is settled from it, otherwise as interrupted from that end.
         let lease_ends = if releases.is_empty() {
-            self.lease_end_candidates(recovered_links)?
+            self.lease_end_candidates(recovered_links, lease_granted.sequence())?
         } else {
             Vec::new()
         };
@@ -2399,7 +2422,7 @@ fn same_task_run_chain(actual: &EventLinks, scheduled: &EventLinks) -> bool {
 /// transfer and the lease's expiry; the two are one end, at the earlier (#670 final review
 /// M-2). Any other set of ends is no one end. The host's `single_lease_end` takes the same end.
 /// Also returns whether the lease expired (an expiry is among the ends).
-fn unique_lease_end<'a>(
+pub(super) fn unique_lease_end<'a>(
     events: &'a [PersistedEvent],
     granted: &EventLinks,
 ) -> Option<(&'a PersistedEvent, bool)> {

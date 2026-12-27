@@ -489,7 +489,13 @@ its own.
   runs §9.2 itself; the batch in flight is still in memory and goes into the dump (if it was
   committed after all, the import skips it by event id).
 - **Waits for a read** keep the writer reply limit and end in the registered error
-  `writer_response_timeout` (no longer fatal).
+  `writer_response_timeout` (no longer fatal). The start's recovery waives the limit for its reads
+  (0.12.193): every failed read there fails the start, so a busy writer makes it late, not failed.
+- **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
+  no limit of their own with the Runtime's writer: the caller waits until the record is written,
+  or until the writer is sealed (§9.2; T8 judges a stalled attempt), which is `ledger_write_failed`,
+  or its thread ended, `writer_unavailable`; both fatal. Nothing is sent again for a slow writer. A
+  writer without a failure plan has no T8; its callers keep the reply limit.
 - Reports: `ledger_write_retried` (warning, merged per segment, `attempts`);
   `ledger_write_failed` (fatal, `attempts`, `io_kind` of the last failure; `timeout_ms` when the
   attempt stalled).
@@ -602,7 +608,7 @@ After the ledger is opened and verified, before any new record (§12 step 2):
 
 | Today | After |
 |---|---|
-| writer reply 10 s → fatal `writer_response_timeout` (`global.rs:68`, `:2481-2491`) | a reader's wait ends in error; a flush attempt is watched by T8 (`flush_attempt_stall_ms`) |
+| writer reply 10 s → fatal `writer_response_timeout` (`global.rs:68`, `:2481-2491`) | a reader's wait ends in error; a flush attempt is watched by T8 (`flush_attempt_stall_ms`), and a write's caller waits until it is written or T8 judged it (done: the read AO-1, the write 0.12.193) |
 | I/O error terminal, writer thread exits (`global.rs:541-548`, `:2111-2119`) | roll back, store stays usable, read back, retry; exhausted → §9.2 |
 | ingress full → fatal `ingress_full` (`global.rs:2472-2474`) | three tiers and spilling; only the hard limit or a failing spill → §9.2 |
 | one failed append latches `lifecycle_append_failed`, every later request refused (`host/facts.rs:592-594`, `:621-624`, `:633-636`, `:650-652`; `host.rs:3029-3038`) | latch removed; business never sees a ledger error; the process stops by §9.2 |
@@ -616,10 +622,14 @@ After the ledger is opened and verified, before any new record (§12 step 2):
 Still fatal: integrity or format failure; `ledger_write_failed`; `ledger_dump_failed`;
 `ledger_dump_unsupported`; `ledger_tag_index_mismatch` (§11.5).
 
-AO-1 built the writer reply row (a read's wait ends in `writer_response_timeout`, an error), the
-I/O error row (for the running Runtime's writer), the latch row (`lifecycle_append_failed` is
-gone) and the read half of the frame retention row (a read the writer did not answer in time is
-an error of the cleaner's round, recorded, and the next round reads again). The `ingress_full`
+AO-1 built the read half of the writer reply row (a read's wait ends in
+`writer_response_timeout`, an error); 0.12.193 built the write half: until then an append kept the
+reply limit, and the host took its timeout for a fatal failure though the record was written
+behind it. A host read whose failure is fatal by its own rule (a live settlement's after its
+commit) still keeps the limit and stays fatal. AO-1 also built the I/O error row (for the running
+Runtime's writer), the latch row (`lifecycle_append_failed` is gone) and the read half of the
+frame retention row (a read the writer did not answer in time is an error of the cleaner's round,
+recorded, and the next round reads again). The `ingress_full`
 and close-drain rows need AO-2's capture queue, the poison row AO-3's gates, the workbench and
 background-thread rows AO-4; the policy monitor row was AO-7's.
 
@@ -1403,7 +1413,7 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `open_timeout_ms` | 600 000 | ms | the deadline of the start's ledger open (was a fixed 120 s); `10000..=600000` (P0-LO) | P0-LO, 0.12.11 |
 | `open_warn_ratio_milli` | 500 | integer | an open whose measured time exceeds `open_timeout_ms` × it / 1000 writes `ledger_open_slow`; `100..=1000` (P0-LO) | P0-LO, 0.12.11 |
 | `history_page_rows` | 256 | integer | rows of one page of a history read: the writer reads its history from SQLite a page at a time, and the Runtime's paged reads take as many events per page (at most a query page's 1 024); `1..=4096` (#422 LN-5) | LN-5, 0.12.13 |
-| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for one reply of the ledger writer (was a fixed 10 s); one that runs out is `writer_response_timeout`; `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
+| `writer_reply_timeout_ms` | 10 000 | ms | how long a caller waits for the ledger writer's reply to a read (was a fixed 10 s); one that runs out is `writer_response_timeout`; a write is waited for until it is written (§9.1, 0.12.193); `1000..=600000`, above `read_budget_ms` (#422 LN-TUNE) | LN-TUNE, 0.12.13 |
 | `open_verify_tail_records` | 4 096 | integer | how many of the newest records the start's ledger open and `ledger-maintenance verify` without flags read and authenticate; older records are authenticated when they are read, by `ledger-maintenance verify --full` and by the background re-check; `1..=1000000` (#422 LN-8, LEAN-L §3.7) | LN-8, 0.12.14 |
 | `scrub_rows_per_second` | 625 | integer | rows a second the background scrub reads and authenticates: a chunk starts no earlier than the one before plus its rows at this rate, about 40 minutes a pass at 1.5 million records (Alice's ruling 57); `1..=100000`, settable, read after each chunk (#422 LN-9) | LN-9, 0.12.14 |
 | `scrub_chunk_rows` | 256 | integer | rows of one scrub chunk, each chunk in a read transaction of its own; `1..=4096` (#422 LN-9) | LN-9, 0.12.14 |
@@ -1462,7 +1472,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   decoded rows. The checks an append makes look up the store's indexes and the records its batch
   has staged: the event id (`event_id` unique index), a task fact's run (`run_id` link), the
   scheduled-settlement continuation's chain (the decision's dispatch and execution records by
-  their payload's decision, then `run_id`, `lease_id` and `instance_id` links), retention's sources
+  their payload's decision, from its dispatch intent on since 0.12.193, then `run_id`, `lease_id`
+  and `instance_id` links), retention's sources
   by position and its Lab relation from the view and link indexes. A refused batch drops its
   staged records with nothing to rebuild; every refusal of a batch write ends the writer (§9.2).
   The open still read every record until LN-8 and kept only the retention state.
@@ -1484,7 +1495,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   No key is added.
 - #422 LN-TUNE (the release after v0.12.12, `actingd-config` revision 12):
   `writer_reply_timeout_ms` is the wait of every caller of the writer, its replay pages and the
-  confirmations of deferred appends included; it was the ledger's fixed 10 s. It is read when the
+  confirmations of deferred appends included; it was the ledger's fixed 10 s. Since 0.12.193 it is
+  not the wait for a write, nor for a read of the start's recovery (§9.1). It is read when the
   ledger opens (`false`); the section's check refuses a `read_budget_ms` not below it, as A51's
   check did against the fixed 10 s. A paged history read with a limit asks the store for no more
   rows than it can still return (at most `history_page_rows`), so each row is read and

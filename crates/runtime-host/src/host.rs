@@ -466,8 +466,8 @@ use policy_outcome::{PolicyOutcomeCacheUpdate, validate_policy_run_admission_req
 pub(crate) use planning::{AROUND_VERIFIED_READ, verified_reference_sequences};
 #[cfg(test)]
 pub(crate) use policy_outcome::{
-    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_UNSETTLED_RECORD_READ, SettlementRead,
-    policy_dispatch_intent, policy_dispatch_intents,
+    AROUND_COMPLETION_READ, AROUND_SETTLEMENT_READS, AROUND_START_SETTLEMENT,
+    AROUND_UNSETTLED_RECORD_READ, SettlementRead, policy_dispatch_intent, policy_dispatch_intents,
 };
 use policy_outcome::{
     completed_run_matches_outcome, reconcile_policy_dispatches,
@@ -2962,6 +2962,11 @@ impl RuntimeHost {
             // marker decides whether the monitor registry and the policy host's decision memory
             // load from their tagged records or are seeded once (Workflow #513 A3 retired the
             // agent dispatcher, the third).
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from here through the recovery
+            // every read that fails fails the start, and the start after it then reads the whole
+            // owner history; so these reads wait for a busy ledger writer, however long, as the
+            // recovery's writes do. The probe still ends a writer whose write is stuck.
+            let recovery_waiver = shared.ledger.waive_reply_limit();
             let tagged_start = TaggedStart::read(&shared.ledger)?;
             // Workflow #421 INST-2: whether this start loads or seeds, for `StartReport`.
             shared.note_start_tagged_state(tagged_start == TaggedStart::Seed)?;
@@ -3042,6 +3047,8 @@ impl RuntimeHost {
                 };
                 let unsettled_dispatches =
                     timed(&mut startup_recovery.policy_dispatches_ms, || {
+                        #[cfg(test)]
+                        let _around = around_read_for_test(&AROUND_START_SETTLEMENT);
                         // Workflow #369 E3 (#670 review H-1): a cut run gets its missing release
                         // before the reconciliation settles it; a run whose lease already ended
                         // gets none and is settled from that end.
@@ -3148,6 +3155,7 @@ impl RuntimeHost {
                 policy_dispatch_clocks,
                 unsettled_dispatches,
             ) = recovered?;
+            drop(recovery_waiver);
             shared.note_start_recovery(startup_recovery.recovery_ms)?;
             stages.end(StartStage::Recovery);
 
@@ -3280,8 +3288,12 @@ impl RuntimeHost {
             stages.end(StartStage::Configure);
             // The scheduler reconciliation above precedes direct-run settlement; both
             // complete before background execution or root admission (#351 / #352).
-            // #405 N-2: the start anchors the idle record is bound to.
-            let start_anchors = shared.settle_previous_epoch_contained_runs()?;
+            // #405 N-2: the start anchors the idle record is bound to. Incident 12-27: its reads
+            // wait for a busy ledger writer, as the recovery's above.
+            let start_anchors = {
+                let _waiver = shared.ledger.waive_reply_limit();
+                shared.settle_previous_epoch_contained_runs()?
+            };
             stages.end(StartStage::Settlement);
             shared.check_install_preparation()?;
             host.scheduling_pause_restore =
@@ -9798,7 +9810,11 @@ fn seed_tagged_state(
 
 /// #411 A65 (R2): [`ledger_error`] of `operation` with the ledger's own failure as its outcome's
 /// `caused_by` link: the ledger's code with the values the ledger attached and its operation
-/// (`ledger_read_budget_exceeded` of `query_event_page`, for example).
+/// (`ledger_read_budget_exceeded` of `query_event_page`, for example). Incident 12-27
+/// (`contracts/ledger-observer.md` §9.5): no append of the Runtime reaches it with
+/// `writer_response_timeout` any more: an append waits until it is written, and fails only when the
+/// writer gave up, was found stalled or ended, which stops the Runtime as before. A read may: one
+/// whose failure is fatal here (`SettlementRead::Fatal` online, after a commit) keeps its limit.
 fn ledger_error_caused_by(
     operation: impl Into<Location>,
     error: &actingcommand_ledger::GlobalLedgerError,

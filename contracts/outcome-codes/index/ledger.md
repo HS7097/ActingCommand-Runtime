@@ -72,7 +72,7 @@ means. 294 codes.
 | `deferred_replies_poisoned` | error | none | 0.12.0 | active | settled | written | The ledger could not access deferred append replies because their mutex was poisoned. |
 | `duplicate_event_id` | error | none | 0.12.0 | active | settled | written | The ledger met an event identifier that another record already has: it either refused a new record and did not write it, or stopped reading at a repeat in… |
 | `event_serialization_failed` | error | none | 0.12.0 | active | settled | written | The ledger could not encode a record, its index fields or a query value as JSON, so the write or read that needed it stopped. |
-| `ingress_full` | error | none | 0.12.0 | active | settled | written | The ledger writer's command queue was full, so it did not take this command and the command never ran. |
+| `ingress_full` | error | none | 0.12.0 | active | pending | written | The ledger writer's command queue was full, so it did not take this command and the command never ran. |
 | `invalid_artifact_record` | error | none | 0.12.0 | active | settled | written | The SQLite projection found no artifact array. |
 | `invalid_artifact_retention_fact` | error | none | 0.12.0 | active | settled | written | The ledger's retention check refused a pin, pin release or eviction record whose own fields are not valid together. |
 | `invalid_artifact_selection` | error | none | 0.12.0 | active | settled | written | The ledger refused a material selection with event sequence 0, a sequence after its snapshot position, or a byte count of 0. |
@@ -296,7 +296,7 @@ means. 294 codes.
 | `writer_metadata_changed` | error | none | 0.12.0 | active | settled | written | The locked writer file did not yield its measured byte count. |
 | `writer_metadata_too_large` | error | none | 0.12.0 | active | settled | written | Writer metadata exceeded the 4 MiB read limit during lock acquisition or backup. |
 | `writer_panicked` | error | none | 0.12.0 | active | settled | written | A ledger worker ended abnormally or a reader lost its reply. |
-| `writer_response_timeout` | error | none | 0.12.0 | active | settled | written | The ledger did not answer within the reply policy. |
+| `writer_response_timeout` | error | none | 0.12.0 | active | pending | written | The ledger did not answer a read within the reply policy. |
 | `writer_spawn_failed` | error | none | 0.12.0 | active | settled | written | The operating system could not start a ledger thread. |
 | `writer_start_cancelled` | error | none | 0.12.0 | active | settled | written | The new ledger writer lost its store handoff before entering the command loop. |
 | `writer_unavailable` | error | none | 0.12.0 | active | settled | written | The ledger service or communication path was unavailable. |

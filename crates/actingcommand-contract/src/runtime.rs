@@ -293,11 +293,12 @@ pub const CONNECTION_PREPARATION_WAIT_MS: u64 = 30_000;
 /// refused `lease_queue_expired`. A client adds it to `CONNECTION_PREPARATION_WAIT_MS` and its
 /// IO timeout for the receipt of either (W-3).
 pub const CONNECTION_PREPARATION_CLAIM_WAIT_MS: u64 = 3_000;
-/// #402 HS-2b (register §1.274): how long one reply of the Runtime's ledger writer takes at most,
-/// at the default of `ledger_observer.writer_reply_timeout_ms` (10 s, contracts/ledger-observer.md
-/// §15); an append that waits longer fails (`writer_response_timeout`). The ledger's own default
-/// (`GlobalLedger::REPLY_TIMEOUT`) is this value. A Runtime configured above it can answer later
-/// than a wait built on it; such a client's result is unconfirmed, never "not applied".
+/// #402 HS-2b (register §1.274): how long a client allows for one reply of the Runtime's ledger
+/// writer, the default of `ledger_observer.writer_reply_timeout_ms` (10 s,
+/// contracts/ledger-observer.md §15). The ledger's own default (`GlobalLedger::REPLY_TIMEOUT`) is
+/// this value. A Runtime configured above it can answer later than a wait built on it, and so can,
+/// since 0.12.193, any Runtime whose append waits behind a slow write: an append waits until it is
+/// written (§9.1). Such a client's result is unconfirmed, never "not applied".
 pub const LEDGER_WRITER_REPLY_WAIT_MS: u64 = 10_000;
 /// #402 HS-2 (design HS-M §2.2, §8 item 10; register §1.270), made the switch's worst case by
 /// HS-2b (register §1.274): the longest the Runtime takes to answer a `ConfigureSettings` that

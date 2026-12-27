@@ -1469,6 +1469,9 @@ enum WriterCommand {
     },
     ReconcileScheduledPolicySettlement {
         execution: Box<PolicyExecutionEventData>,
+        /// Incident 12-27: the sequence of the decision's dispatch intent, from which its records
+        /// are read; the whole history without it.
+        intent_sequence: Option<u64>,
         response: SyncSender<GlobalLedgerResult<PersistedEvent>>,
     },
     Query {
@@ -1657,8 +1660,12 @@ pub struct GlobalLedger {
     commit_statistics: Arc<CommitStatistics>,
     // Replies of accepted-but-unconfirmed appends, oldest first.
     deferred: Mutex<Vec<PendingReply>>,
-    /// Workflow #383 AO-1: how long a caller waits for one writer reply.
+    /// Workflow #383 AO-1: how long a caller waits for the reply to a read; a write of the
+    /// Runtime's writer is waited for until it ends ([`Self::receive_written`]).
     reply_timeout: Duration,
+    /// Incident 12-27: the live [`ReplyLimitWaiver`]s; while there is one, a read waits as a
+    /// write does.
+    reply_limit_waivers: std::sync::atomic::AtomicUsize,
     /// Workflow #383 AO-1 (`contracts/ledger-observer.md` §14 T8): the probe that stops a
     /// stalled write attempt; only a writer with a failure plan has one.
     probe: Option<WriteProbe>,
@@ -1692,6 +1699,20 @@ pub struct GlobalLedger {
     /// [`Self::published_head`] without a writer command; `None` for a writer that publishes
     /// none (no failure plan), whatever became of its reader pool.
     read_points: Option<Arc<reader_pool::ReadPoints>>,
+}
+
+/// Incident 12-27 (`contracts/ledger-observer.md` §9.1): while it lives, the reads of its ledger
+/// have no reply limit ([`GlobalLedger::waive_reply_limit`]).
+#[must_use = "the reply limit is back once the waiver is dropped"]
+pub struct ReplyLimitWaiver<'a> {
+    waivers: &'a std::sync::atomic::AtomicUsize,
+}
+
+impl Drop for ReplyLimitWaiver<'_> {
+    fn drop(&mut self) {
+        self.waivers
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 /// #411 A51 (R4): the operation of the writer's command in progress (or of its flush) and when
@@ -2259,6 +2280,77 @@ impl GlobalLedger {
         self.reply_timeout
     }
 
+    /// Incident 12-27 (`contracts/ledger-observer.md` §9.1): until the returned waiver is dropped,
+    /// this ledger's reads through the writer have no reply limit: each waits for its answer as an
+    /// append does, until the writer answers, is sealed (§9.2) or ended. For the start's recovery,
+    /// whose every failed read fails the start: a writer busy in one long commit makes the start
+    /// late, not failed. A ledger opened without a failure plan keeps its limit.
+    pub fn waive_reply_limit(&self) -> ReplyLimitWaiver<'_> {
+        self.reply_limit_waivers
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        ReplyLimitWaiver {
+            waivers: &self.reply_limit_waivers,
+        }
+    }
+
+    /// The writer's reply to a read of `operation`: waited for at most the reply limit
+    /// (`writer_response_timeout` past it), or as a write's while the limit is waived.
+    fn receive_reply<T>(
+        &self,
+        receiver: Receiver<T>,
+        operation: Location,
+    ) -> GlobalLedgerResult<T> {
+        if self
+            .reply_limit_waivers
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0
+        {
+            return self.receive_written(receiver, operation);
+        }
+        receive_response(receiver, operation, self.reply_timeout)
+    }
+
+    /// Incident 12-27 (`contracts/ledger-observer.md` §9.1, §9.5): the writer's reply to a write of
+    /// `operation`, waited for until the write ended, however long the writer is busy: a write
+    /// whose caller stopped waiting is written all the same, so its caller must neither fail for
+    /// the wait nor send it again. What ends the wait early is the writer's own end: the probe
+    /// found its attempt stalled for `flush_attempt_stall_ms` (or the writer sealed itself for
+    /// another reason, §9.2), which is `ledger_write_failed` as every sealed writer answers, or
+    /// its thread ended, `writer_unavailable`; both fatal. The caller looks for either every
+    /// `health_probe_interval_ms`, the probe's own period: a writer stuck in its attempt answers
+    /// nobody. A writer without a failure plan has no probe to judge it; its callers keep the
+    /// reply limit.
+    fn receive_written<T>(
+        &self,
+        receiver: Receiver<T>,
+        operation: Location,
+    ) -> GlobalLedgerResult<T> {
+        let Some(look) = self.queue.probe_interval() else {
+            return receive_response(receiver, operation, self.reply_timeout);
+        };
+        loop {
+            match receiver.recv_timeout(look) {
+                Ok(reply) => return Ok(reply),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(GlobalLedgerError::fatal(
+                        LedgerCode::WriterUnavailable.code(),
+                        operation,
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let ended = if self.queue.writer_sealed() {
+                write_failure::sealed_error()
+            } else if self.writer.as_ref().is_none_or(JoinHandle::is_finished) {
+                GlobalLedgerError::fatal(LedgerCode::WriterUnavailable.code(), operation)
+            } else {
+                continue;
+            };
+            // A reply sent before the writer ended is this caller's answer.
+            return receiver.try_recv().map_err(|_| ended);
+        }
+    }
+
     /// Does not enqueue a writer command or wait for an I/O lock.
     pub fn sample_commit_statistics(&self) -> GlobalLedgerResult<GlobalLedgerCommitObservation> {
         self.check_writer_health()?;
@@ -2699,6 +2791,7 @@ impl GlobalLedger {
                     commit_statistics,
                     deferred: Mutex::new(Vec::new()),
                     reply_timeout,
+                    reply_limit_waivers: std::sync::atomic::AtomicUsize::new(0),
                     probe,
                     queue,
                     spill,
@@ -2746,7 +2839,7 @@ impl GlobalLedger {
 
     /// Commits one fact and its named internal database work on the existing writer.
     /// Workflow #383 AO-2: the record passes the capture queue in capture order and commits
-    /// alone, with its work, on the flush thread (G15).
+    /// alone, with its work, on the flush thread (G15). Incident 12-27: waited for as `append` is.
     pub fn append_transaction(
         &self,
         draft: SanitizedEventDraft,
@@ -2756,11 +2849,7 @@ impl GlobalLedger {
         let (response, receiver) = mpsc::sync_channel(1);
         self.queue
             .capture_draft(draft, Some(work), capture::Reply::Joint(response));
-        receive_response(
-            receiver,
-            LedgerLocation::AppendTransaction.location(),
-            self.reply_timeout,
-        )?
+        self.receive_written(receiver, LedgerLocation::AppendTransaction.location())?
     }
 
     /// Whether the writer runs to take a record.
@@ -2774,6 +2863,11 @@ impl GlobalLedger {
         Ok(())
     }
 
+    /// Appends one fact and waits until it is written. Incident 12-27
+    /// (`contracts/ledger-observer.md` §9.5): with the Runtime's writer the wait has no limit of its
+    /// own; it ends early only when the probe found the writer's attempt stalled or the writer
+    /// ended, both fatal. No caller sends a record again for a slow writer: the first one is
+    /// written.
     pub fn append(&self, draft: SanitizedEventDraft) -> GlobalLedgerResult<PersistedEvent> {
         self.append_request(draft, false).0
     }
@@ -2810,11 +2904,7 @@ impl GlobalLedger {
             if let Some(value) = &mut observation {
                 value.send.finish(Instant::now(), true);
             }
-            receive_response(
-                receiver,
-                LedgerLocation::AppendEvent.location(),
-                self.reply_timeout,
-            )
+            self.receive_written(receiver, LedgerLocation::AppendEvent.location())
         })();
         match result {
             Ok((result, Some(value))) => (
@@ -2935,9 +3025,16 @@ impl GlobalLedger {
     ///
     /// This is deliberately the only recovery entry: callers can provide policy outcome
     /// semantics, but cannot provide links, raw identifiers, cleanup reasons, or event drafts.
+    ///
+    /// Incident 12-27 (`contracts/ledger-store.md`, "The records of a settlement"):
+    /// `intent_sequence` is the sequence of the decision's dispatch intent, as the caller's dispatch
+    /// journal holds it; the decision's records are read from it on, so the settlement does not
+    /// read the history before its dispatch. Without it they are read from the whole history. The
+    /// settlement writes, so its caller waits for it as for an append.
     pub fn reconcile_scheduled_policy_settlement(
         &self,
         execution: PolicyExecutionEventData,
+        intent_sequence: Option<u64>,
     ) -> GlobalLedgerResult<PersistedEvent> {
         let (response, receiver) = mpsc::sync_channel(1);
         let sender = self.sender.as_ref().ok_or_else(|| {
@@ -2950,14 +3047,14 @@ impl GlobalLedger {
             sender,
             WriterCommand::ReconcileScheduledPolicySettlement {
                 execution: Box::new(execution),
+                intent_sequence,
                 response,
             },
             LedgerLocation::ReconcileScheduledPolicySettlement.location(),
         )?;
-        receive_response(
+        self.receive_written(
             receiver,
             LedgerLocation::ReconcileScheduledPolicySettlement.location(),
-            self.reply_timeout,
         )?
     }
 
@@ -2977,11 +3074,7 @@ impl GlobalLedger {
             WriterCommand::Query { query, response },
             LedgerLocation::QueryEvents.location(),
         )?;
-        receive_response(
-            receiver,
-            LedgerLocation::QueryEvents.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::QueryEvents.location())?
     }
 
     /// #411 A51, tests: queues one `Query` and returns its reply channel without waiting for
@@ -3060,11 +3153,7 @@ impl GlobalLedger {
             },
             LedgerLocation::QueryEventPage.location(),
         )?;
-        receive_response(
-            receiver,
-            LedgerLocation::QueryEventPage.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::QueryEventPage.location())?
     }
 
     /// Workflow #422 LN-2 (`contracts/ledger-observer.md` §11.5 steps 1–3): the tagged keys whose
@@ -3088,11 +3177,7 @@ impl GlobalLedger {
             },
             LedgerLocation::LedgerIndexRows.location(),
         )?;
-        receive_response(
-            receiver,
-            LedgerLocation::LedgerIndexRows.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::LedgerIndexRows.location())?
     }
 
     /// #422 LN-7c C (`rd-1026/ln7c/final-query.md` §4): whether the ledger holds the capture
@@ -3185,11 +3270,8 @@ impl GlobalLedger {
                 },
                 LedgerLocation::QueryEvents.location(),
             )?;
-            let (span, ended) = receive_response(
-                receiver,
-                LedgerLocation::QueryEvents.location(),
-                self.reply_timeout,
-            )??;
+            let (span, ended) =
+                self.receive_reply(receiver, LedgerLocation::QueryEvents.location())??;
             starts.extend(span.into_iter().filter(|start| known.insert(start.run_id)));
             if ended <= cursor {
                 break;
@@ -3414,11 +3496,7 @@ impl GlobalLedger {
             WriterCommand::LatestSequence { response },
             LedgerLocation::LatestSequence.location(),
         )?;
-        receive_response(
-            receiver,
-            LedgerLocation::LatestSequence.location(),
-            self.reply_timeout,
-        )?
+        self.receive_reply(receiver, LedgerLocation::LatestSequence.location())?
     }
 
     pub fn subscribe(&self, cursor: SubscriptionCursor) -> GlobalLedgerResult<LedgerSubscription> {
@@ -4071,8 +4149,13 @@ fn writer_commands<S: LedgerStore>(
             crate::read_hold::hold_reads_of(&hook_root);
         }
         // #422 LN-WS, tests: the statements this read reads with, while a recorder is armed.
+        // Incident 12-27: a scheduled settlement's too, which reads its decision's chain.
         #[cfg(any(test, feature = "test-hooks"))]
-        let recording = if is_read_command(&command) {
+        let recording = if is_read_command(&command)
+            || matches!(
+                command,
+                WriterCommand::ReconcileScheduledPolicySettlement { .. }
+            ) {
             crate::writer_statements::start(&hook_root)
         } else {
             None
@@ -4229,10 +4312,12 @@ fn writer_commands<S: LedgerStore>(
             }
             WriterCommand::ReconcileScheduledPolicySettlement {
                 execution,
+                intent_sequence,
                 response,
             } => {
                 let before = store.latest_sequence();
-                let result = store.reconcile_scheduled_policy_settlement(*execution);
+                let result =
+                    store.reconcile_scheduled_policy_settlement(*execution, intent_sequence);
                 command_succeeded = result.is_ok();
                 let terminal = result.as_ref().is_err_and(GlobalLedgerError::terminal);
                 // #422 QR-1: what the settlement committed (a refused one's execution too)
@@ -4717,7 +4802,8 @@ fn send_command(
 
 /// Waits at most `timeout` for one writer reply. Workflow #383 AO-1 (§9.1, §9.5): a wait that
 /// runs out is the error `writer_response_timeout`, not a fatal failure; a stalled write attempt
-/// is the probe's to stop.
+/// is the probe's to stop. Incident 12-27: the Runtime's writes are not waited for here
+/// (`GlobalLedger::receive_written`).
 fn receive_response<T>(
     receiver: Receiver<T>,
     operation: Location,

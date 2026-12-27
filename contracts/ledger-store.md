@@ -429,9 +429,10 @@ live scheduler lease. Retention treats an unproven close exactly like a proven o
 
 The writer visits at most `RETENTION_ROUND_OBJECTS` original closure scopes per
 command, counting unknown and completed scopes, within the original maintenance
-deadline and command wait limit. It appends only missing typed scope closes,
-with fresh system identities, current writer epoch outside and exact old
-owner/instance/run/lease or request/correlation inside. A scope close references
+deadline; since 0.12.193 one command's wait has no shorter limit. It appends
+only missing typed scope closes, with fresh system identities, current writer
+epoch outside and exact old owner/instance/run/lease or request/correlation
+inside. A scope close references
 its exact import and original scope source. Replay checks each fact against only
 its preceding authenticated prefix. Errors or an exhausted deadline stop startup;
 uncertain commits are recovered from Ledger, never blindly resent.
@@ -552,6 +553,23 @@ and appends at most one execution and one completion. Repeated reconciliation
 returns the established completion and publishes only newly appended events.
 An interrupted multi-event continuation is recovered from facts; S0 does not
 claim an atomic multi-event transaction.
+
+The records of a settlement (0.12.193): the decision's intent, admission,
+execution and completion are selected by their payload's decision, which no
+column holds, so the statement parses every record of those four types it spans.
+The caller gives the sequence of the decision's dispatch intent, which its
+dispatch journal holds, and the selection begins there; before, it began at the
+ledger's first record and took longer than the reply limit on a long history. The
+records are the same: a decision has one intent and nothing of it is written
+before it. The lease transfers on the run's instance begin at the lease's grant
+for the same reason. A start settles every scheduled dispatch it finds open, one
+after another, in that one start, and waits for the writer however long it is busy
+(`ledger-observer.md` §9.1); a settlement the ledger refuses for the run's own
+records leaves that dispatch unsettled and the start goes on, and any other
+failure fails the start as `ledger_failure` with the ledger's own code as its
+cause. An open dispatch the starts cannot settle is read again by each later
+start, from its intent to the head. A root's second start (the one that seeds the
+tagged records) still reads the whole dispatch history once to build the journal.
 
 ## Recovery, artifacts and forensic consumers
 

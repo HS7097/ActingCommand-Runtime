@@ -1355,12 +1355,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
       "description": "The ledger writer's command queue was full, so it did not take this command and the command never ran. Ordinary appends are not refused this way; they pass a separate capture queue. The later settlement of a scheduled run that was left unsettled, a Lab pin release, an eviction outcome and the start's closes of earlier owner epochs are written by such commands, so a refused one leaves its records unwritten.",
       "common_causes": "One long write or read held the writer while reads and other commands kept arriving. Commands whose callers stopped waiting stay in the queue and may fill it.",
-      "handling": "A running Runtime halts on it (host_halted true), and the receipt often shows only ledger_failure. After the restart, find out what held the ledger writer: look for earlier ledger_write_retried or writer_response_timeout and check the disk. The queue size is fixed in the program, so there is no setting to raise. Then check operation. After release_lab_pin the request is recorded but the pin is still held, so ask for the release again. A refused later settlement of a scheduled run shows only ledger_failure (reconcile_policy_settlements or reconcile_policy_outcomes while the Runtime runs): it is not recorded, and the next start tries to record it, so do not run the task again for that. After finish_artifact_eviction, which runs only while the Runtime starts, the start failed after the step that removes the file; do not remove or restore the file by hand, because the next start completes that eviction. With any other operation this command changed nothing."
+      "handling": "A running Runtime halts on it (host_halted true), and the receipt often shows only ledger_failure. After the restart, find out what held the ledger writer: look for earlier ledger_write_retried or writer_response_timeout and check the disk. The queue size is fixed in the program, so there is no setting to raise. Then check operation. After release_lab_pin the request is recorded but the pin is still held, so ask for the release again. A refused later settlement of a scheduled run shows as ledger_failure (reconcile_policy_settlements or reconcile_policy_outcomes while the Runtime runs) with this code as its cause since 0.12.193: it is not recorded, and the next start tries to record it, so do not run the task again for that. After finish_artifact_eviction, which runs only while the Runtime starts, the start failed after the step that removes the file; do not remove or restore the file by hand, because the next start completes that eviction. With any other operation this command changed nothing."
     },
     "invalid_artifact_record": {
       "category": "error",
@@ -5892,10 +5892,10 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The ledger did not answer within the reply policy. An optional read may fail alone; a critical policy read or append timeout can halt the host. A queued write can still commit.",
+      "description": "The ledger did not answer a read within the reply policy. An optional read may fail alone; a critical policy read can halt the host. Since 0.12.193 no append of a running Runtime ends with it: an append waits until its record is written.",
       "common_causes": "A response wait expired, or the reader pool refused queued work because it was full, out of time or out of workers.",
       "handling": "Check the operation and service capacity. Retry an unanswered read only when service is available. If host_halted is true, verify the ledger after restart. Reconcile any writes and artifact effects before resubmitting changes."
     },

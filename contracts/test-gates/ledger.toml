@@ -1241,3 +1241,17 @@ tests = [
     "actingcommand-ledger::lib::global::sqlite::gate_468_s4a::s4a_n_an_instance_without_an_admission_in_the_window_costs_its_own_records_alone",
 ]
 incident = ["#468 S4a"]
+
+# The production stop of 2026-12-27 (since 0.12.193; contracts/ledger-observer.md §9.1, §9.5; contracts/ledger-store.md, "The records of a settlement"), on the SQLite store, a writer with a failure plan whose clock the test drives and a reply limit of 200 ms: with a commit held 30 s, below the probe's limit, the append in it, an append behind it and a joint append wait past the reply limit and are written once each, while a read beside them ends writer_response_timeout, not fatal, and nothing stops (l1); with the clock past flush_attempt_stall_ms the writer stops as before and both waiting appends end with the fatal ledger_write_failed while the commit is still held (l2); a write whose writer thread ended without answering it ends writer_unavailable, and an answer sent before that end is taken (l3); while the reply limit is waived a read waits out a held commit, and with the waiver dropped the limit is back (l4); a scheduled settlement read from its dispatch intent takes at most 1.5 times the SQLite virtual-machine steps after four times as many dispatch intents of other decisions (l5); the decision's records read from its intent on are record for record those of the whole read and of the whole history filtered by the decision, with its intent alone, admitted, settled and with a second execution under other links, the settlement from the intent on is the one the whole read finds again, and both refuse the second execution with one code (l6); the end of a lease read from its grant on is the end the whole read gives, before and after the lease is handed on (l7)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l1_appends_behind_a_commit_held_30_s_wait_for_it_and_are_written_once",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l2_a_commit_stalled_past_the_probes_limit_ends_every_append_that_waits",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l3_a_write_whose_writer_ended_without_an_answer_is_refused",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l4_a_waived_reply_limit_lets_a_read_wait_out_a_held_commit",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l5_a_settlement_from_its_dispatch_does_not_grow_with_the_policy_history",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l6_the_records_read_from_the_dispatch_on_are_those_of_the_whole_history",
+    "actingcommand-ledger::lib::global::tests::gate_incident_1227::i1227_l7_the_end_of_a_lease_read_from_its_grant_on_is_that_of_the_whole_history",
+]
+incident = ["12-27 production stop"]

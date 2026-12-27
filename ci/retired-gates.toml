@@ -4621,3 +4621,11 @@ test = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_de
 ruling = "External runners E4 (the coordinator's rulings of 12-26 on adding and removing external runners, question 9; contracts/component-interfaces.md, the runtime-client row of revision 40: the request member ApplyInstanceChange.with_paused_tasks and the answer's paused_tasks, declared [18, 40])"
 reason = "Renamed: the name gave the range [18, 39] and the row of revision 39, while the test asserts the declaration [18, 40] and the rows of revision 25 (its floor 18) and 40 (the range), so the name said a range the build no longer declares."
 covered_by = "actingcommand-lab-rescue::lib::install::gate_480_pg2e::pg2e_the_build_declares_runtime_client_18_to_40_and_its_rows_say_so, in the apps.toml row of #480 PG-2e: the declaration speaks runtime-client [18, 40], the row of revision 25 says min is 18 and the row of revision 40 declares [18, 40]."
+
+# The production stop of 2026-12-27 (0.12.193): host.toml, the row of #422 LN-WS.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_ln_ws::ln_ws_t7_an_append_not_answered_in_time_fails_naming_writer_response_timeout"
+ruling = "The repair of the production stop of 2026-12-27 (contracts/ledger-observer.md §9.5, the row of the writer reply: a write is watched by the stall probe, not by a reply limit; the coordinator's brief of 12-27)"
+reason = "The behaviour it asserted was the stop's cause: an append whose reply took longer than writer_reply_timeout_ms failed fatal though its record was written. An append now waits until its record is written or the probe judged the write stalled, so no append ends with writer_response_timeout."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_ln_ws::ln_ws_t7_an_append_behind_a_writer_held_past_the_reply_limit_waits_and_commits, in the same host.toml row: the same held writer and reply limit, the append commits once and nothing stops. That a failed ledger write keeps the ledger's code as its cause is actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h4_a_failed_settlement_write_fails_the_start_naming_the_ledgers_code."

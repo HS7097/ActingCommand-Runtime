@@ -1203,7 +1203,7 @@ fn reconcile_scheduled_settlement(
     ledger: &GlobalLedger,
     draft: &actingcommand_contract::SanitizedEventDraft,
 ) -> GlobalLedgerResult<PersistedEvent> {
-    ledger.reconcile_scheduled_policy_settlement(recovery_execution_data(draft))
+    ledger.reconcile_scheduled_policy_settlement(recovery_execution_data(draft), None)
 }
 
 fn recovered_execution_fact(
@@ -3247,6 +3247,10 @@ mod gate_ln7c_r;
 // behind it commits.
 #[path = "tests/gate_ln_ws.rs"]
 mod gate_ln_ws;
+// The production stop of 2026-12-27: an append waits until it is written or the probe judged its
+// writer stalled, and a scheduled settlement reads its decision from its dispatch intent on.
+#[path = "tests/gate_incident_1227.rs"]
+mod gate_incident_1227;
 // #422 LN-7c O: the open reads the owner records of the two latest owner epochs (and of the older
 // owners a start may still close) and keeps the owner state, the frame cleaner's decisions and the
 // startup closes of the read of every owner record; a dump present at the open makes it read every
