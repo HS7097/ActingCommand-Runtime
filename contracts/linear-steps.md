@@ -1985,9 +1985,13 @@ record, and the guard itself, without its variables, refuses everything and reco
   guard it starts inherits: `ACTINGCOMMAND_ADB_GUARD_ADB`, `ACTINGCOMMAND_ADB_GUARD_DEVICE`,
   `ACTINGCOMMAND_ADB_GUARD_SERVER_PORT` and `ACTINGCOMMAND_ADB_GUARD_REFUSALS`. Without them, as for a
   program that starts its adb with an environment of its own making, the guard refuses everything. A
-  `proxy` program reaches no device and gets none.
+  `proxy` program reaches no device and gets none. Since 0.12.195 neither is given any of adb's own
+  variables that choose a device or a server or keep a server from ending
+  ([runtime-config.md](runtime-config.md), "The `adb_gate` section"), not even one the user's
+  environment has; the guard starts the real adb as every adb of the Runtime is started.
 - **The adb server** is watched over every step: the process that listens on its port
-  (`ANDROID_ADB_SERVER_PORT` of the Runtime's environment, else 5037), by its id and creation time,
+  (`adb_gate.server_port`, 5037 by default; before 0.12.195 `ANDROID_ADB_SERVER_PORT` of the
+  Runtime's environment, else 5037), by its id and creation time,
   right before the program starts and once its tree ended, however it ended. Another process, or
   none, in its place is `external_adb_server_changed` (`replaced_pid` the one before, `pid` the one
   there now), an error in the ledger and in the daemon's log, and the failure of a step that ended by

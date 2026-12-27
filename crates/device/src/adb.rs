@@ -1506,6 +1506,9 @@ pub fn run_text_with_timeout(
     run_text_command(adb_path, args, timeout, None)
 }
 
+/// Runs `program`, another one than adb (the emulator's manager), as an adb command is run and with
+/// its errors, in `directory` unless this process runs from an installation. Its environment is
+/// this process's own, as it is.
 pub(crate) fn run_text_in_directory_with_timeout(
     program: &str,
     args: &[&str],
@@ -1624,8 +1627,20 @@ pub(crate) fn spawn_child(command: &mut Command) -> std::io::Result<Child> {
     command.spawn()
 }
 
+/// The start of the adb at `program_path` every adb child of this crate is made by, in the
+/// installation's folder. Since 0.12.195 its environment is
+/// `actingcommand_contract::adb_child::adb_command`'s: the adb server's port and adb's switch that
+/// keeps a server from ending on another client's request, and none of adb's other variables this
+/// process inherited.
 pub(crate) fn installation_adb_command(program_path: &str) -> DeviceResult<Command> {
-    let mut command = Command::new(program_path);
+    in_installation(actingcommand_contract::adb_child::adb_command(
+        program_path,
+        crate::adb_server::adb_server_port(),
+    ))
+}
+
+/// `command` in the folder of the installation this process runs from, if it runs from one.
+fn in_installation(mut command: Command) -> DeviceResult<Command> {
     if let Some(selected) = actingcommand_contract::process_installation()
         .map_err(|error| DeviceError::fatal(format!("{} before adb spawn", error.code())))?
     {
@@ -1650,10 +1665,12 @@ fn run_raw_with_boundary(
             "{name} command stopped or deadline expired before spawn"
         )));
     }
-    let mut command = if name == "adb" {
-        installation_adb_command(program_path)?
-    } else {
-        Command::new(program_path)
+    // Since 0.12.195: a program given a folder of its own (`run_text_in_directory_with_timeout`) runs
+    // as adb does and is none, so it is given nothing of adb's.
+    let mut command = match (name == ADB_PROGRAM.name, directory) {
+        (true, None) => installation_adb_command(program_path)?,
+        (true, Some(_)) => in_installation(Command::new(program_path))?,
+        (false, _) => Command::new(program_path),
     };
     if command.get_current_dir().is_none()
         && let Some(directory) = directory
@@ -2151,6 +2168,27 @@ mod tests {
             "nothing is there to start"
         );
         starter.join().expect("the starting thread ends");
+    }
+
+    // Since 0.12.195: the emulator's manager is run as an adb command is and is given nothing of
+    // adb's; the same program run as adb is given its switch. The program is the system's command
+    // interpreter, which prints a variable it does not have by its name.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_that_is_no_adb_is_given_nothing_of_adbs() {
+        let program = PathBuf::from(std::env::var_os("SystemRoot").expect("the system's folder"))
+            .join("System32")
+            .join("cmd.exe")
+            .to_string_lossy()
+            .into_owned();
+        let print = ["/d", "/c", "echo [%ADB_REJECT_KILL_SERVER%]"];
+        let bound = Duration::from_secs(30);
+        let manager =
+            run_text_in_directory_with_timeout(&program, &print, bound, &std::env::temp_dir())
+                .expect("the program ends");
+        assert_eq!(manager.stdout.trim(), "[%ADB_REJECT_KILL_SERVER%]");
+        let adb = run_text_with_timeout(&program, &print, bound).expect("the program ends");
+        assert_eq!(adb.stdout.trim(), "[1]");
     }
 
     // Defect regression D14: PR298 review 5120590779, Workflow #257 C1B9 v16.

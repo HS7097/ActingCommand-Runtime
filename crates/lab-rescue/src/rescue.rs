@@ -1723,7 +1723,7 @@ fn stage_binding(
                         acib: &|program: &Path, call: &devices::AcibCall| {
                             host.run_acib(program, call)
                         },
-                        adb: &|program: &Path| host.run_adb(program),
+                        adb: &|program: &Path, server_port: u16| host.run_adb(program, server_port),
                     },
                     ms,
                 )?,
@@ -1739,7 +1739,7 @@ fn stage_binding(
                         acib: &|program: &Path, call: &devices::AcibCall| {
                             host.run_acib(program, call)
                         },
-                        adb: &|program: &Path| host.run_adb(program),
+                        adb: &|program: &Path, server_port: u16| host.run_adb(program, server_port),
                     },
                     ms,
                 )?,

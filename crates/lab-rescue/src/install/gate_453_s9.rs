@@ -251,6 +251,21 @@ impl Host for Machine {
         self.fake.run_program(program, arguments, timeout_ms)
     }
 
+    fn run_adb_program(
+        &self,
+        program: &Path,
+        arguments: &[OsString],
+        server_port: u16,
+        timeout_ms: u64,
+    ) -> Result<Ran, NotRan> {
+        self.fake
+            .run_adb_program(program, arguments, server_port, timeout_ms)
+    }
+
+    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
+        self.fake.listening_process(port)
+    }
+
     /// The live build's `actingd vision check` answers [`Machine::check_line`]; every other
     /// program as the fake host's.
     fn run_program_ending(

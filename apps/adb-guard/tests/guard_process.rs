@@ -76,6 +76,7 @@ impl Step {
             .env("ADB_SERVER_SOCKET", "tcp:10.0.0.9:5037")
             .env("ANDROID_ADB_SERVER_ADDRESS", "10.0.0.9")
             .env("ANDROID_ADB_SERVER_PORT", "5038")
+            .env("ADB_REJECT_KILL_SERVER", "0")
             .env("FAKE_ADB_LOG", self.log())
             .env("FAKE_ADB_DEVICES", DEVICES)
             .env("FAKE_ADB_FORWARDS", FORWARDS)
@@ -114,8 +115,9 @@ fn text(bytes: &[u8]) -> String {
 }
 
 // Each command of the list reaches the real adb with the words as they came, its output and its exit
-// code come back, and nothing is told; the real adb is on the Runtime's server and has none of the
-// program's own choices.
+// code come back, and nothing is told; the real adb is on the Runtime's server, whatever port that
+// is on, with the switch that keeps a server it may start from ending on another's request, and has
+// none of the program's own choices.
 #[test]
 fn an_allowed_command_reaches_adb_as_it_came_and_its_answer_comes_back() {
     let commands: [&[&str]; 9] = [
@@ -140,7 +142,7 @@ fn an_allowed_command_reaches_adb_as_it_came_and_its_answer_comes_back() {
             fs::read_to_string(step.log()).expect("the fake adb ran"),
             format!(
                 "{line} | ANDROID_SERIAL= ADB_SERVER_SOCKET= ANDROID_ADB_SERVER_ADDRESS= \
-                 ANDROID_ADB_SERVER_PORT={}\n",
+                 ANDROID_ADB_SERVER_PORT={} ADB_REJECT_KILL_SERVER=1\n",
                 step.port()
             )
         );

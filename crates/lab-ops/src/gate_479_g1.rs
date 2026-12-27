@@ -126,9 +126,9 @@ fn fingerprint(salt: &str, identifier: &str) -> String {
 }
 
 /// adb's listing, answered only for the adb of the install root `root`.
-fn listing_of(root: &Path) -> impl Fn(&Path) -> AdbRun {
+fn listing_of(root: &Path) -> impl Fn(&Path, u16) -> AdbRun {
     let adb = root.join("tools").join("platform-tools").join("adb.exe");
-    move |asked: &Path| {
+    move |asked: &Path, _: u16| {
         if asked == adb.as_path() {
             AdbRun::Printed(LISTING.to_owned())
         } else {

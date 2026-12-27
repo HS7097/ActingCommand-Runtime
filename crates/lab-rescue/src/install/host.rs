@@ -256,10 +256,23 @@ pub(crate) trait Host {
         devices::run_acib(program, call)
     }
     /// Workflow #479 INST-H: one `adb devices -l` of the install root's adb (`devices::run_adb`),
-    /// which a bind by key reads to tell a key of the other device system. A test answers it.
-    fn run_adb(&self, program: &Path) -> AdbRun {
-        devices::run_adb(program)
+    /// which a bind by key reads to tell a key of the other device system. A test answers it. Since
+    /// 0.12.195 on the adb server of `server_port` (the configuration's `adb_gate.server_port`).
+    fn run_adb(&self, program: &Path, server_port: u16) -> AdbRun {
+        devices::run_adb(program, server_port)
     }
+    /// Since 0.12.195: [`Self::run_program`] of the adb at `program`, on the adb server of
+    /// `server_port`: started as every adb child is (`actingcommand_contract::adb_child`).
+    fn run_adb_program(
+        &self,
+        program: &Path,
+        arguments: &[OsString],
+        server_port: u16,
+        timeout_ms: u64,
+    ) -> Result<Ran, NotRan>;
+    /// Since 0.12.195: the id of the process that listens on `port` of this machine now, if any
+    /// (guard `adb`: which process the adb server is), by the system's own table.
+    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome>;
 }
 
 /// The machine. Workflow #434 LAB-6S2-B1: its Runtime and its watchdog's probe declare the word
@@ -337,25 +350,26 @@ impl Host for SystemHost {
         arguments: &[OsString],
         timeout_ms: u64,
     ) -> Result<Ran, NotRan> {
-        let mut command = Command::new(program);
-        command.args(arguments);
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        // A child still running at the deadline keeps running (`child` never kills one). A
-        // reader thread that panicked leaves no OS failure: the program could not be run.
-        let captured =
-            crate::child::run_captured(command, deadline).map_err(|failure| match failure {
-                crate::child::ChildFailure::StillRunning { pid } => NotRan::StillRunning { pid },
-                failure => NotRan::Failed(
-                    failure
-                        .os_failure()
-                        .map(|cause| cause.path(program))
-                        .unwrap_or_else(|| Outcome::new(ActingctlCode::SpawnFailed).path(program)),
-                ),
-            })?;
-        Ok(Ran {
-            exit_code: captured.status.code(),
-            stdout: captured.stdout,
-            stderr: captured.stderr,
+        run_to_its_end(Command::new(program), program, arguments, timeout_ms)
+    }
+
+    fn run_adb_program(
+        &self,
+        program: &Path,
+        arguments: &[OsString],
+        server_port: u16,
+        timeout_ms: u64,
+    ) -> Result<Ran, NotRan> {
+        let command = actingcommand_contract::adb_child::adb_command(program, server_port);
+        run_to_its_end(command, program, arguments, timeout_ms)
+    }
+
+    fn listening_process(&self, port: u16) -> Result<Option<u32>, Outcome> {
+        actingcommand_host_metrics::listening_process(port).map_err(|os_error| {
+            Outcome::new(ActingctlCode::ProcessProbeFailed).caused_by(Outcome::from_io_error(
+                &std::io::Error::from_raw_os_error(i32::try_from(os_error).unwrap_or(i32::MAX)),
+                IoOp::Inspect,
+            ))
         })
     }
 
@@ -471,6 +485,35 @@ impl Host for SystemHost {
         }
         detach_with_wmi(&program, arguments, environment, directory, log)
     }
+}
+
+/// Runs `command`, a start of `program`, with `arguments` to its end within `timeout_ms`, and
+/// captures what it printed ([`Host::run_program`]).
+fn run_to_its_end(
+    mut command: Command,
+    program: &Path,
+    arguments: &[OsString],
+    timeout_ms: u64,
+) -> Result<Ran, NotRan> {
+    command.args(arguments);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    // A child still running at the deadline keeps running (`child` never kills one). A reader
+    // thread that panicked leaves no OS failure: the program could not be run.
+    let captured =
+        crate::child::run_captured(command, deadline).map_err(|failure| match failure {
+            crate::child::ChildFailure::StillRunning { pid } => NotRan::StillRunning { pid },
+            failure => NotRan::Failed(
+                failure
+                    .os_failure()
+                    .map(|cause| cause.path(program))
+                    .unwrap_or_else(|| Outcome::new(ActingctlCode::SpawnFailed).path(program)),
+            ),
+        })?;
+    Ok(Ran {
+        exit_code: captured.status.code(),
+        stdout: captured.stdout,
+        stderr: captured.stderr,
+    })
 }
 
 /// Workflow #434 LAB-6S0: the program a detached run of the rescue module starts, beside the

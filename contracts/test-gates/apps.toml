@@ -3744,6 +3744,15 @@ tests = [
 ]
 incident = ["external programs and adb, 12-27"]
 
+# The adb gate, S0 (since 0.12.195; contracts/runtime-config.md, "The adb_gate section"): the assembly hands the start adb_gate.server_port, 5037 without the section, the row integer and not settable; 0, 65536, a text and a fraction refuse it naming the key, and another member of the section is unknown. Every adb child of the Runtime's device layer (a command, a screenshot, a program left running, the watch of the devices), started from a process that holds other values of adb's variables, is given that port, 5037 until one is named, and the switch that keeps a server from ending on another's request, and none of the others, the process's own staying as they were
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-actingd::bin:actingcommand-actingd::config::gate_adb_port::the_start_takes_the_adb_server_port_of_its_configuration",
+    "actingcommand-adb-guard::runtime_adb::every_adb_child_of_the_runtime_is_given_the_configured_port_and_the_switch",
+]
+incident = ["another program's adb stops the shared server"]
+
 # Who asked for the shutdown a formal close followed (contracts/runtime-watchdog.md, "Exit codes"; contracts/runtime-interface.md, "Who asked for an accepted shutdown"), on fixture state roots and logs with fixed times read by the observation status reads: a formal close whose closed owner's log holds runtime_shutdown_accepted, as the Runtime writes it, before runtime_stopped has last_shutdown with requested_at_unix_ms, request_id, source, actor, channel and via each equal to the line's and completed_at_unix_ms the close record's closed_at_unix_ms, and no other member; a request that passed no door has no channel and no via; a close record without its time gives no completed_at_unix_ms; a log without the line, or with only one that holds no envelope, gives none and no attention; a line whose source, actor, channel, via, request_id or at_unix_ms is missing or outside its words gives none and exactly one attention, watchdog_shutdown_line_unrecognised (warning; log, name); an earlier owner's log with the line and this owner's without, or no log of this owner while row 6′ reads the earlier one, gives none; a live Runtime gives none though its observation holds the line; in every case the decision's envelope is watchdog_formal_close (watchdog_alive for the live one) with its values only
 [[gate]]
 coverage = "Y"

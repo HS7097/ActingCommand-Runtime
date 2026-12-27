@@ -8,6 +8,9 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::result_large_err)]
 
+// Since 0.12.195 (`contracts/runtime-config.md`, "The `adb_gate` section"): the one start of an adb
+// program, its environment made here; not re-exported at the root.
+pub mod adb_child;
 pub mod agent;
 // Workflow #479 APP-SYS (since 0.12.116): a game root's applications table, a server's application
 // per device system.

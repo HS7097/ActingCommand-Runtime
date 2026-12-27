@@ -13,8 +13,10 @@
 //! workbench's two keys; Workflow #392 DA-4b-D adds `display_safe_area`; #422 LN-7c Q adds
 //! `frame_retention_evidence_max_age_days`; Workflow #421 INST-1 adds `install`; RB-2 adds
 //! `host`; STORE-FG-2 adds `store_foreground`; Workflow #407 PF-1 adds `artifact_store`;
-//! Workflow #511 HOSTDESK-2 adds `emulator_host`; the console's live view, S2, adds `live_view`).
+//! Workflow #511 HOSTDESK-2 adds `emulator_host`; the console's live view, S2, adds `live_view`;
+//! the adb gate, S0, adds `adb_gate`).
 
+use crate::adb_gate::AdbGateFile;
 use crate::artifact_store::ArtifactStoreFile;
 use crate::device_link::DeviceLinkFile;
 use crate::device_state::DeviceStateFile;
@@ -120,6 +122,9 @@ pub struct DefaultsFile {
     /// Workflow #407 PF-1: a capacity decision per 1 MiB of a stream.
     #[serde(default)]
     pub artifact_store: Option<ArtifactStoreFile>,
+    /// Since 0.12.195: adb's own server port, 5037.
+    #[serde(default)]
+    pub adb_gate: Option<AdbGateFile>,
 }
 
 /// A defaults file that is not a JSON object of known sections.

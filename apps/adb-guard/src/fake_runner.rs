@@ -3,11 +3,13 @@
 //! Test helper of `tests/external_step.rs`: stands for the program of a `lent` external step. Its
 //! arguments are the adb it was handed, the device's address and its working directory. It answers
 //! the Runtime's greeting, waits for the `begin`, then does what such programs do with their adb: it
-//! stops the adb server, twice, and runs one command on its device. What it was handed and how each
-//! command ended it writes to `seen.txt` in its working directory, one line each, and exits with 0.
+//! stops the adb server, twice, and runs one command on its device. What it was handed, the names of
+//! adb's own variables it was given and how each command ended it writes to `seen.txt` in its working
+//! directory, one line each, and exits with 0.
 //! The adb behind the guard is `actingcommand-adb-guard-fake-adb`, whose notes go to `adb.log` there.
 //! Anything that goes otherwise ends it with a panic, whose text is its error output. Never shipped.
 
+use actingcommand_contract::adb_child::is_adb_variable;
 use actingcommand_contract::external_proxy::{
     PROTOCOL, Ready, decode_begin, decode_hello, read_frame,
 };
@@ -46,7 +48,12 @@ fn main() {
         .expect("a begin");
     decode_begin(&begin).expect("the begin's form");
 
-    let mut seen = format!("handed {adb}\n");
+    let mut given = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| is_adb_variable(name))
+        .collect::<Vec<_>>();
+    given.sort();
+    let mut seen = format!("handed {adb}\ngiven [{}]\n", given.join(" "));
     for words in [
         &["kill-server"][..],
         &["-s", device.as_str(), "shell", "getprop tool"][..],

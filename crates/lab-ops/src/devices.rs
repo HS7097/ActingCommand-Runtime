@@ -78,6 +78,7 @@
 
 use crate::cli_line;
 use crate::codes::{ActingctlCode, ArgumentProblem, DeviceRowProblem, IosListProblem};
+use actingcommand_contract::adb_child::{DEFAULT_ADB_SERVER_PORT, adb_command};
 use actingcommand_contract::codes::{ContractCode, SanitizationCode, SharedCode};
 use actingcommand_contract::outcome::{Detail, IoOp, Outcome, RawSource};
 use actingcommand_contract::{
@@ -192,9 +193,14 @@ pub enum AdbRun {
     },
 }
 
-/// Runs `adb devices -l` with the adb at `adb`.
-pub fn run_adb(adb: &Path) -> AdbRun {
-    match Command::new(adb).args(["devices", "-l"]).output() {
+/// Runs `adb devices -l` with the adb at `adb`; since 0.12.195 on the adb server of `server_port`
+/// (`adb_gate.server_port`), started as every adb child is
+/// (`actingcommand_contract::adb_child`).
+pub fn run_adb(adb: &Path, server_port: u16) -> AdbRun {
+    match adb_command(adb, server_port)
+        .args(["devices", "-l"])
+        .output()
+    {
         Err(error) => AdbRun::NotStarted(error),
         Ok(output) if output.status.success() => {
             AdbRun::Printed(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -930,18 +936,22 @@ fn secret_of(document: &Value) -> Option<Vec<u8>> {
         .map(|secret| secret.as_bytes().to_vec())
 }
 
-/// #398 DB-2: the secret of the selected configuration `config`, read as [`configured_instances`]
-/// reads it (`config_read_failed`, `config_decode_failed`, each with its `path`). Workflow #479
-/// F-2: and whether it configures an iOS handset (a configuration whose instances do not decode
-/// configures none here).
-fn installation_secret(
+/// The configuration `config` as one JSON document, read as [`configured_instances`] reads it
+/// (`config_read_failed`, `config_decode_failed`, each with its `path`).
+fn configuration_document(
     installation: Option<&InstalledProcess>,
     config: &Path,
-) -> Result<(Option<Vec<u8>>, bool), Outcome> {
+) -> Result<Value, Outcome> {
     let bytes = configuration_bytes(installation, config)?;
-    let document =
-        serde_json::from_slice::<Value>(&bytes).map_err(|error| decode_failed(config, &error))?;
-    Ok((secret_of(&document), ios_configured(&document)))
+    serde_json::from_slice::<Value>(&bytes).map_err(|error| decode_failed(config, &error))
+}
+
+/// Since 0.12.195: the port of the adb server the configuration `document` names
+/// (`adb_gate.server_port`), adb's own when it names none; one that is no port is
+/// `config_value_invalid` naming the key, as at a start.
+fn server_port_of(document: &Value) -> Result<u16, Outcome> {
+    actingcommand_runtime_config::adb_gate::server_port(document)
+        .map_err(|failure| failure.outcome())
 }
 
 /// Workflow #479 F-2: whether the configuration `document` has an iOS handset.
@@ -950,15 +960,29 @@ fn ios_configured(document: &Value) -> bool {
         .is_ok_and(|file| file.instances.iter().any(ConfigInstance::ios_handset))
 }
 
-/// The install root's programs a `devices` call runs: its adb and (Workflow #479 F-2) its acib.
+/// The install root's programs a `devices` call runs: its adb and (Workflow #479 F-2) its acib;
+/// since 0.12.195 with the port of the adb server the adb asks.
 struct Tools {
     adb: PathBuf,
     acib: PathBuf,
+    server_port: u16,
+}
+
+impl Tools {
+    /// These tools with their adb on the server of `server_port`.
+    fn on(self, server_port: u16) -> Self {
+        Self {
+            server_port,
+            ..self
+        }
+    }
 }
 
 /// The tools of the install root `install_root`: `<install root>\tools\platform-tools\adb.exe`
 /// and `<install root>\tools\acib.exe`. Workflow #479 F-3a: the acib is the contract's one
-/// place (`acib_path`), the one the Runtime's capture of an iOS handset runs too.
+/// place (`acib_path`), the one the Runtime's capture of an iOS handset runs too. Since 0.12.195:
+/// the adb on adb's own server port until a configuration that was read names another
+/// ([`Tools::on`]).
 fn tools_of(install_root: &Path) -> Tools {
     Tools {
         adb: install_root
@@ -966,6 +990,7 @@ fn tools_of(install_root: &Path) -> Tools {
             .join("platform-tools")
             .join("adb.exe"),
         acib: actingcommand_contract::acib_path(install_root),
+        server_port: DEFAULT_ADB_SERVER_PORT,
     }
 }
 
@@ -1026,16 +1051,17 @@ fn redacted(text: &str, bindings: &DeviceBindings) -> (String, bool) {
     (text, replaced)
 }
 
-/// The device rows adb lists now; a run that gives none is `device_list_failed` with the adb
-/// (`adb_path`), caused by the OS's failure to start it or by adb's own (`foreign_adb_error`,
-/// its exit code and its error text with the bound serials replaced).
+/// The device rows the adb of `tools` lists now; a run that gives none is `device_list_failed` with
+/// the adb (`adb_path`), caused by the OS's failure to start it or by adb's own
+/// (`foreign_adb_error`, its exit code and its error text with the bound serials replaced).
 fn listing(
-    adb: &Path,
+    tools: &Tools,
     bindings: &DeviceBindings,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Vec<Listed>, Outcome> {
+    let adb = tools.adb.as_path();
     let failed = Outcome::new(ActingctlCode::DeviceListFailed).adb_path(adb);
-    match run(adb) {
+    match run(adb, tools.server_port) {
         AdbRun::Printed(text) => Ok(parse_listing(&text)),
         AdbRun::NotStarted(error) => {
             Err(failed.caused_by(Outcome::from_io_error(&error, IoOp::Spawn).path(adb)))
@@ -1066,7 +1092,7 @@ fn listing(
 pub fn list(
     state_root: &Path,
     root: Option<&Path>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Value, Outcome> {
     let against = Against::StateRoot(state_root.to_path_buf());
     let request = ListRequest {
@@ -1097,7 +1123,9 @@ pub struct ListRequest<'a> {
 ///   `bind` reads it). Fix round 1: a configuration that cannot be read or decoded provides no
 ///   secret, so the rows carry no key and the answer says so, the reader's refusal
 ///   (`config_read_failed`, `config_decode_failed`) its cause (`device_keys_unmade`
-///   `config_unreadable`); the listing is not refused for it.
+///   `config_unreadable`); the listing is not refused for it. Since 0.12.195 the adb asks the
+///   server of the configuration's `adb_gate.server_port`, here and against a candidate; a value
+///   that is no port refuses the call (`config_value_invalid`).
 /// - Against a candidate configuration: the bindings of the state root it names, the adb of
 ///   `root`, else of the root the program runs from by its place ([`candidate_tools`]; no install
 ///   selection is read), the keys under the salt, else under the candidate's secret.
@@ -1108,7 +1136,7 @@ pub struct ListRequest<'a> {
 pub fn list_from(
     request: &ListRequest<'_>,
     program: Option<&Path>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Value, Outcome> {
     list_with_acib(request, program, run, &run_acib)
 }
@@ -1125,7 +1153,7 @@ pub fn list_from(
 pub fn list_with_acib(
     request: &ListRequest<'_>,
     program: Option<&Path>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
 ) -> Result<Value, Outcome> {
     let salt = request.key_salt.map(|salt| salt.bytes.as_slice());
@@ -1135,14 +1163,24 @@ pub fn list_with_acib(
             let (installation, config, tools) = install(request.root)?;
             // Workflow #479 F-2: the secret is read beside a caller's salt too, for the iOS rows'
             // keys under it (the binding keys); its refusal is said only where the rows' keys
-            // needed it, as before.
-            let (secret, unmade, ios_configured) =
-                match (salt, installation_secret(installation.as_ref(), &config)) {
-                    (_, Ok((secret, ios))) => (secret, None, ios),
-                    (Some(_), Err(_)) => (None, None, false),
-                    (None, Err(refused)) => (None, Some(refused), false),
-                };
-            (Some(bindings), tools, secret, unmade, ios_configured)
+            // needed it, as before. Since 0.12.195: and the adb server of the same configuration,
+            // adb's own where it cannot be read, which refuses no listing.
+            let document = configuration_document(installation.as_ref(), &config);
+            let server_port = document
+                .as_ref()
+                .map_or(Ok(DEFAULT_ADB_SERVER_PORT), server_port_of)?;
+            let (secret, unmade, ios_configured) = match (salt, document) {
+                (_, Ok(document)) => (secret_of(&document), None, ios_configured(&document)),
+                (Some(_), Err(_)) => (None, None, false),
+                (None, Err(refused)) => (None, Some(refused), false),
+            };
+            (
+                Some(bindings),
+                tools.on(server_port),
+                secret,
+                unmade,
+                ios_configured,
+            )
         }
         Against::Candidate(file) => {
             let tools = candidate_tools(request.root, program)?;
@@ -1150,7 +1188,7 @@ pub fn list_with_acib(
             let ios_configured = candidate.instances.iter().any(ConfigInstance::ios_handset);
             (
                 Some(bindings(&candidate.state_root)?),
-                tools,
+                tools.on(candidate.server_port),
                 candidate.secret,
                 None,
                 ios_configured,
@@ -1167,7 +1205,7 @@ pub fn list_with_acib(
     let key_salt = salt.or(secret.as_deref());
     let keyer = key_salt.map(Keyer::new).transpose()?;
     let unread = DeviceBindings::default();
-    let listed = listing(&tools.adb, bindings.as_ref().unwrap_or(&unread), run)?;
+    let listed = listing(&tools, bindings.as_ref().unwrap_or(&unread), run)?;
     let detail = cli_line::detail().unwrap_or(Detail::Full);
     let mut answer = Map::new();
     let mut devices = rows(&listed, bindings.as_ref(), keyer.as_ref())?;
@@ -1364,7 +1402,7 @@ pub fn bind(
     state_root: &Path,
     root: Option<&Path>,
     request: &Bind<'_>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Value, Outcome> {
     let against = Against::StateRoot(state_root.to_path_buf());
     bind_against(&against, root, None, &request.by_handle(), run, &run_acib)
@@ -1387,15 +1425,16 @@ fn bind_against(
     root: Option<&Path>,
     program: Option<&Path>,
     request: &Request<'_>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
 ) -> Result<Value, Outcome> {
     match against {
         Against::StateRoot(state_root) => {
             let (installation, config, tools) = install(root)?;
             let instances = configured_instances(installation.as_ref(), &config)?;
-            let secret =
-                || installation_secret(installation.as_ref(), &config).map(|(secret, _)| secret);
+            let document = configuration_document(installation.as_ref(), &config)?;
+            let tools = tools.on(server_port_of(&document)?);
+            let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(secret_of(&document)) };
             let devices = Devices {
                 tools: &tools,
                 run,
@@ -1406,6 +1445,7 @@ fn bind_against(
         Against::Candidate(file) => {
             let tools = candidate_tools(root, program)?;
             let candidate = read_candidate(file)?;
+            let tools = tools.on(candidate.server_port);
             let secret = || -> Result<Option<Vec<u8>>, Outcome> { Ok(candidate.secret.clone()) };
             let devices = Devices {
                 tools: &tools,
@@ -1445,7 +1485,7 @@ pub fn bind_candidate(
     file: &Path,
     root: Option<&Path>,
     request: &Bind<'_>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Value, Outcome> {
     let program = std::env::current_exe().and_then(fs::canonicalize).ok();
     bind_candidate_from(file, root, program.as_deref(), request, run)
@@ -1459,7 +1499,7 @@ pub fn bind_candidate_from(
     root: Option<&Path>,
     program: Option<&Path>,
     request: &Bind<'_>,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Result<Value, Outcome> {
     let against = Against::Candidate(file.to_path_buf());
     bind_against(
@@ -1476,7 +1516,7 @@ pub fn bind_candidate_from(
 /// adb and its acib.
 struct Devices<'a> {
     tools: &'a Tools,
-    run: &'a dyn Fn(&Path) -> AdbRun,
+    run: &'a dyn Fn(&Path, u16) -> AdbRun,
     acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
 }
 
@@ -1560,7 +1600,7 @@ fn android_binding_rows(
         }
     };
     let bindings = bindings(state_root)?;
-    let rows = listing(&devices.tools.adb, &bindings, devices.run)?;
+    let rows = listing(devices.tools, &bindings, devices.run)?;
     let listed = match &finder {
         Finder::Handle(handle) => rows
             .into_iter()
@@ -1692,7 +1732,7 @@ fn ios_binding_rows(
     let (device_key, salt) = match request.chosen {
         // A handle is adb's: an Android device's, never an iOS phone's.
         Chosen::Handle(handle) => {
-            let listed = listing(&devices.tools.adb, &bindings, devices.run)?
+            let listed = listing(devices.tools, &bindings, devices.run)?
                 .into_iter()
                 .find(|listed| listed.handle().as_deref() == Some(handle))
                 .ok_or_else(|| Outcome::new(ActingctlCode::DeviceHandleUnknown).handle(handle))?;
@@ -1721,7 +1761,7 @@ fn ios_binding_rows(
     else {
         // A key of an Android device under the same salt is the other system's.
         let android = Keyer::new(&key_salt).ok().and_then(|keyer| {
-            listing(&devices.tools.adb, &bindings, devices.run)
+            listing(devices.tools, &bindings, devices.run)
                 .ok()
                 .and_then(|rows| keyed(rows, &keyer, device_key).ok().flatten())
         });
@@ -1921,11 +1961,13 @@ fn decode_failed(config: &Path, error: &serde_json::Error) -> Outcome {
 }
 
 /// #398 DB-1: a candidate configuration's instances and the state root it names; #398 DB-2: and
-/// the installation's own secret it provides ([`secret_of`]).
+/// the installation's own secret it provides ([`secret_of`]); since 0.12.195 and the port of its adb
+/// server ([`server_port_of`]).
 struct Candidate {
     instances: Vec<ConfigInstance>,
     state_root: PathBuf,
     secret: Option<Vec<u8>>,
+    server_port: u16,
 }
 
 /// #398 DB-1: the candidate configuration `file`, read as the configuration of a root without a
@@ -1933,9 +1975,7 @@ struct Candidate {
 /// the absolute state root it names, by the rule the Lab locates a state root by
 /// (`locate::state_root_of`: `install_state_root_unresolved` with `config_path`).
 fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
-    let bytes = configuration_bytes(None, file)?;
-    let document =
-        serde_json::from_slice::<Value>(&bytes).map_err(|error| decode_failed(file, &error))?;
+    let document = configuration_document(None, file)?;
     let instances = ConfigFile::deserialize(&document)
         .map_err(|error| decode_failed(file, &error))?
         .instances;
@@ -1944,6 +1984,7 @@ fn read_candidate(file: &Path) -> Result<Candidate, Outcome> {
         instances,
         state_root,
         secret: secret_of(&document),
+        server_port: server_port_of(&document)?,
     })
 }
 
@@ -2045,7 +2086,7 @@ pub struct IosBinding<'a> {
     pub device_key: &'a str,
     pub salt: Option<&'a KeySalt>,
     pub acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
-    pub adb: &'a dyn Fn(&Path) -> AdbRun,
+    pub adb: &'a dyn Fn(&Path, u16) -> AdbRun,
 }
 
 /// Workflow #479 INST-H: the private file of the candidate's state root with the iOS handset
@@ -2060,7 +2101,7 @@ pub fn stage_ios_binding(
     ms: u64,
 ) -> Result<Option<StagedBindings>, Outcome> {
     let candidate = read_candidate(asked.config)?;
-    let tools = tools_of(asked.install_root);
+    let tools = tools_of(asked.install_root).on(candidate.server_port);
     let devices = Devices {
         tools: &tools,
         run: asked.adb,
@@ -2117,7 +2158,7 @@ pub struct AndroidBinding<'a> {
     pub device_key: &'a str,
     pub salt: Option<&'a KeySalt>,
     pub acib: &'a dyn Fn(&Path, &AcibCall) -> AcibRun,
-    pub adb: &'a dyn Fn(&Path) -> AdbRun,
+    pub adb: &'a dyn Fn(&Path, u16) -> AdbRun,
 }
 
 /// Workflow #479 INST-HA (`contracts/install-cli.md`, "An Android handset"): the private file of
@@ -2135,7 +2176,7 @@ pub fn stage_android_binding(
     ms: u64,
 ) -> Result<Option<StagedBindings>, Outcome> {
     let candidate = read_candidate(asked.config)?;
-    let tools = tools_of(asked.install_root);
+    let tools = tools_of(asked.install_root).on(candidate.server_port);
     let devices = Devices {
         tools: &tools,
         run: asked.adb,
@@ -2474,7 +2515,7 @@ pub fn dispatch(arguments: &[OsString]) -> Option<cli_line::Exit> {
 /// [`dispatch`]; a test's own listing), so that a test reads what a command line binds.
 pub fn dispatch_with(
     arguments: &[OsString],
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
 ) -> Option<cli_line::Exit> {
     dispatch_in(arguments, run, &|name: &str| std::env::var_os(name))
 }
@@ -2484,7 +2525,7 @@ pub fn dispatch_with(
 /// that a test gives a variable without touching the environment of the process that runs it.
 pub fn dispatch_in(
     arguments: &[OsString],
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
     dispatch_answer(arguments, run, &run_acib, environment, None)
@@ -2494,7 +2535,7 @@ pub fn dispatch_in(
 /// [`dispatch_in`]; a test's scripted `acib`, which sees the call's arguments and environment).
 pub fn dispatch_in_with_acib(
     arguments: &[OsString],
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
@@ -2516,7 +2557,7 @@ pub fn dispatch_unlocated(arguments: &[OsString], located: &Outcome) -> Option<c
 pub fn dispatch_unlocated_with(
     arguments: &[OsString],
     located: &Outcome,
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
 ) -> Option<cli_line::Exit> {
     dispatch_answer(arguments, run, &run_acib, environment, Some(located))
@@ -2527,7 +2568,7 @@ pub fn dispatch_unlocated_with(
 /// F-2: `acib` runs `acib devices`.
 fn dispatch_answer(
     arguments: &[OsString],
-    run: &dyn Fn(&Path) -> AdbRun,
+    run: &dyn Fn(&Path, u16) -> AdbRun,
     acib: &dyn Fn(&Path, &AcibCall) -> AcibRun,
     environment: &dyn Fn(&str) -> Option<OsString>,
     unlocated: Option<&Outcome>,
@@ -2641,7 +2682,7 @@ mod tests {
         (install, TempDir::new().expect("state root"))
     }
 
-    fn listed(_: &Path) -> AdbRun {
+    fn listed(_: &Path, _: u16) -> AdbRun {
         AdbRun::Printed(LISTING.to_owned())
     }
 
@@ -2717,7 +2758,7 @@ mod tests {
         let (install, state) = roots();
         let root = Some(install.path());
         bind(state.path(), root, &request(PHONE, "usb:7"), &listed).expect("bind the phone");
-        let refused = |request: &Bind<'_>, run: &dyn Fn(&Path) -> AdbRun| {
+        let refused = |request: &Bind<'_>, run: &dyn Fn(&Path, u16) -> AdbRun| {
             bind(state.path(), root, request, run).expect_err("a refusal")
         };
         let unknown_handle = refused(&request(PHONE, "usb:99"), &listed);
@@ -2743,7 +2784,7 @@ mod tests {
                 && twice.value("device_binding_problem") == Some(&json!("duplicate_serial")),
             "{twice}"
         );
-        let failing = |_: &Path| AdbRun::Failed {
+        let failing = |_: &Path, _: u16| AdbRun::Failed {
             exit_code: Some(1),
             stderr: "error: device 'TESTSERIAL0001' not found\n".to_owned(),
         };
@@ -2788,7 +2829,7 @@ mod tests {
         let (install, state) = roots();
         let root = Some(install.path());
         bind(state.path(), root, &request(PHONE, "usb:7"), &listed).expect("bind the phone");
-        let second = |_: &Path| {
+        let second = |_: &Path, _: u16| {
             AdbRun::Printed(
                 "List of devices attached\nTESTSERIAL0002 device usb:1-2 model:Neutral_Phone_B transport_id:9\n"
                     .to_owned(),
@@ -2869,7 +2910,7 @@ mod tests {
         adb-NEUTRAL02-AbCdEf._adb-tls-connect._tcp device product:neutral model:Neutral_Phone_Wireless device:neutral transport_id:24\n\
         127.0.0.1:5555         device product:neutral_emu model:Neutral_Emulator device:neutral transport_id:25\n\n";
 
-    fn unpathed(_: &Path) -> AdbRun {
+    fn unpathed(_: &Path, _: u16) -> AdbRun {
         AdbRun::Printed(UNPATHED_LISTING.to_owned())
     }
 

@@ -77,6 +77,9 @@ mod gate_427b;
 // system.
 #[cfg(test)]
 mod gate_rb2;
+// Test-only: the adb gate, S0, the port of the adb server the start's adb commands use.
+#[cfg(test)]
+mod gate_adb_port;
 // Test-only: STORE-FG-2 (T10), the `store_foreground` section refuses a configured instance's
 // own application.
 #[cfg(test)]
@@ -412,6 +415,13 @@ pub(super) struct ActingdConfigFile {
     // a file that does not name it keeps its revision.
     #[serde(default)]
     host: Option<actingcommand_runtime_config::HostFile>,
+    /// Since 0.12.195: the port of the adb server the Runtime and its programs use
+    /// (`adb_gate.server_port`), optional; the defaults file holds adb's own.
+    // Interface anchor `actingd-config` revision 72 (contracts/component-interfaces.md): a Runtime
+    // before it refuses a file that names the section, because the file denies unknown members; a
+    // file that does not name it keeps its revision.
+    #[serde(default)]
+    adb_gate: Option<actingcommand_runtime_config::AdbGateFile>,
     /// STORE-FG-2 (Alice's ruling of 2026-10-29 10:1x; design-store-fg §2.2): the store
     /// applications a store update package may tap in
     /// (`store_foreground.allowed_application_ids`); the defaults file holds `[]`.
@@ -1401,6 +1411,9 @@ pub(super) struct RuntimeAssembly {
     /// RB-2: the `host` section in effect, the memory and I/O priority the start gives its own
     /// process before the Runtime host starts (`crate::process_priority`).
     pub(super) process_priority: actingcommand_runtime_config::HostProcessConfig,
+    /// Since 0.12.195: `adb_gate.server_port` in effect, the adb server every adb command of the
+    /// process uses from its start on (`actingcommand_device::use_adb_server_port`).
+    pub(super) adb_server_port: u16,
     /// Workflow #437 MAPP-1: the device groups the entries name, derived here and never stored;
     /// `host` holds their member → device key map, and `check-config` reports each entry's group.
     pub(super) device_groups: DeviceGroups,
@@ -2381,6 +2394,8 @@ impl ActingdConfigFile {
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "host": serde_json::to_value(&self.host)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
+            "adb_gate": serde_json::to_value(&self.adb_gate)
+                .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "store_foreground": serde_json::to_value(&self.store_foreground)
                 .map_err(|_| ActingdCode::ConfigManifestInvalid.code())?,
             "live_view": serde_json::to_value(&self.live_view)
@@ -2535,7 +2550,7 @@ impl ActingdConfigFile {
         // Workflow #387 D1b: the whole-section checks of the file layer, with the facts of other
         // crates they read (§5.3); a start and check-config refuse the same way.
         // RB-2: the start applies the `host` section to its own process right after this.
-        let (process_priority, agent_wake_row, external_runners) =
+        let (process, agent_wake_row, external_runners) =
             actingcommand_runtime_config::EffectiveConfig::from_manifest(&manifest)
                 .and_then(|effective| {
                     // #402 HS-1: with the backends each kind of device has, as the host's.
@@ -2565,12 +2580,15 @@ impl ActingdConfigFile {
                     let external_runners = effective.external_runners()?;
                     external_runners
                         .refuse_unknown_instances(configured_aliases.iter().map(String::as_str))?;
-                    Ok((effective.host_process()?, agent_wake_row, external_runners))
+                    // What the start applies to its own process.
+                    let process = (effective.host_process()?, effective.adb_server_port()?);
+                    Ok((process, agent_wake_row, external_runners))
                 })
                 .map_err(|failure| {
                     *refused = Some(failure.outcome());
                     failure.failure_code().code()
                 })?;
+        let (process_priority, adb_server_port) = process;
         // Workflow #501 S2 (`contracts/runtime-config.md`, "External runners"): each external
         // runner's program and files read here once, each with the digest the section writes for
         // it (a digest is optional). Fix round 2 of the review: a file that is not there, cannot
@@ -2664,6 +2682,7 @@ impl ActingdConfigFile {
             acib_missing,
             emulator_autostart,
             process_priority,
+            adb_server_port,
             device_groups,
             external_runners_unavailable,
             external_runners_unattached,

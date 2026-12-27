@@ -1454,7 +1454,7 @@ fn rpt1_no_secret_and_no_unmasked_name_is_in_the_archive() {
         .collect::<Vec<_>>();
     fs::write(state_root.join("runtime-state.key"), &key).expect("the key file");
     let serial = "TESTSERIAL0467";
-    let listing = |_: &Path| {
+    let listing = |_: &Path, _: u16| {
         AdbRun::Printed(format!(
             "List of devices attached\n{serial}         device usb:1-1 product:neutral \
              model:Neutral_Phone device:neutral transport_id:7\n\n"

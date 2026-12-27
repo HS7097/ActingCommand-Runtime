@@ -26949,8 +26949,8 @@
       "status": "active",
       "since": "0.12.194",
       "description": "The Runtime cannot tell which process is this computer's adb server: nothing listens on its port (adb_port), or the system did not say (os_error). It is a line of the daemon's log alone, written once at the start of a Runtime whose configuration names an external runner, and again each time an external step is refused because of it or ends in it (pack_operation_id, external_runner). At the start nothing is refused: each step looks again.",
-      "common_causes": "No adb command ran on this computer yet, or none reached a server, as at a start with every emulator off. The adb server listens on another port than the Runtime's environment names (ANDROID_ADB_SERVER_PORT). The server ended a moment ago.",
-      "handling": "At a start with no device running nothing needs to be done. Otherwise check that an adb server runs and listens on adb_port, and that ANDROID_ADB_SERVER_PORT is the same for the Runtime and for what starts the server. A scheduled task whose step was refused is paused; once the server is there, lift the pause (task lift)."
+      "common_causes": "No adb command ran on this computer yet, or none reached a server, as at a start with every emulator off. The adb server listens on another port than the configuration names (adb_gate.server_port). The server ended a moment ago.",
+      "handling": "At a start with no device running nothing needs to be done. Otherwise check that an adb server runs and listens on adb_port, the port the configuration names (adb_gate.server_port, 5037 unless it is set). A scheduled task whose step was refused is paused; once the server is there, lift the pause (task lift)."
     },
     "realtime_hold_missing": {
       "category": "error",
