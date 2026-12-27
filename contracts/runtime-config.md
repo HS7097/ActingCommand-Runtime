@@ -680,9 +680,12 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 [scheduling-pause.md](scheduling-pause.md), "A battle that runs out").** `run_out_within_ms` is how
 long at most a battle handed over runs out under the Runtime's own pause, `look_interval_ms` how far
 apart the Runtime looks at it at most (sooner after a look that pressed), and `resume_rounds` in how
-many rounds it presses the resume of one it finds paused, the hand-over's own among them. The first and the last are read at the hand-over, the
-interval at every look, so an instruction applies from the next; a deadline already set stays. None
-has a per-instance form.
+many rounds it presses the resume of one it finds paused, the hand-over's own among them. Since 0.12.197
+they hold for a realtime takeover handed over by its deadline too, `look_interval_ms` also for the time
+between the two looks outside the battle that end such a takeover, and `run_out_within_ms` for how long
+after the deadline they are waited for. The first and the last are read at the hand-over (the first also
+while such a takeover waits), the interval at every look, so an instruction applies from the next; a
+deadline already set stays. None has a per-instance form.
 
 **The probes of an unavailable instance (Workflow #489 AVAIL-1, since 0.12.76; `actingd-config`
 revision 35; [scheduling/README.md](scheduling/README.md), "An unavailable instance is probed

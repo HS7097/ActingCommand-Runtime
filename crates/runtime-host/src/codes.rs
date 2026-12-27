@@ -4989,14 +4989,19 @@ actingcommand_contract::outcome_codes! {
         /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
         /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
         /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
-        /// rounds left. The cause of the completed request's success code.
+        /// rounds left. The cause of the completed request's success code. Since 0.12.197 also of a
+        /// takeover handed over at its deadline, then the cause of the battle's application's
+        /// `realtime_hand_over_at_deadline` and a line of the daemon's log; its `caused_by` is then also
+        /// a failure before anything was seen (a capture's, a package that does not load).
         HandOverUnresumed => "realtime_hand_over_unresumed": warning / none,
         /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
         /// (`alias`) was handed over and its holds replaced by the Runtime's own pause, but the row of
         /// `host.realtime_holds` the looks at its battle go by could not be written (its `caused_by`):
         /// nothing looks at the battle, and the pause ends at `due_at_unix_ms`, not before. The cause
         /// of the completed request's success code, or beside `realtime_hand_over_unresumed` as its
-        /// `secondary`; a line of the daemon's log too.
+        /// `secondary`; a line of the daemon's log too. Since 0.12.197 also at a takeover's deadline, as
+        /// `realtime_hand_over_unresumed` is; and, in the daemon's log alone, where a new takeover that
+        /// failed gave the battle its pause back and the row had to be written again.
         HandOverUnwatched => "realtime_hand_over_unwatched": warning / none,
         /// Warning (since 0.12.196; `runtime-client` 44). A realtime takeover of the application
         /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
@@ -5010,6 +5015,17 @@ actingcommand_contract::outcome_codes! {
         /// showed a page outside the battle, so the pause is lifted before its deadline
         /// (`due_at_unix_ms`), in the stage `pause_stage`.
         BattleLeft => "realtime_battle_left": info / none,
+        /// Info (since 0.12.197). An application's pause (`pause_reason` `takeover.running_out`) only
+        /// stood beside the battle of another application of its device, and that one has no such pause
+        /// any more: a person resumed or paused it. So this pause is lifted before its deadline
+        /// (`due_at_unix_ms`), in the stage `pause_stage`.
+        BattleLetGo => "realtime_battle_let_go": info / none,
+        /// Info (since 0.12.197). The deadline (`due_at_unix_ms`) of a realtime takeover came before
+        /// anybody handed it over, and its battle was not seen over: the application's hold
+        /// (`pause_reason`) was replaced by the Runtime's own pause `takeover.running_out`, as a hand-over
+        /// replaces it. Each application the takeover held writes one; the battle's own says how often
+        /// its resume was pressed (`presses`), and the hand-over's warnings are its `caused_by`.
+        HandOverAtDeadline => "realtime_hand_over_at_deadline": info / none,
     }
 }
 // ---- Realtime S2: end ----

@@ -862,7 +862,7 @@ stage changes `draining` to `paused` to `released` do not.
 | Situation | Receipt | Host code |
 |---|---|---|
 | Pause while the same scope is already paused (either stage), but for an instance whose pause has a deadline (PAUSE-EXPIRY, "Persistence and expiry": a person's pause displaces it, a tool's is the next row) | `Denied`, `InvalidRequest` | `scheduling_already_paused` |
-| PAUSE-EXPIRY fix round 1: a tool's pause (`quiet_or_lift`, with a deadline or without one) of an instance whose pause has a deadline; `pause_reason` and `due_at_unix_ms` the holding pause's, on a connection not bound to the console only | `Denied`, `InvalidRequest` | `scheduling_pause_held_until_deadline` |
+| PAUSE-EXPIRY fix round 1: a tool's pause (`quiet_or_lift`, with a deadline or without one) of an instance whose pause has a deadline; `pause_reason` and `due_at_unix_ms` the holding pause's, on a connection not bound to the console only; since 0.12.197 not a hold with a deadline of an instance paused `takeover.running_out`, which it displaces ("A battle that runs out") | `Denied`, `InvalidRequest` | `scheduling_pause_held_until_deadline` |
 | Pause with a deadline on the global scope (PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry_scope` |
 | Pause with a deadline of a person's pause (`stand`, or the mode absent; PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry_mode` |
 | Pause whose deadline lies less than a minute or more than a day ahead of the Runtime's clock (PAUSE-EXPIRY) | `Denied`, `InvalidRequest` | `invalid_scheduling_pause_expiry` |
@@ -894,8 +894,10 @@ try:
 | RESUME-DEFER (since 0.12.164; "Resume", "A member whose device another member holds"): a member of a device group of several is resumed, a person's resume or a tool's, while another member's lease keeps its reconnect claim past its wait, and its reconnect is queued on a claim of the Runtime's own (a pause held again with `instance.added` writes none) | `scheduling_resume_reconnect_deferred` (info, `holder_kind`, `timeout_ms`, `request_id` the resume's request): the resume's receipt's own cause | the resume, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links |
 | a shutdown kept a `stand` pause before `released` | `scheduling_pause_kept_at_shutdown` (info, `pause_stage`): the cause its request answers, or would have answered | the request within its caller's time (as it writes the standing record: under the persist gate, only while the pause still holds), else the continuation (since #480 PG-2e the same way) |
 | Since 0.12.196 ("A battle that runs out"): the battle a handed-over application was left in is over, and the Runtime lifted the pause it ran out under before its deadline | `realtime_battle_left` (info): `pause_reason` `takeover.running_out`, `due_at_unix_ms` its deadline, `pause_stage` `released` | the claim of its lift, under the persist gate with it; under the instance's own fresh system links |
+| Since 0.12.197 ("A battle that runs out"): a pause kept beside the battle of another application of the device was lifted before its deadline, a person having resumed or paused that application | `realtime_battle_let_go` (info): `pause_reason` `takeover.running_out`, `due_at_unix_ms` its deadline, `pause_stage` `released` | as the row above |
+| Since 0.12.197 ("A takeover's deadline in a battle"): a realtime takeover's hold was replaced at its deadline by the Runtime's own pause, one record for each application it held | `realtime_hand_over_at_deadline` (info): `pause_reason` and `due_at_unix_ms` the hold's; the battle's own also `presses`, how often its resume was pressed, and the warning `realtime_hand_over_unresumed` or `realtime_hand_over_unwatched` as its cause where something fell short | the claim of the hold's lift, under the persist gate with the change; under the pause request's links, else the instance's own under fresh system links |
 | PAUSE-EXPIRY (since 0.12.169; "Persistence and expiry"): the Runtime lifted a tool's hold at the deadline its request gave it, in any stage (a start that did not restore a persisted hold whose deadline had come included) | `scheduling_pause_expired` (info): `pause_reason` the hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached (`released` at a start; `alias` on the start's line); the cause the hold's request answers when its stages still ran | the lease sweep or its claim, after the lift, under the persist gate with it; under the pause request's links, else the instance's own under fresh system links; a start after its restore's fact record |
-| PAUSE-EXPIRY (since 0.12.169): a person's pause displaced a tool's hold that had a deadline | `scheduling_pause_displaced` (info): `pause_reason` the displaced hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached; the cause the displaced hold's request answers when its stages still ran, and never the displacing request's (fix round 1) | the displacing request, after its rows are recorded, under the persist gate; under the displaced hold's request's links, else the instance's own under fresh system links |
+| PAUSE-EXPIRY (since 0.12.169): a person's pause displaced a tool's hold that had a deadline, or, since 0.12.197, an agent's new takeover the Runtime's own `takeover.running_out` | `scheduling_pause_displaced` (info): `pause_reason` the displaced hold's reason, `due_at_unix_ms` its deadline, `pause_stage` the stage it had reached; the cause the displaced hold's request answers when its stages still ran, and never the displacing request's (fix round 1) | the displacing request, after its rows are recorded, under the persist gate; under the displaced hold's request's links, else the instance's own under fresh system links |
 | a `quiet_or_lift` hold was lifted without its instance having become quiet: its caller's time ended first (its drain past the checkpoint grace with runs still in flight, which since HOLD-WAIT it asked nothing and which go on, `scheduling_pause_drain_incomplete`; its hand-back past the grace, `scheduling_pause_release_busy`, the admission guard still taken by another party included) or, since fix round 1 (the coordinator's ruling: every lift of a hold without quiet is recorded), a queued entry refused its hand-back (`lease_transfer_not_safe`) or the scheduler refused its close lease (another member's entry ahead, the takeover cooldown, a holder: `lease_busy`, `lease_cooldown`) | `scheduling_pause_lifted_not_quiet` (warning): `pause_reason` the hold's reason, `in_the_way` what was in the way (what its last check read, or what is read outside the guard another party holds, which may be empty; for a refusing entry what that check read, `queued_entry` among it; for a refused close lease `close_refused`), that failure as its cause | the request, after the lift |
 
 Nothing else of a pause writes one: a pause quiet within its caller's time (its receipt and its stage
@@ -910,7 +912,8 @@ close, a failed check, a shutdown, a fatal error: the receipt and the fact recor
 restored pause, at the restart or later (the restore's fact record and stdout line; PAUSE-EXPIRY:
 a persisted hold whose deadline had come, which the start does not restore, writes
 `scheduling_pause_expired`); a lift at a deadline that failed and is tried again (the daemon's log
-says it once per pause and code). The global
+says it once per pause and code); since 0.12.197 `takeover.running_out` put back for a takeover that
+failed (the fact record of that lift has its row again, unchanged). The global
 pause has no stages and writes none. An iOS handset is the exception to the resume of a pause
 already `released` and of a fenced instance ([device-binding.md](device-binding.md), "An iOS
 handset"): its resume runs no reconnect, its receipt has the cause
@@ -1091,7 +1094,9 @@ themselves, so a pause without a deadline stands until a resume, as before.
   instance pause whose deadline the clock has reached. A blackout that covers the instance holds
   the lift back, as the Runtime's own work is quiet in a blackout; the first tick after it lifts
   the pause. A deadline is no wake: a schedule explanation and the idle plan see a paused instance
-  as before ("Status").
+  as before ("Status"). Since 0.12.197 the hold of a takeover declared realtime, and every other due
+  pause of its device, waits until the Runtime looked at its battle ("A takeover's deadline in a
+  battle").
 - **A pause not yet `released`** (its request's stages still run) is lifted the way a person's
   resume lifts a `stand` pause midway ("Resume"): under the persist gate, the pause still held at
   its revision with the same deadline and the deadline come, its rows recorded first, with no
@@ -1129,13 +1134,15 @@ themselves, so a pause without a deadline stands until a resume, as before.
   again, while every other pause's goes on; the pause holds as before meanwhile. Only a failure of
   the whole (a poisoned lock, a latched condition, a write the ledger gave up on) is returned. The
   claim's run on the worker keeps the same rule, its key released.
-- **Displaced by a person's pause, and only by one** (fix round 1, the coordinator's ruling). A
-  person's pause (`stand`, which never carries a deadline) for an instance a hold with a deadline
+- **Displaced by a person's pause**, and by no tool's but for one pause (fix round 1, the
+  coordinator's ruling; the one since 0.12.197: an agent's new takeover takes the place of the
+  Runtime's own `takeover.running_out`, "A battle that runs out"). A person's pause (`stand`, which
+  never carries a deadline) for an instance a hold with a deadline
   holds is not refused: it takes the hold's place. Under the persist gate the hold is forgotten and
   the person's pause set at the scope's next revision with its own reason and mode and no deadline
   (its rows recorded first), so nothing lifts it by itself; one record `scheduling_pause_displaced`
   (`pause_reason` and `due_at_unix_ms` the hold's, `pause_stage` the stage it had reached) is
-  written under the hold's request's links: that record is where the displacement is said. A
+  written under the hold's request's links: that record is where the displacement is said. Any other
   tool's pause (`quiet_or_lift`, with a deadline or without one) of such an instance is refused,
   nothing changed: `scheduling_pause_held_until_deadline` (`Denied`), a code of its own, so that no
   tool takes it for a pause it may borrow, which would end by itself in the middle of its work (fix
@@ -1224,7 +1231,8 @@ whose other members keep the device busy without a free tick between them waits 
   `scheduling_pause_persist_failed` (`Failed`, `LedgerFailure`) and the gate stays as it was; a
   failed append poisons the Runtime as every runtime-fact append does. A process that dies
   between the record and the gate change restarts on the side the operator asked for. A failed
-  instance pause stage lifts its gate and records the rows without it; if that record fails
+  instance pause stage lifts its gate and records the rows without it (since 0.12.197 with the
+  `takeover.running_out` it had displaced in its place); if that record fails
   the request poisons the Runtime. Since 0.12.72 (#480 PG-1 fix round 1) a hand-back a shutdown
   interrupted while the Runtime's own automatic emulator start alone (since 0.12.73, #480 PG-2b,
   or its ladder alone) was in the way (fix round 2:
@@ -1249,6 +1257,8 @@ whose other members keep the device busy without a free tick between them waits 
   links, and the instance is prepared at the start as an instance that holds no pause; it is
   counted neither restored nor dropped in the start's report. A row whose deadline is still ahead
   is restored with it, and the lease sweep lifts it then, on the claim's path (it is `released`).
+  Since 0.12.197 the holds of a takeover declared realtime are restored past their deadline too, for
+  `scheduling.realtime.run_out_within_ms` after it ("A takeover's deadline in a battle").
 - **Installer-held starts** kept the pauses their install transition carried
   (`host.install_transition.pauses`) and recorded them as `host.scheduling_pause`, until Workflow
   #434 LAB-6S4a (0.12.63) deleted the held start: since then a start invalidates the two
@@ -1279,9 +1289,9 @@ restore writes none of those: its trace is the fact record above and the stdout 
 Since 0.12.196 (`runtime-client` 44; the owner's direction of 12-27 that an application handed back
 while its battle still runs is resumed and marked as being operated; the coordinator's rulings of
 12-27 on it). An agent's realtime takeover handed over by `RealtimeControl` `hand_over`
-([runtime-interface.md](runtime-interface.md)) with its battle on leaves the game running with nobody
-at it. The takeover's hold on every application of the device is then replaced by an instance pause of
-the Runtime's own:
+([runtime-interface.md](runtime-interface.md)), or since 0.12.197 by its deadline ("A takeover's
+deadline in a battle"), with its battle on leaves the game running with nobody at it. The takeover's
+hold on every application of the device is then replaced by an instance pause of the Runtime's own:
 
 - **What it is.** Reason `takeover.running_out`, stage `released`, one deadline for all of them,
   `scheduling.realtime.run_out_within_ms` (20 minutes by default) from the hand-over; no request set it,
@@ -1290,8 +1300,20 @@ the Runtime's own:
   without a pause in between and nothing is dispatched to it. A console shows the reason as it shows
   every reason; the deadline is in the status of a connection not bound to it, as every deadline is.
 - **What it does.** What every instance pause does: no dispatch, no idle action, no ladder, no probe,
-  no placement or recording. A person's resume lifts it, a person's pause takes its place, a tool's is
-  refused (`scheduling_pause_held_until_deadline`), a takeover too.
+  no placement or recording. A person's resume lifts it, a person's pause takes its place, a tool's
+  without a deadline is refused (`scheduling_pause_held_until_deadline`).
+- **An agent takes over again** (since 0.12.197). A tool's hold with a deadline, which is a takeover's,
+  takes the place of this one pause with a deadline, as a person's pause does
+  (`scheduling_pause_displaced`): the looks end, and a declaration writes the battle's row anew for the
+  new takeover. The pauses of the device's other applications stand until the takeover takes them too, or
+  their deadline comes. A takeover whose hold fails (the instance not quiet in its caller's time, say)
+  gives the battle its pause back in the step that lifts that hold, reason, start and deadline as they
+  were, so nothing is dispatched in between. The looks then go on as after a restart: they press
+  nothing and count anew.
+- **The applications beside it.** The pause of an application that only stood beside the battle's ends
+  with the battle's own: when the battle is seen over and at the deadline, and since 0.12.197 also when
+  a person resumes the battle's application or pauses it (one record `realtime_battle_let_go`). A
+  person's pause of such an application is never ended so.
 - **When it ends.** At its deadline, as "Persistence and expiry" says, counted on over a restart; or
   sooner, once the Runtime saw the battle over. It looks at the battle every
   `scheduling.realtime.look_interval_ms` (20 s): one frame and one evaluation of the package its
@@ -1307,7 +1329,7 @@ the Runtime's own:
   is lifted the looks go on.
 - **A row that was not written.** The looks go by the battle's row of `host.realtime_holds`. Where the
   hand-over could not write it (`realtime_hand_over_unwatched`, the answer's `run_out.watched` false)
-  nothing looks at the battle, and the pause ends at its deadline.
+  nothing looks at the battle, and every pause of it ends at its deadline.
 - **A battle found paused** is resumed again by a look, one press on the frame it took, while the
   rounds that pressed, the hand-over's own among them, are fewer than
   `scheduling.realtime.resume_rounds` (3) and the battle was never seen running: once it was, only a
@@ -1316,6 +1338,42 @@ the Runtime's own:
   person pauses it again. What the looks saw is in memory only: after a restart they go on, press
   nothing, and count anew.
 - **A look that fails** is said once per pause and code in the daemon's log and changes nothing else.
+
+## A takeover's deadline in a battle
+
+Since 0.12.197 (the owner's direction of 12-27 that a takeover whose deadline comes with nobody at it is
+treated as one handed over; the coordinator's rulings of 12-28 on it). When the deadline of a hold comes
+whose application's takeover is declared realtime, the claim that would lift it first judges the battle's
+resume, as `hand_over` does. A takeover that is normal ends at its deadline as "Persistence and expiry"
+says, unchanged.
+
+| What the look finds | The takeover's holds on the device |
+|---|---|
+| a paused battle, resumed; or one that runs, which is not pressed | replaced by `takeover.running_out`, as a hand-over replaces them ("A battle that runs out") |
+| no page of the package, a resume that did not take, no frame, or a package that does not load | the same, with `realtime_hand_over_unresumed` on the record and in the daemon's log |
+| a page outside the battle | kept; the second such look one after another, `scheduling.realtime.look_interval_ms` after the first, lifts them as any hold at its deadline |
+
+- **Between the two looks** the holds stand past their deadline, as a hold whose device is in use does:
+  nothing is dispatched, the status shows them as before, and a hand-back, a hand-over or a person's
+  pause meets them as before.
+- **For how long.** A device in use and a blackout keep the looks away, but no longer than
+  `scheduling.realtime.run_out_within_ms` after the deadline, when the pause in the holds' place would
+  be over too. From then on nothing is looked at: each hold is lifted as any hold at its deadline, and
+  one that still waits (for its own blackout) keeps the device's others no longer.
+- **The device's other applications** are not released before the battle is settled, whatever their own
+  deadline, so that no task of theirs takes the game from the front. Of several takeovers declared
+  realtime on one device the one declared last is looked at first, and two looks that show its game
+  outside the battle settle every application held by the same takeover: that game was at the front.
+- **`hand_over` at the same moment.** Whichever replaces the holds first, the other finds them replaced:
+  the request answers the pause in their place, the deadline does nothing. While a look holds the device
+  the request is refused `lease_busy`, the hold still the takeover's: asked again after it, it answers
+  as ever, or `realtime_hold_missing` with `takeover.running_out` where the look replaced the hold.
+- **Under the global pause** the deadline looks and presses all the same, while the looks at a battle
+  that runs out rest there ("A battle that runs out"). The global pause holds back what is dispatched;
+  the deadline's look is the end of a takeover, without which the first task after the global pause
+  would lose the battle. To have everything quiet is what a blackout is for, and this look keeps to it.
+- **After a restart** the looks begin anew. A hold whose deadline came longer ago than
+  `scheduling.realtime.run_out_within_ms` is not restored, as before.
 
 ## Pauses held at a first start
 
