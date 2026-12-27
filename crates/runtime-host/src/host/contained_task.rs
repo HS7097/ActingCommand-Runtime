@@ -18,10 +18,10 @@ use actingcommand_contract::codes::{
 };
 use actingcommand_contract::outcome::{CauseRelation, Code, CodeStr, Location, Outcome, RunOrigin};
 use actingcommand_contract::{
-    CaptureBackendName, CaptureExtent, CaptureGeometryObservation, DesignatedEffectTally,
-    InstanceRunReset, SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS, SchedulingDrainSummary,
-    TaskGeometryConclusion, TaskGeometryFailure, TaskGeometryFrame, TaskGeometryObservation,
-    TaskGeometryPhase, TaskGeometryRecheckTrigger, TaskRunIdentity,
+    CaptureBackendName, CaptureExtent, CaptureGeometryObservation, DIRECT_TASK_RUN_CLAIM_WAIT_MS,
+    DesignatedEffectTally, InstanceRunReset, SCHEDULING_PAUSE_CHECKPOINT_GRACE_MS,
+    SchedulingDrainSummary, TaskGeometryConclusion, TaskGeometryFailure, TaskGeometryFrame,
+    TaskGeometryObservation, TaskGeometryPhase, TaskGeometryRecheckTrigger, TaskRunIdentity,
 };
 use actingcommand_execution_kernel::{
     CaptureGeometrySessionRef, ContainedTaskGuardEvaluation, DesignatedEffectCap,
@@ -106,9 +106,6 @@ fn record_count(records: usize) -> u64 {
     u64::try_from(records).unwrap_or(u64::MAX)
 }
 
-/// Workflow #369 Q-2: the longest a direct task run (CLI, console, MCP `ac_run_pack`) waits in
-/// its instance's queue before it is refused `lease_queue_expired`.
-const DIRECT_TASK_RUN_CLAIM_WAIT_MS: u64 = 60_000;
 /// Workflow #369 Q-2, W-3: the run time a direct task run keeps after its wait; its wait cap is
 /// min(`DIRECT_TASK_RUN_CLAIM_WAIT_MS`, the run's remaining deadline minus this).
 const DIRECT_TASK_RUN_MINIMUM_RUN_MS: u64 = 30_000;
