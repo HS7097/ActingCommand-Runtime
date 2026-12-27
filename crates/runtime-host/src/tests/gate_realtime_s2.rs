@@ -631,13 +631,14 @@ impl Realtime {
     }
 
     /// Since 0.12.197, with [`Setup::settings`]: `alias`'s own blackout from now until `until_unix_ms`, in
-    /// effect at once.
+    /// effect at once. Both times are the manual Runtime clock's, which the host judges blackouts by.
     pub(super) fn set_blackout(&self, alias: &str, until_unix_ms: u64) {
         let id = crate::failure_identity::identifier_text(&self.ids[alias]);
+        let from_unix_ms = self.now();
         let entry = json!({
             "kind": "once",
             "id": "realtime.quiet",
-            "from_unix_ms": self.now(),
+            "from_unix_ms": from_unix_ms,
             "until_unix_ms": until_unix_ms
         });
         let set = self.send(RuntimeOperation::ConfigureSettings {

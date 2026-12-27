@@ -764,6 +764,10 @@ fn deadline_p_a_blackout_keeps_the_second_look_away_and_no_hold_waits_past_the_b
         } else {
             move_to(&held, waited_until);
             await_lifted(&held, C);
+            // C's lift reconnects it on the same claim after its pause is gone. Moved on before that claim
+            // ends, the clock would lapse its lease, and the lift of A, refused by the lapsed lease,
+            // would rest on a clock nobody moves any more.
+            await_idle(&held);
             assert_eq!(deadline_of(&held, A), due, "A waits for its blackout alone");
             move_to(&held, quiet_until);
             await_lifted(&held, A);
