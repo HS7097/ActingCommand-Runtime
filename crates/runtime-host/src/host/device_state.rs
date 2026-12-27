@@ -49,7 +49,16 @@
 //!   sampler that cannot start is fatal, as at the start. Fix round 1 (the coordinator's ruling
 //!   56): it joins right after its registration, before its worker starts and before the
 //!   device-link watch takes it in, so a person's direct run on it meets the start gate from the
-//!   first.
+//!   first. Since 0.12.197 one that joins others on their device comes in with no hold, as every
+//!   handset at a start: the device is read once for all of them from the next sample on, and each of
+//!   its runs passes its own start gate.
+//! - **A handset removed while the Runtime runs** (since 0.12.197; [`forget_handset`]). It leaves the
+//!   machine as soon as its removal's door closed, so no sample reads for it any more; the device's
+//!   other members are sampled as before. A sample that had it in hand looks once more before it writes
+//!   its facts and records, and writes none of it then; a step that fails for want of its instance is
+//!   observed (`device_state_observed` with that failure's code) and is no failure, while any other
+//!   failure goes its usual way. The sampler goes on without a handset, where a start without one has
+//!   none: it reads nothing, and the next handset added finds it running.
 //! - **By convention** (Workflow #515 ACIPB-WIRE, the owner's ruling: a phone that runs ACIPB is
 //!   unlocked and on its home screen at all times): a handset whose touch backend in effect is
 //!   `acipb` has its power and its keyguard taken as satisfied. Neither the start gate, the check
@@ -312,6 +321,12 @@ impl HoldMachine {
     ) {
         self.handsets
             .insert(instance_id, Handset::new(alias, now_ms, config));
+    }
+
+    /// The handset `instance_id`, removed while the Runtime runs, leaves the machine with its holds;
+    /// nothing for any other instance.
+    pub(super) fn forget(&mut self, instance_id: InstanceId) {
+        self.handsets.remove(&instance_id);
     }
 
     /// Workflow #513 B1-H1, tests only: the aliases of the handsets the machine has.
@@ -687,6 +702,18 @@ pub(super) fn add_handset(
     if states.sampler.is_none() {
         states.sampler = Some(spawn_sampler(shared)?);
     }
+    Ok(())
+}
+
+/// Module documentation ("A handset removed while the Runtime runs"): the handset `instance_id` leaves
+/// the machine; nothing for any other instance. It takes the machine's lock alone.
+pub(super) fn forget_handset(
+    shared: &HostShared,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<()> {
+    lock(&shared.device_states, DeviceStateLocation::Apply)?
+        .machine
+        .forget(instance_id);
     Ok(())
 }
 
@@ -1116,7 +1143,10 @@ impl HostShared {
     }
 
     /// A failure of a handset's step that leaves the Runtime running is recorded under the
-    /// handset's links (`instance_id`); a fatal one is returned.
+    /// handset's links (`instance_id`); a fatal one is returned. A handset removed while its step ran
+    /// left the machine before its registration went, so a step that fails for want of that
+    /// registration (`for_want_of_instance`) finds it gone here: observed, and no failure, where it
+    /// would otherwise stop the Runtime. Any other failure of such a step goes its usual way.
     fn contain_handset_failure(
         &self,
         instance_id: InstanceId,
@@ -1124,6 +1154,12 @@ impl HostShared {
     ) -> RuntimeHostResult<()> {
         match result {
             Ok(()) => Ok(()),
+            Err(error)
+                if super::device_membership::for_want_of_instance(&error)
+                    && !self.device_state_watches(instance_id)? =>
+            {
+                self.record_device_state_observed(instance_id, error.outcome())
+            }
             Err(error) if error.is_fatal() => Err(error),
             Err(error) => self.append_lifecycle_failure(
                 RuntimeLifecycleFailureStage::OperationCleanup,
@@ -1279,7 +1315,13 @@ impl HostShared {
                 })
                 .collect::<Vec<_>>()
         };
+        #[cfg(test)]
+        self.run_membership_hook_for_test(super::device_membership::MembershipPoint::SampleTaken)?;
         for (member, alias, (changes, newly_unreadable)) in taken {
+            // Removed since the sample was taken for it: nothing of it is written any more.
+            if !self.device_state_watches(member)? {
+                continue;
+            }
             self.contain_handset_failure(
                 member,
                 self.apply_sample(

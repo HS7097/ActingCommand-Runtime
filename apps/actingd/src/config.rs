@@ -53,7 +53,7 @@ mod device_group;
 pub(crate) use device_group::DeviceGroups;
 // Workflow #384 D2-S2.
 pub(super) mod recognition_package;
-pub(crate) use device_binding::DeviceRefusal;
+pub(crate) use device_binding::{DeviceRefusal, SupposedBindings};
 // Test-only: Workflow #513 B1-H1, the private binding rows of the gate of the daemon's reader.
 #[cfg(test)]
 pub(crate) use device_binding::write_private_file_for_test;
@@ -449,6 +449,10 @@ pub(super) struct ActingdConfigFile {
     /// in place of the state root's private file; a start never sets it.
     #[serde(skip)]
     device_bindings_override: Option<PathBuf>,
+    /// Workflow #513 (`instance_change.rs`): what the dry run of a change of a handset supposes of the
+    /// private binding file; a start, check-config and an apply suppose nothing.
+    #[serde(skip)]
+    supposed_bindings: SupposedBindings,
     /// Workflow #513 B1-1a: the file `load_for` read, after the installation's selection.
     #[serde(skip)]
     config_path: PathBuf,
@@ -1906,6 +1910,13 @@ impl ActingdConfigFile {
         self
     }
 
+    /// Workflow #513 (`instance_change.rs`): the dry run of a change of a handset: the private binding
+    /// file read as `supposed` says, as the change's own swap of that file will leave it.
+    pub(super) fn supposing(mut self, supposed: SupposedBindings) -> Self {
+        self.supposed_bindings = supposed;
+        self
+    }
+
     /// Workflow #513 B1-1a: the file `load_for` read (empty for a file it did not read).
     pub(super) fn config_path(&self) -> &Path {
         &self.config_path
@@ -2152,6 +2163,7 @@ impl ActingdConfigFile {
                     &self.state_root,
                     self.device_bindings_override.as_deref(),
                     &handsets,
+                    &self.supposed_bindings,
                 )
                 .map_err(|refused| refused.code())?;
                 for instance in &mut instances {
@@ -2610,7 +2622,8 @@ impl ActingdConfigFile {
             return None;
         }
         let file = self.device_bindings_override.as_deref();
-        match device_binding::bind_handsets(&self.state_root, file, &handsets) {
+        let supposed = &self.supposed_bindings;
+        match device_binding::bind_handsets(&self.state_root, file, &handsets, supposed) {
             Err(refused) => Some(DeviceRefusal::BindingFile(refused)),
             // Workflow #479 F-2 fix round 1: a row of another device system than its handset's,
             // which a start ignores (that handset unbound, with a warning), is the refusal

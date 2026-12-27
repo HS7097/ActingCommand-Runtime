@@ -4,7 +4,8 @@
 //! the apply of an `ApplyInstanceChange` (`dry_run` false) of the one change this slice applies,
 //! an emulator or fixture instance added to the configuration file, taken into the running
 //! Runtime without a restart, without a global pause and without touching another instance.
-//! Workflow #513 B1-H1 (the coordinator's rulings of 12-05): or a bound Android handset added.
+//! Workflow #513 B1-H1 (the coordinator's rulings of 12-05): or a bound Android handset added; since
+//! 0.12.197 a bound iOS one too, and a handset added to the handsets already on its device.
 //!
 //! - **The command.** An apply is a general instruction recorded as its class records one: the
 //!   client's command record and `command.received` first; a refusal is `command.rejected`
@@ -18,10 +19,11 @@
 //!   removed, which goes on as `instance_remove.rs` says once the file is read; Workflow #513 B1-4: or
 //!   one instance's entry changed in the members `instance_edit.rs` takes, as it says; Workflow #501
 //!   E1: or the external runners alone, as `runner_change.rs` says; `unsupported_change`
-//!   otherwise: another change, no change, an iOS handset added, an Android handset added that the
+//!   otherwise: another change, no change, a handset added that the
 //!   private binding file binds no device to; Workflow #513 B1-H1) whose entry the first-start rule
 //!   holds (`start_paused` true, its id not in `host.start_pause_applied`, no pause of its alias;
-//!   `unsupported_change` naming the member otherwise), alone on its device
+//!   `unsupported_change` naming the member otherwise), alone on its device or (since 0.12.197) a
+//!   handset on the device of registered handsets whose key it does not move
 //!   (`other_instances_affected`), within the monitor registry's bound (`candidate_invalid`).
 //!   Then, for an entry bound by discovery, one run of the backend table's own discovery and the
 //!   start's resolution of a deferred entry (`discovery_failed`, the discovery's or the start's
@@ -41,6 +43,13 @@
 //!   cause. What only the fact store answers at its write (the instance's scope past its bound, a
 //!   record of another snapshot active) is not checked before: a start of the file meets it at
 //!   the same write.
+//! - **A handset that joins others on their device** (since 0.12.197; `device_membership.rs`): the
+//!   apply takes the device's admission guard first, without waiting, and keeps it until the instance is
+//!   in; its last refusal is a device that is not free (`instance_not_quiet`, `aliases` the member that
+//!   has it), and then the session a member alone until now kept is closed, the one step that reaches
+//!   the device. The scheduler learns its device before the instance is registered, so its first claim
+//!   already waits in the device's queue; the device's worker goes on as it is. From its registration on
+//!   the members take turns by the rules of a group (`device_group.rs`).
 //! - **The records**, the pause first, then memory, then completion: the instance's first-start
 //!   pause `instance.added` at stage `released` (its `host.scheduling_pause` record, then its row
 //!   of `host.start_pause_applied`), its `runtime.instance_bound`, the configuration facts of the
@@ -98,8 +107,8 @@ use super::instance_change::{CheckedCandidate, instance_change, is_sha256};
 use super::runtime_config::AppliedConfigFacts;
 use super::*;
 use crate::codes::InstanceChangeProblem;
-use actingcommand_contract::InstanceChangeKind;
 use actingcommand_contract::codes::SanitizationCode;
+use actingcommand_contract::{DeviceSystem, InstanceChangeKind};
 use actingcommand_runtime_config::RestoreNote;
 
 /// Workflow #513 B1-1b, tests only: the steps of an apply after its first record, after each of
@@ -148,6 +157,8 @@ struct AddPlan {
     host: RuntimeHostConfig,
     alias: String,
     instance_id: InstanceId,
+    /// Its device key: its own id, or (since 0.12.197) that of the handsets whose device it joins.
+    device: InstanceId,
     staged: crate::StagedInstance,
     registered: RegisteredInstance,
     record: instance_table::InstanceRecord,
@@ -157,9 +168,9 @@ struct AddPlan {
     seed: Option<InstanceSnapshot>,
     /// The instance's game, when no instance the Runtime runs plays it.
     new_game: Option<String>,
-    /// Workflow #513 B1-H1: whether the instance is a bound Android handset, which joins the
+    /// Workflow #513 B1-H1: the device system of a bound handset; an Android one joins the
     /// device-link watch's machine and the device-state machine.
-    handset: bool,
+    handset: Option<DeviceSystem>,
 }
 
 fn refusal(problem: InstanceChangeProblem) -> InstanceChangeRefusal {
@@ -221,6 +232,26 @@ impl HostShared {
             Ok(plan) => plan,
             Err(refused) => return Err(self.refuse_instance_change(links, refused)),
         };
+        // Since 0.12.197 (module documentation): the admission guard of the device a handset joins,
+        // never waited for; none for an instance alone on its device. Let go, it pumps the device's
+        // queue: what an application there asked meanwhile waits no tick.
+        let device_guard = if plan.device == plan.instance_id {
+            None
+        } else {
+            Some(self.instance_guard(plan.device)?)
+        };
+        let admission = match &device_guard {
+            None => None,
+            Some(guard) => {
+                let Some(admission) = self.try_lock_admission(guard, plan.device)? else {
+                    let members = self.members_on_device(plan.device)?;
+                    let refused = super::instance_remove::not_quiet(&plan.alias)
+                        .with_aliases(members.into_iter().map(|(_, alias)| alias));
+                    return Err(self.refuse_instance_change(links, refused));
+                };
+                Some(admission)
+            }
+        };
         // Held to the end: no instruction commits between the checks and the configuration in
         // effect over the file.
         let config_gate = lock(
@@ -247,10 +278,19 @@ impl HostShared {
             drop(config_gate);
             return Err(self.refuse_instance_change(links, refused));
         }
+        // The last refusal, and the one step that may reach a device.
+        if let Some(admission) = admission.as_ref()
+            && let Some(refused) = self.free_device_to_join(&plan, &links, admission)?
+        {
+            drop(config_gate);
+            return Err(self.refuse_instance_change(links, refused));
+        }
         // From here on every failure is the Runtime's own.
         self.record_added_instance(&plan, facts, &checked.notes)?;
         let change = instance_change(plan.candidate.clone(), false);
-        let handset = plan.handset.then(|| (plan.instance_id, plan.alias.clone()));
+        let handset = plan
+            .handset
+            .map(|system| (plan.instance_id, plan.alias.clone(), system));
         self.admit_added_instance(plan, checked)?;
         let adopted = self
             .instance_reassembler
@@ -266,10 +306,16 @@ impl HostShared {
             ));
         }
         drop(config_gate);
+        drop(admission);
         // Workflow #513 B1-H1: outside the configuration's gate and the policy's lock, as the
         // watch's reader takes the gates of the availability and of the facts.
-        if let Some((instance_id, alias)) = handset {
-            self.join_added_handset(instance_id, &alias)?;
+        match handset {
+            Some((instance_id, alias, DeviceSystem::Android)) => {
+                self.join_added_handset(instance_id, &alias)?;
+            }
+            // The two facts a start records of an iOS handset, which no watch sees.
+            Some((_, _, DeviceSystem::Ios)) => super::device_link::record_ios_handsets(self)?,
+            None => {}
         }
         #[cfg(test)]
         self.stop_apply_after_for_test(ApplyStep::Joined)?;
@@ -492,15 +538,36 @@ impl HostShared {
                     .caused_by(Outcome::new(cause))));
             }
         }
-        // Alone on its device: a device key of another instance's id would join that device.
-        if host
+        // Alone on its device, or (since 0.12.197) on the device of registered instances under the key
+        // they have; that it and they are handsets is judged below, once it is resolved. A new id that
+        // would key the device of others is an id to add it again under another one.
+        let device = host
             .device_keys
             .get(&instance_id)
-            .is_some_and(|device| *device != instance_id)
-        {
-            return Ok(Err(
-                refusal(InstanceChangeProblem::OtherInstancesAffected).with_alias(&alias)
-            ));
+            .copied()
+            .unwrap_or(instance_id);
+        let rekeyed = {
+            let registered = lock(
+                &self.registered_instances,
+                HostLocation::ApplyInstanceChange,
+            )?;
+            host.device_keys
+                .iter()
+                .filter(|(member, key)| **key == instance_id && **member != instance_id)
+                .filter_map(|(member, _)| registered.get(member))
+                .map(|instance| instance.instance_alias.clone())
+                .collect::<Vec<_>>()
+        };
+        if !rekeyed.is_empty() {
+            return Ok(Err(refusal(InstanceChangeProblem::OtherInstancesAffected)
+                .with_alias(&alias)
+                .with_keys([format!("instances[{alias}].instance_id")])
+                .with_aliases(rekeyed)));
+        }
+        let not_joined =
+            || refusal(InstanceChangeProblem::OtherInstancesAffected).with_alias(&alias);
+        if device != instance_id && !self.keys_a_handsets_device(device)? {
+            return Ok(Err(not_joined()));
         }
         if !lock(self.monitor_registry()?, HostLocation::ApplyInstanceChange)?
             .has_room_for_alias(&alias)
@@ -550,15 +617,18 @@ impl HostShared {
         let registered =
             registered_instance_of(alias.clone(), staged.resolved(), discovered_at_unix_ms);
         // Workflow #513 B1-H1 (the coordinator's ruling 40): of the handsets only one the private
-        // binding file binds to an Android device is added; an iOS handset, and an Android
-        // handset bound to none, take the restart (`unsupported_change`).
+        // binding file binds to a device is added; one bound to none takes the restart
+        // (`unsupported_change`).
         let handset = registered
             .bound_adb_endpoint()
             .and_then(ResolvedAdbEndpoint::handset);
-        if handset.is_some_and(|handset| handset.binding().is_none()) {
+        if handset.is_some_and(|handset| !handset.is_bound()) {
             return Ok(Err(unsupported().with_alias(&alias)));
         }
-        let handset = handset.is_some();
+        let handset = handset.map(actingcommand_execution_kernel::HandsetEndpoint::system);
+        if device != instance_id && handset.is_none() {
+            return Ok(Err(not_joined()));
+        }
         let record = match added_instance_record(&host, &registered) {
             Ok(record) => record,
             Err(error) => {
@@ -595,6 +665,7 @@ impl HostShared {
             host,
             alias,
             instance_id,
+            device,
             staged,
             registered,
             record,
@@ -604,6 +675,44 @@ impl HostShared {
             new_game,
             handset,
         }))
+    }
+
+    /// Whether `device` is the id of a registered handset that keys its own device: the smallest of the
+    /// handsets on it, or one alone.
+    fn keys_a_handsets_device(&self, device: InstanceId) -> RuntimeHostResult<bool> {
+        let handset = lock(
+            &self.registered_instances,
+            HostLocation::ApplyInstanceChange,
+        )?
+        .get(&device)
+        .is_some_and(|instance| instance.handset_system().is_some());
+        Ok(handset && self.device_key(device) == device)
+    }
+
+    /// Module documentation ("A handset that joins others on their device"): the last refusal of
+    /// `plan`, whose device's admission guard the caller holds (`admission`): the device is not free
+    /// (`HostShared::device_in_use`), it is held for a member's close not confirmed yet
+    /// (`HostShared::unconfirmed_close_on_device`), or a session kept there cannot be closed. The device
+    /// is judged
+    /// once more after the closes, whose leases ended there. `None`: the device is free, and stays so
+    /// while the guard is held.
+    fn free_device_to_join(
+        &self,
+        plan: &AddPlan,
+        links: &EventLinksDraft,
+        admission: &MutexGuard<'_, ()>,
+    ) -> Result<Option<InstanceChangeRefusal>, RequestFailure> {
+        let members = self.members_on_device(plan.device)?;
+        if let Some(refused) = self.device_in_use(&plan.alias, &members, admission)? {
+            return Ok(Some(refused));
+        }
+        if let Some(refused) = self.unconfirmed_close_on_device(&plan.alias, &members)? {
+            return Ok(Some(refused));
+        }
+        if let Some(refused) = self.close_kept_sessions(&plan.alias, &members, links, admission)? {
+            return Ok(Some(refused));
+        }
+        self.device_in_use(&plan.alias, &members, admission)
     }
 
     /// The records of an apply (module documentation), in the start's order; every failure is
@@ -662,6 +771,7 @@ impl HostShared {
             host,
             alias,
             instance_id,
+            device,
             staged,
             registered,
             record,
@@ -686,8 +796,18 @@ impl HostShared {
             })?;
         // Workflow #513 B1-3a (the coordinator's ruling 77): an id a removal retired opens its
         // device again, as a start of the file holds no such mark; the scheduler's lock alone,
-        // before the instance is registered.
-        lock(&self.scheduler, HostLocation::ApplyInstanceChange)?.reopen_device(instance_id);
+        // before the instance is registered. Since 0.12.197: and a handset that joins others is keyed
+        // to their device there.
+        {
+            let mut scheduler = lock(&self.scheduler, HostLocation::ApplyInstanceChange)?;
+            scheduler.reopen_device(instance_id);
+            scheduler
+                .join_device(instance_id, device)
+                .map_err(|error| {
+                    RuntimeHostError::scheduler(HostLocation::ApplyInstanceChange, &error)
+                        .into_fatal()
+                })?;
+        }
         {
             // The coordinator's ruling: an evaluation sees all of the instance or none of it.
             let mut policy = lock(self.policy()?, HostLocation::ApplyInstanceChange)?;
@@ -718,7 +838,7 @@ impl HostShared {
         // machine's are taken, one after the other (the first handset starts the sampler, whose
         // first sample is one interval later); nothing reaches the device. The device-link watch
         // takes it in once the configuration's gate is let go.
-        if handset {
+        if handset == Some(DeviceSystem::Android) {
             super::device_state::add_handset(&shared, instance_id, &alias)?;
         }
         self.load_person_wait_of(instance_id, &alias)?;

@@ -184,6 +184,11 @@ mod display_calibration;
 // Workflow #437 MAPP-1b: the host's half of a device group: its members, its holder, the waits
 // of its members and the refusals of device-level actions.
 mod device_group;
+// Workflow #513: the applications of one phone changed while the Runtime runs, when the device is free
+// for it and what the members keep.
+mod device_membership;
+#[cfg(test)]
+pub(crate) use device_membership::MembershipPoint;
 // Workflow #398 RD-2: the wired device link of the handsets, its wait and restore.
 mod device_link;
 // Workflow #398 RD-5b: the device state of the handsets, its holds and the start gate.
@@ -2626,6 +2631,8 @@ impl RuntimeHost {
             observation_guard_hook_for_test: Mutex::new(None),
             #[cfg(test)]
             pause_persist_hook_for_test: Mutex::new(None),
+            #[cfg(test)]
+            membership_hooks_for_test: Mutex::new(BTreeMap::new()),
             emulator_autostart_turn: Mutex::new(emulator_autostart::AutostartTurn::default()),
             emulator_autostart_reports: EmulatorAutostartReports::default(),
             emulator_host_placement: Mutex::new(emulator_host::PlacementAttempts::default()),
@@ -8613,6 +8620,9 @@ struct HostShared {
     observation_guard_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pause_persist_hook_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // Workflow #513, test only: the hook each point a removal meets another thread at runs once.
+    #[cfg(test)]
+    membership_hooks_for_test: Mutex<device_membership::MembershipHooks>,
     // Workflow #369 S6c: the start turn of the configured emulator starts' claims, and their
     // report lines.
     emulator_autostart_turn: Mutex<emulator_autostart::AutostartTurn>,

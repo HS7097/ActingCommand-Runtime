@@ -202,6 +202,8 @@ impl HostShared {
     /// Workflow #437 MAPP-1b (`contracts/device-group.md`, "Device-level actions", row 7): a member
     /// of a device group of several keeps no session across lease ends, whatever its backends:
     /// each member opens its own on its turn, so two members' sessions are never open together.
+    /// The registered set is held while each of them is resolved, as `resolve_instance` holds it: an
+    /// instance removed between the two would be one no backend knows, which is fatal here.
     pub(super) fn keeps_device_session(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
         if self.in_group_of_several(instance_id) {
             return Ok(false);
@@ -209,16 +211,17 @@ impl HostShared {
         let registered = lock(
             &self.registered_instances,
             HostLocation::ReadDeviceSessionGate,
-        )?
-        .values()
-        .map(|instance| (instance.instance_id, instance.instance_alias.clone()))
-        .collect::<Vec<_>>();
+        )?;
         let mut nemu_instances = 0usize;
         let mut uses_nemu = false;
-        for (registered_id, instance_alias) in registered {
+        for (registered_id, instance) in registered.iter() {
+            #[cfg(test)]
+            self.run_membership_hook_for_test(
+                super::device_membership::MembershipPoint::SessionKeptAsked,
+            )?;
             let resolved = self
                 .execution()?
-                .resolve(&instance_alias)
+                .resolve(&instance.instance_alias)
                 .map_err(|error| {
                     RuntimeHostError::execution(HostLocation::ResolveDeviceSessionGate, &error)
                 })?;
@@ -229,7 +232,7 @@ impl HostShared {
             });
             if nemu {
                 nemu_instances = nemu_instances.saturating_add(1);
-                uses_nemu |= registered_id == instance_id;
+                uses_nemu |= *registered_id == instance_id;
             }
         }
         Ok(!(uses_nemu && nemu_instances >= 2))

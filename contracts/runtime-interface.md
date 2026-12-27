@@ -1142,13 +1142,15 @@ never a path), whose sha256 must be `config_sha256` (a hash not of the form `sha
 lowercase hexadecimal digits is refused `config_changed` before anything is read); it records
 nothing and changes nothing. It is the exception to its class, whose requests G14 records with their
 refusals: a dry run and its refusals write no record, while a connection bound to `ui` is refused at
-the door and that refusal is recorded as G14 records every refusal there. A changed `instance_id`, a
-private binding row that differs, an iOS handset added and a handset removed are refused
+the door and that refusal is recorded as G14 records every refusal there. A changed `instance_id` and
+a private binding row that differs are refused
 `unsupported_change`; an Android handset added is not (Workflow #513 B1-H1, since 0.12.134; the
-coordinator's rulings of 12-05), and which members of a handset's entry may change "A change of an
+coordinator's rulings of 12-05), nor since 0.12.197 an iOS one, nor a bound handset removed ("The
+applications of one phone" below), and which members of a handset's entry may change "A change of an
 entry" below says (since 0.12.196; none before). The rows are
 compared by alias outside the one instance's: every other alias's row as in use (a file not read,
-without a handset, binds nothing), that instance's row the same or one more on the file's side;
+without a handset, binds nothing); the row of an instance added or removed is not compared (since
+0.12.197: nothing that runs is bound by it), that of one changed is the same;
 rows that differ are named by alias (`aliases`). A completed apply's rows and handsets are those in
 use from then on. A
 dry run reads the private binding file as it stands and takes no binding of its own, so it passes
@@ -1159,11 +1161,12 @@ start; until then every dry run answers `unsupported_change`, and the next `inst
 restart. Workflow #437 AG-1 (since 0.12.135; the coordinator's rulings of 12-05): an instance added
 whose entry names a `device_group` another entry of the file names too is `unsupported_change`
 (`alias` the added instance, `keys` its entry's `instances[<alias>].device_group`, `aliases` the
-group's other members), whatever kind the entries are, judged by the entries alone after the
-file's hash and before its assembly, so a dry run, which does not bind the new member yet, and an
-apply answer alike; the restart path's check-config judges the file. An instance counts as added
-when the configuration in use has no entry of its alias, whatever else the file changes, so a file
-that is no one instance's change answers so too. The first member of a group, alone in it, is
+group's other members), judged by the entries alone after the
+file's hash and before its assembly; the restart path's check-config judges the file. Since 0.12.197
+a handset whose group's other members are handsets of its own device system is not refused so: it
+joins them ("The applications of one phone" below). An instance counts as added
+when the configuration in use has no entry of its alias, whatever else the file changes. The first
+member of a group, alone in it, is
 added as any instance. One `ApplyInstanceChange` runs at a time.
 
 **The apply and the dry run** (Workflow #513 B1-1b, since 0.12.132; the coordinator's shape;
@@ -1171,12 +1174,14 @@ Runtime 0.12.131 serves the dry run alone and refuses every apply `unsupported_c
 (`dry_run` `false`) names no `part` (`candidate_name_invalid`): the Runtime reads its configuration
 file itself, where its start read it, with the same reader, its sha256 `config_sha256`, and judges
 it with the dry run's steps and checks. It applies one change: one emulator or fixture instance
-(Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds)
+(Workflow #513 B1-H1, since 0.12.134: or one Android handset the private binding file binds; since
+0.12.197 one iOS handset too)
 added whose entry declares `start_paused` (the first-start rule holds it: its id is not in
-`host.start_pause_applied` and no pause holds its alias), alone on its device, or (Workflow #513
+`host.start_pause_applied` and no pause holds its alias), alone on its device or, a handset, on its
+phone beside others, or (Workflow #513
 B1-3a, since 0.12.137) one removed, as "A removal" below says, or (Workflow #513 B1-4, since
 0.12.192) one whose entry changed, as "A change of an entry" below says; anything else (no change,
-an iOS handset added, an Android handset added that the file binds to no device) is
+a handset added that the file binds to no device) is
 `unsupported_change`. A Runtime started
 from an installation's selection (its configuration a generation's file, the selection pinning its
 hash) refuses a dry run and an apply alike, `unsupported_change` with `generation` naming that
@@ -1239,9 +1244,11 @@ no revision changes, no record kind or claim kind is new). An apply whose file d
 configuration in use by one instance's entry and row removed (anywhere in their lists) takes that
 instance out of the running Runtime, without a restart and without touching another instance; the
 standard is a start of the file, which holds nothing of it. Only an emulator or fixture instance in
-no device group is removed so: a handset's removal, the removal of a group's member (its entry names
+no device group and (since 0.12.197; "The applications of one phone" below) a bound handset is
+removed so: the removal of any other group's member (its entry names
 a `device_group`; `keys` that member, `aliases` the group's other members, judged by the entries
-before the file's assembly), and an instance the Runtime does not hold under that alias are
+before the file's assembly), of a handset bound to no device, and of an instance the Runtime does not
+hold under that alias are
 `unsupported_change` naming it, in a dry run and an apply alike, so they take the restart path. A
 dry run answers the removal as any change; it never judges quiet. Every refusal comes before
 anything is written or closed: the dry run's checks (the removed instance's instruction values are
@@ -1307,6 +1314,41 @@ again, so their suspensions stay; the instance leaves what each suspension was c
 store, the ledger's history and the decision memory are not touched, as a restart does not touch
 them; the emulator is not stopped. A later instance on the same emulator is a new instance: nothing
 of the removed one, a fence included, comes with it.
+
+**The applications of one phone** (Workflow #513, since 0.12.197; no revision changes, no record kind
+is new). A handset is added beside the applications already on its phone, in their `device_group`, and
+a bound handset is removed, whether it is alone on its phone or not, each as "The apply and the dry
+run" and "A removal" say and with this besides. No other application is paused, stopped or waited for,
+but one alone on its phone may be fenced when another is to join it ("What it does to the others").
+
+- **The device key stays.** A group is keyed by its smallest instance id, and a change moves no other
+  member's key. A new id smaller than the others' is `other_instances_affected` (`keys`
+  `instances[<alias>].instance_id`, `aliases` the others): nothing is changed and no restart is called
+  for, the instance is to be added again under a new id, which is larger. The removal of the member
+  whose id keys the others is `unsupported_change` (`keys` its `device_group`, `aliases` the others)
+  and takes the restart path; alone on its phone it is removed as any other.
+- **Nobody has the phone.** Both changes are made only while no application of the phone runs, holds
+  or is lent its device, and none is under a realtime takeover or runs its battle out after one
+  (`hold_reason`, with that hold's deadline `due_at_unix_ms`): else `instance_not_quiet`, `aliases` the
+  application that has it (every other one of the phone when it cannot be told; none when it is the
+  instance's own). A realtime takeover is handed back or declared normal by whoever holds it. Under
+  `takeover.running_out` nobody holds one any more: the battle is let run out (the Runtime lifts the
+  hold once it sees it over), its deadline is waited for, or a person resumes that application. A normal
+  takeover of another application that does nothing at that moment stands in no change's way and stays.
+  Nor is the phone held for a close not confirmed yet, of an application a handset joins or of the one
+  removed while others stay (`instance_resources_fenced` the cause). The instance removed is itself
+  paused at `released`, as for any removal. A dry run judges none of this.
+- **The private binding file.** A dry run reads it as it stands and supposes what the change's own swap
+  will leave there: a handset joining its phone bound to that phone, a removed one's row gone. An apply
+  supposes nothing: a joining handset without its row, and a removed one's row left beside others of its
+  phone, are what a start refuses (`candidate_invalid`); the row of one alone on its phone may stay.
+- **What it does to the others.** An application alone on its phone keeps its session past its runs, one
+  of several does not: before another joins, that session is closed, the one step of a join that
+  reaches the device. A close that leaves its resources unconfirmed refuses the join
+  (`instance_not_quiet`, `aliases` that application, the close's failure the cause) and fences that
+  application, as any such close does, until a self-check of it passes: the one thing a refused join may
+  change. The device-link watch is relisted for a handset added, as before; a removal stops or starts no
+  watch while a handset is left, and no other link moves; the last one removed ends it.
 
 **A change of an entry** (Workflow #513 B1-4, since 0.12.192; no revision changes, no record kind
 is new). An apply whose file differs from the configuration in use by members of one instance's

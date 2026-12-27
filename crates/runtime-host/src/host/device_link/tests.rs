@@ -457,3 +457,60 @@ fn ag1_one_offline_episode_of_a_device_sends_one_reconnect_whatever_its_members(
         "one reconnect for the device's episode: {one:?} {other:?}"
     );
 }
+
+// Workflow #513 (handsets removed and added while the Runtime runs): A and B, two applications of one
+// phone, at `device`; B removed. A list of the running watch, which still names B, moves A alone, with
+// the phone's one reconnect. B's alias added again under a new id: until a watch that lists it runs, the
+// running one's list, which names the alias by the phone it had, is not read for it; then it waits as
+// its own handset, the episode's reconnect sent already. The last handset gone and the watch closed, the
+// next one added opens a watch.
+#[test]
+fn hot5_l1_a_removed_handset_is_read_no_more_and_its_alias_waits_for_a_watch_that_lists_it() {
+    let config = config(3_000, OfflineAction::KickOnce);
+    let (a, b) = (instance(), instance());
+    let mut machine = LinkMachine::new([(a, ALIAS_A.to_owned()), (b, ALIAS_B.to_owned())])
+        .with_devices(BTreeMap::from([(a, a), (b, a)]));
+    machine.watch_opened();
+    let both = |state| links(&[(ALIAS_A, state), (ALIAS_B, state)]);
+    machine.on_links(
+        0,
+        &config,
+        &both(DeviceLinkState::Device),
+        &BTreeSet::from([a, b]),
+    );
+    machine.forget(b);
+    assert_eq!(machine.alias(b), None);
+    let offline = DeviceLinkState::Offline;
+    let moved = machine.on_links(1, &config, &both(offline), &BTreeSet::new());
+    assert_eq!(
+        moved.links,
+        [
+            LinkAction::Waiting {
+                instance_id: a,
+                state: offline
+            },
+            LinkAction::Reconnect { instance_id: a }
+        ]
+    );
+
+    let again = instance();
+    machine.on_device(again, a);
+    assert_eq!(machine.add(again, ALIAS_B.to_owned()), Joined::Relist);
+    let stale = machine.on_links(2, &config, &both(offline), &BTreeSet::new());
+    assert!(stale.links.is_empty(), "{stale:?}");
+    machine.watch_opened();
+    let listed = machine.on_links(3, &config, &both(offline), &BTreeSet::new());
+    assert_eq!(
+        listed.links,
+        [LinkAction::Waiting {
+            instance_id: again,
+            state: offline
+        }]
+    );
+
+    machine.forget(a);
+    machine.forget(again);
+    assert!(!machine.watches_handsets());
+    machine.watch_closed();
+    assert_eq!(machine.add(b, ALIAS_B.to_owned()), Joined::Open);
+}

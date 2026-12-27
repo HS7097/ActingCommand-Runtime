@@ -1382,15 +1382,19 @@ restore` ([lab-operations.json](lab-operations.json)).
     `instance add` again names the command and the alias alone: the journal keeps no device key.
     **In a device group** (Workflow #437 AG-2, since 0.12.135; the coordinator's rulings of
     12-05): `--device-group` changes nothing above. The first member of a group, alone in it, is
-    added without a restart; the Runtime refuses the dry run of a member added to a group that has
+    added without a restart, and since Runtime 0.12.197 so is a later one, while nobody has the phone
+    (`instance_not_quiet` naming the application that has it, else) and under an id larger than the
+    others' ([runtime-interface.md](runtime-interface.md), "The applications of one phone"). A Runtime
+    before that refuses the dry run of a member added to a group that has
     one `unsupported_change` (by the groups the candidate declares, before its assembly,
     [runtime-interface.md](runtime-interface.md), "Changing one instance while the Runtime runs";
     an apply so refused takes the same way), and the restart path follows with the same pair of
-    parts, the configuration swapped before the binding file. So each phone's first application
-    is added without a restart and every later one restarts the Runtime once; while no Runtime
+    parts, the configuration swapped before the binding file: there each phone's first application
+    is added without a restart and every later one restarts the Runtime once. While no Runtime
     runs, every member is committed by the swaps alone, both files written, as any handset. A
     stop between the restart path's two swaps leaves the new member unbound beside the members
-    the file binds, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
+    the file binds, and one between the two swaps of the path without a restart a row of no handset
+    on a phone others have, so no start succeeds until `op resume` or `undo`, as for a group on an iOS
     device ([device-binding.md](device-binding.md), "The private binding file"). A live build
     whose check-config refuses a group of several Android handsets (before 0.12.135) has the
     command end `config_refused_by_target` with nothing written and no dry run: deploy the build

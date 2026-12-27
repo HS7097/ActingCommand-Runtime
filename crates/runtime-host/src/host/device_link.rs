@@ -52,6 +52,20 @@
 //!   restarting: its restart lists the handset. The watch failed: the handset is `unwatched` with
 //!   the others, until a person's self-check. A running watch whose stop cannot be confirmed, and a
 //!   reader that cannot start, are fatal, as at a tick. One gate orders every opening of a watch.
+//!   Since 0.12.197 a handset that joins others on their device is keyed to it, so an `offline` episode
+//!   whose reconnect another member sent sends none for it.
+//! - **A handset removed while the Runtime runs** (since 0.12.197; [`forget_handset`]). It leaves the
+//!   machine as soon as its removal's door closed: from then on nothing the watch reports of it is
+//!   read, no restore of it is asked, and of a step already under way for it a failure for want of its
+//!   instance is observed (`device_link_observed` with that failure's code) and is no failure, while any
+//!   other failure goes its usual way. The watch is one process that reads the adb server's whole
+//!   device list, and the machine is the list of whose states are read from it, so the running watch
+//!   goes on untouched for the other handsets, another application of the same phone among them: no
+//!   process is stopped or started, and no link of theirs moves. Its next opening lists the handsets
+//!   registered then. The last handset removed ends the watch, as a start without one opens none
+//!   ([`end_watch_without_handsets`]); the next one added opens it again. A running watch still names a
+//!   handset removed by the serial it had, so of an alias added again it is not read until a watch that
+//!   lists it runs ([`LinkMachine::on_links`]).
 //!
 //! No record names a device serial: a handset is its label `handset:<alias>`.
 
@@ -285,6 +299,29 @@ impl LinkMachine {
         joined
     }
 
+    /// Workflow #437 AG-1: the handset `instance_id`, added while the Runtime runs, is on the device
+    /// `device` ([`Self::with_devices`]).
+    pub(super) fn on_device(&mut self, instance_id: InstanceId, device: InstanceId) {
+        self.devices.insert(instance_id, device);
+    }
+
+    /// The handset `instance_id`, removed while the Runtime runs, leaves the machine: a start of a
+    /// configuration without it never had it. The watch and every other handset stay as they are.
+    /// Nothing for an instance the machine does not have.
+    pub(super) fn forget(&mut self, instance_id: InstanceId) {
+        self.handsets.remove(&instance_id);
+        self.unlisted.remove(&instance_id);
+        self.devices.remove(&instance_id);
+    }
+
+    /// The watch ended with the last handset: as before the first one.
+    fn watch_closed(&mut self) {
+        self.watch = Some(WatchState::Idle);
+        self.restarts.clear();
+        self.unlisted.clear();
+        self.relist_due = false;
+    }
+
     /// Workflow #513 B1-H1: whether a watch runs that does not list a handset the machine has.
     pub(super) fn relists(&self) -> bool {
         self.watch == Some(WatchState::Running) && !self.unlisted.is_empty()
@@ -357,7 +394,9 @@ impl LinkMachine {
     /// One list of the watch: each handset's link state by its alias. `prepared` names the
     /// handsets whose stored self-check passes, read for a handset's first list only. Workflow
     /// #437 AG-1 (the coordinator's ruling 5): a reconnect is sent once per device and `offline`
-    /// episode; a member whose device's reconnect another member sent counts it as its own.
+    /// episode; a member whose device's reconnect another member sent counts it as its own. A handset
+    /// the running watch does not list (added since it opened) is not read from its list, which may
+    /// name the alias by the phone a handset removed before had.
     pub(super) fn on_links(
         &mut self,
         now_ms: u64,
@@ -376,6 +415,9 @@ impl LinkMachine {
             .map(|(instance_id, _)| device_of(*instance_id))
             .collect::<BTreeSet<_>>();
         for (instance_id, handset) in &mut self.handsets {
+            if self.unlisted.contains(instance_id) {
+                continue;
+            }
             let Some(state) = links.get(&handset.alias).copied() else {
                 continue;
             };
@@ -652,8 +694,9 @@ pub(super) fn start(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
 /// handset's device system and whether the private binding file binds a phone to it, as the
 /// program facts [`DEVICE_SYSTEM_FACT_KEY`] and [`DEVICE_BOUND_FACT_KEY`], which the Lab's status
 /// shows on its row. No watch sees an iOS handset's link in this build, and nothing here names its
-/// phone. Nothing is recorded for an Android handset or an emulator.
-fn record_ios_handsets(shared: &Arc<HostShared>) -> RuntimeHostResult<()> {
+/// phone. Nothing is recorded for an Android handset or an emulator. Since 0.12.197: of one added while
+/// the Runtime runs too, by its apply; a fact that stands is not recorded again.
+pub(super) fn record_ios_handsets(shared: &HostShared) -> RuntimeHostResult<()> {
     let handsets = lock(&shared.registered_instances, HostLocation::DeviceLinkWatch)?
         .values()
         .filter_map(|instance| {
@@ -695,15 +738,52 @@ pub(super) fn add_handset(
 ) -> RuntimeHostResult<()> {
     let gate = watch_gate(shared)?;
     let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
-    let joined = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
-        .machine
-        .add(instance_id, alias.to_owned());
+    let device = shared.device_key(instance_id);
+    let joined = {
+        let mut links = lock(&shared.device_links, HostLocation::DeviceLinkWatch)?;
+        links.machine.on_device(instance_id, device);
+        links.machine.add(instance_id, alias.to_owned())
+    };
     match joined {
         Joined::Open => open_watch_held(shared, None),
         Joined::Relist => relist_held(shared),
         Joined::Waits => Ok(()),
         Joined::Unwatched(actions) => shared.apply_link_actions(&actions.links),
     }
+}
+
+/// Module documentation ("A handset removed while the Runtime runs"): the handset `instance_id` leaves
+/// the machine; nothing for any other instance. It takes the links' lock alone: the watch's reader may
+/// be waiting for what the caller holds, so the watch itself is ended later, once the caller let that
+/// go ([`end_watch_without_handsets`]).
+pub(super) fn forget_handset(
+    shared: &HostShared,
+    instance_id: InstanceId,
+) -> RuntimeHostResult<()> {
+    lock(&shared.device_links, HostLocation::DeviceLinkApply)?
+        .machine
+        .forget(instance_id);
+    Ok(())
+}
+
+/// Module documentation ("A handset removed while the Runtime runs"): once no handset is left, the
+/// watch that runs is stopped and its reader joined, under the watch's gate; nothing while there is
+/// one. The caller holds nothing the reader may wait for (no admission guard, not the configuration's
+/// gate). A watch whose stop cannot be confirmed is fatal, as at a tick.
+pub(super) fn end_watch_without_handsets(shared: &HostShared) -> RuntimeHostResult<()> {
+    let gate = watch_gate(shared)?;
+    let _held = lock(&gate, HostLocation::DeviceLinkWatch)?;
+    if lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
+        .machine
+        .watches_handsets()
+    {
+        return Ok(());
+    }
+    stop_watch(shared).map_err(RuntimeHostError::into_fatal)?;
+    lock(&shared.device_links, HostLocation::DeviceLinkWatch)?
+        .machine
+        .watch_closed();
+    Ok(())
 }
 
 /// Workflow #513 B1-H1: the gate every opening of a watch holds.
@@ -1002,6 +1082,14 @@ impl HostShared {
         self.apply_link_actions(&actions.links)
     }
 
+    /// Whether `instance_id` is a handset the machine has: not any more once its removal's door closed.
+    fn device_link_watches(&self, instance_id: InstanceId) -> RuntimeHostResult<bool> {
+        Ok(lock(&self.device_links, HostLocation::DeviceLinkRead)?
+            .machine
+            .alias(instance_id)
+            .is_some())
+    }
+
     /// The generation of the running watch (a test hands its own events in under it).
     #[cfg(test)]
     pub(super) fn device_link_generation(&self) -> RuntimeHostResult<u64> {
@@ -1087,7 +1175,9 @@ impl HostShared {
 
     /// Carries out the handsets' actions in order. A failure that leaves the Runtime running
     /// is recorded under the handset's links and the next action goes on; a fatal one is
-    /// returned.
+    /// returned. A step of a handset removed while it ran is moot, and so is its failure for want of the
+    /// instance (`for_want_of_instance`), which is observed alone: the machine lost the handset before
+    /// anything else of it went. Any other failure of such a step goes its usual way.
     fn apply_link_actions(&self, actions: &[LinkAction]) -> RuntimeHostResult<()> {
         for action in actions {
             let instance_id = match *action {
@@ -1138,6 +1228,12 @@ impl HostShared {
             };
             match result {
                 Ok(()) => {}
+                Err(error)
+                    if super::device_membership::for_want_of_instance(&error)
+                        && !self.device_link_watches(instance_id)? =>
+                {
+                    self.record_device_link_observed(links, error.outcome())?;
+                }
                 // ISO-M (#419) R0.5, ISO-2 (row E22): one handset's step of this pass. A failure
                 // that would stop the Runtime goes to the one decision point against the
                 // handset: a `Global` one latches and ends the pass; an `Instance` one fences that
@@ -1182,11 +1278,16 @@ impl HostShared {
             return Ok(());
         }
         self.close_device_link_session(instance_id, links)?;
+        // Its removal may have held the guard the close waited for.
+        if !self.device_link_watches(instance_id)? {
+            return Ok(());
+        }
         self.invalidate_backend_selfcheck_facts(instance_id)
     }
 
     /// Closes the session a lease-free path retained (§4.2), through the fenced close path. A
-    /// held instance is left to its holder, whose next device step fails and closes it.
+    /// held instance is left to its holder, whose next device step fails and closes it. A handset
+    /// removed while this waited for its admission guard has no session any more.
     fn close_device_link_session(
         &self,
         instance_id: InstanceId,
@@ -1202,6 +1303,9 @@ impl HostShared {
             .instance_guard(instance_id)
             .map_err(|failure| *failure.error)?;
         let admission = lock(&instance_guard, HostLocation::DeviceLinkSessionClose)?;
+        if !self.device_link_watches(instance_id)? {
+            return Ok(());
+        }
         let closed = self.close_retained_instance_while_guarded(
             instance_id,
             links.clone(),
@@ -1358,7 +1462,9 @@ impl HostShared {
     }
 
     /// Queues the handset's preparation on a self-check claim of its queue (§4.3; no new claim
-    /// kind). A claim the queue refuses is recorded and counts as a failed preparation.
+    /// kind). A claim the queue refuses is recorded and counts as a failed preparation; one of a
+    /// handset removed meanwhile, whose every request is refused, is the step's failure
+    /// (`apply_link_actions`), no failed preparation of an application that is gone.
     fn queue_link_restore(&self, instance_id: InstanceId, alias: &str) -> RuntimeHostResult<()> {
         let resolved = self
             .resolve_instance(alias)
@@ -1426,6 +1532,7 @@ impl HostShared {
             Err(failure) if failure.poison_runtime || failure.error.is_fatal() => {
                 Err(*failure.error)
             }
+            Err(failure) if !self.device_link_watches(instance_id)? => Err(*failure.error),
             Err(failure) => {
                 self.append_lifecycle_failure(
                     RuntimeLifecycleFailureStage::OperationCleanup,

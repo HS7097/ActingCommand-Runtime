@@ -4857,3 +4857,33 @@ test = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::io
 ruling = "The coordinator's rulings of 12-25 on the foreground gate, ruling 2 (an iOS handset's input reads the interface's orientation alone, not what is in front; contracts/device-binding.md, \"An iOS handset\", \"The orientation before an input\")"
 reason = "Renamed: a foreground gate is no longer one of the things scheduling needs, so they are three; that lacking any one of the three keeps a handset inert is asserted as before."
 covered_by = "actingcommand-runtime-host::lib::host::lease::gate_479_ios_run_needs::ios_run_n1_an_ios_handset_is_scheduled_only_with_all_three_needs, in the same host.toml row."
+
+# Workflow #513, the applications of one phone (0.12.197): apps.toml, the rows of Workflow #513 B1-1a,
+# Workflow #513 B1-H1 and #437 AG-1 on the daemon's reader.
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_an_ios_handset_and_two_entries_of_one_alias_or_id_are_refused"
+ruling = "The coordinator's rulings of 12-27 on Workflow #513, the handsets removed and added without a restart (contracts/runtime-interface.md, \"Changing one instance while the Runtime runs\")"
+reason = "Renamed: an iOS handset is added while the Runtime runs since 0.12.197, so the half of the test that pinned its refusal is gone; the half on two entries of one alias or id stays."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_1a_actingd_two_entries_of_one_alias_or_id_are_refused, in the same row, and actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a3_an_ios_handset_added_is_its_add_with_or_without_its_row, in the apps.toml row of Workflow #513, the applications of one phone."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::b1_h1_actingd_a_handsets_removal_stays_unsupported"
+ruling = "The coordinator's rulings of 12-27 on Workflow #513, the handsets removed and added without a restart (contracts/runtime-interface.md, \"Changing one instance while the Runtime runs\")"
+reason = "The behaviour is gone: a bound handset is removed while the Runtime runs since 0.12.197. What of a handset's removal still takes the restart is one bound to no device and one whose id keys others."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a1_a_bound_handsets_removal_is_its_removal_whatever_its_row and actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a4_a_member_leaves_its_phone_unless_the_others_are_keyed_by_its_id, in the apps.toml row of Workflow #513, the applications of one phone."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a1_an_android_handset_added_to_a_group_that_has_a_member_takes_the_restart_path"
+ruling = "The coordinator's rulings of 12-27 on Workflow #513, the handsets removed and added without a restart (contracts/runtime-interface.md, \"Changing one instance while the Runtime runs\")"
+reason = "The behaviour is gone: a handset joins the group of its phone without a restart since 0.12.197, and one whose new id is the smaller is refused for a new id instead of restarting."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a2_a_handset_joins_its_phones_group_under_a_larger_id_alone, in the apps.toml row of Workflow #513, the applications of one phone."
+
+[[retired]]
+fragment = "apps"
+test = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::ag1_a3_an_ios_handset_added_to_a_group_that_has_a_member_takes_the_restart_path"
+ruling = "The coordinator's rulings of 12-27 on Workflow #513, the handsets removed and added without a restart (contracts/runtime-interface.md, \"Changing one instance while the Runtime runs\")"
+reason = "The behaviour is gone: an iOS handset joins the group of its phone without a restart since 0.12.197, as an Android one does."
+covered_by = "actingcommand-actingd::bin:actingcommand-actingd::gate_513_b1_1a::hot5_a2_a_handset_joins_its_phones_group_under_a_larger_id_alone, in the apps.toml row of Workflow #513, the applications of one phone."

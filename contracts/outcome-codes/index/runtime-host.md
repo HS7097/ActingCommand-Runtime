@@ -79,7 +79,7 @@ hand. The [summary](README.md) says what each column means. 1322 codes.
 | `artifact_store_failure` | error | none | 0.12.0 | active | settled | written | The host could not prepare task diagnostics or effective configuration evidence. |
 | `backend_selfcheck_fact_overflow` | error | none | 0.12.0 | active | settled | written | The host could not represent a backend self-check generation or advance a fact timestamp. |
 | `backend_selfcheck_instance_missing` | error | none | 0.12.0 | active | settled | written | Backend observations were recorded without the instance link needed for self-check facts. |
-| `backend_selfcheck_instance_unregistered` | error | none | 0.12.0 | active | settled | written | The host could not resolve an instance for self-check facts or availability gating. |
+| `backend_selfcheck_instance_unregistered` | error | none | 0.12.0 | active | settled | written | The host could not resolve an instance for the self-check facts of an open of its backends. |
 | `backend_switch_refused` | error | none | 0.12.39 | active | settled | written | The host refused a backend switch without committing the proposed settings. |
 | `backup_binding_invalid` | error | none | 0.12.0 | active | settled | written | Maintenance could not encode or accept the backup's ledger and state binding. |
 | `backup_changed` | error | none | 0.12.0 | active | settled | written | A fresh backup verification returned different metadata from the record maintenance already held. |

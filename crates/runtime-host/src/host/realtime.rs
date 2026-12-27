@@ -648,6 +648,18 @@ impl HostShared {
         &self,
         alias: &str,
     ) -> Result<Option<SchedulingPauseReason>, RequestFailure> {
+        Ok(self
+            .realtime_takeover_until(alias)?
+            .map(|(reason, _)| reason))
+    }
+
+    /// [`Self::realtime_takeover`] with that hold's deadline (since 0.12.197; `device_membership.rs`).
+    /// The hold of a battle that runs out after a takeover (`run_out.rs`) is one as long as its row
+    /// stands.
+    pub(super) fn realtime_takeover_until(
+        &self,
+        alias: &str,
+    ) -> Result<Option<(SchedulingPauseReason, u64)>, RequestFailure> {
         let seen = {
             let pauses = lock(&self.scheduling_pause, OPERATION)?;
             seen_pause(&pauses, alias)
@@ -663,7 +675,7 @@ impl HostShared {
                     due_unix_ms,
                 },
             )?
-            .map(|row| row.hold.reason))
+            .map(|row| (row.hold.reason, row.hold.due_unix_ms)))
     }
 
     /// Declares the takeover of `alias` under `hold` realtime: the declaration of its game and

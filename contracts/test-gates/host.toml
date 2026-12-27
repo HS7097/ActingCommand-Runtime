@@ -8783,3 +8783,23 @@ tests = [
     "actingcommand-host-metrics::lib::tcp_listener::tests::the_listener_of_the_loopback_address_is_told_from_others_of_its_port",
 ]
 incident = ["another program's adb stops the shared server"]
+
+# Workflow #513, the applications of one phone (0.12.197; the coordinator's rulings of 12-27; contracts/runtime-interface.md, Changing one instance while the Runtime runs; contracts/device-group.md, Handsets of one Android device), on B1-1b's bench with B and C on one made-up serial and one fake handset: (1) C joins B's phone, B's kept session closed once, the watch relisted, C keyed to B's device with no worker of its own, B neither paused nor made to wait; both run in turn, and B's pause holds B's claim while C runs. (2) A restart after the join leaves the state the join left, but for the names of the workers' threads, and one after the join stopped at any step the same. (3) C leaves: the watch neither opened nor stopped again, B's link unmoved, nothing of C kept or read, B runs on; C is added again on the same phone. (4) As (2) for the removal, from its door on. (5) The only handset leaves and the watch ends; added again, it is watched again. (6) A new id smaller than B's is other_instances_affected naming instance_id and B, the removal of B, whose id keys C, unsupported_change naming device_group and C, nothing changed. (7) While a contained run, a policy run, a lease or a realtime takeover of B has the phone, C neither joins nor leaves: instance_not_quiet naming B and the takeover's hold, nothing changed; under a normal takeover it does, and the takeover stands; a run of C's own keeps it too. (8) An iOS handset comes in with its two facts, no watch and no sampler, and goes. (9) C leaves between a sample's reading and its writing: nothing of C is written, B's hold is, the decisions of C's availability are none, nothing stops. (10) Right after C left the registered set and the table, a pump of C grants nothing of B's, whose claim its own pause holds. (11) The registered set is held while a lease's end resolves the instances in it, and C, asked to go meanwhile, goes after it. (12) C joins and leaves B on an iOS phone, keyed to B's device by the table and by the scheduler alike, no watch and no sampler, and a restart has the same table and map. The states (2) and (4) compare hold the scheduler's own map of who shares a device, and the refusal of (7) the takeover's deadline. And the link machine alone: a removed handset is not read from the running watch's list, its alias added again not before a watch that lists it runs, one reconnect per episode of the phone, and the last one gone the next opens a watch.
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h1_a_second_application_joins_its_phone_and_the_two_take_turns",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h2_a_restart_after_a_join_leaves_the_state_the_join_left",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h3_an_application_leaves_its_phone_and_the_other_goes_on",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h4_a_restart_after_an_application_left_leaves_the_state_the_removal_left",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h5_the_last_handset_ends_the_watch_and_comes_back_to_a_new_one",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h6_no_change_moves_the_key_of_the_other_application",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h7_no_application_comes_or_goes_while_somebody_has_the_phone",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h8_an_ios_handset_comes_in_with_its_facts_and_no_watch_and_goes",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h9_a_sample_in_hand_while_an_application_leaves_writes_nothing_of_it_and_stops_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h10_a_pump_of_an_application_that_just_left_grants_nothing_of_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h11_no_instance_goes_while_a_leases_end_resolves_the_registered_ones",
+    "actingcommand-runtime-host::lib::tests::gate_513_b1_1b::handset::members::hot5_h12_an_application_joins_and_leaves_the_other_of_an_ios_phone",
+    "actingcommand-runtime-host::lib::host::device_link::tests::hot5_l1_a_removed_handset_is_read_no_more_and_its_alias_waits_for_a_watch_that_lists_it",
+]
+incident = ["#513"]

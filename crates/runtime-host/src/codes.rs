@@ -1138,7 +1138,8 @@ actingcommand_contract::outcome_codes! {
         BackendSwitchRefused => "backend_switch_refused": error / none,
         // Workflow #513 B1-1a: an `ApplyInstanceChange` was refused (keys
         // `instance_change_problem`, and `alias`, `keys`, `aliases` or (Workflow #513 B1-4)
-        // `hold_reason` as the problem names them; the refusal behind it is its `caused_by`).
+        // `hold_reason`, since 0.12.197 with its deadline `due_at_unix_ms`, as the problem names
+        // them; the refusal behind it is its `caused_by`).
         // Nothing was recorded or changed.
         InstanceChangeRefused => "instance_change_refused": error / none,
         NonfatalErrorMarkedFatal => "nonfatal_error_marked_fatal": error / none,
@@ -3396,7 +3397,9 @@ actingcommand_contract::outcome_vocabulary! {
         /// admission guard (not paused at `released`, or a lease, a queued entry, a ladder, a run
         /// or a policy run registered on it, or its guard taken); nothing waited. Workflow #513
         /// B1-4: so did the apply of a changed entry whose members need it quiet, or whose session
-        /// could not be closed, or whose settings its realtime takeover judges by.
+        /// could not be closed, or whose settings its realtime takeover judges by. Since 0.12.197: so
+        /// did the apply that adds a handset to a phone, or removes one, which an application of that
+        /// phone has (`aliases`, unless it is the instance itself).
         InstanceNotQuiet => "instance_not_quiet",
         /// Workflow #501 E1: the apply of a change of the external runners found a registered run
         /// whose package names a runner the change removes or replaces; nothing waited.
