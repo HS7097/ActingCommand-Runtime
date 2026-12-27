@@ -3473,6 +3473,18 @@ tests = [
 ]
 incident = ["LAB-GAPS C3"]
 
+# PLACE-OWN-PAUSE (contracts/install-cli.md, "What waits behind the placement's own pause"), on the same fake host, Runtime and clock: a routine request queued behind the placement's own released pause, no lease: the items placed, the checks passed and the pause handed back, not refused instances_not_idle after the whole wait; the same request come only after the checks, on the same Runtime and on one started again since: op resume asks the instance and ends done, not owed; the same queue under another party's pause, under none, under the own pause before released and on a device withheld from every request: refused instances_not_idle naming the instance, no item begun, the game root untouched, only the own pause handed back; the hold's reason on an instance the pause step did not pause is not the placement's own pause; a run holding the lease from before the wait, or from right after its first read, is waited for before the first item
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::po_a_request_behind_the_placements_own_pause_does_not_hold_it_up",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::po_the_release_asks_an_instance_whose_queue_waits_for_it",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::po_a_request_not_known_to_wait_behind_the_own_pause_keeps_the_instance_busy",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::po_a_pause_the_module_did_not_set_is_not_its_own",
+    "actingcommand-lab-rescue::lib::install::gate_place_unpause::po_a_run_that_holds_the_lease_is_waited_for",
+]
+incident = ["PLACE-OWN-PAUSE"]
+
 # #517 LOOK (contracts/lab-two-entries.md §9.3, "A look"; apps/actinglab-mcp/MANUAL.md §6.1): tap, swipe and long-tap with look (never with record or a dry run: conflicting) take after_ms, interval_ms, still_ms, still_max_ms and look_edge, each checked before anything is sent (range, wrong_type, look_edge without look look_only); a press that was not sent takes no look, and says what became of the pin of the frame it was to be sent on (details.look); a look that could not be taken still answers frames_released and, with a pin kept, pins_kept and look_frame_pin_kept; the image is a JPEG of long edge look_edge, encoded once more at half its edge over its bound (halved), and the look folder keeps the newest 200 files the look wrote, no other file touched, a file that cannot be removed passed over and counted, one another process removed first no failure; every capture of a look, and the capture a press with look is sent on, releases its frame's Lab pin through the Runtime (a sealed Runtime host: four captures, four pins recorded, four released). The MCP server attaches the image beside the line as one image block (image/jpeg, base64), its whole base64 sent once, never in the text, the structuredContent or an exported answer; an image over --look-image-max-bytes (default 204800, 16384 to 16777216), unreadable, or no file of the look (a relative path, one not directly in the look folder, a name not the look's, the folder unknown) is not attached and not read, mcp_look_image_not_attached with the path kept; ac_frame takes no look.
 [[gate]]
 coverage = "Y"

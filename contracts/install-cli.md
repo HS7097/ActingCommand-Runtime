@@ -1801,7 +1801,8 @@ The rescue face:
 - **A placement's release owed** (C3, the coordinator's ruling of 12-08 on the Lab's gaps; fix
   round 1, the coordinator's ruling on its review). Once `place` has placed its items and its checks
   passed, its step `release_hold` hands back each instance its hold paused one at a time: an
-  instance whose status shows a lease or a queued request is not asked until it shows neither, and
+  instance whose status shows a lease or a queued request is not asked until it shows neither (but
+  for what waits behind that hold: "What waits behind the placement's own pause", below), and
   one whose resume the Runtime refuses (the instance, or the device it shares with another instance,
   is held by a run: `lease_queue_expired` after the Runtime's own wait) is asked again. Each round
   reads the status once and asks the instances due; 500 ms pass between one round and the next, and
@@ -1824,6 +1825,15 @@ The rescue face:
   placement ends, as every other write does.
   With no Runtime answering the release refuses `runtime_not_running` as before, its hold kept, and
   the answer's step `place` still names what was placed and checked.
+- **What waits behind the placement's own pause** (PLACE-OWN-PAUSE). A routine request an instance
+  pause holds back (a startup package, a recovery ladder) leaves the queue only once that pause is
+  released, so neither wait of `place` waits for it: an instance with no lease and a queued request
+  counts as idle before the first item, and is asked in the release, while the pause it shows is
+  the placement's own (the hold's reason, on an instance its pause step paused) at stage
+  `released`; before the first item two status reads in a row must say so. Under any other pause or
+  none, and while the device is in its takeover cooldown or held for another instance's unconfirmed
+  close (a person's request waits there too, and the status names no request's kind), a queued
+  request counts as before.
 - **A hand-back the Runtime answers by holding the instance again** (Workflow #453 S3, since
   0.12.60; register §1.365; the coordinator's ruling 4 on board #453). From 0.12.60 the Runtime
   answers the resume of an instance whose entry declares `start_paused` and that its start left
@@ -1957,7 +1967,8 @@ The rescue face:
   and the Runtime's grace, and stop none: one still running then ends the placement refused at its
   pause step, `runtime_stop_failed` caused by `scheduling_pause_drain_incomplete`, with no file
   placed and the hold handed back), waits until they are
-  idle, places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
+  idle (no lease and nothing queued but "What waits behind the placement's own pause", above),
+  places each item `.part` → `.old-<ms>` → in place (step `pack_item`), checks the bundle
   again, runs `<root>\tools\actinglab.exe standard-pack check` on the placed game root and checks
   the composition ("The composition after a placement", below), releases and reads the schedule
   (a failed check ends it `post_check_failed` with the hold kept, `next` naming its

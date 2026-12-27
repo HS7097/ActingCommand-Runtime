@@ -45,8 +45,8 @@ use super::host::Host;
 use super::journal::S0;
 use super::manifest::Speaks;
 use super::runtime::{
-    ConfigSeen, Drained, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed, RuntimeLink,
-    RuntimeSeen,
+    ConfigSeen, Drained, InstanceSeen, PauseFailed, PauseSeen, PlanSeen, ResumeFailed, Resumed,
+    RuntimeLink, RuntimeSeen,
 };
 use crate::codes::{InstallCaveat, InstallLocation, InstallRefusal};
 use actingcommand_contract::codes::SharedCode;
@@ -1256,6 +1256,31 @@ pub(crate) fn release_own(
     released_or_refused(operation, reason, released, failed)
 }
 
+/// PLACE-OWN-PAUSE (`contracts/install-cli.md`, "What waits behind the placement's own pause"):
+/// whether what waits in the queue of `instance` waits behind the rescue module's own hold `reason`.
+/// While an instance pause stands the Runtime grants none of the routine requests it holds back (a
+/// startup package, a recovery ladder: `contracts/scheduling-pause.md`, "Instance pause: three
+/// stages"), and such a request has no deadline, so only the release of the hold lets it go: a wait
+/// for the queue to empty before that release never ends. So it is only for an instance that holds
+/// no lease, whose pause has the hold's reason, was set by the hold's pause steps (`owned.paused`,
+/// as [`release_own`] judges) and is `released`. The status counts the requests and does not name
+/// their kinds, and a pause holds back no person's or client's request; on a free device the Runtime
+/// grants one within moments, but while the device is withheld (`device_withheld`) one waits as a
+/// routine request does, so what waits there is not known to wait behind the pause.
+pub(crate) fn waits_behind_own(
+    instance: &InstanceSeen,
+    reason: &SchedulingPauseReason,
+    owned: &OwnedHold,
+) -> bool {
+    !instance.lease_active
+        && !instance.device_withheld
+        && owned.paused.contains(&instance.alias)
+        && instance
+            .pause
+            .as_ref()
+            .is_some_and(|pause| pause.released && &pause.reason == reason)
+}
+
 /// C3 (the coordinator's ruling of 12-08 on the Lab's gaps): what one pass of
 /// [`release_own_pass`] did: what it handed back (`released`, as [`release_own`] records it), the
 /// instances it did not ask because their status showed a lease or a queued request (`busy`), and
@@ -1272,9 +1297,10 @@ pub(crate) struct OwnPass {
 /// each instance judged as [`release_own`] judges it, but one at a time: an instance the hold's
 /// pause steps paused (`owned.paused`) whose status shows a lease or a queued request is not asked
 /// yet (`busy`), and one whose resume the Runtime refuses is kept with its refusal (`refused`), the
-/// pass going on with the next instead of ending there. An instance the hold was to pause that
-/// shows `reason` though its step did not pause it is left (`left`). No global pause is resumed:
-/// the hold of a placement, the one caller, sets none.
+/// pass going on with the next instead of ending there. PLACE-OWN-PAUSE: a queued request that waits
+/// behind this very pause ([`waits_behind_own`]) keeps nothing back: the resume is what it waits
+/// for. An instance the hold was to pause that shows `reason` though its step did not pause it is
+/// left (`left`). No global pause is resumed: the hold of a placement, the one caller, sets none.
 pub(crate) fn release_own_pass(
     runtime: &dyn RuntimeLink,
     state_root: &Path,
@@ -1297,7 +1323,9 @@ pub(crate) fn release_own_pass(
             }
             continue;
         }
-        if instance.lease_active || instance.queued_requests > 0 {
+        if instance.lease_active
+            || (instance.queued_requests > 0 && !waits_behind_own(instance, reason, owned))
+        {
             pass.busy.push(instance.alias.clone());
             continue;
         }

@@ -83,7 +83,8 @@
 //!   `<dst>.new-<ms>.part`, the item in place renamed `<dst>.old-<ms>` and kept, the part renamed
 //!   in, the content checked; a root file, the notices directory or the loading templates
 //!   directory the zip no longer carries renamed `<dst>.old-<ms>`), the first item waiting until
-//!   those instances are idle within
+//!   those instances are idle (PLACE-OWN-PAUSE: what waits behind the operation's own pause does not
+//!   count, [`super::hold::waits_behind_own`]) within
 //!   `install.hot.idle_wait_ms` (`instances_not_idle` otherwise; nothing changed yet, so the
 //!   operation's own pauses are
 //!   handed back at once, LAB-3 fix 1); then the checks after the placement (`post_check`: the
@@ -2654,27 +2655,50 @@ fn held_of(
 /// Waits until the held instances hold no lease and nothing is queued, within
 /// `install.hot.idle_wait_ms`; `Some` with the refusal `instances_not_idle` when they are not.
 /// Workflow #434 LAB-3 fix 1: nothing changed on disk yet, so the operation hands its own pauses
-/// back at once and says so (`super::deploy::hand_back_own`).
+/// back at once and says so (`super::deploy::hand_back_own`). PLACE-OWN-PAUSE: an instance whose
+/// queue holds only what waits behind the placement's own pause ([`super::hold::waits_behind_own`])
+/// is idle too, once two reads in a row say so: a request the pause does not hold back (a person's
+/// run, which read its package before it queued) is granted between them and shows its lease.
 fn wait_idle(
     operation: &Operation<'_>,
     loaded: &Loaded,
     notes: &mut Vec<Outcome>,
 ) -> Result<Option<StepEnd>, Outcome> {
     let host = operation.host();
-    let (_, held) = held_of(operation);
+    let (reason, held) = held_of(operation);
+    let owned = match &reason {
+        Some(reason) => {
+            super::deploy::owned_hold(host, operation.paths(), reason, Some(operation.journal()))?
+                .unwrap_or_default()
+        }
+        None => super::hold::OwnedHold::default(),
+    };
+    // The instances the read before showed waiting only behind the placement's own pause.
+    let mut behind_before = BTreeSet::<String>::new();
     let since = host.now_unix_ms();
     loop {
         let seen = host
             .runtime()
             .status(&loaded.state_root)?
             .ok_or_else(|| super::refusal(PLACE, InstallRefusal::RuntimeNotRunning))?;
-        let busy = seen
-            .instances
-            .iter()
-            .filter(|instance| held.contains(&instance.alias))
-            .filter(|instance| instance.lease_active || instance.queued_requests > 0)
-            .map(|instance| instance.alias.clone())
-            .collect::<Vec<_>>();
+        let mut behind = BTreeSet::new();
+        let mut busy = Vec::new();
+        for instance in &seen.instances {
+            let idle = !instance.lease_active && instance.queued_requests == 0;
+            if idle || !held.contains(&instance.alias) {
+                continue;
+            }
+            if reason
+                .as_ref()
+                .is_some_and(|reason| super::hold::waits_behind_own(instance, reason, &owned))
+            {
+                behind.insert(instance.alias.clone());
+                if behind_before.contains(&instance.alias) {
+                    continue;
+                }
+            }
+            busy.push(instance.alias.clone());
+        }
         if busy.is_empty() {
             return Ok(None);
         }
@@ -2684,6 +2708,7 @@ fn wait_idle(
                 super::deploy::hand_back_own(operation, loaded, notes, false)?,
             )));
         }
+        behind_before = behind;
         host.pause_ms(POLL_MS);
     }
 }
@@ -2756,10 +2781,11 @@ fn earlier_release(evidence: Option<&Value>) -> super::hold::OwnRelease {
 /// `reason`, its step `release_hold` (`n`), once its items are placed and checked. Each instance
 /// the hold's pause steps paused (`owned`) is handed back one at a time
 /// ([`super::hold::release_own_pass`]), the status read again every [`POLL_MS`] while one is owed:
-/// an instance whose status shows a lease or a queued request is not asked until it shows neither,
-/// and one whose resume the Runtime refuses (a run holds the instance and the reconnect's turn in
-/// its queue did not come within the Runtime's own wait, `lease_queue_expired`) is asked again,
-/// all within `install.hot.idle_wait_ms` of this run of the step (C3b: the hot placement's idle
+/// an instance whose status shows a lease or a queued request is not asked until it shows neither
+/// (PLACE-OWN-PAUSE: but for what waits behind that very hold), and one whose resume the Runtime
+/// refuses (a run holds the instance and the reconnect's turn in its queue did not come within the
+/// Runtime's own wait, `lease_queue_expired`) is asked again, all within
+/// `install.hot.idle_wait_ms` of this run of the step (C3b: the hot placement's idle
 /// wait; the Runtime's own wait of a resume is not the placement's to set). What an earlier run of
 /// the step handed back counts as handed back. With no Runtime answering the release refuses as
 /// before (`runtime_not_running`, the inner `Err`): the pauses persist and the hold is kept. When

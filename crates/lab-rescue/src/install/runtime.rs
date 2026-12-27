@@ -16,9 +16,9 @@ use actingcommand_contract::outcome::{Category, CodeStr, IoOp, Outcome};
 use actingcommand_contract::{
     CONFIG_OVERRIDES_FACT_KEY, CONFIG_PARAMETERS_FACT_PREFIX, CONFIG_SELECTION_FACT_KEY,
     CONFIG_START_FACT_KEY, ContainedRunState, ControlGateCode, DEVICE_LINK_FACT_KEY,
-    ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, MAX_QUERY_RUNS_ROWS,
-    OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow, RequestId,
-    RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
+    ExternalDeviceAccess, FactScalar, FactValue, InstanceChange, InstanceId, InstancePauseStage,
+    MAX_QUERY_RUNS_ROWS, OwnerEpoch, QueryRunsCoverageState, QueryRunsRequest, QueryRunsRow,
+    RequestId, RuntimeFactRecord, RuntimeFactScope, RuntimeReceiptState, RuntimeResult,
     ScheduleCandidateEligibility, SchedulingPauseExpectation, SchedulingPauseMode,
     SchedulingPauseReason, SchedulingPauseScope,
 };
@@ -92,6 +92,11 @@ pub(crate) struct PauseSeen {
     pub(crate) revision: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) expires_at_unix_ms: Option<u64>,
+    /// PLACE-OWN-PAUSE: an instance pause at its last stage, `released`: its runs have ended and its
+    /// device is handed back. `false` at an earlier stage and for the global pause, which has none.
+    /// No record or answer lists it.
+    #[serde(skip)]
+    pub(crate) released: bool,
 }
 
 /// One registered instance as a status read shows it.
@@ -103,6 +108,10 @@ pub(crate) struct InstanceSeen {
     pub(crate) lease_active: bool,
     /// Lease requests waiting in the instance's queue.
     pub(crate) queued_requests: u32,
+    /// PLACE-OWN-PAUSE: the device is given to no request at all now, whatever its kind: it is in its
+    /// takeover cooldown, or held for another instance's unconfirmed close. No answer lists it.
+    #[serde(skip)]
+    pub(crate) device_withheld: bool,
     /// Workflow #434 LAB-3: the game the instance is bound to, as its status names it; the
     /// rescue module's `place` holds the instances of the bundle's game. No answer of the
     /// installer lists it.
@@ -724,6 +733,7 @@ impl RuntimeLink for SystemRuntime {
                 reason: pause.pause_reason.clone(),
                 revision: pause.revision,
                 expires_at_unix_ms: None,
+                released: false,
             }),
             instances: status
                 .instances()
@@ -734,9 +744,12 @@ impl RuntimeLink for SystemRuntime {
                         reason: pause.pause_reason.clone(),
                         revision: pause.revision,
                         expires_at_unix_ms: pause.expires_at_unix_ms,
+                        released: pause.stage == InstancePauseStage::Released,
                     }),
                     lease_active: instance.lease_active(),
                     queued_requests: instance.queued_request_count(),
+                    device_withheld: instance.takeover_cooldown_active()
+                        || instance.device_held().is_some(),
                     game: instance.game_id().map(str::to_owned),
                 })
                 .collect(),
