@@ -1154,21 +1154,7 @@ impl ReadBench {
 
     // The `fact.published` event of the latest record of `resource.neutral_a`, its text.
     fn latest_of_a(&self) -> String {
-        let events = self
-            .host
-            .query_persisted_events_for_test(EventQuery::default())
-            .expect("the ledger's records");
-        let event = events
-            .iter()
-            .rev()
-            .find(|event| match event.payload() {
-                EventPayload::Fact(actingcommand_contract::FactPayload::Published(payload)) => {
-                    payload.records().any(|record| record.key == KEY_A)
-                }
-                _ => false,
-            })
-            .expect("a record of a");
-        event_text(event.event_id())
+        latest_of_a(&self.host)
     }
 
     // The outcomes of the ledger's Warnings `resource_book_drift`, those under the run of
@@ -1203,6 +1189,24 @@ impl ReadBench {
             .book_reconciliation_reads_for_test()
             .expect("the reads of the comparison")
     }
+}
+
+// The `fact.published` event of the latest record of `resource.neutral_a` in the ledger, its text.
+fn latest_of_a(host: &RuntimeHost) -> String {
+    let events = host
+        .query_persisted_events_for_test(EventQuery::default())
+        .expect("the ledger's records");
+    let event = events
+        .iter()
+        .rev()
+        .find(|event| match event.payload() {
+            EventPayload::Fact(actingcommand_contract::FactPayload::Published(payload)) => {
+                payload.records().any(|record| record.key == KEY_A)
+            }
+            _ => false,
+        })
+        .expect("a record of a");
+    event_text(event.event_id())
 }
 
 // A row in force on the reading `event` of 100, after two runs that each spent 30: 40 booked.

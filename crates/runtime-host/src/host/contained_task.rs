@@ -2312,6 +2312,9 @@ pub(super) struct RuntimeContainedTask<'a> {
     reading_frames: Vec<(SystemTime, IssuedFrameId)>,
     /// How many of `reading_frames` the run has joined, in order.
     joined_reading_frames: usize,
+    /// Workflow #522 BOOK-RB: how many of `reading_frames` the run had handed over when its last effect
+    /// completed: every later one was taken after it.
+    reading_frames_before_effect: usize,
     /// The readings that held on the joined frames, accepted before `Finalizing` (Workflow #335
     /// S5b, #384 D2-S2).
     taken_resource_readings: Vec<JoinedReadingFrame>,
@@ -4356,6 +4359,22 @@ impl RuntimeContainedTask<'_> {
         }
         self.adjustment_plan = Some(plan);
         Ok(())
+    }
+
+    /// Workflow #522 BOOK-RB: the id of the frame an operation was confirmed on, captured at
+    /// `captured_at`: the frame captured last, or, where the page the step arrived on carries a mark
+    /// whose `agreement` took more frames of it after the arrival's before the step finished, a frame
+    /// handed to recognition since the run's last effect. `None` for any other: the confirmation is no
+    /// frame's of this step.
+    fn confirmed_frame(&self, captured_at: SystemTime) -> Option<IssuedFrameId> {
+        if self.last_frame_captured_at == Some(captured_at) {
+            return self.last_frame_id;
+        }
+        self.reading_frames
+            .iter()
+            .skip(self.reading_frames_before_effect)
+            .find(|(handed_off, _)| *handed_off == captured_at)
+            .map(|(_, frame_id)| *frame_id)
     }
 
     /// Workflow #384 D2-S2: the id of the next handed-off frame to join, which must be the one
@@ -8481,6 +8500,11 @@ impl RuntimeContainedTask<'_> {
                 from_page,
                 phase,
             } => {
+                // Workflow #522 BOOK-RB: a step that records no effect of its own (a wait's) changes
+                // what its operation stands for at some moment since here.
+                self.control
+                    .run_book()
+                    .note_step_started(&operation_label, self.reading_frames.len());
                 // Since 0.12.181 (the coordinator's ruling of 12-19): a step (each attempt of one
                 // too) starts with no committed input of its own, so a step that sends none names
                 // no earlier step's span.
@@ -8651,6 +8675,14 @@ impl RuntimeContainedTask<'_> {
                 step_index,
                 operation_label,
             } => {
+                // Workflow #522 BOOK-RB (`contracts/resource-readings.md`, "Bookings", *Read back*): the
+                // press is made, whatever comes of it and whether it is ever confirmed. The kernel
+                // hands each frame over right after it took it, on this same thread, so every frame
+                // handed over from here on was taken after the press.
+                self.reading_frames_before_effect = self.reading_frames.len();
+                self.control
+                    .run_book()
+                    .note_effect(&operation_label, self.reading_frames.len());
                 let action_id =
                     contained_task_step_action(&self.step_actions, step_index, &operation_label)?;
                 let identity = task_timing::BoundaryIdentity {
@@ -8849,6 +8881,18 @@ impl RuntimeContainedTask<'_> {
                     ));
                 }
                 let frame_id = self.joined_reading_frame(captured_at)?;
+                // Workflow #522 BOOK-RB: where the frame stands among those the run handed over. An
+                // instant that is no Unix time fails the run where the reading is published.
+                if let Ok(observed_at_unix_ms) = reading_unix_ms(captured_at) {
+                    let book = self.control.run_book();
+                    for reading in &readings {
+                        book.note_own_reading(
+                            &reading.fact_key,
+                            self.joined_reading_frames,
+                            observed_at_unix_ms,
+                        );
+                    }
+                }
                 self.joined_reading_frames += 1;
                 let recorded = unresolved
                     .iter()
@@ -8883,7 +8927,8 @@ impl RuntimeContainedTask<'_> {
             }
             // Workflow #384 D2-S3: an operation that declares adjustments was confirmed on the
             // frame captured last, right after its step finished; before Finalizing and before
-            // the run joins anything.
+            // the run joins anything. Workflow #522 BOOK-RB: or on an earlier frame of its arrival
+            // ([`Self::confirmed_frame`]).
             ContainedTaskTrace::ResourceAdjustmentConfirmed {
                 captured_at,
                 operation_label,
@@ -8896,20 +8941,18 @@ impl RuntimeContainedTask<'_> {
                         HostCode::ContainedTaskResourceReadingDuplicate,
                     ));
                 }
-                let (Some(frame_id), Some(frame_captured_at)) =
-                    (self.last_frame_id, self.last_frame_captured_at)
-                else {
+                if self.last_frame_id.is_none() || self.last_frame_captured_at.is_none() {
                     return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMissing,
                     ));
-                };
+                }
                 let step_sequence = self
                     .last_step_finished
                     .as_ref()
                     .filter(|(operation, _)| *operation == operation_label)
                     .map(|(_, sequence)| *sequence);
-                let Some(step_sequence) =
-                    step_sequence.filter(|_| frame_captured_at == captured_at)
+                let Some((step_sequence, frame_id)) =
+                    step_sequence.zip(self.confirmed_frame(captured_at))
                 else {
                     return Err(resource_reading_breach(
                         HostCode::ContainedTaskResourceReadingFrameMismatch,
@@ -8920,8 +8963,9 @@ impl RuntimeContainedTask<'_> {
                 Ok(())
             }
             // Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): an operation a
-            // booking counts was confirmed on the frame captured last, right after its step
-            // finished, before Finalizing; the run's end books it at that frame's capture instant.
+            // booking counts was confirmed on the frame captured last (BOOK-RB: or on an earlier one of
+            // its arrival, [`Self::confirmed_frame`]), right after its step finished, before
+            // Finalizing; the run's end books it at that frame's capture instant.
             // Fix round (the review's 4(c); the coordinator's rulings of 12-20, rulings 5 and 8): a
             // confirmation that does not match is the book's alone: the run goes on as it would,
             // its own bookings book nothing and its end tells why (`resource_book_unwritten`).
@@ -8933,7 +8977,7 @@ impl RuntimeContainedTask<'_> {
                     .last_step_finished
                     .as_ref()
                     .is_some_and(|(operation, _)| *operation == operation_label)
-                    && self.last_frame_captured_at == Some(captured_at);
+                    && self.confirmed_frame(captured_at).is_some();
                 let at_unix_ms = captured_at
                     .duration_since(UNIX_EPOCH)
                     .map_err(|_| Outcome::new(SharedCode::SystemClockInvalid))
@@ -11863,8 +11907,12 @@ impl HostShared {
         // use, the catalog task the run is a dispatch of, whose pools' keys its run's end stops
         // when its package books none of them. Workflow #522 BOOK-B4b-1: with those keys by the
         // catalog the dispatch was judged by, which its end adds to those of the catalog in force
-        // then; and for a run whose package books, the first of the host among them.
-        if self.book_use.since().is_some() || prepared.has_resource_bookings() {
+        // then; and for a run whose package books, the first of the host among them. Workflow #522
+        // BOOK-RB: and for one whose package leaves a key to its own later reading, while the
+        // instance's switch is on.
+        let reads_back =
+            self.note_read_back_keys(active_run.control.run_book(), instance_alias, &prepared);
+        if self.book_use.since().is_some() || prepared.has_resource_bookings() || reads_back {
             self.note_book_dispatch(active_run.control.run_book(), context);
         }
         // Workflow #429 R-0b (register §1.238): the policy run shows while it executes, with the
@@ -12101,6 +12149,7 @@ impl HostShared {
             last_frame_captured_at: None,
             reading_frames: Vec::new(),
             joined_reading_frames: 0,
+            reading_frames_before_effect: 0,
             taken_resource_readings: Vec::new(),
             list_end_frame: None,
             taken_list_readings: Vec::new(),

@@ -28,7 +28,10 @@
 //! `crate::resource_booking`, "Handed on"): a head that only hands the key on books nothing, so its
 //! package's content is not noted here. Before a row it ran by is marked, that content must be proved
 //! with the others, or a head whose package changed and takes some of the key would pass on its step's
-//! proof.
+//! proof. And (Workflow #522 BOOK-RB; the coordinator's rulings of 12-27 on B4b, supplement I) a run that
+//! read a key back ("Read back" there) books no change, so its content is never proved by its own row and
+//! needs no proof there: that row's base is the run's own real reading, taken after everything it did to
+//! the key. A row such a run opened and no other booked on since is marked without one.
 
 use crate::resource_booking::{BookedRun, Compared, ComparedRow, RunProof};
 use std::collections::{BTreeMap, BTreeSet};

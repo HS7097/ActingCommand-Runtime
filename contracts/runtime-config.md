@@ -750,7 +750,9 @@ also per instance, `instance.<instance id>.scheduling.resource_book.enabled`, in
 `scheduling.resource_book` member, default `section:scheduling.resource_book.enabled`; both are
 settable. `EffectiveConfig::resource_book_enabled(instance_id)` returns the value in effect, the
 instance's own or the section's, read for every instance of the snapshot at every evaluated policy
-cycle and every policy admission. The book is written the same either way. With `false`, never turned
+cycle and every policy admission. The book is written the same either way, but that a run whose package
+leaves a key to its own later reading opens the key's row on it only with `true` (Workflow #522 BOOK-RB;
+[resource-readings.md](resource-readings.md), "Bookings", *Read back*). With `false`, never turned
 on, no book is read, and every evaluation, admission and identity is the one before the key, and so is
 every record but the book and its warnings: whatever the switch, since the same version, a run books
 nothing on a reading a timeline reset has cleared ([resource-readings.md](resource-readings.md),
