@@ -1155,15 +1155,19 @@ naming this file.
   `contracts/install-cli.md`, "Changing one external runner";
   `contracts/external-runner-declaration.md`). `ac_external_runner_add` registers a program from its
   `declaration` file and the folders it is in (`dir`, a list of `<name>=<absolute path>`),
-  `ac_external_runner_update` replaces the entry of one (`runner`; without a declaration only the
-  digests of its registered files are computed again), `ac_external_runner_remove` takes one out.
+  `ac_external_runner_update` replaces the entry of one (`runner`; since 0.12.194 its files' digests
+  are computed again from its declaration alone, so another version of the program is an update with
+  `declaration` and `dir`, whose `changes` names the files that are others: show them),
+  `ac_external_runner_remove` takes one out.
   Since 0.12.194 (External runners L1) a program is registered for one application: an add needs
   `instance`, that application's alias, and `home`, the program's own folder, and does both or
   neither; an update takes either, to give the runner to another application or follow its program to
   another folder, and both to attach a runner registered before 0.12.194 (`instance` `null` in the
   list). One copy serves one application: `runner_home_in_use` means the folder is registered already
   (`external_runner`, and `alias` the application that has it); tell the person to put another copy in
-  another folder, and give that one, never the same folder under another spelling. They
+  another folder, and give that one, never the same folder under another spelling; with a
+  `json_pointer` other than `/home` the folder given is another one already and that program, file or
+  argument still names the first: give its `dir` anew. They
   change what programs run beside a device, which is the person's decision (section 10): call them
   only when the person asked. Run each with `plan` true first and show the person what it answers (the
   program, its arguments, how many files each item matches and their bytes, how it reaches the device,

@@ -94,7 +94,8 @@ Any other member is refused, and so are a member given twice and a number that i
 
 With `digests` `files` the SHA-256 of the program and of every file listed is computed and written
 into the entry. With `none` none is written, the program's neither, and the Runtime only checks that
-each file is there.
+each file is there. Only a declaration computes them (since 0.12.194): an `external-runner update`
+without one keeps the digests the entry has, so an updated program is given its declaration again.
 
 ## Arguments
 

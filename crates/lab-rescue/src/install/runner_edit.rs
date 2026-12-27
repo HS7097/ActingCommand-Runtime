@@ -9,10 +9,15 @@
 //! not swapped in (`--config <file>`) is written here ([`write_candidate`]).
 //!
 //! - **What is asked** ([`Asked`]). `add` takes a declaration with its folders and, with `--id`, the
-//!   identifier to register it by; `update` the declaration and its folders, or neither: then the
-//!   entry's own list of files stays and only their digests are computed again (`file_list` `kept`), a
-//!   file without a written digest still without one. Folders without a declaration say nothing (the
-//!   configuration keeps no folder's name) and are refused.
+//!   identifier to register it by; `update` the declaration and its folders, or, External runners L1,
+//!   neither: then where the runner belongs is another and the entry's own list of files stays
+//!   (`file_list` `kept`). Folders without a declaration say nothing (the configuration keeps no
+//!   folder's name) and are refused.
+//! - **The digests are the declaration's** (fix round 1 of L1). They hold a program to the files a
+//!   person looked at, so none is computed again but from a declaration: an `update` without one
+//!   writes each as it is registered, and one that says nothing at all is refused. A version of the
+//!   program that was updated in place, or beside the old one, is registered from its declaration
+//!   again, and `changes` names each file whose digest is another.
 //! - **The entry's digest** ([`entry_sha256`]): the SHA-256 of the entry's canonical JSON, its
 //!   program, files, arguments, limits and device access all in it. `--plan` answers it and writes
 //!   nothing; an `add` and an `update` that changes the entry carry it back as `--expect`, so that
@@ -32,14 +37,19 @@
 //!   was moved, or both to attach an entry of before `actingd-config` 71; what is not given stays as
 //!   the entry has it, and an entry attached to nothing stays so while neither is.
 //!   - The entry's arguments then say `{home}` where they name that folder or a place in it
-//!     ([`attach`]), so that the folder compared is the one the program is told; a folder its
-//!     program does not lie in and no argument names is `runner_home_unrelated`.
+//!     ([`attach`]), so that the folder compared is the one the program is told; fix round 1: only
+//!     where it fills back to the same text, letter for letter. A folder its program does not lie in
+//!     and no argument names is `runner_home_unrelated`; fix round 1: so is one the program lies in
+//!     that no argument names while one names another folder: that program is a host of its own, and
+//!     what it loads is there.
 //!   - Without a declaration, the program and the files of an entry that lie in the folder it has now
-//!     are those at the same places of the folder given ([`moved`]).
+//!     are those at the same places of the folder given ([`moved`]); fix round 1: each the very file
+//!     registered (`runner_file_changed` else), and an argument that goes on naming the folder it had
+//!     in another spelling is `runner_home_left_named` ([`refuse_left_named`]).
 //!   - One copy serves one application: an entry that would be the copy another runner has already is
 //!     `runner_home_in_use`, by the comparison a start refuses such a file by
-//!     (`ExternalRunners::one_copy_with`), and a second runner of a kind on one application
-//!     `runner_kind_in_use` ([`refuse_taken`]).
+//!     (`ExternalRunners::one_copy_with`), what the arguments of the two name in it, and a second
+//!     runner of a kind on one application `runner_kind_in_use` ([`refuse_taken`]).
 //!   - A removal takes the entry with its application: no entry stays that is attached to nothing.
 
 use super::external_runner;
@@ -62,8 +72,8 @@ use actingcommand_lab_ops::core_reads::Params;
 use actingcommand_lab_ops::devices;
 use actingcommand_runtime_config::external_runners::MAX_RUNNER_ID_BYTES;
 use actingcommand_runtime_config::{
-    EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, home_in_text,
-    runner_home_valid,
+    EXTERNAL_RUNNERS, ExternalRunner, ExternalRunners, HOME_PLACEHOLDER, RunnerPart, home_in_text,
+    names_another_folder, names_folder_left, path_in_home, runner_home_valid,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -94,6 +104,8 @@ const INSTANCE_FLAG: &str = "--instance";
 const ATTACHMENT: [&str; 3] = [KIND, HOME, INSTANCE];
 /// The entry's list of arguments.
 const ARGS: &str = "args";
+/// The digest of an entry's program, and of each of its files.
+const SHA256: &str = "sha256";
 /// Where an entry's list of files is from, as an answer says it (`file_list`).
 const LISTED: &str = "listed";
 const KEPT: &str = "kept";
@@ -155,31 +167,21 @@ pub(crate) struct Asked {
     kind: Option<String>,
     /// External runners L1: the application it is attached to (`--instance`).
     instance: Option<String>,
-    /// External runners L1: the program's own folder (`--home`).
-    home: Option<HomeGiven>,
+    /// External runners L1: the program's own folder (`--home`), resolved.
+    home: Option<PathBuf>,
 }
 
-/// External runners L1: the folder `--home` gives, as the caller wrote it and resolved. The entry has
-/// the second; an entry written by hand may name the folder by the first.
-#[derive(Debug, Clone)]
-struct HomeGiven {
-    written: PathBuf,
-    resolved: PathBuf,
-}
-
-impl HomeGiven {
-    /// The folder `params` give, when they give one: absolute (`not_absolute`), there and on a drive
-    /// of this machine (`unusable`), as a runner's `home` is.
-    fn of(params: Params<'_>) -> Result<Option<Self>, Outcome> {
-        let Some(written) = params.get(HOME).and_then(Value::as_str).map(PathBuf::from) else {
-            return Ok(None);
-        };
-        let resolved = runner_declaration::folder_given(HOME_FLAG, &written)?;
-        if !runner_home_valid(&resolved) {
-            return Err(super::unusable(HOME_FLAG));
-        }
-        Ok(Some(Self { written, resolved }))
+/// External runners L1: the folder `--home` gives, when `params` give one, resolved: absolute
+/// (`not_absolute`), there and on a drive of this machine (`unusable`), as a runner's `home` is.
+fn home_given(params: Params<'_>) -> Result<Option<PathBuf>, Outcome> {
+    let Some(written) = params.get(HOME).and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let home = runner_declaration::folder_given(HOME_FLAG, Path::new(written))?;
+    if !runner_home_valid(&home) {
+        return Err(super::unusable(HOME_FLAG));
     }
+    Ok(Some(home))
 }
 
 /// External runners L1: the refusal of a row that leaves out the option `flag` it needs.
@@ -236,7 +238,7 @@ impl Asked {
         {
             return refused(INSTANCE_FLAG, ArgumentProblem::Unusable);
         }
-        asked.home = HomeGiven::of(params)?;
+        asked.home = home_given(params)?;
         if action == Action::Add {
             if asked.instance.is_none() {
                 return Err(required(INSTANCE_FLAG));
@@ -248,7 +250,9 @@ impl Asked {
         asked.declaration = text(DECLARATION).map(PathBuf::from);
         asked.folders = Folders::of(params)?;
         match (&asked.declaration, asked.folders.is_empty()) {
-            (None, true) if action == Action::Update => {}
+            // Fix round 1 of L1: without a declaration only where the runner belongs is another; an
+            // update that says nothing would compute no digest again.
+            (None, true) if action == Action::Update && asked.attaches() => {}
             (None, _) => return refused(DECLARATION_FLAG, ArgumentProblem::Required),
             (Some(_), true) => return refused("--dir", ArgumentProblem::Required),
             (Some(_), false) => {}
@@ -315,8 +319,7 @@ impl Asked {
         }
         let home = self
             .home
-            .as_ref()
-            .map(|home| home.resolved.as_path())
+            .as_deref()
             .or_else(|| registered.and_then(|runner| runner.home.as_deref()))
             .ok_or_else(|| required(HOME_FLAG))?;
         let instance = self
@@ -335,9 +338,11 @@ impl Asked {
     }
 
     /// The entry an `add` or an `update` leaves: composed from the declaration (`declared`), else the
-    /// entry `before` with its digests computed again, the one whose parameters `registered` read.
-    /// External runners L1: with what attaches it ([`Self::attachment`], [`attach`]); an entry kept as
-    /// it is but for its digests is not written anew.
+    /// entry `before`, the one whose parameters `registered` read. External runners L1: with what
+    /// attaches it ([`Self::attachment`], [`attach`]). Fix round 1: an entry `before` keeps its files
+    /// and their digests as they are registered; where its program was moved, those of the folder it
+    /// had are at their places of the folder given ([`moved`]; [`refuse_other_files`] looks at them),
+    /// and no argument still names the first ([`refuse_left_named`]).
     fn entry_left(
         &self,
         kind: &str,
@@ -345,29 +350,37 @@ impl Asked {
         before: Option<&Value>,
         registered: Option<&ExternalRunner>,
     ) -> Result<NewEntry, Outcome> {
-        let command = self.action.location();
         let attachment = self.attachment(kind, before, registered)?;
-        let given = self.home.as_ref();
-        let mut homes = given
-            .into_iter()
-            .flat_map(|home| [home.resolved.as_path(), home.written.as_path()])
-            .collect::<Vec<_>>();
+        let given = self.home.as_deref();
         let had = registered.and_then(|runner| runner.home.as_deref());
+        let command = self.action.location();
+        // The runner whose program was moved, the folder it was in and the one it is in now. A
+        // declaration was given its folders anew: nothing of the entry before is in the new one.
+        let moves = match (registered, had, given) {
+            (Some(runner), Some(from), Some(to))
+                if declared.is_none() && !same_folder(from, to) =>
+            {
+                Some((runner.id.as_str(), from, to))
+            }
+            _ => None,
+        };
         let mut new = match (declared, before) {
             (Some(new), _) => new,
             (None, None) => return Err(required(DECLARATION_FLAG)),
-            (None, Some(entry)) if !self.attaches() => return recomputed(command, entry),
-            (None, Some(entry)) => match (had, given) {
-                (Some(from), Some(to)) => recomputed(command, &moved(entry, from, &to.resolved))?,
-                _ => recomputed(command, entry)?,
-            },
+            (None, Some(entry)) => kept(match moves {
+                Some((_, from, to)) => moved(entry, from, to),
+                None => entry.clone(),
+            }),
         };
-        // The folder the entry had: an argument that names it names the one it has now. Of an entry
-        // composed again only when it stays: else its declaration still names the folder it left.
-        if given.is_none() || new.file_list == KEPT {
-            homes.extend(had);
-        }
+        // An argument that names the folder a moved program was in names the one it is in now.
+        let homes = match moves {
+            Some((_, from, to)) => vec![from, to],
+            None => given.or(had).into_iter().collect(),
+        };
         new.entry = attach(new.entry, attachment, &homes);
+        if let Some((runner, from, to)) = moves {
+            refuse_left_named(command, runner, &new.entry, from, to)?;
+        }
         Ok(new)
     }
 
@@ -489,7 +502,8 @@ pub(crate) fn entry_sha256(entry: &Value) -> Result<String, Outcome> {
 /// An entry as the change leaves it.
 struct NewEntry {
     entry: Value,
-    bytes: u64,
+    /// The bytes of its program and files; `None` when one of an entry kept is not there.
+    bytes: Option<u64>,
     /// [`LISTED`] by the declaration, or [`KEPT`] as the configuration had it.
     file_list: &'static str,
     /// What the declaration said beside the entry, for a person.
@@ -539,6 +553,10 @@ pub(crate) fn compose(asked: &Asked, path: &Path, live: &[u8]) -> Result<Compose
         Action::Add | Action::Update => {
             let new = asked.entry_left(&kind, composed, before.as_ref(), registered)?;
             refuse_taken(command, &runner, &new.entry, &runners)?;
+            // Fix round 1 of L1: said first, a folder that is another runner's is no version of this.
+            if let (KEPT, Some(before)) = (new.file_list, &before) {
+                refuse_other_files(command, &runner, before, &new.entry)?;
+            }
             Some(new)
         }
     };
@@ -613,7 +631,9 @@ fn free_id(kind: &str, runners: &ExternalRunners) -> String {
 }
 
 /// External runners L1: `entry` written with `attachment` (its `kind`, `home` and `instance`) first
-/// and, in each of its arguments, `{home}` in place of each of `homes`, the spellings of its folder.
+/// and, in each of its arguments, `{home}` in place of each of `homes`, where that fills back to the
+/// argument as it is (`home_in_text`): its folder, or the one its program was in and the one it is
+/// in now.
 fn attach(entry: Value, attachment: Map<String, Value>, homes: &[&Path]) -> Value {
     let written = match entry {
         Value::Object(written) => written,
@@ -639,18 +659,22 @@ fn attach(entry: Value, attachment: Map<String, Value>, homes: &[&Path]) -> Valu
     Value::Object(attached)
 }
 
+/// Fix round 1 of L1: whether `left` and `right` are one folder by their letters.
+fn same_folder(left: &Path, right: &Path) -> bool {
+    path_in_home(right, left).is_some_and(|below| below.as_os_str().is_empty())
+}
+
 /// External runners L1: `entry` with its program and each of its files that lie in the folder `from`
 /// at the same place of the folder `to` (the file `describe` names among them); what lies elsewhere
-/// stays. Whether a file is there is found when its digest is computed again.
+/// stays. Whether they are the files registered is [`refuse_other_files`]'s.
 fn moved(entry: &Value, from: &Path, to: &Path) -> Value {
     let place = |holder: &mut Value, member: &str| {
         let below = holder
             .get(member)
             .and_then(Value::as_str)
-            .and_then(|path| home_in_text(path, from))
-            .and_then(|path| path.strip_prefix(HOME_PLACEHOLDER).map(str::to_owned));
+            .and_then(|path| path_in_home(Path::new(path), from));
         if let Some(below) = below {
-            holder[member] = Value::String(format!("{}{below}", to.to_string_lossy()));
+            holder[member] = Value::String(to.join(below).to_string_lossy().into_owned());
         }
     };
     let mut entry = entry.clone();
@@ -669,11 +693,94 @@ fn moved(entry: &Value, from: &Path, to: &Path) -> Value {
     entry
 }
 
+/// Fix round 1 of L1: the path and the digest of the program of `entry` and of each of its files, as
+/// it writes them.
+fn files_of(entry: &Value) -> impl Iterator<Item = (Option<&str>, Option<&str>)> {
+    fn text<'v>(holder: &'v Value, member: &str) -> Option<&'v str> {
+        holder.get(member).and_then(Value::as_str)
+    }
+    let files = entry
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    std::iter::once((text(entry, "program"), text(entry, SHA256)))
+        .chain(files.map(|file| (text(file, "path"), text(file, SHA256))))
+}
+
+/// Fix round 1 of L1: refuses the entry `entry` of `runner`, which is `before` but for where its
+/// program is ([`moved`]), unless each file it has at another place than `before` is the one
+/// registered: a file there (`runner_file_unmatched`: `path`) of the digest the entry writes for it
+/// (`runner_file_changed`: `path`, `expected_sha256`, `actual_sha256`), when it writes one. A file
+/// that stays where it is is not looked at.
+fn refuse_other_files(
+    command: InstallLocation,
+    runner: &str,
+    before: &Value,
+    entry: &Value,
+) -> Result<(), Outcome> {
+    for ((was, _), (path, registered)) in files_of(before).zip(files_of(entry)) {
+        let Some(path) = path.filter(|path| was != Some(*path)).map(Path::new) else {
+            continue;
+        };
+        if !path.is_file() {
+            return Err(super::refusal(command, InstallRefusal::RunnerFileUnmatched).path(path));
+        }
+        let Some(registered) = registered else {
+            continue;
+        };
+        let (actual, _) = runner_declaration::measure(path, true)?;
+        let actual = actual.unwrap_or_default();
+        if actual != registered {
+            return Err(super::refusal(command, InstallRefusal::RunnerFileChanged)
+                .path(path)
+                .external_runner(runner)
+                .expected_sha256(format!("sha256:{registered}"))
+                .actual_sha256(format!("sha256:{actual}")));
+        }
+    }
+    Ok(())
+}
+
+/// Fix round 1 of L1: refuses the entry `entry` of `runner`, whose program was moved from the folder
+/// `from` to the folder `to`, while an argument of it still names the first, in a spelling `{home}`
+/// does not stand for (`runner_home_left_named`: `path` that folder, `json_pointer` the argument): the
+/// program would be told of two folders.
+fn refuse_left_named(
+    command: InstallLocation,
+    runner: &str,
+    entry: &Value,
+    from: &Path,
+    to: &Path,
+) -> Result<(), Outcome> {
+    let left = entry
+        .get(ARGS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .position(|argument| {
+            argument
+                .as_str()
+                .is_some_and(|text| names_folder_left(text, from, to))
+        });
+    match left {
+        None => Ok(()),
+        Some(at) => Err(super::refusal(command, InstallRefusal::RunnerHomeLeftNamed)
+            .path(from)
+            .external_runner(runner)
+            .json_pointer(RunnerPart::Argument(at).json_pointer())),
+    }
+}
+
 /// External runners L1: refuses the entry `entry` of `runner` beside the registered `runners`, by the
 /// rules a start refuses a configuration by, each with its own word: a folder the program does not
 /// belong to (`runner_home_unrelated`), a copy another runner has (`runner_home_in_use`: `path` the
-/// folder in use, `external_runner` that runner, `alias` its application, when it is attached to one)
-/// and a kind the application has already (`runner_kind_in_use`: `alias`, `external_runner`).
+/// folder in use, `external_runner` that runner, `alias` its application, when it is attached to one,
+/// and, fix round 1, `json_pointer` what of `entry` is that copy) and a kind the application has
+/// already (`runner_kind_in_use`: `alias`, `external_runner`). Fix round 1: and by one a start does
+/// not have, since two programs may be told of one folder that is nobody's `home`: an attached entry
+/// whose program lies in its folder and whose arguments name another and never this one is
+/// `runner_home_unrelated` too (`json_pointer` the first such argument).
 fn refuse_taken(
     command: InstallLocation,
     runner: &str,
@@ -682,26 +789,25 @@ fn refuse_taken(
 ) -> Result<(), Outcome> {
     // Everything else of the entry was read before: a declaration's by its own reading, a registered
     // one's with the file.
-    let alone = ExternalRunners::parse(&json!({ runner: entry })).map_err(|failure| {
-        let refused = super::refusal(command, InstallRefusal::RunnerHomeUnrelated)
-            .external_runner(runner)
-            .caused_by(failure.outcome());
+    let unrelated = || {
+        let refused =
+            super::refusal(command, InstallRefusal::RunnerHomeUnrelated).external_runner(runner);
         match entry.get(HOME).and_then(Value::as_str) {
             Some(home) => refused.path(home),
             None => refused,
         }
-    })?;
+    };
+    let alone = ExternalRunners::parse(&json!({ runner: entry }))
+        .map_err(|failure| unrelated().caused_by(failure.outcome()))?;
     let Some(new) = alone.get(runner) else {
         return Ok(());
     };
-    if let Some(other) = runners.one_copy_with(new) {
+    if let Some(copy) = runners.one_copy_with(new) {
         let refused = super::refusal(command, InstallRefusal::RunnerHomeInUse)
-            .external_runner(other.id.clone());
-        let refused = match other.home.as_ref().or(new.home.as_ref()) {
-            Some(home) => refused.path(home),
-            None => refused,
-        };
-        return Err(match &other.instance {
+            .path(copy.folder)
+            .external_runner(copy.runner.id.clone())
+            .json_pointer(copy.part.json_pointer());
+        return Err(match &copy.runner.instance {
             Some(alias) => refused.alias(alias.clone()),
             None => refused,
         });
@@ -714,6 +820,18 @@ fn refuse_taken(
         return Err(super::refusal(command, InstallRefusal::RunnerKindInUse)
             .alias(alias.clone())
             .external_runner(other.id.clone()));
+    }
+    // An argument that names the folder in another spelling names no other one.
+    let told_home = |argument: &String| argument.contains(HOME_PLACEHOLDER);
+    if new.instance.is_some()
+        && let Some(home) = &new.home
+        && !new.args.iter().any(told_home)
+        && let Some(at) = new
+            .args
+            .iter()
+            .position(|argument| names_another_folder(argument, home))
+    {
+        return Err(unrelated().json_pointer(RunnerPart::Argument(at).json_pointer()));
     }
     Ok(())
 }
@@ -744,50 +862,29 @@ fn declared(
         expanded.declared_id,
         NewEntry {
             entry: expanded.entry,
-            bytes: expanded.bytes,
+            bytes: Some(expanded.bytes),
             file_list: LISTED,
             told,
         },
     ))
 }
 
-/// `entry` with each digest it writes computed again from the file as it is now, its list of files
-/// and everything else as they were; a file that is not there is `runner_file_unmatched` naming it.
-fn recomputed(command: InstallLocation, entry: &Value) -> Result<NewEntry, Outcome> {
-    let mut entry = entry.clone();
-    let mut bytes = 0_u64;
-    let mut again = |holder: &mut Value, path_member: &str| -> Result<(), Outcome> {
-        let path = PathBuf::from(
-            holder
-                .get(path_member)
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        );
-        if !path.is_file() {
-            return Err(super::refusal(command, InstallRefusal::RunnerFileUnmatched).path(path));
-        }
-        let (sha256, size) = runner_declaration::measure(&path, holder.get("sha256").is_some())?;
-        bytes += size;
-        if let Some(sha256) = sha256 {
-            holder["sha256"] = Value::String(sha256);
-        }
-        Ok(())
-    };
-    again(&mut entry, "program")?;
-    for file in entry
-        .get_mut("files")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-    {
-        again(file, "path")?;
-    }
-    Ok(NewEntry {
+/// Fix round 1 of L1: `entry`, a registered one, kept with its files and digests as it writes them;
+/// of a file only its size is asked, and one that is not there refuses nothing here: the check before
+/// each start of the program does.
+fn kept(entry: Value) -> NewEntry {
+    let bytes = files_of(&entry)
+        .map(|(path, _)| {
+            let found = std::fs::metadata(path?).ok()?;
+            found.is_file().then(|| found.len())
+        })
+        .sum::<Option<u64>>();
+    NewEntry {
         entry,
         bytes,
         file_list: KEPT,
         told: Map::new(),
-    })
+    }
 }
 
 /// Puts `new` as the entry `runner` of `document`'s section, which is made when the file has none,
@@ -845,35 +942,49 @@ fn entry_members(runner: &ExternalRunner, new: &NewEntry) -> Map<String, Value> 
 }
 
 /// The files an update changes, by path: those whose digest differs (one written or left out where
-/// it was not among them), those the entry gains and those it loses, the program among each.
+/// it was not among them), those the entry gains and those it loses, the program among each. Fix
+/// round 1 of L1: a file of the program's folder is compared with the one at its place of the folder
+/// the program was in too, so one of another content there is among those that differ as well as
+/// among those gained.
 fn changes(before: &ExternalRunner, after: Option<&ExternalRunner>) -> Value {
-    let paths = |runner: &ExternalRunner| {
+    /// One of a runner's files: its path, its digest, and its place in the runner's folder, when it
+    /// lies in it, whatever its case.
+    struct Row {
+        path: String,
+        sha256: Option<String>,
+        below: Option<String>,
+    }
+    let rows = |runner: &ExternalRunner| {
+        let home = runner.home.as_deref();
         std::iter::once(&runner.program)
             .chain(&runner.files)
-            .map(|file| {
-                (
-                    file.path.to_string_lossy().into_owned(),
-                    file.sha256.clone(),
-                )
+            .map(|file| Row {
+                path: file.path.to_string_lossy().into_owned(),
+                sha256: file.sha256.clone(),
+                below: home
+                    .and_then(|home| path_in_home(&file.path, home))
+                    .map(|below| below.to_string_lossy().to_lowercase()),
             })
             .collect::<Vec<_>>()
     };
-    let before = paths(before);
-    let after = after.map(paths).unwrap_or_default();
-    let missing = |from: &[(String, Option<String>)], of: &[(String, Option<String>)]| {
+    let before = rows(before);
+    let after = after.map(rows).unwrap_or_default();
+    let missing = |from: &[Row], of: &[Row]| {
         of.iter()
-            .filter(|(path, _)| !from.iter().any(|(other, _)| other == path))
-            .map(|(path, _)| path.clone())
+            .filter(|row| !from.iter().any(|other| other.path == row.path))
+            .map(|row| row.path.clone())
             .collect::<Vec<_>>()
     };
     let changed = after
         .iter()
-        .filter(|(path, sha256)| {
-            before
-                .iter()
-                .any(|(other, was)| other == path && was != sha256)
+        .filter(|is| {
+            before.iter().any(|was| {
+                let one_place =
+                    was.path == is.path || (was.below.is_some() && was.below == is.below);
+                one_place && was.sha256 != is.sha256
+            })
         })
-        .map(|(path, _)| path.clone())
+        .map(|row| row.path.clone())
         .collect::<Vec<_>>();
     json!({
         "changed": changed,

@@ -31,9 +31,9 @@
 //   `unchanged`.
 // - o1: other runners the file has otherwise than the Runtime are named by `--plan`, by the finished
 //   `add` and by its undo, each added, removed or updated, and the undo leaves them in effect.
-// - h1: add, update (the digests alone, then a new declaration) and remove, each with a dry run, the
-//   swap, the apply and the two checks, no pause, no close, no start; every other value of the file
-//   and the members' order as they were; a removal names the working folder and the package.
+// - h1: add, update (from the declaration: a file changed, then one more) and remove, each with a dry
+//   run, the swap, the apply and the two checks, no pause, no close, no start; every other value of
+//   the file and the members' order as they were; a removal names the working folder and the package.
 // - h2: a runner in use: the file put back byte for byte, the instances named, nothing unfinished.
 // - h3: an apply with no answer: `op resume` checks a change that took effect, sends one that did
 //   not again, and with no Runtime ends unchecked naming the start and the undo.
@@ -1041,9 +1041,10 @@ fn external_e3_p2_a_digest_that_is_not_the_entrys_is_refused_when_nothing_change
     let before = tree(bench.temp.path());
     let digest = runner_edit::entry_sha256(&registered(&bench.programs)).expect("a digest");
     let another = "0".repeat(64);
-    let of_the_entry = json!({"runner": ENGINE});
+    // External runners L1: without its declaration an update says where the runner belongs.
+    let of_the_entry = json!({"runner": ENGINE, "instance": EMULATOR});
     let of_the_declaration = bench.declared(json!({"runner": ENGINE}));
-    let of_a_candidate = json!({"runner": ENGINE, "config": candidate});
+    let of_a_candidate = json!({"runner": ENGINE, "instance": EMULATOR, "config": candidate});
     for mut params in [of_the_entry, of_the_declaration, of_a_candidate] {
         params["expect"] = json!(another);
         let (line, exit) = bench.row(UPDATE, params.clone());
@@ -1169,17 +1170,18 @@ fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
     assert_eq!(exit, 1, "{line}");
     assert_eq!(top(&line, "install_refusal"), "runner_exists", "{line}");
 
-    // Its files hashed again: the list is kept, the one digest changed.
-    let (line, exit) = bench.row(UPDATE, json!({"runner": ENGINE}));
+    // Its files hashed again, from its declaration: the one digest changed, and is named.
+    let again = bench.declared(json!({"runner": ENGINE}));
+    let (line, exit) = bench.row(UPDATE, again.clone());
     assert_eq!(exit, 0, "{line}");
     assert_eq!(line["unchanged"], true, "{line}");
     assert!(bench.asked().is_empty(), "nothing to change");
     let start = files::join_relative(&bench.programs, "adapter/start.txt");
     written(&start, "a newer start");
     let before = bench.bytes();
-    let (line, exit) = bench.confirmed(UPDATE, &json!({"runner": ENGINE}));
+    let (line, exit) = bench.confirmed(UPDATE, &again);
     takes_effect("update", &line, exit, &before);
-    assert_eq!(line["file_list"], "kept", "{line}");
+    assert_eq!(line["file_list"], "listed", "{line}");
     assert_eq!(
         line["changes"],
         json!({"changed": [at(&bench.programs, "adapter/start.txt")], "added": [], "removed": []}),
@@ -1187,14 +1189,14 @@ fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
     );
     assert_eq!(bench.section()[ENGINE], registered(&bench.programs));
 
-    // From the declaration again: a file more.
+    // And a file more.
     written(
         &files::join_relative(&bench.programs, "engine/lib/three.bin"),
         "three",
     );
     let before = bench.bytes();
-    let (line, exit) = bench.confirmed(UPDATE, &bench.declared(json!({"runner": ENGINE})));
-    takes_effect("update from the declaration", &line, exit, &before);
+    let (line, exit) = bench.confirmed(UPDATE, &again);
+    takes_effect("update with a file more", &line, exit, &before);
     assert_eq!(line["file_list"], "listed", "{line}");
     assert_eq!(
         line["changes"]["added"],
@@ -1227,7 +1229,7 @@ fn external_e3_h1_add_update_and_remove_take_effect_without_a_restart() {
     );
     for (name, params) in [
         (REMOVE, json!({"runner": ENGINE})),
-        (UPDATE, json!({"runner": ENGINE})),
+        (UPDATE, json!({"runner": ENGINE, "instance": EMULATOR})),
     ] {
         let (line, exit) = bench.row(name, params);
         assert_eq!(exit, 1, "{line}");

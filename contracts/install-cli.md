@@ -2663,20 +2663,32 @@ The rescue face:
     `kind`: `--kind`, or the declaration's identifier.
     - **`{home}`.** Wherever an argument of the entry names that folder or a place in it, the Lab writes
       `{home}`, which the Runtime fills in at each start: the folder compared with the other runners'
-      is then the one the program is told. The declaration goes on naming its folders by `--dir`. A
-      `--home` the program does not lie in and no argument names is `runner_home_unrelated` (`path`,
-      `external_runner`).
+      is then the one the program is told. It is written only where it fills back to the argument letter
+      for letter: one that names the folder in another case, or with `/` for `\`, stays as it is. The
+      declaration goes on naming its folders by `--dir`. A `--home` the program does not lie in and no
+      argument names is `runner_home_unrelated` (`path`, `external_runner`); so is one the program
+      lies in that no argument names while one names another folder (`json_pointer` that argument): the
+      program registered is a host of its own then, and what it loads is in the other folder.
     - **One copy, one application.** An entry that would be a copy another runner has already is
       `runner_home_in_use`: `path` the folder in use, `external_runner` that runner, `alias` the
       application it is attached to (left out for one attached to none). Folders are compared as a
-      start compares them, and as the disk resolves them too, so another spelling, a link, a folder in
-      it or around it is the same copy. Another application gets its own copy, in another folder. One
-      application has one runner of a kind: a second is `runner_kind_in_use` (`alias`,
+      start compares them, what the arguments name too, and as the disk resolves them as well, so
+      another spelling, a link, a folder in it or around it is the same copy. `json_pointer` says what
+      of the entry is that copy: `/home`, the folder given itself, which another application gets
+      nothing by but a copy in another folder; or, the folder given another one, the first of
+      `/program`, `/files/<n>` and `/args/<n>` (each list counted from 0) that still names the other
+      runner's, a `--dir` not given anew. What two runners share is kept outside the folder of each.
+      One application has one runner of a kind: a second is `runner_kind_in_use` (`alias`,
       `external_runner`).
     - **`update`** with `--instance` gives the runner to another application, with `--home` follows
       its program to another folder: without a declaration the program and the files of the entry that
-      lay in the old folder are those at the same places of the new one, and one that is not there is
-      `runner_file_unmatched`. What is not given stays. **An entry written before 0.12.194** is
+      lay in the old folder are those at the same places of the new one, one that is not there is
+      `runner_file_unmatched`, and one that is not the file registered `runner_file_changed` (`path`,
+      `external_runner`, `expected_sha256`, `actual_sha256`). An argument that still names the old
+      folder where `{home}` was not written for it is `runner_home_left_named` (`path` that folder,
+      `external_runner`, `json_pointer` the argument), found in a longer text and in another spelling
+      too, but not where a space ends the path or its characters are written otherwise (`%20`): `args`
+      of a `--plan` shows every one. What is not given stays. **An entry written before 0.12.194** is
       attached to none; `external-runner update <runner> --instance <alias> --home <folder>` attaches
       it without its declaration, and one of the two alone is refused, the other `required`. Without
       either an update leaves where the entry belongs as it was.
@@ -2695,19 +2707,22 @@ The rescue face:
     where one that is registered already is `runner_exists`, or without it by its kind, or by
     `<kind>_<n>` with the first free number from 2 on, which the answer's `runner` says. `update`
     with a declaration composes it again, whatever identifier the declaration has, and answers
-    `changes` `{changed, added, removed}`, paths; without one it keeps the entry (`file_list` `kept`)
-    and computes each digest it writes again from the file as it is now, a file without a digest
-    still without one and one that is gone `runner_file_unmatched`. `--dir` without `--declaration` is
-    refused (`--declaration`, `required`): the configuration keeps no folder's name, so a program
-    moved, or a new version beside the old one, is an update given its declaration again with the new
-    folders, or `--home` alone where only the program's own folder is another. An update that leaves the
-    entry as it is answers `unchanged` and changes nothing.
+    `changes` `{changed, added, removed}`, paths, `changed` the files whose digest is another, one at
+    the same place of a program's folder that moved among them (and in `added` too). **Only a
+    declaration computes a digest** (since 0.12.194): a digest holds the program to the file a person
+    looked at, so an update without one keeps the entry's files and digests as they are registered
+    (`file_list` `kept`), looks at none that stays where it is, and takes one to another folder only
+    when it is the same file. An update of the runner alone, which up to 0.12.193 computed them again,
+    is refused (`--declaration`, `required`), and so is `--dir` without `--declaration`: the
+    configuration keeps no folder's name. So a new version of a program, in its folder or beside the
+    old one, is an update given its declaration again with its folders. An update that leaves the entry
+    as it is answers `unchanged` and changes nothing.
   - **`--plan`** (every row) writes nothing, runs no program and asks the Runtime no change. It
     answers what the entry would be: `program`, `args` with the declaration's placeholders filled in and
-    `{home}` as written, `files` (how many), `bytes` (theirs and the program's),
-    `files_sha256_written`, `device_access`, `max_ms`, `kind`, `home`, `instance`, `label`,
-    `describe`, `unchanged`, `config` as the list's, and **`entry_sha256`**: the SHA-256 of
-    the whole entry's canonical JSON (`sha256:<hex>`). From a declaration also `matched`, the files
+    `{home}` as written, `files` (how many), `bytes` (theirs and the program's; `null` when a file of
+    an entry kept is not there), `files_sha256_written`, `device_access`, `max_ms`, `kind`, `home`,
+    `instance`, `label`, `describe`, `unchanged`, `config` as the list's, and **`entry_sha256`**: the
+    SHA-256 of the whole entry's canonical JSON (`sha256:<hex>`). From a declaration also `matched`, the files
     each of its items matches, and `outside`, what a link led out of its folder
     ([external-runner-declaration.md](external-runner-declaration.md), "Files", "Places and folders").
   - **What takes effect with it.** The file may hold another runner's change that was never in effect,
@@ -3861,9 +3876,11 @@ the fragment registers, names the command.
   `interface_edge`, `config_base_changed`, `post_check_failed`, `operation_unfinished` and the stopped
   rule's three; no code or key is new.
 - **External runners L1** (since 0.12.194; "Changing one external runner", *Attached to an
-  application*): `install_refusal` `runner_home_in_use` (`path`, `external_runner`, `alias`),
-  `runner_kind_in_use` (`alias`, `external_runner`) and `runner_home_unrelated` (`path`,
-  `external_runner`, caused by the reader's `config_value_invalid`), each before anything is written;
+  application*): `install_refusal` `runner_home_in_use` (`path`, `external_runner`, `alias`,
+  `json_pointer`), `runner_kind_in_use` (`alias`, `external_runner`), `runner_home_unrelated` (`path`,
+  `external_runner`, caused by the reader's `config_value_invalid` or with `json_pointer`),
+  `runner_file_changed` (`path`, `external_runner`, `expected_sha256`, `actual_sha256`) and
+  `runner_home_left_named` (`path`, `external_runner`, `json_pointer`), each before anything is written;
   the existing `instance_invalid` of `add`, `update` and `instance remove`, and `interface_edge` with
   the edge `runtime_reads_attachment` of `actingd-config`; no code, location or key is new.
 - **`install_caveat`**: `release_unconfirmed`, `mcp_clients_on_previous_build`,
