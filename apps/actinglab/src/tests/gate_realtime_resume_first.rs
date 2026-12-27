@@ -86,6 +86,7 @@ fn press_answer(
         judgement: pause.map(Box::new),
         resumed: Some(Box::new(resumed)),
         agent_press: Some(agent_press),
+        run_out: None,
     }
 }
 
