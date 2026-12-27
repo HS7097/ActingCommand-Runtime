@@ -47,7 +47,8 @@
 //   them within its own bound and ends well, both written once; one the ledger refused still fails
 //   the close with its own code;
 // - L16: a close whose writer is still held at the close's bound ends there, whatever the reply limit
-//   is: `ledger_close_timeout` naming what the writer is in, the missing reply in its detail;
+//   is: `ledger_close_timeout` naming what the writer is in, the missing reply in its detail; its wait
+//   for that reply and its wait for the writer share the one bound;
 // - L17: a close without a bound whose writer ended without answering a deferred append ends too, as
 //   `deferred_append_unconfirmed`.
 //
@@ -109,7 +110,8 @@ const BUFFER_RECORDS: u64 = 100;
 const RECORDS_TO_A_SPILL: usize = 74;
 // L10, L12, L15, L16: the close's bound, and how far each look at the writer's clock moves it once the
 // spill holds the writer (L10) or the dump (L12), and throughout (L16).
-const CLOSE_BOUND: Duration = Duration::from_secs(5);
+const CLOSE_BOUND_MS: u64 = 5_000;
+const CLOSE_BOUND: Duration = Duration::from_millis(CLOSE_BOUND_MS);
 const LOOK_MS: u64 = 500;
 // L15: the close's looks at the clock, one as it begins to wait and one after each `CLOSE_POLL`
 // without an answer, by which two reply limits have passed.
@@ -1446,7 +1448,7 @@ fn i1227_l15_a_close_behind_a_writer_held_past_the_reply_limit_waits_for_its_def
 #[test]
 fn i1227_l16_a_close_whose_writer_outlasts_its_bound_names_the_missing_reply() {
     let root = TempDir::new().expect("candidate root");
-    let (ledger, _clock) = writer_timed_by_its_close(&root, NO_REPLY_LIMIT, LOOK_MS);
+    let (ledger, clock) = writer_timed_by_its_close(&root, NO_REPLY_LIMIT, LOOK_MS);
     let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
     let read = ledger
         .query_unawaited_for_test(EventQuery::default())
@@ -1455,9 +1457,16 @@ fn i1227_l16_a_close_whose_writer_outlasts_its_bound_names_the_missing_reply() {
     ledger
         .append_deferred(event("held back"))
         .expect("accepted");
+    let before = clock.load(Ordering::SeqCst);
     let closed = closing(ledger).recv_timeout(GATE_WAIT);
+    // Only the close looked at the clock: its whole wait, for the reply and then for the writer.
+    let waited_ms = clock.load(Ordering::SeqCst) - before;
     hold.release();
     assert!(held, "the writer is held in the read");
+    assert!(
+        (CLOSE_BOUND_MS..2 * CLOSE_BOUND_MS).contains(&waited_ms),
+        "the wait for the reply and the wait for the writer share one bound: {waited_ms} ms"
+    );
     let error = closed
         .expect("the close ends at its bound while the writer is held")
         .expect_err("the writer is left behind");

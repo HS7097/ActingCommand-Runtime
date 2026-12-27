@@ -560,8 +560,12 @@ its own.
   evidence and a forward projection's. Every other read keeps the limit, on the same thread too: a
   client's, and those a tick or an admission can do without. Since 0.12.197 a client's
   `CancelContainedTask`, `ProjectInterface` or `AssessPredictiveMaintenance` one of whose reads runs
-  out fails alone: it is answered `failed` with that code (`runtime_unavailable`), nothing latches,
-  and it may be sent again; a cancel has asked the run to stop all the same.
+  out, or is stopped at its work budget (`ledger_read_budget_exceeded`), fails alone: it is answered
+  `failed` with that code (`runtime_unavailable`), nothing latches, and it may be sent again with a
+  new request id (the same id on the same connection is answered with the failed receipt again); a
+  cancel has asked the run to stop all the same. Since 0.12.197 too, a read that runs out behind a
+  writer that is sealed (§9.2) is no late one: it is `ledger_write_failed`, fatal, as every command
+  of a sealed writer.
 - **Waits for a write** (0.12.193: `append`, `append_transaction`, the scheduled settlement) have
   no limit of their own with the Runtime's writer: the caller waits until the record is written,
   or until the writer is sealed (§9.2; T8 judges a stuck writer), which is `ledger_write_failed`,

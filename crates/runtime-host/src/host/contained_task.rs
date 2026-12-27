@@ -47,6 +47,14 @@ const PREVIOUS_EPOCH_SETTLEMENT_OPERATION: HostLocation =
 /// sequence of the start that last completed the previous-epoch settlement of direct runs.
 pub(super) const CONTAINED_SETTLEMENT_FACT_KEY: &str = "host.contained_settlement";
 
+#[cfg(test)]
+thread_local! {
+    /// Incident 12-27, tests: the hook around the next cancel's read of the end of its run's lease
+    /// on this thread (`cancel_contained_task`).
+    pub(crate) static AROUND_CANCEL_LEASE_READ: super::AroundReadForTest =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// #405 N-2 (0.12.25): the start anchors a start's settlement reads and records: `previous`, the
 /// start `host.contained_settlement` named before this start (the last start that completed its
 /// settlement; none without the fact), and `current`, this start's own start event sequence (none
@@ -10549,26 +10557,22 @@ impl HostShared {
                     RuntimeErrorCode::RuntimeHalted,
                 ))
             })?;
-            let lease_events = self
-                .ledger
-                .query(EventQuery {
+            // Only the lease's end is read, not every record of a long run's lease, which could take
+            // more than one read's budget each time it is asked.
+            let lease_terminals = {
+                #[cfg(test)]
+                let _around = super::around_read_for_test(&AROUND_CANCEL_LEASE_READ);
+                self.ledger.query(EventQuery {
                     lease_id: Some(lease_id),
+                    event_types: vec![EventType::LeaseReleased, EventType::LeaseExpired],
                     ..EventQuery::default()
                 })
-                // Incident 12-27: as the read above, one the writer did not answer in time fails only
-                // this request.
-                .map_err(|error| {
-                    ledger_read_failure(&error, HostLocation::QueryContainedTaskLeaseTerminal)
-                })?;
-            let lease_terminals = lease_events
-                .iter()
-                .filter(|event| {
-                    matches!(
-                        event.event_type(),
-                        EventType::LeaseReleased | EventType::LeaseExpired
-                    )
-                })
-                .collect::<Vec<_>>();
+            }
+            // Incident 12-27: as the read above, one the writer did not answer in time fails only
+            // this request.
+            .map_err(|error| {
+                ledger_read_failure(&error, HostLocation::QueryContainedTaskLeaseTerminal)
+            })?;
             if lease_terminals.len() > 1 {
                 return Err(RequestFailure::poison_without_terminal(
                     RuntimeHostError::fatal(

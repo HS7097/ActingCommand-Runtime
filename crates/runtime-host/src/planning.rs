@@ -232,11 +232,14 @@ pub(crate) fn collect_maintenance_evidence(
 }
 
 /// Incident 12-27: a failed read of the evidence. A read the writer did not answer in time, or
-/// stopped at its budget, fails only the assessment that asked, with the ledger's code
-/// (`ledger_read_error`); any other failure stays the fatal `code`.
+/// stopped at its budget, fails only the assessment that asked, with the ledger's code; any other
+/// failure stays the fatal `code`, with the ledger's own failure as its cause.
 fn read_error(error: &GlobalLedgerError, code: HostCode) -> RuntimeHostError {
-    let read = crate::host::ledger_read_error(error, ContractLocation::AssessPredictiveMaintenance);
-    if read.is_fatal() { fatal(code) } else { read }
+    crate::host::tolerant_ledger_read_error(
+        error,
+        ContractLocation::AssessPredictiveMaintenance,
+        || fatal(code),
+    )
 }
 
 fn request(code: impl Into<Code>) -> RuntimeHostError {

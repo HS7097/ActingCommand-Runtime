@@ -2428,7 +2428,9 @@ impl GlobalLedger {
 
     /// The writer's reply to a read of `operation` (or to a retention command, which only a start
     /// must not lose to a slow writer): waited for at most the reply limit
-    /// (`writer_response_timeout` past it), or as a write's while the limit is waived.
+    /// (`writer_response_timeout` past it), or as a write's while the limit is waived. Past the
+    /// limit a sealed writer is not a slow one: nobody answers what was sent to it after the seal,
+    /// so the read is `ledger_write_failed`, fatal, as every sealed writer answers.
     fn receive_reply<T>(
         &self,
         receiver: Receiver<T>,
@@ -2437,7 +2439,13 @@ impl GlobalLedger {
         if self.reply_limit_waived() {
             return self.receive_written(receiver, operation);
         }
-        receive_response(receiver, operation, self.reply_timeout)
+        receive_response(receiver, operation, self.reply_timeout).map_err(|error| {
+            if !error.is_fatal() && self.queue.writer_sealed() {
+                write_failure::sealed_error()
+            } else {
+                error
+            }
+        })
     }
 
     /// Incident 12-27 (`contracts/ledger-observer.md` §9.1, §9.5): the writer's reply to a write of
