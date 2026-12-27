@@ -4,7 +4,8 @@
 //! host's real entries, an input whose own click declares its anchor (`display_anchor`) and a
 //! recognition target's `click` that declares its own (`click_display_anchor`).
 //!
-//! Every host here is on a 1400x650 display under the instance's rule by the factor 1000 (`s` = 1),
+//! Every host here, but those of the test of a target's click on the base's display and on a pure
+//! scale, is on a 1400x650 display under the instance's rule by the factor 1000 (`s` = 1),
 //! its anchors on the screen: the scale frame is the device frame, 1400x650, a room of 120 across and
 //! of -70 down, so an anchor kept to the middle moves a coordinate by 60 across and -35 down, one
 //! kept to the end by 120 and -70, one kept to the start by nothing. The run hosts are Workflow #392
@@ -457,6 +458,145 @@ fn s4d_a_run_whose_own_anchored_box_does_not_fit_ends_naming_its_operation_and_s
     );
 }
 
+/// One drag from `home` to `terminal` under `top` over 300 ms, once each way with one end that does
+/// not fit and once with both that do. `top` moves a box by 60 across and nothing down: the box
+/// `HIGH` lands at (160, 200, 20, 20) and `LOW` at (1240, 500, 20, 20), inside the frame; `EDGE`
+/// keeps its rows 640 .. 660, ten of them past the frame's 650, so it does not lie wholly inside,
+/// where a box cut to the frame would still take a point (without the member, its centre in the
+/// last third down, it would move by -70 and fit).
+/// - From `HIGH` to `EDGE` and from `EDGE` to `HIGH` alike the whole drag is refused: the run fails
+///   `display_map_unresolved` (`outside_frame`) at `display_input_map`, naming the operation
+///   (`pack_operation_id` `swipe`), in its receipt and its terminal record, with no effect intent, no
+///   input intent and no input of any kind on the device, neither the end that fits nor one moved to
+///   the frame's edge.
+/// - From `HIGH` to `LOW` the run completes on `terminal`: its one effect intent keeps the base
+///   drag, both its regions carrying `top`, and the input intent and the device hold that drag with
+///   both ends moved by 60 across, each inside its box where `top` places it.
+#[test]
+fn s4d_a_drag_one_end_of_which_does_not_fit_is_refused_whole_whichever_end_it_is() {
+    const HIGH: (u32, u32, u32, u32) = (100, 200, 20, 20);
+    const LOW: (u32, u32, u32, u32) = (1180, 500, 20, 20);
+    const EDGE: (u32, u32, u32, u32) = (1180, 640, 20, 20);
+    for (case, from, to, fits) in [
+        ("its end does not fit", HIGH, EDGE, false),
+        ("its press does not fit", EDGE, HIGH, false),
+        ("both ends fit", HIGH, LOW, true),
+    ] {
+        let temp = TempDir::new().expect("tempdir");
+        let (host, state, _) = da2b_b::device_host_with(
+            &temp,
+            SIZE,
+            None,
+            Some(by_factor_one()),
+            (RUN_ALIAS, true, None),
+        );
+        let bytes = package(
+            "neutral.test.s4d_drag",
+            &["home", "terminal"],
+            vec![trusted(
+                "swipe",
+                "home",
+                "terminal",
+                json!({"kind": "drag", "from_rect": rect(from), "to_rect": rect(to),
+                       "duration_ms": 300, "display_anchor": "top"}),
+            )],
+            (Vec::new(), &[]),
+            None,
+        );
+        let run = run(&host, &temp, "drag", &bytes);
+        let anchors = effect_anchors(&host);
+        let terminals = da2b_b::failed_terminals(&host);
+        host.close().expect("close runtime host");
+        let sent = state
+            .input_actions
+            .lock()
+            .expect("fake input actions")
+            .clone();
+        let performed = state.input_count.load(Ordering::Acquire);
+
+        if !fits {
+            assert_eq!(
+                run.receipt.state(),
+                RuntimeReceiptState::Failed,
+                "{case}: {:?}",
+                run.receipt
+            );
+            let outside = |outcome: &Outcome| {
+                outcome.code().as_str() == "display_map_unresolved"
+                    && outcome.value("display_problem").and_then(Value::as_str)
+                        == Some("outside_frame")
+                    && outcome.value("stage").and_then(Value::as_str) == Some("display_input_map")
+                    && outcome.value("pack_operation_id").and_then(Value::as_str) == Some("swipe")
+            };
+            assert!(outside(run.receipt.outcome()), "{case}: {:?}", run.receipt);
+            assert!(
+                terminals.iter().any(outside),
+                "{case}: the terminal record: {terminals:?}"
+            );
+            assert!(
+                run.effects.is_empty(),
+                "{case}: no effect intent: {:?}",
+                run.effects
+            );
+            assert!(
+                run.inputs.is_empty(),
+                "{case}: no input intent: {:?}",
+                run.inputs
+            );
+            assert!(sent.is_empty(), "{case}: nothing sent: {sent:?}");
+            assert_eq!(performed, 0, "{case}: no input of any kind");
+            continue;
+        }
+
+        assert_eq!(
+            run.receipt.state(),
+            RuntimeReceiptState::Completed,
+            "{case}: {:?}",
+            run.receipt
+        );
+        let [effect] = run.effects.as_slice() else {
+            panic!("{case}: one effect intent, got {:?}", run.effects);
+        };
+        assert_eq!(
+            effect.boxes,
+            Some(vec![(100, 200, 20, 20), (1180, 500, 20, 20)]),
+            "{case}: the base boxes"
+        );
+        assert_eq!(
+            anchors,
+            [vec![Some(DisplayAnchor::Top), Some(DisplayAnchor::Top)]],
+            "{case}: both regions carry the anchor"
+        );
+        let expected = moved(&effect.action, (60, 0));
+        assert_eq!(
+            run.inputs,
+            std::slice::from_ref(&expected),
+            "{case}: the input intent"
+        );
+        assert_eq!(sent, std::slice::from_ref(&expected), "{case}: the device");
+        assert_eq!(performed, 1, "{case}: one input");
+        let InputAction::Swipe {
+            x1,
+            y1,
+            x2,
+            y2,
+            duration_ms,
+        } = expected
+        else {
+            panic!("{case}: a swipe, got {expected:?}");
+        };
+        assert!(
+            (160..180).contains(&x1) && (200..220).contains(&y1),
+            "{case}: the press ({x1}, {y1}) in its box"
+        );
+        assert!(
+            (1240..1260).contains(&x2) && (500..520).contains(&y2),
+            "{case}: the end ({x2}, {y2}) in its box"
+        );
+        assert_eq!(duration_ms, 300, "{case}");
+    }
+}
+
 /// The Lab test's package: page `home` (its mark the Lab hosts' first colour) with the optional
 /// colour target `panel`, reading the icon's dark quadrant at (380, 305, 1, 1) under `top` (placed at
 /// (440, 305); without the member, at (380, 305), it would read the black background), its click
@@ -513,13 +653,27 @@ struct LabRequests {
     sent: Vec<InputAction>,
 }
 
-/// On a fresh Lab host on [`SIZE`] under [`by_factor_one`], its frames showing the icon at
-/// [`LAB_ICON_AT`]: `observe --capture` of `bytes` when `observe` asks, then a Lab operation pressing
-/// the element of the edge `edge`, or running the declared operation `op_a` with [`SEED`] without
-/// one.
+/// A Lab host's display: its size, the rule its instance writes when it writes one, and where its
+/// frames show the icon when they do.
+type LabDisplay = ((u32, u32), Option<Value>, Option<(usize, usize, usize)>);
+
+/// [`lab_requests_on`] the display [`SIZE`] under [`by_factor_one`], the icon at [`LAB_ICON_AT`].
 fn lab_requests(bytes: &[u8], edge: Option<&str>, observe: bool) -> LabRequests {
+    let display = (SIZE, Some(by_factor_one()), Some(LAB_ICON_AT));
+    lab_requests_on(display, bytes, edge, observe)
+}
+
+/// On a fresh Lab host on the display given: `observe --capture` of `bytes` when `observe` asks, then
+/// a Lab operation pressing the element of the edge `edge`, or running the declared operation `op_a`
+/// with [`SEED`] without one.
+fn lab_requests_on(
+    (size, rule, icon): LabDisplay,
+    bytes: &[u8],
+    edge: Option<&str>,
+    observe: bool,
+) -> LabRequests {
     let temp = TempDir::new().expect("tempdir");
-    let (host, state) = c1::lab_host(&temp, SIZE, None, Some(by_factor_one()), Some(LAB_ICON_AT));
+    let (host, state) = c1::lab_host(&temp, size, None, rule, icon);
     let path = c1::package_file(&temp, "s4d", bytes);
     let client = lab::lab_client(&temp);
     let observed = observe.then(|| c1::observe(&client, &path).expect("the observation"));
@@ -686,4 +840,124 @@ fn s4d_the_labs_projection_and_presses_take_each_inputs_own_anchor() {
         declared.sent,
         "the Lab sends what a run sends"
     );
+}
+
+/// The package of a target's click: page `home` with the optional colour target `panel`, reading
+/// the page's own colour at (1, 0, 1, 1), its click (1180, 300, 40, 40) declaring `click_anchor` of its
+/// own when given and the target itself none; and the navigation edge `to_panel` from `home` to
+/// `terminal`, a `target` click on it. No test runs its task's one operation.
+fn panel_package(click_anchor: Option<&str>) -> Vec<u8> {
+    let mut panel = json!({"type": "color", "id": "panel", "region": rect((1, 0, 1, 1)),
+                           "expected": PAGES[0], "click": rect((1180, 300, 40, 40))});
+    if let Some(anchor) = click_anchor {
+        panel["click_display_anchor"] = json!(anchor);
+    }
+    let navigation = json!({
+        "schema_version": "0.6",
+        "game": c1::GAME,
+        "server": "test",
+        "navigation": [
+            {"id": "to_panel", "from_page": "neutral/home", "to_page": "neutral/terminal",
+             "click": {"kind": "target", "target_id": "panel"}, "source": "neutral/spec"}
+        ]
+    });
+    package(
+        "neutral.test.s4d_panel",
+        &["home", "terminal"],
+        vec![c1::trusted_tap()],
+        (vec![panel], &["panel"]),
+        Some(navigation),
+    )
+}
+
+/// The same target pressed on the same frames with its click declaring `bottom` of its own
+/// (`click_display_anchor`) and with it declaring none, one fresh Lab host each: what the device
+/// receives and the input intent records.
+/// - On the base's display, 1280x720, without a rule and under the rule by height (`s` = 1, no
+///   room: the identity), both send the centre of the click as declared, (1200, 320).
+/// - On 1920x1080, without a rule and under the rule by height (`s` = 3/2, no room: a pure scale),
+///   both send that centre times 3/2, (1800, 480).
+/// - On 1400x650 under the factor 1000, a translation, the member is what decides: with it the
+///   click moves by 60 and -70, to (1260, 250); without it by the zones of its centre, the last third
+///   across and the middle down, 120 and -35, to (1320, 285). So the package's member is read, and
+///   the displays above are where it moves nothing.
+///
+/// The scale frame each projection answers tells the map: the base's size on the identity and the
+/// pure scale, the display's on the translation.
+#[test]
+fn s4d_a_targets_click_anchor_moves_nothing_on_the_base_and_a_pure_scale() {
+    let scaled = (1920, 1080);
+    for (case, size, rule, scale_frame, anchored, plain) in [
+        (
+            "the base's display without a rule",
+            c1::BASE,
+            None,
+            c1::BASE,
+            (1200, 320),
+            (1200, 320),
+        ),
+        (
+            "the base's display by height",
+            c1::BASE,
+            Some(da2b_b::by_height()),
+            c1::BASE,
+            (1200, 320),
+            (1200, 320),
+        ),
+        (
+            "a pure scale without a rule",
+            scaled,
+            None,
+            c1::BASE,
+            (1800, 480),
+            (1800, 480),
+        ),
+        (
+            "a pure scale by height",
+            scaled,
+            Some(da2b_b::by_height()),
+            c1::BASE,
+            (1800, 480),
+            (1800, 480),
+        ),
+        (
+            "a translation",
+            SIZE,
+            Some(by_factor_one()),
+            SIZE,
+            (1260, 250),
+            (1320, 285),
+        ),
+    ] {
+        for (click_anchor, (x, y)) in [(Some("bottom"), anchored), (None, plain)] {
+            let case = format!("{case}, the click's anchor {click_anchor:?}");
+            let requests = lab_requests_on(
+                (size, rule.clone(), None),
+                &panel_package(click_anchor),
+                Some("to_panel"),
+                false,
+            );
+            let record = &requests.pressed.operation().record;
+            assert!(record.failure.is_none(), "{case}: {:?}", record.failure);
+            let frame = &record
+                .prepared
+                .before_projection
+                .as_ref()
+                .expect("the before projection")
+                .projection
+                .frame;
+            assert_eq!(
+                (frame.width, frame.height),
+                scale_frame,
+                "{case}: the scale frame"
+            );
+            let tap = InputAction::Tap { x, y };
+            assert_eq!(
+                requests.sent,
+                std::slice::from_ref(&tap),
+                "{case}: the device"
+            );
+            assert_eq!(requests.recorded, [tap], "{case}: the input intent");
+        }
+    }
 }
