@@ -1277,10 +1277,16 @@ move up. It is the switch before a run ("The switch before a run", steps 2 and 3
 - *A pause up to the stop counts.* Right before the stop a pause, a blackout, a player's hold and a
   fence are looked for once more; one that came meanwhile gives the move up, with nothing sent and
   nothing recorded.
-- *Nothing is started over an application opened meanwhile.* After the stop, and before D is started,
-  what is in front is read again (not on an iOS handset, which cannot name it). With anything there but
-  the home screen or D itself, D is not started: one `instance_idle_rest_withheld` (`taken_meanwhile`),
-  and what is in front is not known.
+- *What shows after the stop is told, and started over.* Right before D is started what is in front is
+  read again (not on an iOS handset, which cannot name it). An application X there, neither the home
+  screen nor D's own, is recorded (`instance_idle_rest_here_taken_meanwhile`, info, its package in
+  `application_id`), and D is started over it; X is neither stopped nor pressed, nothing is set aside,
+  and D is in front. The reason: what a forced stop uncovers is mostly an application left below the
+  stopped one, not one a person opened in that second or two. Left there, the handset would stay on an
+  application that may not keep its screen on, the member in front stopped already, which is far worse
+  than covering, once in a rare while, one a person has just opened. A person at the device is guarded
+  by what comes before the stop (nothing is stopped unless the member held in front is read there; a
+  pause up to the stop), not by this read, so a read that fails is recorded and D started all the same.
 - *It is a rest.* D's startup package runs with the rest's mark: on a handset it wakes nothing and
   dismisses no keyguard, whatever `device_state` says; a screen it finds dark or locked ends it
   (`device_asleep`, `device_locked`) and enters no hold. The holds for heat, for a low battery and for
@@ -1307,12 +1313,13 @@ failure. A dark or locked screen is set aside by the same holds and in the same 
 **The member the move had stopped comes back** (`HostShared::carry_out_rest_back`, `host/idle.rs`).
 With D not started nothing would be in front, and nothing would keep a handset's screen on. So after a
 move that failed once its stop was done, the member it had stopped is started again, once, on a claim
-of its own, by the same switch with the same mark: from the home screen, or from D, which is then
-stopped; never over an application somebody opened, never against a pause or a person's wait, and not
-at all when work took the device first. In front again: one `instance_idle_action` (`idle_action`
-`rest_here_back`), and the hold of the failed move runs on. Not started again:
-`instance_idle_rest_here_not_back` under it, apart from the move's own failure. A move that a person's
-pause stopped, or that `taken_meanwhile` ended, brings nothing back: somebody is at the device.
+of its own, by the same switch with the same mark, whatever is in front: D there is stopped first, the
+home screen has nothing to stop, and any other application is told and started over as above, for the
+same reason. Only itself in front, opened by somebody, is left alone (`other_in_front`). It is not
+started against a pause or a person's wait, nor when work took the device first. In front again: one
+`instance_idle_action` (`idle_action` `rest_here_back`), and the hold of the failed move runs on. Not
+started again: `instance_idle_rest_here_not_back` under it, apart from the move's own failure. A move
+that a person's pause stopped brings nothing back: somebody is at the device.
 
 ## Identity on the device (MAPP, not built yet)
 

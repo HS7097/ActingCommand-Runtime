@@ -1729,8 +1729,7 @@ The record changes nothing of whether or when the instance rests. No key is adde
 `run_idle_action` is another case: a device that was to move to the member it is told to rest on was
 left as it was, for `outside_in_front` (an application of none of its members, or its home screen;
 this word comes only here), `other_in_front` (that member itself too, when somebody opened it),
-`front_unknown` or `handset_unready`; or, the member in front stopped already, left to an application
-somebody opened then (`taken_meanwhile`, only here too).
+`front_unknown` or `handset_unready`.
 
 When (the Runtime host, `host/idle.rs`): at every policy cycle, right after its evaluation and
 before actingd admits its dispatches, and between cycles every second of the lease sweep, the idle

@@ -4057,9 +4057,8 @@ actingcommand_contract::outcome_codes! {
         /// the instance and the same report line. Workflow #526 rest here (since 0.12.193): with
         /// `operation` `run_idle_action`, of the member its device is told to rest on
         /// (`idle.rest_device_here`), or of the one a failed move had stopped: the switch to it was
-        /// taken up and the device left to whoever uses it, for what `idle_hold` names
-        /// (`outside_in_front`, `other_in_front`, `front_unknown`, `handset_unready`: nothing stopped
-        /// or started; `taken_meanwhile`: the member in front stopped, nothing started).
+        /// taken up and the device left as it was, nothing stopped or started, for what `idle_hold`
+        /// names (`outside_in_front`, `other_in_front`, `front_unknown`, `handset_unready`).
         /// `handset_unready` once until the device is used again, however often the move is tried.
         RestWithheld => "instance_idle_rest_withheld": warning / none,
         /// Warning (Workflow #526 standby, since 0.12.192). The instance's standby package
@@ -4092,6 +4091,14 @@ actingcommand_contract::outcome_codes! {
         /// failed move (`operation` `run_idle_action`). A `device_state_observed` record under the
         /// instance and the same report line.
         RestHereNotBack => "instance_idle_rest_here_not_back": warning / none,
+        /// Info (Workflow #526 rest here, since 0.12.193). The idle check's switch of a device of
+        /// several, to the member it is told to rest on or back to the one a failed move had stopped
+        /// (`alias`), found another application in front (`application_id`) right before it started
+        /// `alias`: neither the home screen nor `alias`'s own. `alias` was started over it, and it was
+        /// neither stopped nor pressed. No failure: how the switch then ended has its own record
+        /// (`operation` `run_idle_action`). A `device_state_observed` record under the instance and
+        /// the same report line.
+        RestHereTakenMeanwhile => "instance_idle_rest_here_taken_meanwhile": info / none,
     }
 }
 
@@ -4752,10 +4759,6 @@ actingcommand_contract::outcome_vocabulary! {
         /// rest on shows an application of none of its members, or its home screen; whoever uses the
         /// device keeps it. Never the planner's word: the switch reads it on its key.
         OutsideInFront => "outside_in_front",
-        /// Workflow #526 rest here (since 0.12.193): of the same switch, once it had stopped the
-        /// member in front: another application (`idle_hold_alias`, when it is a member's) than the
-        /// home screen or the member to start was in front by then, so nothing was started over it.
-        TakenMeanwhile => "taken_meanwhile",
     }
 }
 // ---- Workflow #526 rest withheld: end ----

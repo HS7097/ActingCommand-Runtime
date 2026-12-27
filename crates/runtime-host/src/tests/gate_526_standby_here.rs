@@ -18,12 +18,12 @@
 //!   front (i1), and a device told nothing (n1). d8 is the configuration's gate
 //!   (`runtime-config`, `gate_526_standby_here`).
 //! - Fix round 1 (the independent review): B opened by somebody is left alone and rested on by nobody
-//!   (d3); an application opened after the stop is not started over (d10); B waiting for its client's
-//!   update or a maintenance is not moved to (d11); a locked screen is tried again by the same holds and
-//!   recorded once (d12); a pause (k2) and work (k3) that came since the check keep the device as it is;
-//!   A, stopped by a move that failed, is started again (d6), and what keeps it from coming back is said
-//!   (d13); a handset taken as unlocked by convention is not asked for its screen (a1). Each asserts what
-//!   reached the device, not the outcome alone.
+//!   (d3); B waiting for its client's update or a maintenance is not moved to (d11); a locked screen is
+//!   tried again by the same holds and recorded once (d12); a pause (k2) and work (k3) that came since
+//!   the check keep the device as it is; A, stopped by a move that failed, is started again (d6), and
+//!   what keeps it from coming back is said (d13, d14); a handset taken as unlocked by convention is not
+//!   asked for its screen (a1). Fix round 2: what shows after the stop is told and started over, by B
+//!   (d10) and by A as it comes back (d15). Each asserts what reached the device, not the outcome alone.
 //!
 //! Every wait returns as soon as what it waits for has happened; `GATE_WAIT` only bounds a broken
 //! run. Nothing names a device.
@@ -761,6 +761,23 @@ impl Bench {
             .collect()
     }
 
+    /// The applications `alias` was started over after `after`, as each record names one.
+    fn started_over(&self, alias: &str, after: u64) -> Vec<String> {
+        standby::told(
+            &self.host,
+            self.ids[alias],
+            after,
+            IdleCode::RestHereTakenMeanwhile,
+        )
+        .iter()
+        .map(|outcome| {
+            standby::text(outcome, "application_id")
+                .expect("its application")
+                .to_owned()
+        })
+        .collect()
+    }
+
     /// The device answers `front` in front from the move's step `step` on, whatever is commanded.
     fn shows_from_step(&self, step: usize, front: &'static str) {
         let states = MEMBERS.map(|(alias, _)| Arc::clone(self.state(alias)));
@@ -1405,68 +1422,55 @@ fn here_d9_work_that_comes_during_the_move_waits_for_it() {
     bench.close();
 }
 
-// d10 (fix round 1, the review's S2): A was stopped, and before B is started the device shows an
-// application of no member, another member's, or A's again: somebody opened it. B is not started over
-// it, nothing is pressed, A is not started again either; one record says which, what is in front is not
-// known, and nothing more until the device's next work. With the home screen, B's own or nothing in
-// front, B is started.
+// d10 (fix round 1, the review's S2; fix round 2, the coordinator's ruling): A was stopped, and before B
+// is started the device shows an application of no member, another member's or A's again, uncovered by
+// the stop: B is started over it and is in front, nothing is pressed and that application not stopped;
+// one record names it, and nothing failed or was set aside. With the home screen, B's own or nothing in
+// front, B is started alike and no such record made.
 #[test]
-fn here_d10_an_application_opened_after_the_stop_is_not_started_over() {
-    let taken: [(&'static str, Option<&str>); 3] =
-        [(OUTSIDE, None), (APP_C, Some(C)), (APP_A, Some(A))];
-    for (after, member) in taken {
-        let bench = Bench::start(&Setup::default());
-        bench.shows_then(Some(APP_A), Some(after));
-        let before = head(&bench.host);
-        bench.check_far(T0);
-        bench.check_far(T0 + HOME_MS);
-        bench.await_end(1);
-        for at in [T0 + HOME_MS + 1, T0 + 2 * HOME_MS + 1, T0 + 4 * HOME_MS] {
-            bench.check_far(at);
-        }
-        assert_eq!(
-            bench.commands(),
-            [vec![STOP], Vec::new(), Vec::new()],
-            "{after}: nothing started"
-        );
-        assert_eq!(bench.inputs(), 0, "{after}: nothing pressed");
-        assert!(bench.handset.actions().is_empty(), "{after}: nothing sent");
-        assert_eq!(
-            bench.left(before),
-            [(
-                IdleHold::TakenMeanwhile.as_str().to_owned(),
-                member.map(str::to_owned)
-            )],
-            "{after}"
-        );
-        assert_eq!(bench.front(), None, "{after}: not known any more");
-        for (alias, claims) in [(A, 0), (B, 1), (C, 0)] {
-            assert_eq!(bench.claims(alias, before), claims, "{after}: {alias}");
-            assert!(bench.outcomes(alias, before).is_empty(), "{after}: {alias}");
-        }
-        assert!(bench.set_aside(before).is_empty(), "{after}: no failure");
-        assert!(bench.not_back(before).is_empty(), "{after}");
-        assert!(
-            !all_events(&bench.host).iter().any(|event| {
-                event.sequence() > before && format!("{:?}", event.payload()).contains(OUTSIDE)
-            }),
-            "{after}: the application read is not recorded"
-        );
-        bench.close();
-    }
-
-    for after in [Some(LAUNCHER), Some(APP_B), None] {
+fn here_d10_what_shows_after_the_stop_is_started_over_and_told() {
+    let cases: [(Option<&'static str>, bool); 6] = [
+        (Some(OUTSIDE), true),
+        (Some(APP_C), true),
+        (Some(APP_A), true),
+        (Some(LAUNCHER), false),
+        (Some(APP_B), false),
+        (None, false),
+    ];
+    for (after, told) in cases {
         let bench = Bench::start(&Setup::default());
         bench.shows_then(Some(APP_A), after);
+        let before = head(&bench.host);
         bench.check_far(T0);
         bench.check_far(T0 + HOME_MS);
         bench.await_end(1);
         assert_eq!(
             bench.commands(),
             [vec![STOP], vec![RESTART], Vec::new()],
-            "{after:?}: B started"
+            "{after:?}: B started, nothing but A stopped"
+        );
+        assert_eq!(bench.inputs(), 0, "{after:?}: nothing pressed");
+        assert!(
+            bench.handset.actions().is_empty(),
+            "{after:?}: nothing sent"
         );
         assert_eq!(bench.front().as_deref(), Some(B), "{after:?}");
+        assert_eq!(bench.outcomes(B, before), [here_record()], "{after:?}");
+        assert_eq!(
+            bench.started_over(B, before),
+            after
+                .filter(|_| told)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            "{after:?}"
+        );
+        for (alias, claims) in [(A, 0), (B, 1), (C, 0)] {
+            assert_eq!(bench.claims(alias, before), claims, "{after:?}: {alias}");
+        }
+        assert!(bench.left(before).is_empty(), "{after:?}");
+        assert!(bench.set_aside(before).is_empty(), "{after:?}: no failure");
+        assert!(bench.switch_failures(before).is_empty(), "{after:?}");
         bench.close();
     }
 }
@@ -1573,16 +1577,13 @@ struct NotBack {
     /// What happens before or during its start.
     arrange: fn(&Bench),
     /// The `idle_hold` of the record that it is not back; no record at all when none.
-    told: Option<Option<IdleHold>>,
-    /// The word of the switch to it that left the device to whoever uses it.
-    left: Option<IdleHold>,
+    told: Option<IdleHold>,
 }
 
 // d13 (fix round 1): B's startup package failed, and A is not started again. A is paused right before
 // B, which shows, would be stopped for it, or the screen has gone dark: nothing is stopped or started,
-// and one record says A is not back and why. An application of no member is in front by then: nothing is
-// started over it, told as such. Work came and went on the device meanwhile: its own, nothing sent and
-// nothing told. Each is tried once.
+// and one record says A is not back and why. Work came and went on the device meanwhile: its own,
+// nothing sent and nothing told. Each is tried once.
 #[test]
 fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_sent() {
     let cases = [
@@ -1594,8 +1595,7 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
                     .pause_at_move_step_for_test(3, A)
                     .expect("a pause of A");
             },
-            told: Some(Some(IdleHold::Paused)),
-            left: None,
+            told: Some(IdleHold::Paused),
         },
         NotBack {
             case: "dark",
@@ -1609,14 +1609,7 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
                     )
                     .expect("a screen gone dark");
             },
-            told: Some(Some(IdleHold::HandsetUnready)),
-            left: None,
-        },
-        NotBack {
-            case: "somebody's application",
-            arrange: |bench| bench.shows_from_step(2, OUTSIDE),
-            told: None,
-            left: Some(IdleHold::OutsideInFront),
+            told: Some(IdleHold::HandsetUnready),
         },
         NotBack {
             case: "work meanwhile",
@@ -1627,14 +1620,12 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
                     .expect("an act on the device");
             },
             told: None,
-            left: None,
         },
     ];
     for NotBack {
         case,
         arrange,
         told,
-        left,
     } in cases
     {
         let bench = Bench::start(&Setup::default());
@@ -1655,17 +1646,12 @@ fn here_d13_what_keeps_the_stopped_member_from_coming_back_is_told_and_nothing_s
         assert_eq!(
             bench.not_back(before),
             told.into_iter()
-                .map(|word| word.map(|word| word.as_str().to_owned()))
+                .map(|word| Some(word.as_str().to_owned()))
                 .collect::<Vec<_>>(),
             "{case}"
         );
-        assert_eq!(
-            bench.left_by(A, before),
-            left.into_iter()
-                .map(|word| (word.as_str().to_owned(), None))
-                .collect::<Vec<_>>(),
-            "{case}"
-        );
+        assert!(bench.left_by(A, before).is_empty(), "{case}");
+        assert!(bench.started_over(A, before).is_empty(), "{case}");
         assert!(bench.outcomes(A, before).is_empty(), "{case}");
         assert_eq!(bench.front(), None, "{case}");
         assert_eq!(bench.set_aside(before).len(), 1, "{case}: one failed move");
@@ -1729,6 +1715,37 @@ fn here_d14_a_stopped_member_that_fails_to_come_back_is_told_apart_from_the_fail
     assert_eq!(bench.outcomes(B, held), [here_record()]);
     assert_eq!(bench.front().as_deref(), Some(B));
     bench.close();
+}
+
+// d15 (fix round 2, the coordinator's ruling): B's startup package failed, and by the time A is to be
+// started again an application of no member, or another member's, is in front: A is started over it and
+// is in front again, that application neither pressed nor stopped, and one record names it.
+#[test]
+fn here_d15_the_stopped_member_comes_back_over_another_application() {
+    for front in [OUTSIDE, APP_C] {
+        let bench = Bench::start(&Setup::default());
+        screens(bench.state(B), vec![NO_PAGE]);
+        bench.shows_from_step(2, front);
+        let before = head(&bench.host);
+        bench.check_far(T0);
+        bench.check_far(T0 + HOME_MS);
+        bench.await_end(2);
+        assert_eq!(
+            bench.commands(),
+            [vec![STOP, RESTART], vec![RESTART], Vec::new()],
+            "{front}: A started, nothing stopped for it"
+        );
+        assert_eq!(bench.inputs(), 0, "{front}: nothing pressed");
+        assert!(bench.handset.actions().is_empty(), "{front}: nothing sent");
+        assert_eq!(bench.front().as_deref(), Some(A), "{front}");
+        assert_eq!(bench.outcomes(A, before), [back_record()], "{front}");
+        assert_eq!(bench.started_over(A, before), [front], "{front}");
+        assert!(bench.started_over(B, before).is_empty(), "{front}");
+        assert!(bench.left_by(A, before).is_empty(), "{front}");
+        assert!(bench.not_back(before).is_empty(), "{front}");
+        assert_eq!(bench.set_aside(before).len(), 1, "{front}: B's failed move");
+        bench.close();
+    }
 }
 
 // k2 (fix round 1, the review's S1 and S7): A is paused between the check and the key, or once the key's

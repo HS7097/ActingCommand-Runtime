@@ -686,8 +686,7 @@ pub(crate) fn plan_holder<'a>(
         | IdleHold::HandsetUnready
         | IdleHold::FailedStopHold
         | IdleHold::AbandonedOnKey
-        | IdleHold::OutsideInFront
-        | IdleHold::TakenMeanwhile => None,
+        | IdleHold::OutsideInFront => None,
     }
 }
 

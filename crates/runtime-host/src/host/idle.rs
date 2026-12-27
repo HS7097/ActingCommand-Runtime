@@ -3208,12 +3208,13 @@ impl HostShared {
 
     /// Workflow #526 rest here, fix round 1: `pending`'s member, stopped by a move to `moved_to` that
     /// then failed, started again on `key`, by the move's own switch (`HostShared::switch_to_rest`,
-    /// [`RestFrom::Failed`]): nothing woken, unlocked or held, and nothing over an application somebody
-    /// opened. Tried once. Work that took the device meanwhile (its front no longer down, or acted on
-    /// more often than `worked`) has it: nothing is sent and nothing recorded. Started: in front, one
-    /// `instance_idle_action` (`idle_action` `rest_here_back`). Left to whoever uses the device: one
-    /// `instance_idle_rest_withheld`. A start that failed, recorded as itself, and one a hold or a dark
-    /// or locked screen kept from being tried: one `instance_idle_rest_here_not_back`.
+    /// [`RestFrom::Failed`]): nothing woken, unlocked or held. Fix round 2: whatever else is in front,
+    /// it is started over it, as the move's own start is (`HostShared::note_taken_meanwhile`). Tried
+    /// once. Work that took the device meanwhile (its front no longer down, or acted on more often than
+    /// `worked`) has it: nothing is sent and nothing recorded. Started: in front, one
+    /// `instance_idle_action` (`idle_action` `rest_here_back`). In front already, opened by somebody:
+    /// one `instance_idle_rest_withheld`. A start that failed, recorded as itself, and one a hold or a
+    /// dark or locked screen kept from being tried: one `instance_idle_rest_here_not_back`.
     fn carry_out_rest_back(
         &self,
         pending: &PendingIdleAction,
@@ -3266,6 +3267,24 @@ impl HostShared {
             }
         };
         ended.and(told)
+    }
+
+    /// Workflow #526 rest here, fix round 2: one `instance_idle_rest_here_taken_meanwhile` (info) under
+    /// `links`: the idle check's switch is about to start `alias` over `application_id`, which showed
+    /// in front after the stop (`HostShared::note_taken_meanwhile`).
+    pub(super) fn record_rest_taken(
+        &self,
+        links: EventLinksDraft,
+        alias: &str,
+        application_id: &str,
+    ) -> RuntimeHostResult<()> {
+        self.record_idle(
+            links,
+            Outcome::new(IdleCode::RestHereTakenMeanwhile)
+                .operation(IdleLocation::Action)
+                .alias(alias)
+                .application_id(application_id),
+        )
     }
 
     /// Workflow #526 rest here, fix round 1: the one `instance_idle_rest_here_not_back` (warning) of
