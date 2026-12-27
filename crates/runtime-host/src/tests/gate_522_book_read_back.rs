@@ -8,12 +8,13 @@
 // - The plan of the run's end: the row (p1); none on a reading a press came after, confirmed or not (p2,
 //   the condition the slice merges by: a row on it would hold too much); a reading that did not come
 //   (p3); a run that pressed nothing (p4); what is as without the rule (p5); which reading is compared
-//   with the row before (p6).
+//   with the row before (p6); what the key regenerated since the reading (p7).
 // - End to end, through the host's own path of a scheduled run on a manual Runtime clock: the evaluator
 //   takes the run as covered by its row once it is marked (e1); run after run, from the first on an
 //   instance with no book, with no drift (e2); a press after the reading that no page confirmed, or a
-//   wait that ran out (e3); the switch off (e4). And a mark that agrees over frames on the page an
-//   adjusted or booked operation arrives on (h1).
+//   wait that ran out (e3); the switch off (e4); a run that ended while an activity still went on, one
+//   it met there (e5) or its own (e6). And a mark that agrees over frames on the page an adjusted or
+//   booked operation arrives on (h1), one whose amount is read there too (h2).
 //
 // The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock but the
 // manual one, which the fake device's frames carry too.
@@ -211,8 +212,8 @@ fn book_rb_p4_no_press_at_all_keeps_the_reading() {
 
 // Which keys a package leaves to its reading: none it reads an amount of anywhere, none it books, and
 // none at all beside an external step. The end of a run that leaves none, of one that did not succeed,
-// was submitted from outside or wrote the key after its reading, and of one whose reading was cleared or
-// followed by something else that moved, is what it was: its reading opens no row.
+// ended `busy`, was submitted from outside or wrote the key after its reading, and of one whose reading
+// was cleared or followed by something else that moved, is what it was: its reading opens no row.
 #[test]
 fn book_rb_p5_an_amount_a_booking_or_an_external_step_is_as_before() {
     let changed = json!({"id": "changed", "fact_key": KEY_A, "operation_id": "sweep"});
@@ -268,6 +269,7 @@ fn book_rb_p5_an_amount_a_booking_or_an_external_step_is_as_before() {
     for (case, ending) in [
         ("it leaves none", but(|run| run.read_back.clear())),
         ("it failed", but(|run| run.outcome_key = None)),
+        ("it ended busy", but(|run| run.busy = true)),
         ("submitted from outside", but(|run| run.any_key = true)),
         (
             "cleared since",
@@ -315,6 +317,32 @@ fn book_rb_p6_only_a_reading_before_the_first_press_is_compared() {
         assert_eq!(drifts_by(&written), drifts, "{first}");
         let expected = on_own_reading(Some("run-2"));
         assert_eq!(book.row(KEY_A), Some(&expected), "{first}");
+    }
+}
+
+// A key that regenerates 3 every 4 ms, read two and a half periods before the run's end: the row holds the
+// reading and what the two whole periods brought back, nothing of the half, and no more than the capacity:
+// 4 of the 6 where it is that near, none where the key was full.
+#[test]
+fn book_rb_p7_the_row_holds_the_whole_periods_since_the_reading() {
+    for (capacity, regenerated) in [(1_000, 6), (504, 4), (500, 0)] {
+        let mut ending = leaving(noted(&[0], &[(0, READ_AT)]));
+        ending.began_unix_ms = READ_AT - 5;
+        let rule = BookRule::Regenerating {
+            amount: 3,
+            per_ms: NonZeroU64::new(4).expect("a period"),
+            capacity,
+            capacity_since_unix_ms: 0,
+        };
+        ending.rules = BTreeMap::from([(KEY_A.to_owned(), rule)]);
+        let mut book = ResourceBook::default();
+        end(&mut book, &ending, &own_record());
+        let expected = ResourceBookRow {
+            regenerated,
+            value: 500 + regenerated,
+            ..on_own_reading(Some("run-2"))
+        };
+        assert_eq!(book.row(KEY_A), Some(&expected), "{capacity}");
     }
 }
 
@@ -385,6 +413,42 @@ fn waits() -> Vec<u8> {
     written_policy_package(parts)
 }
 
+// A page graph over `home`, `menu` and `done` whose tap `start` changes the key and whose wait `rest`
+// says nothing of it: the tap first, from `home`, when the run `starts` what it waits for, else the wait.
+// The balance is read on the page the wait waits on; when its time runs out the run ends well there, on
+// an outcome marked `busy`.
+fn still_going_on(starts: bool) -> Vec<u8> {
+    let waits_on = if starts { "menu" } else { "home" };
+    let mut parts = leaves("neutral.book.busy", waits_on, &["start"]);
+    parts.control["execution_mode"] = json!("navigable_route");
+    parts.control["max_steps"] = json!(3);
+    let task = parts.task.as_object_mut().expect("a task");
+    task.remove("max_steps");
+    let start = |from: &str, to: &str| {
+        json!({"id": "start", "from": from, "to": to,
+               "click": {"kind": "point", "x": 1, "y": 0},
+               "unguarded_trusted_coordinate": true, "retryable": false})
+    };
+    let rest = |from: &str, to: &str| {
+        json!({"id": "rest", "from": from,
+               "wait": {"max_ms": 3_000, "on_timeout": "still_busy"},
+               "expect_after": {"page_id": to, "timeout_ms": 1_000, "interval_ms": 500}})
+    };
+    parts.task["operations"] = if starts {
+        json!([start("home", "menu"), rest("menu", "done")])
+    } else {
+        json!([rest("home", "menu"), start("menu", "done")])
+    };
+    parts.task["scheduling_outcome"] = json!({"mappings": [
+        {"outcome_key": "done", "effect": "no_designated_effect", "terminal_pages": ["done"]},
+        {"outcome_key": "still_busy", "effect": "no_designated_effect", "busy": true,
+         "terminal_pages": [waits_on]}
+    ]});
+    parts.targets.push(colour("page/menu", 0, [0, 0, 255]));
+    parts.pages.push("menu");
+    written_policy_package(parts)
+}
+
 // The bench of `chain` with one task, `HEAD`, whose catalog entry changes the key and which runs
 // `package`; the instance's switch `on` or not, no book in use yet.
 fn bench_of(sources: &CatalogSources, package: Vec<u8>, on: bool) -> ChainBench {
@@ -422,6 +486,23 @@ fn opened_by(bench: &ChainBench, run: &Ran, read: i64) -> ResourceBookRow {
         (run.run.as_str(), run.run.as_str()),
         row.as_of_unix_ms,
     )
+}
+
+// The key's row as `run` leaves it on its own reading of `read`, the key's record now, when it may have
+// changed the key after it: ended, no run booked on it, so that no other run opens one there.
+fn kept_by(bench: &ChainBench, run: &Ran, read: i64) -> ResourceBookRow {
+    let row = bench.row();
+    let unopened = in_force(
+        &latest_of_a(&bench.host),
+        read,
+        row.base_observed_at_unix_ms,
+        0,
+        0,
+        0,
+        ("", ""),
+        row.as_of_unix_ms,
+    );
+    unbooked(&unopened, &run.run)
 }
 
 fn no_book(bench: &ChainBench) -> bool {
@@ -521,17 +602,7 @@ fn book_rb_e3_a_press_after_the_reading_opens_none_though_no_page_confirmed_it()
                 assert_eq!(record, Some(read), "{case}");
             }
             Left::Kept => {
-                let unopened = in_force(
-                    &latest_of_a(&bench.host),
-                    read,
-                    row.base_observed_at_unix_ms,
-                    0,
-                    0,
-                    0,
-                    ("", ""),
-                    row.as_of_unix_ms,
-                );
-                assert_eq!(row, unbooked(&unopened, &ran.run), "{case}");
+                assert_eq!(row, kept_by(&bench, &ran, read), "{case}");
                 assert_eq!(record, Some(read), "{case}");
             }
             Left::Dropped => {
@@ -591,6 +662,34 @@ fn book_rb_e4_with_the_switch_off_a_run_leaves_what_it_left_before() {
     }
 }
 
+// Where 70 is booked in force, a run of `still_going_on(starts)` reads `shows` on the page it waits on,
+// waits its time out and ends well, on an outcome marked `busy`: the activity there may take more of the
+// key. No row opens on its reading, nor does the row before drift.
+fn opens_none_when_busy(starts: bool, shows: u32) {
+    let bench = bench_of(&chain(false, &[]), still_going_on(starts), true);
+    shows_after_two(&bench, [255, 255, 255]);
+    bench.live();
+    let ran = bench.run(HEAD, shows.into());
+    assert_eq!(bench.row(), kept_by(&bench, &ran, shows.into()));
+    assert_eq!(bench.record(), Some(i64::from(shows)));
+    assert!(warnings_of(&bench.host, DRIFT).is_empty());
+    bench.close();
+}
+
+// The activity of an earlier run still goes on where the run comes in: it reads the 70 there and presses
+// nothing at all. That it pressed nothing does not say that the balance stands still.
+#[test]
+fn book_rb_e5_a_run_that_met_an_activity_still_going_on_opens_none() {
+    opens_none_when_busy(false, 70);
+}
+
+// The run starts the activity itself with its one press and reads 45 on the activity's own page, after
+// that press and before the activity is over.
+#[test]
+fn book_rb_e6_a_run_that_leaves_its_own_activity_going_on_opens_none() {
+    opens_none_when_busy(true, 45);
+}
+
 // `leave` arrives on `done`, whose mark of the key reads three frames that must agree: the kernel takes
 // the last two after the frame the step arrived on, and then tells the host of the step's confirmation on
 // that frame. An adjustment of the key read after `leave` is confirmed there and the reading published; a
@@ -634,6 +733,90 @@ fn book_rb_h1_a_mark_that_agrees_over_frames_and_the_step_that_arrived_on_it() {
                 "{case}"
             );
         }
+        assert!(bench.host.fatal_error().expect("runtime health").is_none());
+        bench.host.close().expect("close the host");
+    }
+}
+
+// The same page, whose mark of `resource.neutral_a` takes three frames, and an adjustment of
+// `resource.neutral_c` that reads the amount shown there: 45 on the first frame of `done`, one more on
+// each frame after it. The 10 the key held gain what the frame `leave` arrived on showed, though two more
+// were taken before the step was confirmed, and the record is of that frame: its instant and its name are
+// those of the mark's reading. As a page graph and as linear steps.
+#[test]
+fn book_rb_h2_an_amount_is_read_on_the_frame_its_step_arrived_on() {
+    let frame_of = |record: &FactRecord| {
+        let frame = record.source_snapshot_id.split('/').nth(1);
+        frame.expect("the record names a frame").to_owned()
+    };
+    for graph in [false, true] {
+        let case = format!("a page graph: {graph}");
+        let mut parts = leaves("neutral.book.amount", "done", &[]);
+        parts.task["resource_readings"][0]["agreement"] = json!({"frames": 3, "interval_ms": 1});
+        parts.task["resource_adjustments"] = json!([{
+            "id": "shown", "fact_key": KEY_C, "operation_id": "leave",
+            "amount": {"target_id": "count/c", "direction": "gain"}
+        }]);
+        let mut amount = parts.targets.last().cloned().expect("the mark's target");
+        amount["id"] = json!("count/c");
+        amount["region"]["x"] = json!(1);
+        parts.targets.push(amount);
+        if graph {
+            as_graph(&mut parts);
+        }
+        let bench = ReadBench::new(&key_a_catalog_with(json!({"kind": "none"})));
+        let package = bench.root.path().join("amount.zip");
+        fs::write(&package, written_policy_package(parts)).expect("write the package");
+        bench
+            .host
+            .publish_fact(policy_reading(KEY_C, 10, POLICY_NOW_UNIX_MS))
+            .expect("a reading of c");
+        bench.at(POLICY_NOW_UNIX_MS + 1_000);
+        // The instant of each frame of `done`, in order; its second pixel is as red as many came before.
+        let taken = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let (before, clock) = (Arc::clone(&bench.base), Arc::clone(&bench.clock));
+        let of_done = Arc::clone(&taken);
+        *bench.state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+            move |_capture: usize, count: usize| -> Vec<(usize, [u8; 3])> {
+                clock.advance(1);
+                if count <= before.load(Ordering::Acquire) {
+                    return vec![(0, [255, 0, 0])];
+                }
+                let mut taken = of_done.lock().expect("the frames of done");
+                let earlier = u8::try_from(taken.len()).expect("a few frames");
+                taken.push(clock.sample().expect("the manual clock").unix_ms);
+                vec![(0, [255, 255, 255]), (1, [earlier, 255, 0])]
+            },
+        ));
+
+        let (receipt, _) = bench.run(&package, 45);
+        assert!(succeeded(&receipt), "{case}: {receipt:?}");
+        let records = bench
+            .host
+            .instance_fact_snapshot(InstanceFactContext {
+                instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                server_id: SCHEDULED_SERVER.to_owned(),
+                game_id: SCHEDULED_GAME.to_owned(),
+            })
+            .expect("instance facts")
+            .records;
+        let record = |key: &str| {
+            let found = records.iter().find(|record| record.key == key);
+            found.unwrap_or_else(|| panic!("{case}: a record of {key}"))
+        };
+        let (read, gained) = (record(KEY_A), record(KEY_C));
+        let taken = taken.lock().expect("the frames of done").clone();
+        assert!(taken.len() >= 3, "{case}: {taken:?}");
+        assert_eq!(gained.observed_at_unix_ms, taken[0], "{case}: {taken:?}");
+        assert_eq!(
+            gained.content,
+            FactContent::Inline {
+                value: ContractFactValue::Integer(10 + 45),
+            },
+            "{case}"
+        );
+        assert_eq!(read.observed_at_unix_ms, taken[0], "{case}: {taken:?}");
+        assert_eq!(frame_of(gained), frame_of(read), "{case}");
         assert!(bench.host.fatal_error().expect("runtime health").is_none());
         bench.host.close().expect("close the host");
     }

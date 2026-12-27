@@ -71,8 +71,10 @@
 //!   after the last press of every operation that changes the key** ([`ReadBack`]), confirmed or not: a
 //!   press that took effect and was never confirmed would leave an earlier reading too high. Which came
 //!   first is told by places in the order the run handed its frames to recognition, never by a clock. A
-//!   run that pressed none of them opens it too: the balance never moved. Where any of it does not hold,
-//!   the run's end is as without this rule, and so it is while the instance's switch is off.
+//!   run that pressed none of them opens it too: the balance never moved. **Nor on an outcome its package
+//!   marks `busy`**, however few it pressed ([`RunBooking::busy`]): the activity still went on where the
+//!   run ended, and takes more after the reading. Where any of it does not hold, the run's end is as
+//!   without this rule, and so it is while the instance's switch is off.
 //!
 //! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
@@ -806,6 +808,10 @@ pub(crate) struct RunBooking {
     /// Workflow #522 BOOK-RB: what the run noted of each key its package leaves to its own later reading
     /// ([`read_back_keys`]) that it pressed for or read; empty while the instance's switch is off.
     pub(crate) read_back: BTreeMap<String, ReadBack>,
+    /// Workflow #522 BOOK-RB: the run succeeded on an outcome its package marks `busy`: an activity still
+    /// went on where it ended, one of an earlier run's too, and may take more of any key after the run
+    /// read it. Known once its terminal selected its outcome; false until then.
+    pub(crate) busy: bool,
 }
 
 impl RunBooking {
@@ -813,7 +819,8 @@ impl RunBooking {
     /// published (`trails`), is its own reading taken after everything it did to the key, so that a row
     /// may open on it with no change booked: a dispatch of a catalog task, a trail that starts on a
     /// reading of an amount and holds no write after it (a key dropped because its change was not read
-    /// has no trail), and no press of an operation that changes the key after that reading's frame.
+    /// has no trail), and no press of an operation that changes the key after that reading's frame. Never
+    /// of a run that ended `busy`.
     pub(crate) fn reads_back(&self, fact_key: &str, trails: &BTreeMap<String, KeyTrail>) -> bool {
         let (Some(noted), Some(trail)) = (self.read_back.get(fact_key), trails.get(fact_key))
         else {
@@ -826,7 +833,10 @@ impl RunBooking {
         else {
             return false;
         };
-        !self.any_key && trail.changes.is_empty() && noted.after_every_press(observed_at_unix_ms)
+        !self.any_key
+            && !self.busy
+            && trail.changes.is_empty()
+            && noted.after_every_press(observed_at_unix_ms)
     }
 
     /// Workflow #522 BOOK-RB: whether it does so of any key ([`Self::reads_back`]).

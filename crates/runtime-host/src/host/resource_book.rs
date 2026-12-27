@@ -129,7 +129,7 @@
 //! - **As it goes** ([`RunBookCell::note_effect`], [`RunBookCell::note_own_reading`]): where its presses
 //!   of those operations and its readings of those keys stand among the frames it handed to recognition.
 //! - **At its end** (`crate::resource_booking`, "Read back"): a row on its last reading, when that came
-//!   after its last press; on an instance that holds no book too.
+//!   after its last press and the run did not end `busy`; on an instance that holds no book too.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -675,7 +675,7 @@ pub(super) struct RunBookNotes {
     uncounted: Option<Outcome>,
     booking: RunBooking,
     /// Workflow #522 BOOK-RB: the run read a key back ([`RunBooking::reads_any_back`]), judged with what
-    /// it published, before its terminal says how it ended.
+    /// it published, before its terminal says how it ended (nor whether `busy`).
     reads_back: bool,
 }
 
@@ -1618,7 +1618,8 @@ impl HostShared {
     /// chain's head: `only_went` whether the run succeeded and completed no designated effect. One that
     /// did not hands no key on after all: the row of each such key stops, and the run's own reading of
     /// it is kept from opening one, on an instance that holds no book too, as for a run whose package
-    /// books the key and that did not book it. What the write met is answered for
+    /// books the key and that did not book it. BOOK-RB: `busy` whether that outcome is one the package
+    /// marks so: such a run read no key back ([`RunBooking::busy`]). What the write met is answered for
     /// [`Self::record_book_notes`]; nothing of it changes the terminal.
     pub(super) fn book_run_under_gate(
         &self,
@@ -1626,6 +1627,7 @@ impl HostShared {
         run_id: &impl serde::Serialize,
         only_went: bool,
         succeeded_on: Option<&str>,
+        busy: bool,
     ) -> Option<BookNotes> {
         let notes = notes?;
         let mut booking = notes.booking;
@@ -1641,9 +1643,11 @@ impl HostShared {
         };
         booking.run = run;
         booking.outcome_key = succeeded_on.map(str::to_owned);
+        booking.busy = busy;
         // Judged before the keys it does not hand on after all are taken back: such a run noted no move
         // of the instance (`note_unbooked_run_end`), so the book keeps its own reading of them from
-        // opening a row. BOOK-RB: nor did one that read a key back, should it not have succeeded.
+        // opening a row. BOOK-RB: nor did one that read a key back, should it not have succeeded or have
+        // ended `busy`.
         let may_open =
             !booking.bookings.is_empty() || !booking.hands_on.is_empty() || notes.reads_back;
         if !only_went {

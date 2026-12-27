@@ -904,7 +904,8 @@ fn book_b3_p9_a_capacity_read_from_its_fact() {
 
 // ---- End to end: direct runs on the policy instance, on a manual Runtime clock. ----
 
-// Every OCR read shows the count it holds.
+// Every OCR read shows the count it holds. Workflow #522 BOOK-RB: one of a frame's second pixel shows as
+// many more as that pixel is red, which it is not unless a test's frames make it so.
 #[derive(Debug)]
 struct ShownCount(Arc<AtomicU64>);
 
@@ -946,7 +947,16 @@ impl VisionProvider for ShownCount {
             OcrExecutionProviderKind, OcrProviderExecutionEvidence, OcrProviderObservation,
             OcrProviderTextBlock,
         };
-        let text = self.0.load(Ordering::Acquire).to_string();
+        let more = match request.region.x {
+            1 => request
+                .frame
+                .rgb8_pixels
+                .get(3)
+                .copied()
+                .unwrap_or_default(),
+            _ => 0,
+        };
+        let text = (self.0.load(Ordering::Acquire) + u64::from(more)).to_string();
         Ok(OcrProviderObservation {
             result: OcrProviderResult {
                 ppocr_diagnostics: Vec::new(),

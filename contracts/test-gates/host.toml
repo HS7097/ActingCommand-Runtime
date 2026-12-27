@@ -3325,7 +3325,7 @@ tests = [
 ]
 incident = ["#522 BOOK-B4b"]
 
-# Workflow #522 BOOK-RB (the coordinator's rulings of 12-27 on B4b, supplement I; contracts/resource-readings.md, "Bookings", Read back), the plan of a run's end whose package leaves a key to its own later reading: told turns nothing counts, it opens the key's row on its last reading, one run and no change, with no drift of the row before (p1); a reading that did not come opens none and changes no row (p3); a run that pressed nothing opens it too and is compared as any reading (p4); a reading taken before the run's first press is compared with the row before, whatever its last one opens (p6)
+# Workflow #522 BOOK-RB (the coordinator's rulings of 12-27 on B4b, supplement I; contracts/resource-readings.md, "Bookings", Read back), the plan of a run's end whose package leaves a key to its own later reading: told turns nothing counts, it opens the key's row on its last reading, one run and no change, with no drift of the row before (p1); a reading that did not come opens none and changes no row (p3); a run that pressed nothing opens it too and is compared as any reading (p4); a reading taken before the run's first press is compared with the row before, whatever its last one opens (p6); of a key that regenerates the row holds the whole periods since the reading and up to the capacity, the rest of one dropped (p7)
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3333,6 +3333,16 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_p3_a_missed_reading_leaves_the_key_unknown",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_p4_no_press_at_all_keeps_the_reading",
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_p6_only_a_reading_before_the_first_press_is_compared",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_p7_the_row_holds_the_whole_periods_since_the_reading",
+]
+incident = ["#522 BOOK-RB"]
+
+# Workflow #522 BOOK-RB, fix round 1 (the independent review's M1), through the host's own path of a scheduled contained task: a run that ended on an outcome its package marks busy opens no row on its reading, an ended one kept there as before the rule, and tells no drift: one that pressed nothing, where the activity of an earlier run still went on (e5), and one that read the balance after its one press, on the page of the activity it had started itself (e6)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_e5_a_run_that_met_an_activity_still_going_on_opens_none",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_e6_a_run_that_leaves_its_own_activity_going_on_opens_none",
 ]
 incident = ["#522 BOOK-RB"]
 
@@ -3345,7 +3355,7 @@ tests = [
 ]
 incident = ["#522 BOOK-RB"]
 
-# Workflow #522 BOOK-RB: a package leaves no key to its reading that it reads an amount of or books, and none at all beside an external step; the end of a run that leaves none, failed, was submitted from outside, wrote the key after its reading, or whose reading was cleared or followed by a move, is what it was without the rule
+# Workflow #522 BOOK-RB: a package leaves no key to its reading that it reads an amount of or books, and none at all beside an external step; the end of a run that leaves none, failed, ended busy, was submitted from outside, wrote the key after its reading, or whose reading was cleared or followed by a move, is what it was without the rule
 [[gate]]
 coverage = "Y"
 tests = [
@@ -3370,11 +3380,12 @@ tests = [
 ]
 incident = ["#522 BOOK-RB"]
 
-# Workflow #522 BOOK-RB (contracts/resource-readings.md, "Adjustments", Kernel), a direct run as a page graph and as linear steps: a mark with an agreement of three frames on the page an operation arrives on, whose later frames are captured before the step's confirmation is told: an adjustment read after that operation is confirmed on its arrival's frame and the run succeeds, where it failed with contained_task_resource_reading_frame_mismatch; a booking counted on it is counted there, with no resource_book_unwritten
+# Workflow #522 BOOK-RB (contracts/resource-readings.md, "Adjustments", Kernel), a direct run as a page graph and as linear steps: a mark with an agreement of three frames on the page an operation arrives on, whose later frames are captured before the step's confirmation is told: an adjustment read after that operation is confirmed on its arrival's frame and the run succeeds, where it failed with contained_task_resource_reading_frame_mismatch; a booking counted on it is counted there, with no resource_book_unwritten (h1); an adjustment that reads its amount there reads the one the arrival's frame showed, not that of a later frame, and its record names that frame (h2)
 [[gate]]
 coverage = "Y"
 tests = [
     "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_h1_a_mark_that_agrees_over_frames_and_the_step_that_arrived_on_it",
+    "actingcommand-runtime-host::lib::tests::gate_522_book_b3::gate_522_book_chain::gate_522_book_read_back::book_rb_h2_an_amount_is_read_on_the_frame_its_step_arrived_on",
 ]
 incident = ["#522 BOOK-RB"]
 

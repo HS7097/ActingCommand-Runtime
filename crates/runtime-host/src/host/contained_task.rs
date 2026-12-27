@@ -15753,12 +15753,23 @@ impl HostShared {
                     disposition.effect().condition()
                         == actingcommand_contract::SchedulingEffectCondition::NoDesignatedEffect
                 });
+            // #411 B37 (A35-S1, design §2.2): a successful terminal on a mapping its package marks
+            // `busy` is noted on the run's control once it is committed. Workflow #522 BOOK-RB: and it
+            // reads no key back for the book: what still goes on may take more of it.
+            let busy_end = scheduling_disposition.as_ref().and_then(|disposition| {
+                busy_end_of(
+                    draft.scheduling_outcome.as_ref(),
+                    disposition,
+                    draft.final_page.as_deref(),
+                )
+            });
             let book_notes = self
                 .book_run_under_gate(
                     run_book,
                     draft.run_id.transport(),
                     only_went,
                     succeeded_on.as_deref(),
+                    busy_end.is_some(),
                 )
                 .map(|notes| notes.on_run(&links));
             let mut appended = Vec::with_capacity(3);
@@ -15825,15 +15836,6 @@ impl HostShared {
                     ),
                 ));
             }
-            // #411 B37 (A35-S1, design §2.2): a successful terminal on a mapping its package marks
-            // `busy` is noted on the run's control once it is committed.
-            let busy_end = scheduling_disposition.as_ref().and_then(|disposition| {
-                busy_end_of(
-                    draft.scheduling_outcome.as_ref(),
-                    disposition,
-                    draft.final_page.as_deref(),
-                )
-            });
             let fence_links = lapsed.as_ref().map(|_| links.clone());
             let terminal_event = self
                 .append_event_under_fact_gate(
