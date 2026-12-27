@@ -20,20 +20,39 @@
 //!   judged the writer, and the ledger's close ends at its bound;
 //! - H6: an append of the running Runtime whose write the ledger gave up on fails naming the ledger's
 //!   code as its cause, and the Runtime is stopped;
-//! - H7: so does an append behind a writer stuck in a read, once the probe judged the writer.
+//! - H7: so does an append behind a writer stuck in a read, once the probe judged the writer;
+//! - H8: with the writer held past the reply limit in either read by which the fact store follows an
+//!   append, the store waits and follows it, nothing latches and no stop is requested;
+//! - H9: with the writer stuck in that read the Runtime is stopped as before, once the probe judged
+//!   the writer, and the failure names the ledger's code as its cause;
+//! - H10: an evaluation whose confirmation of a completed run meets a writer held past the limit
+//!   waits and evaluates;
+//! - H11: an admission that meets one waits and grants its dispatch once: in its read of whether the
+//!   decision is recorded already, and in its read of the position after its intent;
+//! - H12: the same admission's read of its approvals, which it can do without, still ends at the
+//!   limit: only that admission is refused, nothing is recorded of its dispatch, and it is granted when
+//!   it is asked again.
+//!
+//! In H8, H10 and H11 another thread's read, sent behind the held one, ends at the limit.
 //!
 //! The writer is held by the ledger's stall, read-hold and write fault gates, which the test
 //! releases. No test waits for time to pass: where a wait must outlast the reply limit, another
 //! read's, which ends at that limit, is what passes it.
 
+use super::gate_ln_ws_f::hold_next_read;
 use super::*;
-use crate::host::{AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT};
+use crate::PolicyCycle;
+use crate::host::{
+    AROUND_ADMISSION_POSITION_READ, AROUND_APPROVAL_READ, AROUND_COMPLETED_RUN_READ,
+    AROUND_START_CONFIGURE, AROUND_START_SETTLEMENT, AroundReadForTest,
+};
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_ledger::{
     LedgerCode, LedgerFailureSink, LedgerLocation, LedgerStatementRun, LedgerWriteFaultGate,
     WriterReadHoldGate, WriterStallGate, WriterStatementRecorder,
 };
 use std::sync::Mutex;
+use std::thread::LocalKey;
 
 /// The third instance, beside `POLICY_INSTANCE_ALIAS` and `POLICY_INSTANCE_ALIAS_B`.
 const C: &str = "fixture-instance-c";
@@ -58,6 +77,10 @@ const STALL_MS: u64 = 120_000;
 /// H5: how far each look at the ledger's clock moves it once the writer is judged; the close's bound
 /// is the shipped 60 s.
 const LOOK_MS: u64 = 1_000;
+/// H10: the outcome key of the completed run, and how long after its dispatch the evaluation is: past
+/// the cadence's cool-down.
+const OUTCOME_KEY: &str = "incident-1227-confirmed";
+const NEXT_CYCLE_MS: u64 = 60_000;
 /// H2: how a history statement selects by event type.
 const BY_TYPE: [&str; 2] = ["e.event_type=?", "e.event_type IN ("];
 /// H2: how one selects by the links of one run, or by a set of links, whose index drives it.
@@ -166,36 +189,45 @@ impl Fixture {
     }
 }
 
+/// The cycle evaluated at `now`.
+fn evaluated(host: &RuntimeHost, now: u64) -> PolicyCycle {
+    host.evaluate_policy_cycle_with_test_inputs(
+        &facts(),
+        &resources(),
+        EvaluationTime {
+            unix_ms: now,
+            monotonic_ms: now,
+        },
+        SEED,
+        PolicyTrigger::Recovery,
+    )
+    .expect("the evaluation")
+}
+
+/// The dispatch of `alias` in `cycle`, with its reasons.
+fn dispatch_of(cycle: &PolicyCycle, alias: &str) -> (DispatchIntent, DecisionReasonChain) {
+    let evaluation = cycle.evaluation.as_ref().expect("an evaluated cycle");
+    let intent = evaluation
+        .dispatch_intents
+        .iter()
+        .find(|intent| intent.instance_id == alias)
+        .unwrap_or_else(|| panic!("{alias} is dispatched: {evaluation:#?}"))
+        .clone();
+    let reasons = evaluation
+        .reason_chains
+        .iter()
+        .find(|chain| chain.id == intent.reason_chain_id)
+        .expect("the dispatch's reason chain")
+        .clone();
+    (intent, reasons)
+}
+
 /// Evaluates at `now` and admits each instance's dispatch; no run starts.
 fn dispatch_each(host: &RuntimeHost, now: u64) -> Vec<OpenRun> {
-    let evaluation = host
-        .evaluate_policy_cycle_with_test_inputs(
-            &facts(),
-            &resources(),
-            EvaluationTime {
-                unix_ms: now,
-                monotonic_ms: now,
-            },
-            SEED,
-            PolicyTrigger::Recovery,
-        )
-        .expect("the evaluation")
-        .evaluation
-        .expect("an evaluated cycle");
+    let cycle = evaluated(host, now);
     let mut runs = Vec::new();
     for alias in ALIASES {
-        let intent = evaluation
-            .dispatch_intents
-            .iter()
-            .find(|intent| intent.instance_id == alias)
-            .unwrap_or_else(|| panic!("{alias} is dispatched: {evaluation:#?}"))
-            .clone();
-        let reasons = evaluation
-            .reason_chains
-            .iter()
-            .find(|chain| chain.id == intent.reason_chain_id)
-            .expect("the dispatch's reason chain")
-            .clone();
+        let (intent, reasons) = dispatch_of(&cycle, alias);
         if runs.is_empty() {
             record_policy_approval(host, &intent);
         }
@@ -742,4 +774,270 @@ fn i1227_h7_an_append_behind_a_writer_stuck_in_a_read_stops_the_runtime() {
     }
     host.close()
         .expect_err("the Runtime ended with its ledger failure");
+}
+
+/// The read of a piece of work the ledger's writer is held in.
+pub(super) enum HeldAt {
+    /// Its read after this many.
+    Read(usize),
+    /// Its next read once it reaches this hook of its thread.
+    Hook(&'static LocalKey<AroundReadForTest>),
+}
+
+/// What `work` gives, run on this thread with the ledger's writer held in its read `at` until a read
+/// of another thread, sent behind that one, has ended at the reply limit: the held read has then
+/// waited past the limit too. Those limits are the only real waits.
+pub(super) fn past_the_reply_limit<T>(
+    host: &RuntimeHost,
+    state_root: &Path,
+    at: HeldAt,
+    work: impl FnOnce() -> T,
+) -> T {
+    let state_root = state_root.to_path_buf();
+    let (armed, holds) = mpsc::channel();
+    let arm = move |passing: usize| {
+        let hold = WriterReadHoldGate::arm_after(&state_root, passing).expect("read hold");
+        let _ = armed.send(hold);
+    };
+    thread::scope(|scope| {
+        let behind = scope.spawn(move || {
+            let hold = holds
+                .recv_timeout(GATE_WAIT)
+                .expect("the work reaches its read");
+            let held = hold.wait_held(GATE_WAIT);
+            let behind = host.query_persisted_events_for_test(EventQuery::default());
+            hold.release();
+            (held, behind)
+        });
+        match at {
+            HeldAt::Read(passing) => arm(passing),
+            HeldAt::Hook(hook) => hook.with(|around| {
+                *around.borrow_mut() = Some(Box::new(move || -> Box<dyn std::any::Any> {
+                    arm(0);
+                    Box::new(())
+                }));
+            }),
+        }
+        let ended = work();
+        let (held, behind) = behind.join().expect("the other thread");
+        assert!(held, "the writer is held in the work's read");
+        behind.expect_err("another thread's read keeps the reply limit");
+        ended
+    })
+}
+
+/// How many records of `event_type` the ledger holds.
+fn recorded(host: &RuntimeHost, event_type: EventType) -> usize {
+    host.query_persisted_events_for_test(EventQuery {
+        event_type: Some(event_type),
+        ..EventQuery::default()
+    })
+    .expect("the records")
+    .len()
+}
+
+#[test]
+fn i1227_h8_the_fact_store_waits_out_a_held_read_and_follows_the_append() {
+    for (case, passing) in [("the head", 0), ("the records since its last", 1)] {
+        let Driven {
+            host, stops, root, ..
+        } = driven();
+        past_the_reply_limit(&host, root.path(), HeldAt::Read(passing), || {
+            append_approval(&host)
+        })
+        .unwrap_or_else(|error| panic!("{case}: the append and the store's read: {error:?}"));
+        assert_eq!(
+            recorded(&host, EventType::ApprovalDecision),
+            1,
+            "{case}: written once"
+        );
+        assert_running(&host, case);
+        assert!(
+            stops.try_recv().is_err(),
+            "{case}: the ledger stops nothing"
+        );
+        host.close().expect("close host");
+    }
+}
+
+#[test]
+fn i1227_h9_a_fact_store_read_of_a_stuck_writer_stops_the_runtime() {
+    let Driven {
+        host,
+        clock,
+        stalls,
+        stops,
+        root,
+        ..
+    } = driven();
+    let hold = WriterReadHoldGate::arm(root.path()).expect("read hold");
+    let (ended, ends) = mpsc::channel();
+    let (held, end) = thread::scope(|scope| {
+        let host = &host;
+        scope.spawn(move || {
+            let _ = ended.send(append_approval(host));
+        });
+        // The record is written: the first read is the one by which the fact store follows it.
+        let held = hold.wait_held(GATE_WAIT);
+        clock.store(STALL_MS + 1, Ordering::SeqCst);
+        // The read ends while the writer is still held in it.
+        let end = ends.recv_timeout(GATE_WAIT);
+        hold.release();
+        (held, end)
+    });
+    assert!(held, "the writer is held in the fact store's read");
+    let error = end
+        .expect("the read ends once the probe judged the writer")
+        .expect_err("the store did not follow the append");
+    assert!(error.is_fatal(), "{error:?}");
+    assert_eq!(error.code(), "fact_store_sync_failed", "{error:?}");
+    let outcome = error.outcome();
+    assert!(
+        outcome
+            .causes()
+            .iter()
+            .any(|link| link.outcome().code().as_str() == LedgerCode::LedgerWriteFailed.as_str()),
+        "the failure names the ledger's code: {outcome:?}"
+    );
+    for told in [&stalls, &stops] {
+        assert_stuck_in_a_read(
+            &told
+                .recv_timeout(GATE_WAIT)
+                .expect("the verdict, and the stop of the Runtime"),
+        );
+    }
+    assert!(
+        host.is_shutdown_requested().expect("shutdown flag"),
+        "the latch stops the Runtime"
+    );
+    host.close()
+        .expect_err("the Runtime ended with its ledger failure");
+}
+
+#[test]
+fn i1227_h10_an_evaluation_waits_out_a_held_read_of_a_completed_run() {
+    let root = TempDir::new().expect("tempdir");
+    let (host, _state, context, request, _policy_time, clock) =
+        admitted_mapped_run_fixture_configured(&root, OUTCOME_KEY, |config| {
+            config
+                .with_frame_cleaner_held_for_test()
+                .with_ledger_reply_timeout(REPLY_TIMEOUT)
+        });
+    let receipt = host
+        .run_scheduled_contained_task(&context, &request)
+        .expect("one mapped contained run");
+    host.complete_scheduled_policy_run(&context, &receipt)
+        .expect("the run settles");
+    let reads = || {
+        host.completed_run_reads_for_test()
+            .expect("the completed runs read")
+    };
+    let before = reads();
+    let at = POLICY_NOW_UNIX_MS + NEXT_CYCLE_MS;
+    advance_manual_clock_to(&clock, at);
+    let cycle = past_the_reply_limit(
+        &host,
+        root.path(),
+        HeldAt::Hook(&AROUND_COMPLETED_RUN_READ),
+        || {
+            host.evaluate_policy_cycle_with_test_inputs(
+                &mapped_policy_facts_at(OUTCOME_KEY, at, true),
+                &policy_resources(),
+                EvaluationTime {
+                    unix_ms: at,
+                    monotonic_ms: at,
+                },
+                SEED,
+                PolicyTrigger::FactsChanged,
+            )
+        },
+    )
+    .unwrap_or_else(|error| panic!("the evaluation: {error:?}"));
+    assert!(
+        cycle.evaluation.is_some(),
+        "it evaluates: {:?}",
+        cycle.directive
+    );
+    assert_eq!(reads(), before + 1, "the run is confirmed, read once");
+    assert_running(&host, "after the evaluation");
+    host.close().expect("close host");
+}
+
+/// H11, H12: an evaluated and approved dispatch of the first instance, not admitted yet.
+fn approved_dispatch(host: &RuntimeHost) -> (DispatchIntent, DecisionReasonChain) {
+    host.activate_policy_catalog(&sources())
+        .expect("activate the catalog");
+    let (intent, reasons) = dispatch_of(&evaluated(host, POLICY_NOW_UNIX_MS), ALIASES[0]);
+    record_policy_approval(host, &intent);
+    host.capacity_sampler_for_test().expect("capacity owner")()
+        .expect("a capacity sample at the admission time");
+    (intent, reasons)
+}
+
+#[test]
+fn i1227_h11_an_admission_waits_out_a_held_read_and_grants_its_dispatch_once() {
+    for (case, at) in [
+        ("whether the decision is recorded", HeldAt::Read(0)),
+        (
+            "the position after the intent",
+            HeldAt::Hook(&AROUND_ADMISSION_POSITION_READ),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let host = fixture.start(POLICY_NOW_UNIX_MS);
+        let (intent, reasons) = approved_dispatch(&host);
+        let context = policy_context(&host, &intent);
+        let admitted = past_the_reply_limit(&host, fixture.root.path(), at, || {
+            host.admit_policy_dispatch(&intent, &reasons, &context)
+        })
+        .unwrap_or_else(|error| panic!("{case}: the admission: {error:?}"));
+        assert!(
+            matches!(admitted, PolicyDispatchAdmission::Granted { .. }),
+            "{case}: {admitted:?}"
+        );
+        for event_type in [
+            EventType::PolicyDispatchIntent,
+            EventType::PolicyDispatchAdmitted,
+        ] {
+            assert_eq!(recorded(&host, event_type), 1, "{case}: {event_type:?}");
+        }
+        assert_running(&host, case);
+        host.close().expect("close host");
+    }
+}
+
+#[test]
+fn i1227_h12_an_admissions_read_of_its_approvals_keeps_the_reply_limit() {
+    let fixture = Fixture::new();
+    let host = fixture.start(POLICY_NOW_UNIX_MS);
+    let (intent, reasons) = approved_dispatch(&host);
+    let context = policy_context(&host, &intent);
+    let held = hold_next_read(&AROUND_APPROVAL_READ, fixture.root.path());
+    let refused = host
+        .admit_policy_dispatch(&intent, &reasons, &context)
+        .expect_err("the approvals were not read in time");
+    assert!(
+        held.load(Ordering::SeqCst),
+        "the approvals' read was held past the reply limit"
+    );
+    assert_eq!(
+        refused.code(),
+        LedgerCode::WriterResponseTimeout.as_str(),
+        "{refused:?}"
+    );
+    assert!(!refused.is_fatal(), "{refused:?}");
+    assert_eq!(
+        recorded(&host, EventType::PolicyDispatchIntent),
+        0,
+        "nothing of the dispatch is recorded"
+    );
+    assert_running(&host, "after the refused admission");
+    let admitted = host
+        .admit_policy_dispatch(&intent, &reasons, &context)
+        .unwrap_or_else(|error| panic!("the same admission, asked again: {error:?}"));
+    assert!(
+        matches!(admitted, PolicyDispatchAdmission::Granted { .. }),
+        "{admitted:?}"
+    );
+    host.close().expect("close host");
 }

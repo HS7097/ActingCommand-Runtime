@@ -4685,6 +4685,15 @@ ruling = "The owner's ruling of 12-27 (when the host's commit is short an emulat
 reason = "The behaviour it asserted in its second half is gone: with only emulators under return_home on, relief stopped none and told emulator_relief_unavailable. It now stops one at a time, so the name said a rule the Runtime no longer has."
 covered_by = "actingcommand-runtime-host::lib::tests::gate_526_a1::a1_h3_relief_stops_it_only_once_no_other_is_left, in the same host.toml row: the one under stop_emulator is still stopped first, and with only return_home emulators on they are stopped one after the other, from a whole confirm time after the one that confirmed the line. That one that runs or is held is not stopped is actingcommand-runtime-host::lib::tests::gate_503_memr::memr_12_an_always_on_emulator_that_runs_or_is_held_is_not_stopped_and_relief_warns_as_before."
 
+# The production stop of 2026-12-27, the reads (0.12.195): host.toml, the row of #419 LN-WS-F fix
+# round 1.
+[[retired]]
+fragment = "host"
+test = "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_completion_read_not_answered_after_the_execution_commit_stops_the_runtime"
+ruling = "The repair of the production stop of 2026-12-27, its second half (contracts/ledger-observer.md §9.1: a read the running Runtime cannot go on without waits for the writer as a write does; the coordinator's brief of 12-27 on the ledger's reads)"
+reason = "The behaviour it asserted was the stop's cause: a settlement's completion read that a busy writer answered later than writer_reply_timeout_ms stopped the whole Runtime. The read now waits until the writer answers or the probe judged it stuck. That it may not be skipped, which the old test was written for, still holds: the settlement completes."
+covered_by = "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_live_settlement_behind_a_held_writer_waits_and_settles_its_run, in the same host.toml row: the same held completion read past the same limit, and the settlement's first read, each settle the run once and nothing stops. That a writer stuck in such a read still stops the Runtime, the failure naming the ledger's code as its cause, is actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h9_a_fact_store_read_of_a_stuck_writer_stops_the_runtime, in the host.toml row of the 12-27 production stop's reads."
+
 # The press in one action (0.12.195): apps.toml, the rows of Workflow #429 R-0b and #480 PG-2e
 # (runtime-client [18, 42]).
 [[retired]]

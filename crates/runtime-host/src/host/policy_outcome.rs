@@ -117,10 +117,17 @@ impl HostShared {
                 }
             }
             if settled {
+                // Incident 12-27 (`contracts/ledger-observer.md` §9.1): these reads come after the
+                // settlements' writes, so they wait for a busy writer; the reads before those writes
+                // keep the reply limit, by which this tick ends and the next one reads again.
+                let recovered = {
+                    let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                    recover_authoritative_policy_outcomes(&policy, &self.ledger)?
+                };
                 *lock(
                     &self.authoritative_policy_outcomes,
                     HostLocation::RecoverOnlinePolicyOutcomes,
-                )? = recover_authoritative_policy_outcomes(&policy, &self.ledger)?;
+                )? = recovered;
             }
             // Workflow #427-A: an abandoned lane (a worker panic, a failed settlement) whose run
             // this reconciliation settled frees its instance.
@@ -1271,10 +1278,13 @@ impl HostShared {
             self.record_scheduled_policy_success(context, terminal, receipt.request_id())?;
         let authoritative_outcome = authoritative_outcome
             .map(|projection| {
-                let settlement_position = self
-                    .ledger
-                    .latest_sequence()
-                    .map_err(|_| ledger_error(HostLocation::ReadPolicyRecomputePosition))?;
+                // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the run is settled, so the
+                // position waits for a busy writer.
+                let settlement_position = {
+                    let _waits = self.ledger.waive_reply_limit_on_this_thread();
+                    self.ledger.latest_sequence()
+                }
+                .map_err(|_| ledger_error(HostLocation::ReadPolicyRecomputePosition))?;
                 if settlement_position < projection.ledger_position() {
                     return Err(RuntimeHostError::fatal(
                         HostCode::PolicyRecomputePositionRegressed,
@@ -1398,6 +1408,10 @@ impl HostShared {
                 RuntimeErrorCode::RuntimeHalted,
             )
         })?;
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): from here on this only reads the run
+        // that ended, and its settlement cannot go on without the answers: they wait for a busy
+        // writer.
+        let _waits = self.ledger.waive_reply_limit_on_this_thread();
         let terminal_events = self
             .ledger
             .query_page(
@@ -1685,6 +1699,8 @@ impl HostShared {
         context: &PolicyRunContext,
     ) -> RuntimeHostResult<()> {
         let release_query = || {
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): it waits for a busy writer.
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
             self.ledger
                 .query(EventQuery {
                     event_type: Some(EventType::LeaseReleased),
@@ -1745,17 +1761,20 @@ impl HostShared {
         failure: &RequestFailure,
     ) -> RuntimeHostResult<ScheduledFailureSettlement> {
         // LN-5 (#422, LEAN-L §3.3): the run's chain is read from the store page by page at the
-        // head.
-        let task_terminals = crate::recovery_read::read_through_head(
-            &self.ledger,
-            &EventQuery {
-                correlation_id: Some(context.correlation_id()),
-                task_id: Some(context.task_id()),
-                run_id: Some(context.run_id()),
-                lease_id: Some(context.lease_token().lease_id()),
-                ..EventQuery::default()
-            },
-        )
+        // head. Incident 12-27 (`contracts/ledger-observer.md` §9.1): it waits for a busy writer.
+        let task_terminals = {
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
+            crate::recovery_read::read_through_head(
+                &self.ledger,
+                &EventQuery {
+                    correlation_id: Some(context.correlation_id()),
+                    task_id: Some(context.task_id()),
+                    run_id: Some(context.run_id()),
+                    lease_id: Some(context.lease_token().lease_id()),
+                    ..EventQuery::default()
+                },
+            )
+        }
         .map_err(|_| ledger_error(HostLocation::ValidatePolicyRunFailure))?;
         let task_terminals = task_terminals
             .iter()
@@ -1878,6 +1897,9 @@ impl HostShared {
         request_id: Option<RequestId>,
         expected_outcome: TaskOutcome,
     ) -> RuntimeHostResult<()> {
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): this only reads the run that ended,
+        // and its settlement cannot go on without the answers: they wait for a busy writer.
+        let _waits = self.ledger.waive_reply_limit_on_this_thread();
         let through_sequence = self
             .ledger
             .latest_sequence()
@@ -2475,6 +2497,8 @@ impl HostShared {
             // record is appended and committed, so it stays fatal, with the ledger's code as its
             // cause (`SettlementRead::Fatal`): skipped, it would leave the settlement half applied
             // (no completion, result cache, value records, settlement facts or duration sample).
+            // Incident 12-27 (`contracts/ledger-observer.md` §9.1): so it waits for a busy writer.
+            let waits = self.ledger.waive_reply_limit_on_this_thread();
             let completions = match context {
                 Some(context) => {
                     #[cfg(test)]
@@ -2515,6 +2539,7 @@ impl HostShared {
                     .filter(|event| completes_decision(event))
                     .collect::<Vec<_>>(),
             };
+            drop(waits);
             let completion = match completions.as_slice() {
                 [completion] => completion.clone(),
                 [] => {
@@ -3541,7 +3566,8 @@ pub(crate) enum SettlementRead {
     /// execution record (`finish_policy_dispatch_outcome`), the start's reads and the failure
     /// settlement's (`compare_error_frames`). Every failure is the fatal `ledger_failure` of the
     /// read's operation with the ledger's own failure as its cause (#422 LN-WS R4), as before #419
-    /// LN-WS-F.
+    /// LN-WS-F. Incident 12-27: a busy writer is no such failure: the start and the two live
+    /// settlement steps waive the reply limit around these reads.
     Fatal,
 }
 

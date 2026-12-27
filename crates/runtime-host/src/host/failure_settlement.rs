@@ -768,7 +768,10 @@ impl HostShared {
         };
         // LN-5 (#422, LEAN-L §3.3): each of the run's selections is read from the store page by
         // page at the head.
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the settlement cannot go on without
+        // them, so each waits for a busy writer.
         let query = |query: EventQuery| {
+            let _waits = self.ledger.waive_reply_limit_on_this_thread();
             crate::recovery_read::read_through_head(&self.ledger, &query)
                 .map_err(|_| ledger_error(HostLocation::ReadFailureIdentityRows))
         };
@@ -943,6 +946,9 @@ impl HostShared {
         previous_decision: &str,
         current: Option<&LedgerArtifactReference>,
     ) -> RuntimeHostResult<(FrameComparison, Option<RunId>)> {
+        // Incident 12-27 (`contracts/ledger-observer.md` §9.1): the previous run's records are read
+        // as the current one's are: they wait for a busy writer.
+        let waits = self.ledger.waive_reply_limit_on_this_thread();
         let through = self
             .ledger
             .latest_sequence()
@@ -951,9 +957,9 @@ impl HostShared {
         // journal holds, while it holds that dispatch.
         let intent_sequence = lock(self.policy()?, HostLocation::CompareFailureFrames)?
             .dispatch_intent_sequence(previous_decision);
-        // A read the writer does not answer stays fatal here, as before: the failure settlement is
-        // not among the reads #419 LN-WS-F makes tolerant. Its failure keeps the ledger's own code,
-        // values and operation as its cause (fix round 1, review L2).
+        // A failed read stays fatal here, as before: the failure settlement is not among the reads
+        // #419 LN-WS-F makes tolerant. Its failure keeps the ledger's own code, values and operation
+        // as its cause (fix round 1, review L2).
         let previous_run = policy_dispatch_intent(
             &self.ledger,
             SettlementRead::Fatal,
@@ -973,6 +979,7 @@ impl HostShared {
             })?,
             None => None,
         };
+        drop(waits);
         let (Some(previous), Some(current)) = (previous, current) else {
             return Ok((FrameComparison::Unavailable("frame_missing"), previous_run));
         };

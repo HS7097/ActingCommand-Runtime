@@ -3927,11 +3927,11 @@ tests = [
 ]
 incident = ["#419 LN-WS-F"]
 
-# LN-WS-F fix round 1 (brief rd-1026/brief-ln-ws-f-fix1.md; review rd-1026/ln-ws-f/review.md H1, L1): a live settlement's completion read, which comes after its execution record is committed, held past a 3 s writer reply limit stays fatal: the Runtime latches a `ledger_failure` whose cause is the ledger's `writer_response_timeout` and a stop is requested. With two pending settlements and the writer held from the reconciliation tick's first settlement read on, only that read waits out the limit (one skipped step in the daemon's log), nothing latches, neither settlement writes anything, and the next tick settles both
+# LN-WS-F fix round 1 (brief rd-1026/brief-ln-ws-f-fix1.md; review rd-1026/ln-ws-f/review.md H1, L1): a live settlement whose first read (of its run's terminal) or whose completion read, which comes after its execution record is committed, is held past a 3 s writer reply limit waits and settles its run once, nothing latched and no stop requested, while another thread's read ends at the limit (incident 12-27, contracts/ledger-observer.md §9.1; before, the completion read's timeout stopped the Runtime). With two pending settlements and the writer held from the reconciliation tick's first settlement read on, only that read waits out the limit (one skipped step in the daemon's log), nothing latches, neither settlement writes anything, and the next tick settles both
 [[gate]]
 coverage = "Y"
 tests = [
-    "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_completion_read_not_answered_after_the_execution_commit_stops_the_runtime",
+    "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t6_a_live_settlement_behind_a_held_writer_waits_and_settles_its_run",
     "actingcommand-runtime-host::lib::tests::gate_ln_ws_f::ln_ws_f_t7_the_first_unanswered_settlement_read_ends_the_ticks_reads",
 ]
 incident = ["#419 LN-WS-F"]
@@ -8559,3 +8559,15 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_viewed_diag::viewed_diag_both_entries_record_the_confirmation_that_ends_a_runs_diagnostics_age",
 ]
 incident = ["viewed diagnostics"]
+
+# The reads the running Runtime cannot go on without (since 0.12.195; the production stop of 2026-12-27; contracts/ledger-observer.md §9.1, §9.5), with a reply limit of 3 s: with the ledger's writer held in such a read until a read another thread sent behind it has ended at the limit, the read waits and the work completes, nothing latched and no stop requested: the fact store's two reads after an append (the head, the records since its last), the record written once (h8); an evaluation's confirmation of a completed run, read once, the cycle evaluated (h10); an admission's read of whether its decision is recorded and its read of the position after its intent, the dispatch granted with one intent and one admission record (h11). With the writer stuck in the fact store's read past flush_attempt_stall_ms the Runtime stops as before: fact_store_sync_failed, fatal, with the ledger's ledger_write_failed as its cause, and ledger_writer_stuck told (h9). The admission's read of its approvals, which only refuses that admission, keeps the limit on the same thread: writer_response_timeout, not fatal, no intent recorded, and the same admission asked again is granted (h12)
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h8_the_fact_store_waits_out_a_held_read_and_follows_the_append",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h9_a_fact_store_read_of_a_stuck_writer_stops_the_runtime",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h10_an_evaluation_waits_out_a_held_read_of_a_completed_run",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h11_an_admission_waits_out_a_held_read_and_grants_its_dispatch_once",
+    "actingcommand-runtime-host::lib::tests::gate_incident_1227::i1227_h12_an_admissions_read_of_its_approvals_keeps_the_reply_limit",
+]
+incident = ["12-27 production stop"]

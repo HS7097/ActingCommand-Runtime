@@ -7139,6 +7139,9 @@ impl PolicyHost {
                     seen.expected_duration_ms,
                 ),
                 None => {
+                    // Incident 12-27 (`contracts/ledger-observer.md` §9.1): whether the decision
+                    // is recorded already must be known, so a busy writer makes it late, not failed.
+                    let _waits = ledger.waive_reply_limit_on_this_thread();
                     let events = ledger
                         .latest_sequence()
                         .and_then(|through| {
@@ -7467,8 +7470,11 @@ impl PolicyHost {
     /// outcome append returned an error, and an execution or completion append that returned an
     /// error; each runs it under the guard it appended under. Workflow #422 LN-4: it reads only
     /// the dispatch events after the journal's and the value records' positions
-    /// (`refresh_dispatch_tail`), no longer the whole history.
+    /// (`refresh_dispatch_tail`), no longer the whole history. Incident 12-27
+    /// (`contracts/ledger-observer.md` §9.1): its reads wait for a busy writer: a projection left
+    /// apart from the ledger is fatal.
     pub(crate) fn refresh_dispatches(&mut self, ledger: &GlobalLedger) -> RuntimeHostResult<()> {
+        let _waits = ledger.waive_reply_limit_on_this_thread();
         self.refresh_dispatch_tail(ledger)
     }
 

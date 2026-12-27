@@ -29,13 +29,16 @@
 //!   the Runtime.
 //!
 //! Fix round 1 (brief rd-1026/brief-ln-ws-f-fix1.md, review rd-1026/ln-ws-f/review.md):
-//! - T6 (H1): a live settlement's completion read, which comes after its execution record is
-//!   committed, held past the reply limit stays fatal: the Runtime latches a `ledger_failure`
-//!   whose cause is the ledger's `writer_response_timeout`, and a stop is requested;
+//! - T6 (H1; incident 12-27, `contracts/ledger-observer.md` §9.1: until then the second of the two
+//!   was fatal): a live settlement whose first read, of its run's terminal, or whose completion read,
+//!   which comes after its execution record is committed, is held past the reply limit waits and
+//!   settles its run once; nothing latches and no stop is requested, while another thread's read
+//!   still ends at the limit;
 //! - T7 (L1): with two pending settlements and the writer held from the tick's first settlement
 //!   read on, only that read waits out the reply limit (one skip in the daemon's log), nothing
 //!   latches, neither settlement wrote anything, and the next tick settles both.
 
+use super::gate_incident_1227::{HeldAt, past_the_reply_limit};
 use super::lean_scale::{OWNER, SALT, formal_root};
 use super::*;
 use crate::codes::{HostCode, HostLocation};
@@ -640,7 +643,10 @@ impl Drop for HeldRead {
 
 /// Installs on this thread, in `hook`, the read hold of `root` around the next reads the hook
 /// names: whether it held a read, once they have returned.
-fn hold_next_read(hook: &'static LocalKey<AroundReadForTest>, root: &Path) -> Arc<AtomicBool> {
+pub(super) fn hold_next_read(
+    hook: &'static LocalKey<AroundReadForTest>,
+    root: &Path,
+) -> Arc<AtomicBool> {
     let held = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&held);
     let state_root = root.to_path_buf();
@@ -910,66 +916,50 @@ fn ln_ws_f_t5_a_damaged_record_on_a_settlement_read_still_stops_the_runtime() {
         .expect_err("the Runtime ends with its fatal failure");
 }
 
-/// Whether `outcome` names the ledger's `writer_response_timeout` as its cause.
-fn caused_by_writer_response_timeout(outcome: &Outcome) -> bool {
-    outcome
-        .causes()
-        .iter()
-        .any(|link| link.outcome().code().as_str() == LedgerCode::WriterResponseTimeout.as_str())
-}
-
 #[test]
-fn ln_ws_f_t6_a_completion_read_not_answered_after_the_execution_commit_stops_the_runtime() {
-    let root = TempDir::new().expect("tempdir");
-    let (host, _state, context, request, _policy_time, _clock) =
-        admitted_mapped_run_fixture_configured(&root, "completion-read-held", |config| {
-            config
-                .with_frame_cleaner_held_for_test()
-                .with_ledger_reply_timeout(REPLY_TIMEOUT)
-        });
-    let receipt = host
-        .run_scheduled_contained_task(&context, &request)
-        .expect("one mapped contained run");
-
-    // The live settlement appends and commits the run's execution record, then reads its
-    // completion; that read waits out the reply limit.
-    let held = hold_next_read(&AROUND_COMPLETION_READ, root.path());
-    let error = host
-        .complete_scheduled_policy_run(&context, &receipt)
-        .expect_err("the completion read was not answered in time");
-    assert!(
-        held.load(Ordering::SeqCst),
-        "the completion read was held past the reply limit"
-    );
-    assert!(error.is_fatal(), "{error:?}");
-    assert_eq!(error.code(), "ledger_failure", "{error:?}");
-    assert_eq!(
-        error.operation(),
-        HostLocation::ReadPolicyDispatchCompletion.as_str(),
-        "{error:?}"
-    );
-    assert!(
-        caused_by_writer_response_timeout(&error.outcome()),
-        "the failure names the ledger's code as its cause: {error:?}"
-    );
-    let latched = host
-        .fatal_error()
-        .expect("health")
-        .unwrap_or_else(|| panic!("the Runtime latched the failure: {error:?}"));
-    assert!(
-        latched.is_fatal() && latched.halts_runtime(),
-        "{latched:?} {error:?}"
-    );
-    assert!(
-        caused_by_writer_response_timeout(&latched.outcome()),
-        "the latched failure names the ledger's code as its cause: {latched:?}"
-    );
-    assert!(
-        host.is_shutdown_requested().expect("shutdown flag"),
-        "the latch stops the Runtime"
-    );
-    host.close()
-        .expect_err("the Runtime ends with its fatal failure");
+fn ln_ws_f_t6_a_live_settlement_behind_a_held_writer_waits_and_settles_its_run() {
+    for (case, at) in [
+        ("terminal-read-held", HeldAt::Read(0)),
+        (
+            "completion-read-held",
+            HeldAt::Hook(&AROUND_COMPLETION_READ),
+        ),
+    ] {
+        let root = TempDir::new().expect("tempdir");
+        let (host, _state, context, request, _policy_time, _clock) =
+            admitted_mapped_run_fixture_configured(&root, case, |config| {
+                config
+                    .with_frame_cleaner_held_for_test()
+                    .with_ledger_reply_timeout(REPLY_TIMEOUT)
+            });
+        let receipt = host
+            .run_scheduled_contained_task(&context, &request)
+            .expect("one mapped contained run");
+        past_the_reply_limit(&host, root.path(), at, || {
+            host.complete_scheduled_policy_run(&context, &receipt)
+        })
+        .unwrap_or_else(|error| panic!("{case}: the settlement: {error:?}"));
+        assert_eq!(
+            settlement_records(&host, context.run_id()),
+            2,
+            "{case}: the settlement's execution and completion, once each"
+        );
+        assert!(
+            host.pinned_policy_catalog(context.decision_id())
+                .expect("catalog pin")
+                .is_none(),
+            "{case}: the dispatch is closed"
+        );
+        assert!(
+            host.fatal_error().expect("health").is_none(),
+            "{case}: nothing latched"
+        );
+        assert!(
+            !host.is_shutdown_requested().expect("shutdown flag"),
+            "{case}: no stop requested"
+        );
+        host.close().expect("close host");
+    }
 }
 
 /// T7: the daemon's log of the steps the host skipped, as actingd's reporter would write them.
