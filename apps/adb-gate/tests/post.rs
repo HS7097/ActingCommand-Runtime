@@ -17,7 +17,7 @@ mod support;
 
 use actingcommand_adb_gate_link::{
     AdbGateRefusal, AdbGateTrouble, AllowedProgram, Answer, Ask, Counts, Line, Mode, News, Place,
-    Rules, Status, Trouble,
+    ProtectedServer, Rules, Status, Trouble,
 };
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -614,9 +614,10 @@ fn a_gate_that_is_switched_off_leaves_another_adbs_server_until_it_is_switched_o
 
 // While it stands a gate looks for other programs' adb servers on other ports too, here below the test's own
 // folder alone, so that it reaches no process but this test's. The one that is there is ended and said with
-// its port, and so is one that is started later. What else it looked at all the while runs on, and nothing
-// is said of it: a server of the protected adb, one of another installation's, and a client of the very adb
-// whose servers it ended, though that listens too. The server the gate stands for is the same throughout.
+// its port; one of the same program that is started later is ended too and only counted. What else it looked
+// at all the while runs on, and nothing is said of it: a server of the protected adb, one of another
+// installation's, and a client of the very adb whose servers it ended, though that listens too. The server
+// the gate stands for is the same throughout.
 #[test]
 fn another_programs_server_on_another_port_is_ended_while_the_gate_stands() {
     let bench = Bench::new();
@@ -656,11 +657,41 @@ fn another_programs_server_on_another_port_is_ended_while_the_gate_stands() {
     let mut later = bench.started(&other, free_port(), None, &["nodaemon", "server"]);
     let status = gate.once(|status| status.closed.count == 2);
     later.ended();
+    let Counts { news, closed, .. } = counts(gate.port);
+    let said = |news: &&News| matches!(news, News::Closed { .. });
+    assert_eq!(news.iter().filter(said).count(), 1, "{news:?}");
+    let [program] = closed.as_slice() else {
+        panic!("{closed:?}");
+    };
+    assert_eq!((program.count, program.last.process_id), (2, later.id()));
     assert!(status.left_servers.is_empty(), "{status:?}");
     assert_eq!(status.server, stood.server);
     for process in &mut left {
         assert!(process.runs(), "{}", gate.said());
     }
+}
+
+// A server of the protected adb that is not the one the gate stands for, as the one from before the
+// configured port was changed, takes the phones from it too: nothing ends it, and the gate tells it with its
+// process and its port for as long as it runs.
+#[test]
+fn another_server_of_the_protected_adb_is_told_for_as_long_as_it_runs() {
+    let bench = Bench::new();
+    let adb = bench.adb("protected");
+    let port = free_port();
+    let mut before = bench.server(&adb, port);
+    let behind = (adb.as_path(), free_port());
+    let gate = Gate::start(&bench, gate_program(), 0, behind, &[]);
+    let told = [ProtectedServer {
+        process_id: before.id(),
+        port,
+    }];
+    let status = gate.once(|status| status.protected_elsewhere == told);
+    assert_eq!(status.closed.count, 0);
+    assert!(status.left_servers.is_empty(), "{status:?}");
+    assert!(before.runs());
+    before.end();
+    gate.once(|status| status.protected_elsewhere.is_empty());
 }
 
 // The server's port was changed: the server from before still stands on the gate's port, and nobody

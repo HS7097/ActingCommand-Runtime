@@ -174,6 +174,8 @@ pub(crate) trait Machine: Send + Sync {
 /// Why a process was not ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotEnded {
+    /// It does not run any more and ended by itself; nothing was done.
+    Gone,
     /// Something it was to be ended for does not hold any more; nothing was done.
     Changed,
     /// The system refused, or the process did not end in time; the system's number.
@@ -523,7 +525,9 @@ impl Machine for SystemMachine {
 
     fn end(&self, id: u32, still: &dyn Fn() -> bool) -> Result<(), NotEnded> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::Foundation::{
+            ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        };
         use windows_sys::Win32::System::Threading::{
             OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             TerminateProcess, WaitForSingleObject,
@@ -539,7 +543,11 @@ impl Machine for SystemMachine {
             )
         };
         if handle.is_null() {
-            return Err(refused());
+            return Err(match refused() {
+                // As the system says it of an id no process has.
+                NotEnded::Refused(ERROR_INVALID_PARAMETER) => NotEnded::Gone,
+                refused => refused,
+            });
         }
         // SAFETY: the handle was just opened, is valid and has no other owner.
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
@@ -550,7 +558,11 @@ impl Machine for SystemMachine {
         }
         // SAFETY: a live handle opened for it.
         if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
-            return Err(refused());
+            let refused = refused();
+            // The system refuses it of one that has ended too.
+            // SAFETY: a live handle opened for it, and no wait.
+            let ended = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0;
+            return Err(if ended { NotEnded::Gone } else { refused });
         }
         // SAFETY: a live handle opened for it; the wait has an end.
         match unsafe { WaitForSingleObject(handle.as_raw_handle(), ENDING_MS) } {
@@ -563,8 +575,19 @@ impl Machine for SystemMachine {
 
 #[cfg(test)]
 mod tests {
-    use super::SystemMachine;
+    use super::{Machine, NotEnded, SystemMachine};
     use std::fs::{self, File};
+
+    // A process that ended by itself before it could be held is told apart from one the system does not
+    // let go, and nothing is looked at once more for it. The id is one the system gives no process.
+    #[test]
+    fn a_process_that_is_gone_is_not_one_that_cannot_be_ended() {
+        let never = || -> bool { panic!("there is nothing to look at") };
+        assert_eq!(
+            SystemMachine::default().end(u32::MAX - 3, &never),
+            Err(NotEnded::Gone)
+        );
+    }
 
     // The digest a file was kept with is not another file's: one put in its place, as an update puts
     // it there, is read anew though it has the same length and the same times, which the system itself

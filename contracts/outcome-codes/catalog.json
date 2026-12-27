@@ -13797,10 +13797,7 @@
           "description": "Nobody listens on the port configured for the adb server, and the gate started none, because an adb server it did not end stands on adb's own port, or a program nobody can tell (pid, program): two servers would take the phones on USB from each other. adb_gate_not_standing says why it was not ended."
         },
         "elsewhere_close_refused": {
-          "description": "Another program's adb server listens on another port than adb's own (pid, program, adb_port) and the system did not let the gate end it (os_error), as one that runs with more rights. The gate tries at three looks within an hour, then again once the first of these is an hour ago (since 0.12.198)."
-        },
-        "elsewhere_keeps_coming": {
-          "description": "Another program's adb server listens on another port than adb's own (pid, program, adb_port), and the gate ended that program's servers on such ports at three looks within the last hour. It was left; the gate ends one again once the first of these is an hour ago (since 0.12.198)."
+          "description": "Another program's adb server listens on another port than adb's own (pid, program, adb_port) and the system did not let the gate end it (os_error), as one that runs with more rights. The gate tries that process again after a minute, then after twice as long each time, up to an hour, and takes no more rights than it has (since 0.12.198)."
         },
         "elsewhere_untold": {
           "description": "What listens on another port than adb's own (pid, program, adb_port, as far as they are known) may be another program's adb server, and nobody can say for sure: an adb whose process, file or command line cannot be read, or a program of another name that was started with an adb server's words. Without a pid the system did not say which processes listen (os_error) or which go by adb's name. Nothing was ended (since 0.12.198)."

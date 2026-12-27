@@ -69,6 +69,7 @@ fn status(start: &GateStart, process_id: u32) -> Status {
         server_started: true,
         closed: Closed::default(),
         left_servers: Vec::new(),
+        protected_elsewhere: Vec::new(),
     }
 }
 

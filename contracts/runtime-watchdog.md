@@ -450,14 +450,16 @@ That counts within the time a tick waits for a start, which begins with the tick
 
 What came of it changes nothing of the decision and counts against no
 budget; the Runtime is started without a gate too. The log gets one line for a gate that was started
-(`adb_gate_started`, INFO), one, once, for the adb server the gate ended last
-(`adb_gate_server_closed`, WARN) and, at every tick for as long as it lasts, one for whatever keeps the
-gate from standing or its adb server from its port (`adb_gate_not_standing`, `adb_gate_server_unready`,
-WARN). Since 0.12.197 the gate is started with the configuration file's `adb_gate.mode` and
-`adb_gate.allow`, and while no process holds the owner lock the one that stands is told them where it
-goes by others; the `status` of the gate's own answer has them (`mode`, `allow`), and whether that gate
+(`adb_gate_started`, INFO), one, once, for the adb server the gate said last that it ended
+(`adb_gate_server_closed`, WARN; on another port than 5037 it says the first of each program alone) and,
+at every tick for as long as it lasts, one for whatever keeps the gate from standing or its adb server
+from its port (`adb_gate_not_standing`, `adb_gate_server_unready`, WARN). Since 0.12.197 the gate is
+started with the configuration file's `adb_gate.mode` and `adb_gate.allow`, and while no process holds
+the owner lock the one that stands is told them where it goes by others; the `status` of the gate's own
+answer has them (`mode`, `allow`), and whether that gate
 started its adb server (`server_started`) and when it began (`began_ms`); since 0.12.198 also what it
-left of other programs' adb servers on other ports (`left_servers`), which is no line of this log. The
+left of other programs' adb servers on other ports (`left_servers`) and which servers of the protected adb
+it found there (`protected_elsewhere`), neither of which is a line of this log. The
 report has the member `adb_gate` (`server_port`, `status` the gate's own answer or null,
 `said` these outcomes); `status` asks the gate too, starts nothing and gives them as attention
 outcomes. While the port is 5037, the default, a tick does and says nothing of a gate, and the

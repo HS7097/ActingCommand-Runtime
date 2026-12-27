@@ -10,7 +10,7 @@ use crate::judge::Mode;
 use crate::peer::{
     Connection, Digest, Known, Machine, NamedProgram, NotEnded, Ports, RunningProcess,
 };
-use actingcommand_adb_gate_link::AdbGateTrouble;
+use actingcommand_adb_gate_link::{AdbGateTrouble, ProtectedServer};
 use actingcommand_host_metrics::LoopbackListener;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -213,6 +213,17 @@ fn look_by(
     mode: &dyn Fn() -> Mode,
     seconds: u64,
 ) -> Vec<Found> {
+    looked(elsewhere, machine, protected, mode, seconds).0
+}
+
+/// [`look_by`], and which servers of the protected adb the look told beside it.
+fn looked(
+    elsewhere: &mut Elsewhere,
+    machine: &FakeMachine,
+    protected: &str,
+    mode: &dyn Fn() -> Mode,
+    seconds: u64,
+) -> (Vec<Found>, Vec<ProtectedServer>) {
     let protected = NamedProgram {
         path: PathBuf::from(protected),
         digest: Digest([1; 32]),
@@ -225,10 +236,10 @@ fn look_by(
         mode,
     };
     let mut found = Vec::new();
-    elsewhere.look(&sight, Duration::from_secs(seconds), &mut |one| {
+    let told = elsewhere.look(&sight, Duration::from_secs(seconds), &mut |one| {
         found.push(one)
     });
-    found
+    (found, told)
 }
 
 /// The first look of the machine's gate, which enforces.
@@ -539,61 +550,80 @@ fn a_gate_that_is_switched_off_or_not_the_machines_looks_at_nothing() {
     assert_eq!(came(&found), [Came::Ended(7)]);
 }
 
-// A program whose server comes back each time is ended at three looks within an hour, then left until the
-// first of these is an hour ago; another program's is ended meanwhile, and several of one program at one
-// look count as one. One the system does not let go is tried as often, and left with the system's number.
-// That a program's server was left is said once a day for each reason, however long it stands there.
+// Something that starts its adb server again each time never has it up for longer than until the next look:
+// every one is ended, six in a row as well as those of an hour and of a day later, each another process of
+// the one program, and two of them at one look both. None is ever left, and nothing is said to be.
 #[test]
-fn a_server_that_comes_back_or_cannot_be_ended_is_left_after_three_looks_and_said_once_a_day() {
-    let enforce = || Mode::Enforce;
-    let comes = |new| Came::Left(Some(7), AdbGateTrouble::ElsewhereKeepsComing, new);
+fn a_server_that_comes_back_is_ended_at_every_look_that_finds_it() {
     let mut elsewhere = Elsewhere::new(Range::Machine);
-    for (seconds, image, expected) in [
-        (0, OTHER, Came::Ended(7)),
-        (5, OTHER, Came::Ended(7)),
-        (10, OTHER, Came::Ended(7)),
-        (15, OTHER, comes(true)),
-        (20, ANOTHER, Came::Ended(7)),
-        (25, OTHER, comes(false)),
-        (HOUR - 1, OTHER, comes(false)),
-        (HOUR, OTHER, Came::Ended(7)),
-        (HOUR + 1, OTHER, comes(false)),
-        (HOUR + 5, OTHER, Came::Ended(7)),
-        (DAY, OTHER, Came::Ended(7)),
-        (DAY + 5, OTHER, Came::Ended(7)),
-        (DAY + 10, OTHER, Came::Ended(7)),
-        (DAY + 14, OTHER, comes(false)),
-        (DAY + 15, OTHER, comes(true)),
-        (DAY + 20, OTHER, comes(false)),
-    ] {
-        let machine = machine(&[server(7, image)]);
-        let found = look_by(&mut elsewhere, &machine, PROTECTED, &enforce, seconds);
-        assert_eq!(came(&found), [expected], "{seconds}");
-        assert_eq!(!machine.ended().is_empty(), expected == Came::Ended(7));
+    let looks = [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        HOUR,
+        HOUR + 5,
+        HOUR + 10,
+        HOUR + 15,
+        DAY,
+        DAY + 5,
+    ];
+    for (id, seconds) in (7..).zip(looks) {
+        let beside = id + 100;
+        let machine = machine(&[server(id, OTHER), server(beside, OTHER)]);
+        let found = look_by(
+            &mut elsewhere,
+            &machine,
+            PROTECTED,
+            &|| Mode::Enforce,
+            seconds,
+        );
+        assert_eq!(
+            came(&found),
+            [Came::Ended(id), Came::Ended(beside)],
+            "{seconds}"
+        );
+        assert_eq!(machine.ended(), [id, beside], "{seconds}");
     }
+}
 
+// One the system does not let the gate end stays, and is tried ever less often: after a minute, then after
+// twice as long each time, up to an hour, which it stays at. It is left with the system's number at every
+// look, tried or not, and that is said once a day. It is that process that is left alone: another one of the
+// same program is tried at the first look that finds it, and ended where the system lets it go.
+#[test]
+fn one_that_cannot_be_ended_is_tried_ever_less_often_and_said_once_a_day() {
+    const MINUTE: u64 = 60;
+    let enforce = || Mode::Enforce;
+    let refusing = |running: &[Process]| FakeMachine {
+        ending: Err(NotEnded::Refused(5)),
+        ..machine(running)
+    };
+    let left = |id, new| Came::Left(Some(id), AdbGateTrouble::ElsewhereCloseRefused, new);
     let mut elsewhere = Elsewhere::new(Range::Machine);
     for (seconds, tried, new) in [
         (0, true, true),
-        (5, true, false),
-        (10, true, false),
-        (15, false, false),
-        (HOUR - 1, false, false),
-        (HOUR, true, false),
-        (HOUR + 1, false, false),
+        (5, false, false),
+        (MINUTE - 1, false, false),
+        (MINUTE, true, false),
+        (3 * MINUTE - 1, false, false),
+        (3 * MINUTE, true, false),
+        (7 * MINUTE, true, false),
+        (15 * MINUTE, true, false),
+        (31 * MINUTE, true, false),
+        (62 * MINUTE, false, false),
+        (63 * MINUTE, true, false),
+        (63 * MINUTE + HOUR - 1, false, false),
+        (63 * MINUTE + HOUR, true, false),
+        (63 * MINUTE + 2 * HOUR - 1, false, false),
+        (63 * MINUTE + 2 * HOUR, true, false),
         (DAY, true, true),
     ] {
-        let machine = FakeMachine {
-            ending: Err(NotEnded::Refused(5)),
-            ..machine(&[server(7, OTHER)])
-        };
+        let machine = refusing(&[server(7, OTHER)]);
         let found = look_by(&mut elsewhere, &machine, PROTECTED, &enforce, seconds);
-        let refused = AdbGateTrouble::ElsewhereCloseRefused;
-        assert_eq!(
-            came(&found),
-            [Came::Left(Some(7), refused, new)],
-            "{seconds}"
-        );
+        assert_eq!(came(&found), [left(7, new)], "{seconds}");
         let Found::Left { server, .. } = &found[0] else {
             panic!("{found:?}");
         };
@@ -601,22 +631,74 @@ fn a_server_that_comes_back_or_cannot_be_ended_is_left_after_three_looks_and_sai
         assert_eq!(!machine.ended().is_empty(), tried, "{seconds}");
     }
 
+    let machine = refusing(&[server(7, OTHER), server(8, OTHER)]);
+    let found = look_by(&mut elsewhere, &machine, PROTECTED, &enforce, DAY + 5);
+    assert_eq!(came(&found), [left(7, false), left(8, false)]);
+    assert_eq!(machine.ended(), [8_u32]);
+    let machine = self::machine(&[server(7, OTHER), server(9, OTHER)]);
+    let found = look_by(&mut elsewhere, &machine, PROTECTED, &enforce, DAY + 10);
+    assert_eq!(came(&found), [left(7, false), Came::Ended(9)]);
+}
+
+// One that ended by itself the moment it was to be ended is none the gate could not end: nothing is said of
+// it and nothing kept, and what is there at the next look, under the same id too, is ended then.
+#[test]
+fn one_that_is_gone_when_it_is_to_be_ended_is_nothing_to_say() {
     let mut elsewhere = Elsewhere::new(Range::Machine);
-    let both = [server(7, OTHER), server(8, OTHER)];
-    for seconds in [0, 5, 10] {
+    for (seconds, ending, expected) in [
+        (0, Err(NotEnded::Gone), Vec::new()),
+        (5, Err(NotEnded::Gone), Vec::new()),
+        (10, Ok(()), vec![Came::Ended(7)]),
+    ] {
+        let machine = FakeMachine {
+            ending,
+            ..machine(&[server(7, OTHER)])
+        };
         let found = look_by(
             &mut elsewhere,
-            &machine(&both),
+            &machine,
             PROTECTED,
-            &enforce,
+            &|| Mode::Enforce,
             seconds,
         );
-        assert_eq!(came(&found), [Came::Ended(7), Came::Ended(8)], "{seconds}");
+        assert_eq!(came(&found), expected, "{seconds}");
+        assert_eq!(machine.ended(), [7_u32], "{seconds}");
     }
-    let found = look_by(&mut elsewhere, &machine(&both), PROTECTED, &enforce, 15);
-    let keeps_coming = AdbGateTrouble::ElsewhereKeepsComing;
-    assert_eq!(
-        came(&found),
-        [comes(true), Came::Left(Some(8), keeps_coming, false)]
-    );
+}
+
+// A server of the protected adb that is not the real one, as the one from before the configured port was
+// changed, is told with its process and its port by whatever way to its file, and never ended: the real
+// server, whatever else it listens on, is not told, and neither is a client of that adb. Under `off` nobody
+// is looked at.
+#[test]
+fn another_server_of_the_protected_adb_is_told_with_its_port_and_left() {
+    let real = Process {
+        ports: &[27183, SERVER_PORT],
+        ..server(8, PROTECTED)
+    };
+    let client = Process {
+        line: Some("adb track-devices"),
+        ..server(9, PROTECTED)
+    };
+    let machine = machine(&[
+        server(7, PROTECTED),
+        real,
+        client,
+        server(10, PROTECTED_BY_A_LINK),
+    ]);
+    let mut elsewhere = Elsewhere::new(Range::Machine);
+    let told = |process_id| ProtectedServer {
+        process_id,
+        port: 5038,
+    };
+    for (mode, expected) in [
+        (Mode::Enforce, vec![told(7), told(10)]),
+        (Mode::Off, Vec::new()),
+        (Mode::Observe, vec![told(7), told(10)]),
+    ] {
+        let (found, protected) = looked(&mut elsewhere, &machine, PROTECTED, &|| mode, 0);
+        assert!(found.is_empty(), "{mode}: {found:?}");
+        assert_eq!(protected, expected, "{mode}");
+        assert!(!machine.held.load(Ordering::Relaxed), "{mode}");
+    }
 }

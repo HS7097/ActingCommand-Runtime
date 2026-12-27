@@ -85,6 +85,10 @@ pub struct Status {
     /// rest of its answer all the same.
     #[serde(default)]
     pub left_servers: Vec<LeftServer>,
+    /// Since 0.12.198: the servers of the protected adb the same look found on other ports, which are not
+    /// the real one. Nothing ends them.
+    #[serde(default)]
+    pub protected_elsewhere: Vec<ProtectedServer>,
 }
 
 impl Status {
@@ -205,12 +209,15 @@ impl fmt::Display for Trouble {
 /// The adb servers the gate ended: to have its port, and other programs' on other ports.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closed {
+    /// All of them.
     pub count: u64,
+    /// The last one that was said: each on the gate's own port, and of those on others the first of each
+    /// program. The further ones are counted alone ([`Counts::closed`]).
     pub last: Option<ClosedServer>,
 }
 
 impl Closed {
-    /// The outcome of the last of them.
+    /// The outcome of the last one that was said.
     pub fn outcome(&self) -> Option<Outcome> {
         self.last.as_ref().map(|last| last.outcome(self.count))
     }
@@ -221,6 +228,10 @@ impl Closed {
 pub struct ClosedServer {
     pub process_id: u32,
     pub program: PathBuf,
+    /// Since 0.12.198: the SHA-256 of that file, by which it is the same program at another place. It is
+    /// told of one on another port than the gate's, where the file could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     /// The port it was ended for, the lowest it listened on where that is not adb's own. An earlier build's
     /// gate ends none on another port and does not say it.
     #[serde(default = "adbs_own_port")]
@@ -243,6 +254,24 @@ impl ClosedServer {
             .at_unix_ms(self.at_ms)
             .count(count)
     }
+}
+
+/// Since 0.12.198: how often the adb servers of one program were ended on other ports than the gate's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosedProgram {
+    pub count: u64,
+    /// When the first was, in milliseconds of the Unix time.
+    pub first_ms: u64,
+    /// The last one, whose program it is.
+    pub last: ClosedServer,
+}
+
+/// Since 0.12.198: a server of the protected adb on another port than the real one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtectedServer {
+    pub process_id: u32,
+    /// The lowest port it listens on.
+    pub port: u16,
 }
 
 /// What is, or may be, another program's adb server on another port than adb's own, and was left.
@@ -276,7 +305,9 @@ impl LeftServer {
 pub enum News {
     /// A program was refused for a reason it was not refused for before.
     Refused(Refused),
-    /// An adb server that was not the real one was ended, the `count`th this gate ended.
+    /// An adb server that was not the real one was ended, the `count`th this gate ended. On another port
+    /// than the gate's it is said of the first of each program alone, and the further ones are counted
+    /// ([`Counts::closed`]).
     Closed { server: ClosedServer, count: u64 },
     /// Since 0.12.198: another program's adb server on another port than adb's own was left; said once a
     /// day at most for each program and each reason.
@@ -364,8 +395,12 @@ pub struct Counts {
     /// What was not recorded yet.
     pub news: Vec<News>,
     /// How many more there were that the gate had no room for, each refusal of a program that found no
-    /// place among the first refusals counted.
+    /// place among the first refusals counted, and each server of one that found none in `closed`.
     pub news_lost: u64,
+    /// Since 0.12.198: the programs whose adb servers the gate ended on other ports than its own, one of
+    /// them for each place of its file. An earlier build's gate ends none there and does not say it.
+    #[serde(default)]
+    pub closed: Vec<ClosedProgram>,
 }
 
 /// How often one program asked one class of request and what became of it. What nobody could tell is

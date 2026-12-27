@@ -130,6 +130,7 @@ fn status() -> Status {
         server_started: false,
         closed: Closed::default(),
         left_servers: Vec::new(),
+        protected_elsewhere: Vec::new(),
     }
 }
 

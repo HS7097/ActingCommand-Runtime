@@ -42,6 +42,6 @@ pub use pipe::{Channel, Line, Unanswered};
 #[cfg(windows)]
 pub use start::{GateStart, LOG_FILE, installation_by_place, listed_adb};
 pub use words::{
-    Answer, Ask, Closed, ClosedServer, Counted, Counts, LeftServer, News, Place, Refused, Status,
-    Trouble,
+    Answer, Ask, Closed, ClosedProgram, ClosedServer, Counted, Counts, LeftServer, News, Place,
+    ProtectedServer, Refused, Status, Trouble,
 };

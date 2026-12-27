@@ -8,7 +8,8 @@
 //! Its own port comes first: an adb server there that is not the real one is ended, unless the mode is
 //! `off`, the port taken, and only then a server started. While one stands there that is not ended, none
 //! is started: two would take the phones on USB from each other. Last, while the gate stands, come the adb
-//! servers other programs have on other ports (`elsewhere.rs`).
+//! servers other programs have on other ports (`elsewhere.rs`), which are ended at every look that finds
+//! one and said once for each program (`record.rs`).
 
 use crate::connection;
 use crate::connections::Connections;
@@ -20,7 +21,7 @@ use crate::record::Times;
 use crate::{listen, note, say, server};
 use actingcommand_adb_gate_link::{
     AdbGateTrouble, Closed, ClosedServer, Counted, Counts, GateStart, LeftServer, News, Place,
-    Status, Trouble,
+    ProtectedServer, Status, Trouble,
 };
 use std::io;
 use std::net::TcpListener;
@@ -67,8 +68,9 @@ struct Now {
     stand: Place,
     server: Place,
     closed: Closed,
-    /// What the last look at the other ports left.
+    /// What the last look at the other ports left, and which of the protected adb's servers it found there.
     left: Vec<LeftServer>,
+    protected_elsewhere: Vec<ProtectedServer>,
     server_started: Option<Instant>,
     /// The process that had the server's port last as it should, and whether this gate started it.
     held: Option<(u32, bool)>,
@@ -125,6 +127,7 @@ impl Post {
                 server: Place::Pending,
                 closed: Closed::default(),
                 left: Vec::new(),
+                protected_elsewhere: Vec::new(),
                 server_started: None,
                 held: None,
             }),
@@ -197,6 +200,7 @@ impl Post {
         Err(refused(&error))
     }
 
+    /// A server on the gate's own port was ended, which is said each time.
     fn closed(&self, port: u16, process_id: u32, process: &RunningProcess) {
         say(&format!(
             "ended an adb server that is not the real one on port {port}: process {process_id}, {}",
@@ -205,6 +209,7 @@ impl Post {
         let server = ClosedServer {
             process_id,
             program: process.image.clone(),
+            sha256: None,
             port,
             at_ms: self.gate.now(),
         };
@@ -434,7 +439,7 @@ impl Post {
     /// Ends other programs' adb servers on other ports, while the gate has its own and unless the mode is
     /// `off`; what is left is kept for whoever asks and said once a day at most.
     fn look_elsewhere(&self) {
-        let mut left = Vec::new();
+        let (mut left, mut protected) = (Vec::new(), Vec::new());
         if lock(&self.now).listens() {
             let mode = || self.gate.mode();
             let sight = Sight {
@@ -448,7 +453,7 @@ impl Post {
                     process_id,
                     process,
                     port,
-                } => self.closed(port, process_id, &process),
+                } => self.closed_elsewhere(port, process_id, &process),
                 Found::Left { server, new } => {
                     if new {
                         self.tell_left(&server);
@@ -456,9 +461,32 @@ impl Post {
                     left.push(server);
                 }
             };
-            lock(&self.elsewhere).look(&sight, self.began.elapsed(), &mut found);
+            protected = lock(&self.elsewhere).look(&sight, self.began.elapsed(), &mut found);
         }
-        lock(&self.now).left = left;
+        let mut now = lock(&self.now);
+        now.left = left;
+        now.protected_elsewhere = protected;
+    }
+
+    /// Another program's server on another port was ended. Something may start it again each time, so the
+    /// first of each program is said and the further ones are counted.
+    fn closed_elsewhere(&self, port: u16, process_id: u32, process: &RunningProcess) {
+        let machine = self.gate.machine();
+        let digest = machine
+            .resolved(&process.image)
+            .and_then(|file| machine.digest(&file));
+        let server = ClosedServer {
+            process_id,
+            program: process.image.clone(),
+            sha256: digest.map(|digest| digest.to_string()),
+            port,
+            at_ms: self.gate.now(),
+        };
+        let mut now = lock(&self.now);
+        now.closed.count += 1;
+        if self.gate.closed_elsewhere(server.clone(), now.closed.count) {
+            now.closed.last = Some(server);
+        }
     }
 
     fn tell_left(&self, server: &LeftServer) {
@@ -514,6 +542,7 @@ impl Post {
             ),
             closed: now.closed.clone(),
             left_servers: now.left.clone(),
+            protected_elsewhere: now.protected_elsewhere.clone(),
         }
     }
 
@@ -553,6 +582,7 @@ impl Post {
                 .map(|times| counted(Program::default(), times)),
             news,
             news_lost,
+            closed: self.gate.closed_programs(),
         }
     }
 }

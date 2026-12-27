@@ -17,30 +17,33 @@
 //! - its adb is not the one another installation of this software has (`occupant.rs`);
 //! - the mode is not `off`. `observe` is of who connects alone and ends them as `enforce` does.
 //!
+//! It is ended at every look that finds it, however often something starts it again: it is not to be up. What
+//! has a bound is how often that is said (`record.rs`), never how often it is done.
+//!
 //! What lacks one of these is no such server, and nothing is said of it. Where one of them cannot be told of
 //! what may be one by the others, it is left and that is said: an adb whose process, file or command line
 //! cannot be read, as another user's, and a program of another name that was started with an adb server's
-//! words. So is one the system does not let the gate end, as one that runs with more rights, and one that
-//! comes back each time.
+//! words. So is one the system does not let the gate end, as one that runs with more rights, which is tried
+//! again ever less often. One that is gone by itself when it was to be ended is nothing to say.
 //!
 //! The one process this must never end is the real server. It runs the protected adb and it has the real
-//! server's port, and each of the two alone keeps it.
+//! server's port, and each of the two alone keeps it. Another server of the protected adb, as the one from
+//! before the configured port was changed, is left as well, and told: it takes the phones too.
 
 use crate::judge::Mode;
 use crate::occupant::{about, of_another_installation, untold};
 use crate::peer::{Known, Machine, NotEnded, Ports, RunningProcess, is_adb};
 use crate::record::KEPT;
-use actingcommand_adb_gate_link::{AdbGateTrouble, LeftServer, Trouble};
+use actingcommand_adb_gate_link::{AdbGateTrouble, LeftServer, ProtectedServer, Trouble};
 use actingcommand_contract::adb_child::DEFAULT_ADB_SERVER_PORT;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// At how many looks the servers of one program are ended, or tried to be, within [`WITHIN`]. One that is
-/// back after that is started again by something, and one the system does not let go stays: it is left, and
-/// tried again once the first of these is longer ago.
-const OFTEN: usize = 3;
-const WITHIN: Duration = Duration::from_secs(60 * 60);
+/// How long a process the system did not let the gate end is left before it is tried again: this long after
+/// the first time, and after each further one twice as long as before, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_secs(60);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// How long it is not said again that a program's server was left, for the same reason.
 const SAID_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -93,6 +96,8 @@ pub(crate) struct Sight<'a> {
 enum Listener {
     /// No adb server of another program's.
     NoneOfTheirs,
+    /// A server of the protected adb that is not the real one. It is not another program's either.
+    Protected,
     /// Another program's adb server.
     Theirs(RunningProcess),
     /// It may be one, and nobody can say: the program it runs, where that is known.
@@ -129,8 +134,15 @@ impl Sight<'_> {
         }
         let file = self.machine.resolved(&process.image);
         let protected = self.machine.resolved(&self.known.protected.path);
-        if !range.has(self.machine, file.as_deref()) || (file.is_some() && file == protected) {
+        if !range.has(self.machine, file.as_deref()) {
             return Listener::NoneOfTheirs;
+        }
+        if file.is_some() && file == protected {
+            return if serves == Some(true) {
+                Listener::Protected
+            } else {
+                Listener::NoneOfTheirs
+            };
         }
         let untold = Listener::Untold(Some(process.image.clone()));
         let goes_by_adbs_name = is_adb(file.as_deref().unwrap_or(&process.image));
@@ -211,37 +223,45 @@ pub(crate) enum Found {
     Left { server: LeftServer, new: bool },
 }
 
-/// The servers of one program that were ended, or tried to be, within the last [`WITHIN`].
-#[derive(Debug, Default)]
-struct Tried {
-    /// The looks at which, by their times.
-    at: Vec<Duration>,
-    /// The system's number, where it did not let the gate end the last one.
-    refused: Option<u32>,
+/// A process the system did not let the gate end.
+#[derive(Debug)]
+struct NotLetGo {
+    process: RunningProcess,
+    /// The system's number, the last time it was tried.
+    refused: u32,
+    /// How long it is left after that, and until when.
+    pause: Duration,
+    until: Duration,
 }
 
-/// The same by the program each ran.
+/// The ones that still listen, by their ids. It is the process that is left, not its program: another one
+/// of the same program is tried at once.
 #[derive(Debug, Default)]
-struct Tries(BTreeMap<PathBuf, Tried>);
+struct Withstanding(BTreeMap<u32, NotLetGo>);
 
-impl Tries {
-    /// Why no server of `program` is to be ended at the look at `now`; `None` when one is.
-    fn over(&mut self, program: &Path, now: Duration) -> Option<&Tried> {
-        self.0.retain(|_, tried| {
-            tried.at.retain(|at| now.saturating_sub(*at) < WITHIN);
-            !tried.at.is_empty()
-        });
+impl Withstanding {
+    /// The system's number, while the process `id` is not to be tried again yet at `now`.
+    fn rests(&self, id: u32, process: &RunningProcess, now: Duration) -> Option<u32> {
         self.0
-            .get(program)
-            .filter(|tried| tried.at.len() >= OFTEN && !tried.at.contains(&now))
+            .get(&id)
+            .filter(|left| left.process == *process && now < left.until)
+            .map(|left| left.refused)
     }
 
-    fn note(&mut self, program: &Path, now: Duration, refused: Option<u32>) {
-        let tried = self.0.entry(program.to_owned()).or_default();
-        if !tried.at.contains(&now) {
-            tried.at.push(now);
-        }
-        tried.refused = refused;
+    /// The system did not let the process `id` go at `now`, with the number `refused`.
+    fn note(&mut self, id: u32, process: &RunningProcess, refused: u32, now: Duration) {
+        let pause = self
+            .0
+            .get(&id)
+            .filter(|before| before.process == *process)
+            .map_or(FIRST_PAUSE, |before| (before.pause * 2).min(LONGEST_PAUSE));
+        let left = NotLetGo {
+            process: process.clone(),
+            refused,
+            pause,
+            until: now + pause,
+        };
+        self.0.insert(id, left);
     }
 }
 
@@ -274,7 +294,7 @@ impl Said {
 #[derive(Debug)]
 pub(crate) struct Elsewhere {
     range: Range,
-    tries: Tries,
+    withstanding: Withstanding,
     said: Said,
 }
 
@@ -282,26 +302,36 @@ impl Elsewhere {
     pub(crate) fn new(range: Range) -> Self {
         Self {
             range,
-            tries: Tries::default(),
+            withstanding: Withstanding::default(),
             said: Said::default(),
         }
     }
 
     /// Looks at every process that listens, ends the adb servers of other programs among them and hands
     /// what came of each to `found` at once. `now` is the time of the look on a clock that only goes on.
+    /// It gives back the servers of the protected adb that are not the real one, of which nothing is ended.
     /// Under the mode `off` nothing is looked at.
-    pub(crate) fn look(&mut self, by: &Sight<'_>, now: Duration, found: &mut dyn FnMut(Found)) {
+    pub(crate) fn look(
+        &mut self,
+        by: &Sight<'_>,
+        now: Duration,
+        found: &mut dyn FnMut(Found),
+    ) -> Vec<ProtectedServer> {
+        let mut protected = Vec::new();
         if self.range == Range::Nowhere || (by.mode)() == Mode::Off {
-            return;
+            return protected;
         }
         let listening: Ports = match by.machine.listening() {
             Ok(listening) => listening,
             Err(error) => {
                 let trouble = untold(AdbGateTrouble::ElsewhereUntold, None, Some(error));
                 found(self.said.left(trouble, None, now));
-                return;
+                return protected;
             }
         };
+        self.withstanding
+            .0
+            .retain(|id, _| listening.contains_key(id));
         let named = by.machine.named_as_adb();
         if named.is_none() {
             // An adb that cannot be opened is not told from any other such process then.
@@ -315,6 +345,13 @@ impl Elsewhere {
             };
             let process = match by.judge(&self.range, id, ports, named.contains(&id)) {
                 Listener::NoneOfTheirs => continue,
+                Listener::Protected => {
+                    protected.push(ProtectedServer {
+                        process_id: id,
+                        port,
+                    });
+                    continue;
+                }
                 Listener::Theirs(process) => process,
                 Listener::Untold(program) => {
                     // Of one that ended meanwhile there is nothing to tell.
@@ -329,13 +366,12 @@ impl Elsewhere {
                     continue;
                 }
             };
-            if let Some(tried) = self.tries.over(&process.image, now) {
-                let kind = match tried.refused {
-                    Some(_) => AdbGateTrouble::ElsewhereCloseRefused,
-                    None => AdbGateTrouble::ElsewhereKeepsComing,
-                };
-                let trouble = about(kind, id, &process).with_os_error(tried.refused);
-                found(self.said.left(trouble, Some(port), now));
+            let not_let_go = |refused| {
+                about(AdbGateTrouble::ElsewhereCloseRefused, id, &process)
+                    .with_os_error(Some(refused))
+            };
+            if let Some(refused) = self.withstanding.rests(id, &process, now) {
+                found(self.said.left(not_let_go(refused), Some(port), now));
                 continue;
             }
             // The mode comes last: a person may switch the gate off at any moment.
@@ -348,25 +384,21 @@ impl Elsewhere {
                 }) && (by.mode)() != Mode::Off
             };
             match by.machine.end(id, &still) {
-                Ok(()) => {
-                    self.tries.note(&process.image, now, None);
-                    found(Found::Ended {
-                        process_id: id,
-                        process,
-                        port,
-                    });
-                }
+                Ok(()) => found(Found::Ended {
+                    process_id: id,
+                    process,
+                    port,
+                }),
                 // It ended by itself, is something else by now, or the gate was switched off: the next
-                // look tells.
-                Err(NotEnded::Changed) => {}
+                // look tells what there is.
+                Err(NotEnded::Gone | NotEnded::Changed) => {}
                 Err(NotEnded::Refused(error)) => {
-                    self.tries.note(&process.image, now, Some(error));
-                    let trouble = about(AdbGateTrouble::ElsewhereCloseRefused, id, &process)
-                        .with_os_error(Some(error));
-                    found(self.said.left(trouble, Some(port), now));
+                    self.withstanding.note(id, &process, error, now);
+                    found(self.said.left(not_let_go(error), Some(port), now));
                 }
             }
         }
+        protected
     }
 }
 

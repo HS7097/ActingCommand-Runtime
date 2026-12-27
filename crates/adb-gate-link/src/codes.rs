@@ -15,9 +15,13 @@ actingcommand_contract::outcome_codes! {
         /// (`adb_gate_trouble`).
         AdbGateServerUnready => "adb_gate_server_unready": warning / none,
         /// The gate ended an adb server that was not the real one, on adb's own port to have it or
-        /// (since 0.12.198) another program's on any other port (`pid`, `program`, `adb_port`,
-        /// `at_unix_ms`; `count`, how many it ended since it was started).
+        /// (since 0.12.198) another program's on any other port, the first of that program (`pid`,
+        /// `program`, `adb_port`, `at_unix_ms`; `count`, how many it ended since it was started).
         AdbGateServerClosed => "adb_gate_server_closed": warning / none,
+        /// Since 0.12.198: the adb servers of one program the gate ended on other ports than adb's own,
+        /// counted since it began (`count`, the last `at_unix_ms`; the last one's `program` and
+        /// `adb_port`); without a program, those of the programs that have no record of their own.
+        AdbGateClosesCounted => "adb_gate_closes_counted": info / none,
         /// Since 0.12.198: the gate left what is, or may be, another program's adb server on another
         /// port than adb's own (`adb_gate_trouble`, `at_unix_ms`; `pid`, `program`, `adb_port` and
         /// `os_error` where they are known).
@@ -115,8 +119,6 @@ actingcommand_contract::outcome_vocabulary! {
         ServerWithheld => "server_withheld",
         /// Another program's adb server on another port than adb's own could not be ended.
         ElsewhereCloseRefused => "elsewhere_close_refused",
-        /// The same program's adb server was ended on such a port again and again and is back.
-        ElsewhereKeepsComing => "elsewhere_keeps_coming",
         /// Nobody can say whether what listens on such a port is another program's adb server.
         ElsewhereUntold => "elsewhere_untold",
     }

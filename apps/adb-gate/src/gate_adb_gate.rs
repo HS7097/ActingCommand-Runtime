@@ -2,8 +2,8 @@
 
 // Since 0.12.195 (contracts/runtime-config.md, "The adb gate"): the gate's judgment by itself, on a
 // machine of the test's own: who counts as the protected adb and who does not, what each request of
-// adb's protocol is, and what becomes of it in each mode; what waits until it is recorded; whose process
-// on adb's own port is ended, and how often.
+// adb's protocol is, and what becomes of it in each mode; what waits until it is recorded, and what is
+// counted instead; whose process on adb's own port is ended, and how often.
 // No socket is opened and no process is looked at; `tests/relay.rs` and `tests/post.rs` run the gate
 // itself.
 
@@ -15,7 +15,8 @@ use crate::peer::{
 };
 use crate::record::{KEPT, Said, Times};
 use actingcommand_adb_gate_link::{
-    AdbGateRefusal, AdbGateTrouble, AllowedProgram, News, Refused, Rules,
+    AdbGateRefusal, AdbGateTrouble, AllowedProgram, ClosedProgram, ClosedServer, News, Refused,
+    Rules,
 };
 use actingcommand_contract::adb_request::AdbRequestClass;
 use actingcommand_host_metrics::LoopbackListener;
@@ -973,6 +974,19 @@ fn a_server_that_keeps_coming_back_is_left_after_three_times() {
     }
 }
 
+// One that ended by itself the moment it was to be ended is none the gate could not end: nobody has the port
+// any more.
+#[test]
+fn a_server_that_is_gone_when_it_is_to_be_ended_leaves_the_port_free() {
+    let machine = FakeMachine {
+        ending: Err(NotEnded::Gone),
+        ..on_adbs_own_port(OTHER_VERSION)
+    };
+    let mut closes = Closes::default();
+    let free = cleared(&machine, (PROTECTED, 1), &mut closes, Duration::ZERO);
+    assert_eq!(free, Cleared::Free);
+}
+
 // Who is on the other end is told when the gate takes the connection, not when its first request is
 // judged: a client that was there then and is gone by the time its request is judged is still known,
 // and one that was gone already is not.
@@ -1294,4 +1308,57 @@ fn what_is_to_be_recorded_waits_until_it_is() {
     speaker.note(server(7));
     speaker.recorded(KEPT, 3);
     assert_eq!(speaker.news(), (Vec::new(), 1));
+}
+
+// However often one program's server is ended on another port, it is said and waits to be recorded once, the
+// first one; the further ones are counted, with the last of them. Another program has its own, and so has
+// the same one at another place. Past the bound a program that is new is not said, which is said once, and
+// each server of it is lost, which is counted; one that has its row is counted in it still.
+#[test]
+fn a_server_that_is_ended_over_and_over_is_said_once_and_counted() {
+    let (gate, said) = gate(running(SPEAKER), Mode::Enforce);
+    let server = |program: &str, byte, at_ms| ClosedServer {
+        process_id: 7,
+        program: PathBuf::from(program),
+        sha256: Some(Digest([byte; 32]).to_string()),
+        port: 5038,
+        at_ms,
+    };
+    for at_ms in 1..=5 {
+        let first = gate.closed_elsewhere(server(OTHER_VERSION, 2, at_ms), at_ms);
+        assert_eq!(first, at_ms == 1, "{at_ms}");
+    }
+    assert!(gate.closed_elsewhere(server(ANOTHER_VERSION, 5, 6), 6));
+    let first = [server(OTHER_VERSION, 2, 1), server(ANOTHER_VERSION, 5, 6)];
+    let news = first.clone().map(|server| News::Closed {
+        count: server.at_ms,
+        server,
+    });
+    assert_eq!(gate.news(), (news.to_vec(), 0));
+    assert_eq!(heard(&said), first.map(Said::Closed));
+    let row = |count, first_ms, last| ClosedProgram {
+        count,
+        first_ms,
+        last,
+    };
+    assert_eq!(
+        gate.closed_programs(),
+        [
+            row(5, 1, server(OTHER_VERSION, 2, 5)),
+            row(1, 6, server(ANOTHER_VERSION, 5, 6)),
+        ]
+    );
+
+    for number in 0..KEPT {
+        gate.closed_elsewhere(server(&format!("C:/unpacked/{number}/adb.exe"), 2, 7), 7);
+    }
+    assert!(!gate.closed_elsewhere(server(OTHER_VERSION, 2, 8), 8));
+    let rows = gate.closed_programs();
+    assert_eq!(rows.len(), KEPT);
+    assert!(rows.contains(&row(6, 1, server(OTHER_VERSION, 2, 8))));
+    let (kept, lost) = gate.news();
+    assert_eq!((kept.len(), lost), (KEPT, 2));
+    let said = heard(&said);
+    assert_eq!(said.len(), KEPT + 1);
+    assert_eq!(said.last(), Some(&Said::ClosedFull));
 }

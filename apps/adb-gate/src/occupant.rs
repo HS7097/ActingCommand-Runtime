@@ -141,6 +141,8 @@ pub(crate) fn clear(
             closes.0.push((process.image.clone(), now));
             Cleared::Ended(id, process)
         }
+        // It ended by itself, and its port is free with it.
+        Err(NotEnded::Gone) => Cleared::Free,
         Err(NotEnded::Changed) => Cleared::Left(about(AdbGateTrouble::PortUntold, id, &process)),
         Err(NotEnded::Refused(error)) => Cleared::Left(
             about(AdbGateTrouble::PortCloseRefused, id, &process).with_os_error(Some(error)),

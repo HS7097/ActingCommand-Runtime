@@ -7901,7 +7901,7 @@ tests = [
 ]
 incident = ["another program's adb stops the shared server"]
 
-# The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "What the Runtime records of the gate"): what the gate is told by the system, that this test's own process listens on each of its ports, the ports of both families together, and the command line it was started with; and what the Runtime makes of what the gate says: another program's adb server it ended on another port is one record with that port, one it left is one warning with why, the port and the system's number, and how the gate stands says how many are left and names one that is another program's for sure before one nobody can tell, until it is gone
+# The adb gate, S5 (since 0.12.198; contracts/runtime-config.md, "What the Runtime records of the gate"): what the gate is told by the system, that this test's own process listens on each of its ports, the ports of both families together, and the command line it was started with; and what the Runtime makes of what the gate says: another program's adb server it ended on another port is one record with that port, one it left is one warning with why, the port and the system's number, and how the gate stands says how many are left and names one that is another program's for sure before one nobody can tell, until it is gone; a program whose servers are ended over and over is one warning and in the fact at once, then one record an hour with how often by then, its adb at another place the same program, none in an hour without one, and past twenty programs the ones that grew least together; a server of the protected adb on another port is in how the gate stands with its port and process while it runs, and is no record
 [[gate]]
 coverage = "Y"
 tests = [
@@ -7909,6 +7909,8 @@ tests = [
     "actingcommand-host-metrics::lib::tcp_listener::tests::the_system_names_the_ports_this_test_listens_on",
     "actingcommand-host-metrics::lib::windows::tests::a_processs_command_line_is_the_one_it_was_started_with",
     "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_programs_server_that_was_left_is_recorded_and_shown_for_as_long_as_it_stands",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::a_program_whose_server_is_ended_over_and_over_is_one_record_and_then_one_an_hour",
+    "actingcommand-runtime-host::lib::tests::gate_adb_gate_watch::another_server_of_the_protected_adb_is_shown_with_its_port_while_it_runs",
 ]
 incident = ["another program's adb stops the shared server"]
 

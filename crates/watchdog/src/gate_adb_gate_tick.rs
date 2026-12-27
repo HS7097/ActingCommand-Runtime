@@ -323,11 +323,13 @@ fn an_adb_server_the_gate_ended_is_in_the_log_once() {
             last: Some(ClosedServer {
                 process_id: 9,
                 program: PathBuf::from("other.exe"),
+                sha256: None,
                 port: 5038,
                 at_ms,
             }),
         },
         left_servers: Vec::new(),
+        protected_elsewhere: Vec::new(),
     };
     for (at_ms, lines) in [(1, 1), (1, 1), (2, 2)] {
         let machine = Machine::new(Kept {
