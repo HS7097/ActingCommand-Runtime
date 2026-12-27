@@ -16,7 +16,9 @@
 //! - **`needs`** ([`needs_rows`]): the `set` row, then one `pool` row for each pool of the set (in
 //!   the set's order) with its kind and need and, where a goal carries it, that goal's numbers and
 //!   the tasks it lifted, then one `note` row for each note of the set, in the order computed.
-//!   Nothing is computed here that the evaluation did not compute.
+//!   Nothing is computed here that the evaluation did not compute. Workflow #522 BOOK-B5-3: for a
+//!   page that asks for the book, the `set` row names the pools whose holding the evaluation took
+//!   from the instance's resource book ([`booked_pools_of`]); no book is read for it.
 //! - **`items`** ([`item_rows`]): the items of the accepted tables that those rows name (whose pool
 //!   is a pool of the set, or that a note names), in file order, with their names.
 //! - **`lines`** ([`line_rows`]): each stored target that is its pool's line, as the target's
@@ -128,13 +130,15 @@ pub(crate) struct KeptRows {
 impl KeptRows {
     /// The rows of `needs` (`items` false) or `items` (`items` true) of `kept`, the stored records
     /// set at `records_set_at_unix_ms` now (none without a record) and the accepted tables in force
-    /// `tables` of the sha256 `tables_sha256`.
+    /// `tables` of the sha256 `tables_sha256`; Workflow #522 BOOK-B5-3: `with_book` whether the page
+    /// asks for the book, which only the rows of `needs` answer.
     pub(crate) fn of_needs(
         kept: &KeptNeeds,
         items: bool,
         records_set_at_unix_ms: Option<u64>,
         tables: Option<&StandardPackGoalTables>,
         tables_sha256: Option<&str>,
+        with_book: bool,
     ) -> Self {
         let empty = |evaluated_at_unix_ms, kept_state| Self {
             rows: Vec::new(),
@@ -157,7 +161,7 @@ impl KeptRows {
                 let rows = if items {
                     item_rows(taken, tables)
                 } else {
-                    needs_rows(*evaluated_at_unix_ms, taken, current, tables)
+                    needs_rows(*evaluated_at_unix_ms, taken, current, tables, with_book)
                 };
                 Self {
                     rows,
@@ -244,12 +248,15 @@ pub(crate) fn read_kept_part(
 
 /// The rows of `needs` of `taken`, the set the evaluation at `evaluated_at_unix_ms` gave (`current`
 /// whether it is the set of the records and tables now), the items named from `tables`, the
-/// accepted tables in force: the `set` row, the `pool` rows, the `note` rows.
+/// accepted tables in force: the `set` row, the `pool` rows, the `note` rows. Workflow #522
+/// BOOK-B5-3: the `set` row says the pools whose holding came from the book exactly when the page
+/// asks for it (`with_book`).
 pub(crate) fn needs_rows(
     evaluated_at_unix_ms: u64,
     taken: &InstanceNeedsTaken,
     current: bool,
     tables: Option<&StandardPackGoalTables>,
+    with_book: bool,
 ) -> Vec<GoalPageRow> {
     let set = &taken.set;
     let mut rows = vec![GoalPageRow::Set {
@@ -259,6 +266,7 @@ pub(crate) fn needs_rows(
         records_set_at_unix_ms: set.records_observed_at_unix_ms(),
         fresh_until_unix_ms: set.fresh_until_unix_ms(),
         current,
+        booked_pools: with_book.then(|| booked_pools_of(taken)),
     }];
     for (pool_id, need) in set.pools() {
         let goal = taken.goals.iter().find(|goal| goal.pool_id == *pool_id);
@@ -284,6 +292,22 @@ pub(crate) fn needs_rows(
     }
     rows.extend(set.notes().iter().map(note_row));
     rows
+}
+
+/// Workflow #522 BOOK-B5-3: the pools whose holding the evaluation that gave `taken` took from the
+/// instance's resource book, each once, in the order of the `pool` rows: those the taking apart of the
+/// needs read (`InstanceRecordNeeds::booked_pools`), a recipe's items among them, and those whose
+/// goal's holding is one (`GoalNeedTaken::held_by_book`).
+fn booked_pools_of(taken: &InstanceNeedsTaken) -> Vec<String> {
+    let mut pools = taken.set.booked_pools().clone();
+    pools.extend(
+        taken
+            .goals
+            .iter()
+            .filter(|goal| goal.held_by_book)
+            .map(|goal| goal.pool_id.clone()),
+    );
+    pools.into_iter().collect()
 }
 
 /// The rows of `items` of `taken`: each item of `tables` (in file order) whose pool is a pool of
