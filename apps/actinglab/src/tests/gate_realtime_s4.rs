@@ -429,6 +429,7 @@ fn realtime_answer(alias: &str, judgement: RealtimeJudgement) -> RealtimeControl
         resumed: None,
         ran_ms: None,
         agent_press: None,
+        run_out: None,
     }
 }
 
@@ -442,6 +443,7 @@ fn normal_answer(alias: &str) -> RealtimeControlAnswer {
         resumed: None,
         ran_ms: None,
         agent_press: None,
+        run_out: None,
     }
 }
 

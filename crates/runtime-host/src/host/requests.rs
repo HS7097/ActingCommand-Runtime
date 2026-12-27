@@ -972,7 +972,8 @@ impl HostShared {
             // its hold: a declaration written to `host.realtime_holds`, an after-press answer of a
             // normal takeover. Realtime S3: under a realtime takeover the judgement after a press,
             // at the declaration, on a resume and on a step, under the request's own lease. Since
-            // `runtime-client` 42 also the agent's press between a resume and a pause.
+            // `runtime-client` 42 also the agent's press between a resume and a pause, and since 44 the
+            // hand-over of the takeover with its battle on.
             RuntimeOperation::RealtimeControl {
                 instance_alias,
                 holder_id,

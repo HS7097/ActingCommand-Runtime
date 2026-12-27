@@ -425,6 +425,11 @@
       "factor": 2,
       "max_interval_ms": 1800000,
       "attention_after_ms": 3600000
+    },
+    "realtime": {
+      "run_out_within_ms": 1200000,
+      "look_interval_ms": 20000,
+      "resume_rounds": 3
     }
   },
   "ledger_observer": {

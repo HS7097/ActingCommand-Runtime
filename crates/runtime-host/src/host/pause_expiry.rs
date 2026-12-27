@@ -34,13 +34,20 @@
 //!   lock, a latched condition, a write the ledger gave up on) is returned, which stops the Runtime
 //!   as every step of the sweep does. The claim's run on the worker keeps the same rule.
 //!
-//! Memory only: the attempts of the pauses due now. A restart restores a pause with its deadline
-//! and lifts nothing of one whose deadline had come (`scheduling_pause.rs`).
+//! Since 0.12.195 (`realtime/run_out.rs`; `contracts/scheduling-pause.md`, "A battle that runs out"):
+//! a pause under which a battle handed over ran out is lifted by this same step before its deadline,
+//! once the battle was seen over ([`HostShared::lift_pauses_of_a_battle_left`]): on the same claim, with
+//! the same reconnect and the same rest after a failure, its record `realtime_battle_left` in place of
+//! `scheduling_pause_expired`.
+//!
+//! Memory only: the attempts of the pauses due now, and which of them wait for no deadline. A restart
+//! restores a pause with its deadline and lifts nothing of one whose deadline had come
+//! (`scheduling_pause.rs`).
 
 use super::host_claims::{HostClaimWork, HostKey};
 use super::lease::HostClaim;
 use super::*;
-use crate::codes::{HostCode, HostLocation};
+use crate::codes::{HostCode, HostLocation, RealtimeCode};
 use crate::time::RuntimeClockSample;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_contract::{InstancePauseStage, LeasePriority};
@@ -56,13 +63,15 @@ pub(super) struct ExpiringPause {
 
 /// The attempts of one due pause's lift: its revision, the end of its rest after a failure (the
 /// Runtime's monotonic clock), the failures already said in the daemon's log, and whether a claim
-/// of its lift is queued or runs.
+/// of its lift is queued or runs; since 0.12.195 whether the battle it waited for is over, so that it
+/// is due before its deadline.
 #[derive(Debug, Default)]
 pub(super) struct ExpiryAttempt {
     revision: u64,
     rests_until_monotonic_ms: Option<u64>,
     said: BTreeSet<&'static str>,
     in_flight: bool,
+    battle_left: bool,
 }
 
 /// Per instance alias, the attempts of its pause's lift at its deadline.
@@ -105,7 +114,7 @@ enum LiftPath {
 }
 
 /// A failure of a request's kind as the sweep reads it: a poisoned one is the whole Runtime's.
-fn sweep_error(failure: RequestFailure) -> RuntimeHostError {
+pub(super) fn sweep_error(failure: RequestFailure) -> RuntimeHostError {
     if failure.poison_runtime {
         (*failure.error).into_fatal()
     } else {
@@ -144,22 +153,29 @@ impl HostShared {
         let expiring =
             lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?.expiring();
         // The attempts of a pause no longer held with a deadline at that revision are forgotten.
-        lock(
-            &self.pause_expiry_attempts,
-            HostLocation::ExpireSchedulingPauses,
-        )?
-        .retain(|alias, attempt| {
-            expiring
+        let battles_left = {
+            let mut attempts = lock(
+                &self.pause_expiry_attempts,
+                HostLocation::ExpireSchedulingPauses,
+            )?;
+            attempts.retain(|alias, attempt| {
+                expiring
+                    .iter()
+                    .any(|pause| pause.alias == *alias && pause.revision == attempt.revision)
+            });
+            attempts
                 .iter()
-                .any(|pause| pause.alias == *alias && pause.revision == attempt.revision)
-        });
+                .filter(|(_, attempt)| attempt.battle_left)
+                .map(|(alias, _)| alias.clone())
+                .collect::<BTreeSet<_>>()
+        };
         // No pause has a deadline: the step reads not even the clock.
         if expiring.is_empty() {
             return Ok(());
         }
         let now = self.runtime_clock_sample()?;
         for pause in expiring {
-            if pause.expires_at_unix_ms > now.unix_ms {
+            if pause.expires_at_unix_ms > now.unix_ms && !battles_left.contains(&pause.alias) {
                 continue;
             }
             match self.expire_due_pause(&pause, now) {
@@ -254,7 +270,8 @@ impl HostShared {
     /// 2, the review's G2: the stage read there, so a hold whose own stages reached `released`
     /// meanwhile, which outside the multi-Nemu gate the mark does not stop, gets no note), so that
     /// the stages its request may still run end answering it; a lift that fails before the change
-    /// noted nothing. Nothing is reconnected here.
+    /// noted nothing. Nothing is reconnected here. Since 0.12.195 a pause whose battle was seen over is
+    /// lifted so before its deadline, its record `realtime_battle_left`, of the same values.
     fn lift_expired_pause(
         &self,
         pause: &ExpiringPause,
@@ -266,6 +283,7 @@ impl HostShared {
             HostLocation::ExpireSchedulingPauses,
         )?;
         let now_unix_ms = self.runtime_clock_sample()?.unix_ms;
+        let battle_left = self.battle_left(pause)?;
         let (mut prospective, links, expired, seen_stage, marked) = {
             let mut table = lock(&self.scheduling_pause, HostLocation::ExpireSchedulingPauses)?;
             let Some(held) = table
@@ -275,7 +293,7 @@ impl HostShared {
                 return Ok(ExpiryLift::Gone);
             };
             if table.expiry_of(&pause.alias) != Some(pause.expires_at_unix_ms)
-                || now_unix_ms < pause.expires_at_unix_ms
+                || (now_unix_ms < pause.expires_at_unix_ms && !battle_left)
             {
                 return Ok(ExpiryLift::Gone);
             }
@@ -289,7 +307,12 @@ impl HostShared {
             if marked && !table.begin_resume_lift(&pause.alias) {
                 return Ok(ExpiryLift::NotNow);
             }
-            let expired = Outcome::new(HostCode::SchedulingPauseExpired)
+            let ended = if battle_left {
+                RealtimeCode::BattleLeft.code()
+            } else {
+                HostCode::SchedulingPauseExpired.code()
+            };
+            let expired = Outcome::new(ended)
                 .pause_reason(held.pause_reason.as_str())
                 .due_at_unix_ms(pause.expires_at_unix_ms);
             let links = table.pause_links_of(&pause.alias);
@@ -510,6 +533,39 @@ impl HostShared {
                 self.release_host_key(key)
             }
         }
+    }
+
+    /// Since 0.12.195 (`realtime/run_out.rs`): the battle `pauses` waited for is over, so each of them,
+    /// while it is held at its revision, is lifted at the next tick as one whose deadline came is.
+    pub(super) fn lift_pauses_of_a_battle_left(
+        &self,
+        pauses: &[ExpiringPause],
+    ) -> RuntimeHostResult<()> {
+        let mut attempts = lock(
+            &self.pause_expiry_attempts,
+            HostLocation::ExpireSchedulingPauses,
+        )?;
+        for pause in pauses {
+            let attempt = attempts.entry(pause.alias.clone()).or_default();
+            if attempt.revision != pause.revision {
+                *attempt = ExpiryAttempt {
+                    revision: pause.revision,
+                    ..ExpiryAttempt::default()
+                };
+            }
+            attempt.battle_left = true;
+        }
+        Ok(())
+    }
+
+    /// Since 0.12.195: whether the battle `pause` waited for was seen over.
+    fn battle_left(&self, pause: &ExpiringPause) -> RuntimeHostResult<bool> {
+        Ok(lock(
+            &self.pause_expiry_attempts,
+            HostLocation::ExpireSchedulingPauses,
+        )?
+        .get(&pause.alias)
+        .is_some_and(|attempt| attempt.revision == pause.revision && attempt.battle_left))
     }
 
     /// Marks whether a claim of the lift of `pause` is queued or runs.

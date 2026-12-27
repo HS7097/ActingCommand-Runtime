@@ -81,6 +81,13 @@
 //! (`instance.<instance id>.scheduling.resource_book.enabled`, defaulting to the section's), whether
 //! an evaluation reads the instance's resource book; read by the host at every evaluated policy
 //! cycle and every policy admission.
+//! A realtime takeover handed over (`contracts/scheduling-pause.md`, "A battle that runs out";
+//! `actingd-config` revision 76): `realtime.run_out_within_ms` (`60000..=86400000`, default
+//! `1200000`), the longest a battle handed over runs out under the Runtime's own pause;
+//! `realtime.look_interval_ms` (`1000..=3600000`, default `20000`), how far apart the Runtime looks at
+//! it; and `realtime.resume_rounds` (`1..=10`, default `3`), in how many rounds it presses the resume
+//! of a paused one at most, the hand-over's own among them. The first and the last are read by the
+//! host at the hand-over, the interval at every look. No per-instance form.
 //! BX-1 (Workflow #429, register §1.273, since 0.12.39): a blackout entry's parser and shape as a
 //! client surface ([`BlackoutListKey`], [`BlackoutEntry::parse`], [`BlackoutEntry::parse_list`],
 //! [`BlackoutEntry::to_json`], [`BlackoutEntry::list_json`]): the console builds and checks the
@@ -282,6 +289,15 @@ pub const UNAVAILABLE_PROBE_MAX_INTERVAL_MS: &str = "scheduling.unavailable_prob
 /// self-check before the Runtime brings it to a person's attention, once.
 pub const UNAVAILABLE_PROBE_ATTENTION_AFTER_MS: &str =
     "scheduling.unavailable_probe.attention_after_ms";
+/// Since 0.12.195 (`actingd-config` revision 76; `contracts/scheduling-pause.md`, "A battle that runs
+/// out"): how long at most, in milliseconds, a battle handed over with its realtime takeover runs out
+/// under the Runtime's own pause.
+pub const REALTIME_RUN_OUT_WITHIN_MS: &str = "scheduling.realtime.run_out_within_ms";
+/// Since 0.12.195: how far apart, in milliseconds, the Runtime looks at such a battle.
+pub const REALTIME_LOOK_INTERVAL_MS: &str = "scheduling.realtime.look_interval_ms";
+/// Since 0.12.195: in how many rounds at most the Runtime presses the resume of such a battle while it
+/// is found paused, the hand-over's own round among them.
+pub const REALTIME_RESUME_ROUNDS: &str = "scheduling.realtime.resume_rounds";
 /// #428 SCHED-C1e (register §1.299 SC1-12; `actingd-config` revision 28;
 /// `contracts/scheduling/README.md`, "Lines for one instance"): the member of an instance's own
 /// pool lines (`instance.<instance id>.scheduling.pool_lines`; in the file the
@@ -440,6 +456,11 @@ pub struct SchedulingFile {
     // denies unknown fields; a file that does not name it keeps its revision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unavailable_probe: Option<UnavailableProbeFile>,
+    // Interface anchor `actingd-config` revision 76 (contracts/component-interfaces.md; a realtime
+    // takeover handed over): a Runtime before it refuses a file that names it, because the section
+    // denies unknown fields; a file that does not name it keeps its revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    realtime: Option<RealtimeFile>,
     // Interface anchor `actingd-config` revision 65 (contracts/component-interfaces.md; Workflow
     // #522 BOOK-B4a-3): a Runtime before BOOK-B4a-3 refuses a file that names it, because the
     // section denies unknown fields; a file that does not name it keeps its revision.
@@ -638,6 +659,15 @@ file_struct!(
     }
 );
 
+file_struct!(
+    /// Since 0.12.195: a battle handed over with its realtime takeover, until it has run out.
+    RealtimeFile {
+        run_out_within_ms,
+        look_interval_ms,
+        resume_rounds,
+    }
+);
+
 const fn row(
     name: &'static str,
     value_type: ValueType,
@@ -741,6 +771,31 @@ pub(crate) const UNAVAILABLE_PROBE_ATTENTION_RANGE: KeyRange = KeyRange::Integer
     min: 60_000,
     max: 604_800_000,
 };
+
+/// Since 0.12.195: how long a battle handed over runs out at most, one minute to one day, the bounds
+/// of every pause's deadline. A range, not a threshold.
+pub(crate) const REALTIME_RUN_OUT_RANGE: KeyRange = KeyRange::Integer {
+    min: actingcommand_contract::MIN_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS as i64,
+    max: actingcommand_contract::MAX_SCHEDULING_PAUSE_EXPIRY_AHEAD_MS as i64,
+};
+/// Since 0.12.195: the time between two looks at such a battle, one second to one hour: never so short
+/// that looking keeps the device busy. A range, not a threshold.
+pub(crate) const REALTIME_LOOK_INTERVAL_RANGE: KeyRange = KeyRange::Integer {
+    min: 1_000,
+    max: 3_600_000,
+};
+/// Since 0.12.195: the rounds that press a resume, `1..=10`: the hand-over's own is always one. A
+/// range, not a threshold.
+pub(crate) const REALTIME_RESUME_ROUNDS_RANGE: KeyRange = KeyRange::Integer { min: 1, max: 10 };
+
+/// Since 0.12.195: a key of a battle handed over, read by the host from the release that joins
+/// `actingd-config` revision 76.
+const fn hand_over_row(name: &'static str, value_type: ValueType, range: KeyRange) -> KeyRow {
+    KeyRow {
+        since: "0.12.195",
+        ..row(name, value_type, range, "hand-over")
+    }
+}
 
 /// Workflow #489 AVAIL-1: a key of the probes of an unavailable instance, read by the host from the
 /// release that joins `actingd-config` revision 35.
@@ -1083,6 +1138,24 @@ pub(crate) static ROWS: &[KeyRow] = &[
         ValueType::DurationMs,
         UNAVAILABLE_PROBE_ATTENTION_RANGE,
     ),
+    // A realtime takeover handed over (`contracts/scheduling-pause.md`, "A battle that runs out"):
+    // the deadline and the rounds read by the host at the hand-over, so an instruction applies to
+    // the next one; the interval at every look, so it applies from the next.
+    hand_over_row(
+        REALTIME_RUN_OUT_WITHIN_MS,
+        ValueType::DurationMs,
+        REALTIME_RUN_OUT_RANGE,
+    ),
+    hand_over_row(
+        REALTIME_LOOK_INTERVAL_MS,
+        ValueType::DurationMs,
+        REALTIME_LOOK_INTERVAL_RANGE,
+    ),
+    hand_over_row(
+        REALTIME_RESUME_ROUNDS,
+        ValueType::Integer,
+        REALTIME_RESUME_ROUNDS_RANGE,
+    ),
 ];
 
 /// A pacing stage a stage key names (the vocabulary `pacing_stage`).
@@ -1314,6 +1387,18 @@ impl UnavailableProbeConfig {
     }
 }
 
+/// Since 0.12.195 (`contracts/scheduling-pause.md`, "A battle that runs out"): the keys of a battle
+/// handed over with its realtime takeover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealtimeRunOutConfig {
+    /// How long it runs out at most, in milliseconds: `60000..=86400000`.
+    pub run_out_within_ms: u64,
+    /// How far apart the Runtime looks at it, in milliseconds: `1000..=3600000`.
+    pub look_interval_ms: u64,
+    /// The rounds that press its resume at most, the hand-over's own among them: `1..=10`.
+    pub resume_rounds: u32,
+}
+
 /// The `scheduling` section in effect, read and checked whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulingConfig {
@@ -1350,6 +1435,8 @@ pub struct SchedulingConfig {
     pub max_queue_wait_ms: u64,
     /// Workflow #489 AVAIL-1: the probes of an instance its device self-check made unavailable.
     pub unavailable_probe: UnavailableProbeConfig,
+    /// Since 0.12.195: a battle handed over with its realtime takeover.
+    pub realtime_run_out: RealtimeRunOutConfig,
 }
 
 fn invalid(key: &str, problem: ConfigValueProblem) -> ConfigFailure {
@@ -1942,6 +2029,11 @@ impl SchedulingConfig {
                 factor: reader.count(UNAVAILABLE_PROBE_FACTOR)?,
                 max_interval_ms: reader.duration(UNAVAILABLE_PROBE_MAX_INTERVAL_MS)?,
                 attention_after_ms: reader.duration(UNAVAILABLE_PROBE_ATTENTION_AFTER_MS)?,
+            },
+            realtime_run_out: RealtimeRunOutConfig {
+                run_out_within_ms: reader.duration(REALTIME_RUN_OUT_WITHIN_MS)?,
+                look_interval_ms: reader.duration(REALTIME_LOOK_INTERVAL_MS)?,
+                resume_rounds: reader.count(REALTIME_RESUME_ROUNDS)?,
             },
         })
     }

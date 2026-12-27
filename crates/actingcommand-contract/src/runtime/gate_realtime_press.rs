@@ -105,6 +105,7 @@ fn answer(
         judgement: paused.then(|| Box::new(pause)),
         resumed: resumed.map(Box::new),
         agent_press,
+        run_out: None,
     }
 }
 
