@@ -25,6 +25,12 @@
 //!   one before it started. It gives its snapshot back once the log is longer than
 //!   `ledger_observer.wal_limit_bytes`: it found nothing then, which is said as
 //!   `ledger_whole_file_check_stopped` (info), and it starts anew at the end of the next pass.
+//! - **From one open to the next** (since 0.12.195, [`progress`]). A scrub whose policy says so
+//!   ([`LedgerScrubPolicy::with_progress`], the Runtime's) records in the ledger how far it is. The
+//!   next open goes on after the last row the pass had authenticated, once that row is read and
+//!   authenticated again, and counts the whole-file check's interval from the end of the latest
+//!   one that found the file sound. A scrub without it starts each open at the first row and
+//!   counts from the open.
 //! - **The pace.** A chunk starts no earlier than the previous chunk's start plus that chunk's rows
 //!   at `ledger_observer.scrub_rows_per_second`. The rate in effect is read after each chunk (the
 //!   key is settable), so the rows read since a pass began never exceed the rate by more than one
@@ -66,6 +72,12 @@
 //! Nothing the scrub keeps grows with the ledger: its position is the last row it read and that
 //! row's hash.
 
+mod progress;
+
+pub use progress::LedgerScrubProgressPolicy;
+
+use progress::Progress;
+
 use super::run_facts::{self, DerivedFact, RunFactsShared};
 use super::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy, WalOverLimit, WalShared};
 use super::{
@@ -74,7 +86,9 @@ use super::{
 };
 use crate::codes::{LedgerCode, LedgerLocation};
 use crate::fact::{LedgerEventMetadata, LedgerEventRead};
+use crate::global::capture::{self, CaptureQueue};
 use crate::global::{GlobalLedgerError, GlobalLedgerResult};
+use actingcommand_contract::LedgerCheckStatus;
 use actingcommand_contract::outcome::Outcome;
 use actingcommand_runtime_database::{DatabaseCode, RuntimeDatabase};
 use rusqlite::{Connection, InterruptHandle, TransactionBehavior, types::Value as SqlValue};
@@ -107,6 +121,7 @@ pub struct LedgerScrubPolicy {
     pass_interval_ms: u64,
     whole_file_check_interval_ms: u64,
     wal: Option<LedgerWalPolicy>,
+    progress: Option<LedgerScrubProgressPolicy>,
     clock: Arc<dyn LedgerScrubClock>,
 }
 
@@ -122,6 +137,7 @@ impl fmt::Debug for LedgerScrubPolicy {
                 &self.whole_file_check_interval_ms,
             )
             .field("wal", &self.wal)
+            .field("progress", &self.progress)
             .finish()
     }
 }
@@ -147,6 +163,7 @@ impl LedgerScrubPolicy {
             pass_interval_ms,
             whole_file_check_interval_ms: DEFAULT_WHOLE_FILE_CHECK_INTERVAL_MS,
             wal: None,
+            progress: None,
             clock: Arc::new(ProcessScrubClock {
                 origin: Instant::now(),
             }),
@@ -172,6 +189,13 @@ impl LedgerScrubPolicy {
     /// end.
     pub fn with_wal_checkpoint(mut self, wal: LedgerWalPolicy) -> Self {
         self.wal = Some(wal);
+        self
+    }
+
+    /// Since 0.12.195: the scrub records in the ledger how far it is, goes on from there at the
+    /// next open and says a round that is missing for too long.
+    pub fn with_progress(mut self, progress: LedgerScrubProgressPolicy) -> Self {
+        self.progress = Some(progress);
         self
     }
 
@@ -211,6 +235,11 @@ pub(super) fn process_clock() -> Arc<dyn LedgerScrubClock> {
 pub trait LedgerScrubClock: Send + Sync {
     /// Now, in milliseconds.
     fn now_ms(&self) -> u64;
+    /// Since 0.12.195: now, in milliseconds since the Unix epoch: the time the scrub records, which
+    /// the next open reads.
+    fn now_unix_ms(&self) -> u64 {
+        capture::now_unix_ms()
+    }
     /// Waits until `due_ms`, or less once `stop` is raised.
     fn wait_until(&self, due_ms: u64, stop: &LedgerScrubStop);
     /// The scrub's stop was raised: a wait that does not watch the stop ends now.
@@ -298,8 +327,14 @@ struct ScrubShared {
     /// The write-ahead log's length and limit, which the whole-file check watches; `None` for a
     /// writer that copies its log at its commits.
     wal: Option<Arc<WalShared>>,
-    /// The whole-file checks that gave their snapshot back, for actingd.
+    /// The whole-file checks that gave their snapshot back, and since 0.12.195 where the scrub stood
+    /// at the open, its rounds and a round missing for too long, for actingd.
     reports: Mutex<Vec<LedgerStorageReport>>,
+    /// Since 0.12.195: whether the scrub records its progress, through the capture queue, and how
+    /// far it is now, for the Runtime's status (`None` until the open has read it).
+    progress: Option<LedgerScrubProgressPolicy>,
+    queue: Arc<CaptureQueue>,
+    status: Mutex<Option<LedgerCheckStatus>>,
     /// The interrupt of the pass's connection while a pass runs.
     interrupt: Mutex<Option<InterruptHandle>>,
     clock: Arc<dyn LedgerScrubClock>,
@@ -313,12 +348,14 @@ pub(in crate::global) struct ScrubThread {
 
 impl ScrubThread {
     /// Workflow #468 S2b: `run_facts` is the writer's run index fill, which takes what the scrub
-    /// finds wrong with the run index. `wal` is what the writer's background copy of its log shares.
+    /// finds wrong with the run index. `wal` is what the writer's background copy of its log shares,
+    /// `queue` the writer's capture queue, which takes the records of the scrub's progress.
     pub(in crate::global) fn start(
         database: Arc<RuntimeDatabase>,
         policy: LedgerScrubPolicy,
         run_facts: Option<Arc<RunFactsShared>>,
         wal: Option<Arc<WalShared>>,
+        queue: Arc<CaptureQueue>,
     ) -> GlobalLedgerResult<Self> {
         let shared = Arc::new(ScrubShared {
             stop: LedgerScrubStop::new(),
@@ -329,6 +366,9 @@ impl ScrubThread {
             whole_file_check_interval_ms: policy.whole_file_check_interval_ms,
             wal,
             reports: Mutex::new(Vec::new()),
+            progress: policy.progress,
+            queue,
+            status: Mutex::new(None),
             interrupt: Mutex::new(None),
             clock: policy.clock,
         });
@@ -358,7 +398,14 @@ impl ScrubThread {
         lock(&self.shared.frame_refs_finding).clone()
     }
 
-    /// The whole-file checks that gave their snapshot back since the previous call, oldest first.
+    /// Since 0.12.195: how far the scrub is; `None` for one that keeps no progress, and until it has
+    /// read where the one before this open stood.
+    pub(in crate::global) fn status(&self) -> Option<LedgerCheckStatus> {
+        *lock(&self.shared.status)
+    }
+
+    /// The whole-file checks that gave their snapshot back since the previous call, and what the
+    /// scrub said of its progress, oldest first.
     pub(in crate::global) fn take_reports(&self) -> Vec<LedgerStorageReport> {
         std::mem::take(&mut lock(&self.shared.reports))
     }
@@ -440,9 +487,16 @@ fn passes(
 ) -> GlobalLedgerResult<()> {
     let clock = &*shared.clock;
     let mut due = clock.now_ms();
-    let mut whole_file_due = due.saturating_add(shared.whole_file_check_interval_ms);
+    let mut progress = match shared.progress {
+        Some(policy) => Progress::open(shared, database, policy)?,
+        None => None,
+    };
+    let mut whole_file_due = progress.as_ref().map_or_else(
+        || due.saturating_add(shared.whole_file_check_interval_ms),
+        |progress| progress.whole_file_check_due(shared),
+    );
     loop {
-        clock.wait_until(due, &shared.stop);
+        wait_for_pass(shared, progress.as_mut(), due);
         if shared.stop.is_raised() {
             return Ok(());
         }
@@ -451,11 +505,44 @@ fn passes(
             .read_snapshot_connection(LedgerLocation::LedgerScrub.location())
             .map_err(|error| in_scrub(error.into()))?;
         *lock(&shared.interrupt) = Some(connection.get_interrupt_handle());
-        let walked = walk(shared, database, &mut connection, chunk_rows)
-            .and_then(|()| whole_file_check(shared, &connection, &mut whole_file_due));
+        let walked = walk(
+            shared,
+            database,
+            &mut connection,
+            chunk_rows,
+            progress.as_mut(),
+        )
+        .and_then(|()| {
+            if let Some(progress) = &mut progress
+                && !shared.stop.is_raised()
+            {
+                progress.pass_ended(shared, clock.now_ms() >= whole_file_due);
+            }
+            whole_file_check(shared, &connection, &mut whole_file_due, progress.as_mut())
+        });
         *lock(&shared.interrupt) = None;
         walked?;
         due = started.saturating_add(interval_ms);
+    }
+}
+
+/// Waits until the next pass is `due`, or less once the stop is raised. Since 0.12.195: on the way
+/// the scrub records its progress and says a missing round, each when it is due.
+fn wait_for_pass(shared: &ScrubShared, progress: Option<&mut Progress>, due: u64) {
+    let clock = &*shared.clock;
+    let Some(progress) = progress else {
+        clock.wait_until(due, &shared.stop);
+        return;
+    };
+    loop {
+        clock.wait_until(due.min(progress.wakes_at(shared)), &shared.stop);
+        if shared.stop.is_raised() {
+            return;
+        }
+        progress.on_the_way(shared);
+        if clock.now_ms() >= due {
+            return;
+        }
     }
 }
 
@@ -474,15 +561,21 @@ struct ScrubCursor {
     run_facts: bool,
 }
 
-/// One pass on `connection`; returns early, without a finding, once the stop is raised.
+/// One pass on `connection`; returns early, without a finding, once the stop is raised. Since
+/// 0.12.195 it starts where `progress` says, whose first row is authenticated on its own, against its
+/// predecessor's stored hash, as every first row of a read is.
 fn walk(
     shared: &ScrubShared,
     database: &RuntimeDatabase,
     connection: &mut Connection,
     chunk_rows: usize,
+    mut progress: Option<&mut Progress>,
 ) -> GlobalLedgerResult<()> {
     let clock = &*shared.clock;
     let mut cursor = in_read(connection, |read| begin(database, read)).map_err(in_scrub)?;
+    if let Some(progress) = &mut progress {
+        cursor.read = progress.pass_started(shared, cursor.head);
+    }
     if let Some(error) = cursor.frame_refs_error.take() {
         frame_refs_found(shared, database, error, 0);
     }
@@ -501,6 +594,12 @@ fn walk(
         .map_err(in_scrub)?;
         let rows_per_second = shared.rows_per_second.load(Ordering::Relaxed).max(1);
         due = started.saturating_add(rows.saturating_mul(1_000).div_ceil(rows_per_second));
+        // The pass's last chunk is its end's to say, once the head is compared.
+        if let Some(progress) = &mut progress
+            && cursor.read < cursor.head
+        {
+            progress.rows_read(shared, cursor.read);
+        }
     }
     if shared.stop.is_raised() {
         return Ok(());
@@ -690,10 +789,12 @@ fn end(cursor: &ScrubCursor) -> GlobalLedgerResult<()> {
 /// pass's end starts it anew. A file that does not check, or a statement that fails for any other
 /// cause, is the scrub's finding, as every failure of it is; one that ended because the stop was
 /// raised is the stop's. A check that found the file sound is due again an interval after it began.
+/// Since 0.12.195 `progress` records both ends.
 fn whole_file_check(
     shared: &Arc<ScrubShared>,
     connection: &Connection,
     due: &mut u64,
+    progress: Option<&mut Progress>,
 ) -> GlobalLedgerResult<()> {
     let started = shared.clock.now_ms();
     if shared.stop.is_raised() || started < *due {
@@ -726,9 +827,14 @@ fn whole_file_check(
         .map_err(|error| in_scrub(sql_error(error, location)))?;
     let over = *lock(&over_limit);
     match (checked, over) {
-        (Ok(()), _) => *due = started.saturating_add(shared.whole_file_check_interval_ms),
+        (Ok(()), _) => {
+            *due = started.saturating_add(shared.whole_file_check_interval_ms);
+            if let Some(progress) = progress {
+                progress.round_ended(shared, started);
+            }
+        }
         (Err(error), Some(over)) if error.code() != DatabaseCode::StateDatabaseCorrupt.code() => {
-            whole_file_check_stopped(shared, over, started);
+            whole_file_check_stopped(shared, over, started, progress);
         }
         (Err(error), _) => return Err(in_scrub(error.into())),
     }
@@ -736,8 +842,14 @@ fn whole_file_check(
 }
 
 /// `ledger_whole_file_check_stopped`: how long the log was when the check gave its snapshot back
-/// (left out when its length could not be read), its limit, and how long the check had run.
-fn whole_file_check_stopped(shared: &ScrubShared, over: WalOverLimit, started: u64) {
+/// (left out when its length could not be read), its limit, and how long the check had run. Since
+/// 0.12.195 a scrub that keeps its progress records it too.
+fn whole_file_check_stopped(
+    shared: &ScrubShared,
+    over: WalOverLimit,
+    started: u64,
+    progress: Option<&mut Progress>,
+) {
     let elapsed_ms = shared.clock.now_ms().saturating_sub(started);
     let mut outcome = Outcome::new(LedgerCode::LedgerWholeFileCheckStopped)
         .operation(LedgerLocation::LedgerScrub)
@@ -745,6 +857,9 @@ fn whole_file_check_stopped(shared: &ScrubShared, over: WalOverLimit, started: u
         .elapsed_ms(elapsed_ms);
     if let Some(bytes) = over.bytes {
         outcome = outcome.actual_bytes(bytes);
+    }
+    if let Some(progress) = progress {
+        outcome = progress.whole_file_check_stopped(shared, outcome);
     }
     let developer = format!(
         "wal_bytes={} limit_bytes={} elapsed_ms={elapsed_ms}",
@@ -780,6 +895,8 @@ pub struct SteppingScrubClock {
 #[derive(Default)]
 struct Stepping {
     now_ms: u64,
+    /// Since 0.12.195: the Unix time at the clock's 0.
+    unix_at_zero_ms: u64,
     /// Waits due at or before it return at once; `None` until the test lets the clock run.
     limit_ms: Option<u64>,
     /// The scrub waits for a time after the limit.
@@ -806,6 +923,13 @@ impl SteppingScrubClock {
     /// A clock at 0 that parks every wait.
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Since 0.12.195: such a clock whose 0 is `unix_ms`: a start of the Runtime at that time.
+    pub fn starting_at(unix_ms: u64) -> Arc<Self> {
+        let clock = Self::default();
+        lock(&clock.state).unix_at_zero_ms = unix_ms;
+        Arc::new(clock)
     }
 
     /// Lets every wait due at or before `limit_ms` return at once.
@@ -903,6 +1027,11 @@ impl SteppingScrubClock {
 impl LedgerScrubClock for SteppingScrubClock {
     fn now_ms(&self) -> u64 {
         self.now()
+    }
+
+    fn now_unix_ms(&self) -> u64 {
+        let state = lock(&self.state);
+        state.unix_at_zero_ms.saturating_add(state.now_ms)
     }
 
     fn wait_until(&self, due_ms: u64, _stop: &LedgerScrubStop) {

@@ -432,7 +432,7 @@ fn tier_of_number(number: u8) -> WatermarkTier {
     }
 }
 
-fn now_unix_ms() -> u64 {
+pub(super) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

@@ -365,7 +365,13 @@ takes the factor of the new mode. `full` is set only in the configuration file.
   `ledger_read_pages {pages, total_ms, longest_ms, last_ms}`, the view pages the ledger's
   reader pool read since the Runtime started and their summed, longest and last time in
   milliseconds, read from the ledger's memory without a writer command; it is absent without a
-  reader pool. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
+  reader pool. Since 0.12.195 (`runtime-client` 42) a request with `with_ledger_check` also gets the
+  optional `ledger_check {checked_at_unix_ms? | unchecked_since_unix_ms?, phase, rows_checked,
+  rows_total, interrupted? {at_unix_ms, by}}`, how far the ledger's background check is
+  ([ledger-observer.md §15](ledger-observer.md#15-configuration-keys-ledger_observer)): the end of
+  its latest round, or since when none has ended; what it does (`rows`, `whole_file`, `waiting`) and
+  how many of the records its pass has read; and when the latest check of the whole database file was
+  cut off and by what (`log_over_limit`, `runtime_ended`). The Lab's reads ask for it. #407 PERF-READ (register §1.280, W23, since 0.12.41; `runtime-client` 6): two
   more optional members, read from memory, nothing in the ledger:
   - `memory`: `process {private_bytes, working_set_bytes, peak_working_set_bytes}`, the
     Runtime process's own counters (Windows `GetProcessMemoryInfo` on itself), sampled after the

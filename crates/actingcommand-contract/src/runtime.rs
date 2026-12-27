@@ -237,6 +237,10 @@ pub use task_pause_lift::*;
 // 0.12.193): the request member `GoalPageView.with_book` and the member `booked_pools` of the row
 // `set` of its part `needs` (`goals.rs`), which only a page that asks for the book sends and gets (a
 // page without it is byte for byte that of 40, its answer too); `min` stays 18, declared [18, 41].
+// Revision 42 (since 0.12.195): the request member `PerformanceStatus.with_ledger_check` and the
+// answer member `ledger_check` (`performance_status.rs`), which only a request that asks for the
+// ledger's background check sends and gets (a request without it is byte for byte that of 41, its
+// answer too); `min` stays 18, declared [18, 42].
 pub const RUNTIME_REQUEST_SCHEMA_VERSION: &str = "actingcommand.runtime.request.v4";
 pub const RUNTIME_RECEIPT_SCHEMA_VERSION: &str = "actingcommand.runtime.receipt.v2";
 pub const RUNTIME_INFO_SCHEMA_VERSION: &str = "actingcommand.runtime.info.v1";
@@ -4452,7 +4456,16 @@ pub enum RuntimeOperation {
     /// Reads the shadow measurement's state (Workflow #385 P-m, PERF §4.6; register §1.61 W15):
     /// a general read from memory that reads and records nothing in the ledger. The answer is
     /// `RuntimeResult::PerformanceStatus`.
-    PerformanceStatus,
+    ///
+    /// Since 0.12.195 (`runtime-client` 42): `with_ledger_check` asks how far the ledger's background
+    /// check is too ([`LedgerCheckStatus`], the answer's `ledger_check`). Absent (false), the request
+    /// serializes, and is answered, byte for byte as under revision 41. A Runtime of 41 or lower does
+    /// not know the member and answers as if it were absent (an internally tagged unit variant
+    /// passes over the members it does not name), so a client may send it to any Runtime.
+    PerformanceStatus {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_ledger_check: bool,
+    },
     /// Reads what the scheduler's fact refresh waits for now (Workflow #384 D2-S5, D2 model
     /// §6 S5; register §1.68): a general read from memory that reads and records nothing in the
     /// ledger. The answer is `RuntimeResult::FactRefreshStatus`.
@@ -5029,6 +5042,22 @@ impl RuntimeOperation {
         }
     }
 
+    /// The performance status, as every revision sends it (`PerformanceStatus` without
+    /// `with_ledger_check`).
+    pub const fn performance_status() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: false,
+        }
+    }
+
+    /// Since 0.12.195 (`runtime-client` 42): the performance status with how far the ledger's
+    /// background check is.
+    pub const fn performance_status_with_ledger_check() -> Self {
+        Self::PerformanceStatus {
+            with_ledger_check: true,
+        }
+    }
+
     /// The whole read of the Runtime's own facts, as every revision sends it
     /// (`RuntimeFactSnapshot` without `key_prefixes`).
     pub const fn runtime_fact_snapshot() -> Self {
@@ -5105,7 +5134,7 @@ impl RuntimeOperation {
             | Self::Status { .. }
             | Self::MonitorStatus
             | Self::RuntimeFactSnapshot { key_prefixes: None }
-            | Self::PerformanceStatus
+            | Self::PerformanceStatus { .. }
             | Self::FactRefreshStatus
             | Self::StartReport
             | Self::DiscoverInstances
@@ -5568,7 +5597,7 @@ impl fmt::Debug for RuntimeOperation {
             Self::InstanceFactSnapshot { .. } => {
                 "RuntimeOperation::InstanceFactSnapshot(<redacted>)"
             }
-            Self::PerformanceStatus => "RuntimeOperation::PerformanceStatus",
+            Self::PerformanceStatus { .. } => "RuntimeOperation::PerformanceStatus",
             Self::FactRefreshStatus => "RuntimeOperation::FactRefreshStatus",
             Self::ScheduleExplanation { .. } => "RuntimeOperation::ScheduleExplanation(<redacted>)",
             Self::StartReport => "RuntimeOperation::StartReport",

@@ -61,7 +61,9 @@ pub(crate) use sqlite::synthetic::{AppendedBatch, SyntheticAppender};
 // LN-9 (#422, LEAN-L §6): the paced background scrub of the Runtime's writer.
 #[cfg(any(test, feature = "test-hooks"))]
 pub use sqlite::scrub::SteppingScrubClock;
-pub use sqlite::scrub::{LedgerScrubClock, LedgerScrubPolicy, LedgerScrubStop};
+pub use sqlite::scrub::{
+    LedgerScrubClock, LedgerScrubPolicy, LedgerScrubProgressPolicy, LedgerScrubStop,
+};
 // The background copy of the write-ahead log, and what the storage threads hand to actingd.
 pub use sqlite::wal_checkpoint::{LedgerStorageReport, LedgerWalPolicy};
 // Workflow #468 S2a: what the run index's background fill and the writer hand to actingd.
@@ -2483,9 +2485,21 @@ impl GlobalLedger {
             .unwrap_or_default()
     }
 
+    /// Since 0.12.195 (`contracts/ledger-observer.md` §15): how far the background scrub is: the end
+    /// of its latest round, the pass under way and the latest whole-file check that was cut off.
+    /// `None` for a ledger without a scrub or whose scrub keeps no progress, and until the scrub has
+    /// read where the one before this open stood. Does not enqueue a writer command.
+    pub fn check_status(&self) -> Option<actingcommand_contract::LedgerCheckStatus> {
+        self.scrub
+            .as_ref()
+            .and_then(sqlite::scrub::ScrubThread::status)
+    }
+
     /// What the ledger's storage threads said since the previous call (`contracts/ledger-observer.md`
     /// §15): the scrub's whole-file checks that gave their snapshot back
-    /// (`ledger_whole_file_check_stopped`), then the edges of the write-ahead log's background copy
+    /// (`ledger_whole_file_check_stopped`), since 0.12.195 with where the scrub stood at the open
+    /// (`ledger_check_progress`), a round's end (`ledger_check_round_ended`) and a round missing for
+    /// too long (`ledger_check_overdue`), then the edges of the write-ahead log's background copy
     /// (`ledger_wal_checkpoint_failed`, `ledger_wal_over_limit`), which are records of the ledger
     /// too. actingd writes each; nothing is latched. Empty for a ledger without a scrub. Does not
     /// enqueue a writer command.
@@ -2884,7 +2898,13 @@ impl GlobalLedger {
                 let scrub_run_facts = run_facts.as_ref().map(|(shared, _)| Arc::clone(shared));
                 let scrub = match scrub
                     .map(|(policy, database)| {
-                        sqlite::scrub::ScrubThread::start(database, policy, scrub_run_facts, wal)
+                        sqlite::scrub::ScrubThread::start(
+                            database,
+                            policy,
+                            scrub_run_facts,
+                            wal,
+                            Arc::clone(&queue),
+                        )
                     })
                     .transpose()
                 {

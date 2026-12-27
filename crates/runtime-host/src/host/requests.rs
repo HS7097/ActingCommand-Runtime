@@ -335,7 +335,9 @@ impl HostShared {
             RuntimeOperation::MonitorStatus => self.monitor_status(),
             // Workflow #385 P-m (register §1.61 W15): the shadow measurement's status, a general
             // read from memory that records nothing.
-            RuntimeOperation::PerformanceStatus => self.performance_status_read(),
+            RuntimeOperation::PerformanceStatus { with_ledger_check } => {
+                self.performance_status_read(*with_ledger_check)
+            }
             // Workflow #384 D2-S5 (register §1.68): the fact refresh's waiting keys, a general
             // read from memory that records nothing.
             RuntimeOperation::FactRefreshStatus => self.fact_refresh_status_read(request),

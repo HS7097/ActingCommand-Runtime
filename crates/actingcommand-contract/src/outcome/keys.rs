@@ -1161,4 +1161,16 @@ outcome_keys! {
     last_press_changed: boolean,
     close_words_shown: integer,
     choice_words_shown: integer,
+    // ---- The ledger's background check (since 0.12.195; contracts/ledger-observer.md §15): what an
+    // open of the ledger needs to go on where the check before it stood. Every record the check
+    // writes of itself carries all of it: the last record its pass authenticated, what comes next,
+    // the end of the latest round (or, while none has ended, since when they are counted), when a
+    // missing round was last said and the latest interruption of a whole-file check. ----
+    check_position: integer,
+    check_phase: vocab(ledger_check_phase),
+    checked_at_unix_ms: unix_ms,
+    unchecked_since_unix_ms: unix_ms,
+    overdue_said_unix_ms: unix_ms,
+    interrupted_at_unix_ms: unix_ms,
+    interrupted_by: vocab(ledger_check_interruption),
 }

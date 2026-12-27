@@ -1498,10 +1498,12 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
 | `history_scan_rows` | 65 536 | integer | sequences one history statement of a view page (its selection and its runs' recovery context) spans at most, so a page its budget stops has always gone on; `1024..=1048576` (#422 LN-WS) | LN-WS, 0.12.15 |
 | `frame_query_steps_per_second` | 500 000 | integer | SQLite virtual-machine steps a second the frame cleaner's statements take: a statement starts no earlier than the one before plus its steps at this rate; `1000..=100000000`, settable, read after each statement (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
 | `frame_query_chunk_frames` | 256 | integer | frames of one statement L or K of the frame cleaner; `1..=4096`, read at start (#422 LN-7c Q) | LN-7c Q, 0.12.17 |
-| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks, and from the writer's open to the first; a due check runs at the end of a pass, and one on a busy Runtime does not end (0.12.193 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
+| `scrub_whole_file_check_interval_ms` | 86 400 000 | ms | the least time between the starts of two of the scrub's whole-file checks; over a restart, since 0.12.195, from the end of the latest one that found the file sound (until then from the writer's open); a due check runs at the end of a pass, and one on a busy Runtime does not end (0.12.193 below); `3600000..=2592000000` | WAL-1227, 0.12.193 |
 | `wal_checkpoint_interval_ms` | 1 000 | ms | the time from one background copy of the write-ahead log into the database file to the next; no commit copies it; `100..=60000` | WAL-1227, 0.12.193 |
 | `wal_limit_bytes` | 1 GiB | integer | the length of the write-ahead log above which the whole-file check gives its read snapshot back, and which `wal_over_limit_ms` watches; `16777216..=17179869184` | WAL-1227, 0.12.193 |
 | `wal_over_limit_ms` | 300 000 | ms | how long the log may stay longer than `wal_limit_bytes` before `ledger_wal_over_limit`; `1000..=86400000` | WAL-1227, 0.12.193 |
+| `scrub_progress_interval_ms` | 600 000 | ms | how often at most the scrub records how far its pass is, which is what the next open may read twice (0.12.195 below); `60000..=86400000` | SCRUB-1227, 0.12.195 |
+| `scrub_overdue_days` | 7 | integer | after how many days without a round of the scrub `ledger_check_overdue` says so, then once a day until one ends (0.12.195 below); `1..=365` | SCRUB-1227, 0.12.195 |
 | `tag.workbench_patterns` | `task.*.last_duration_ms`, `task.*.last_outcome`, `task.*.failure_streak`, `task.*.completed_at_unix_ms`, `host.scheduling_pause`, `host.install_transition`, `host.install_transition.pauses`, `host.perf_baseline.*`, `host.perf_calibration.*`, `host.config_overrides`, `host.contained_settlement`, `host.idle_state`, `host.agent_wake`, `host.capped_episodes`, `host.state_root_installation`, `host.start_pause_applied`, `host.realtime_holds` | list | tagged workbench keys | AO-2 (index rows), AO-5 (rules), v0.12.0 |
 | `tag.reobserve_prefixes` | `device.`, `backend.`, `application.`, `lease.`, `provider.`, `config.`, `task.page`, `task.game`, `task.server`, `host.pack_registry.` | list | workbench keys known to be untagged and re-observed | AO-5, 0.12.x |
 
@@ -1652,8 +1654,8 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   and the host's health check (`GlobalLedger::scrub_finding`) latches it as a Global failure
   ([runtime-outcomes.md](runtime-outcomes.md), "Failure scope"), so the Runtime stops with the code
   a start gave for the same damage before LN-8. The scrub keeps nothing that grows with the
-  ledger, and writes no record and no daemon line but the one of a whole-file check it stopped
-  (below); the pass-end line `ledger_scrub_pass` of the LEAN-L model §3.8 is not added. At 1.5
+  ledger; until 0.12.195 it wrote no record and no daemon line but the one of a whole-file check it
+  stopped (below); the pass-end line `ledger_scrub_pass` of the LEAN-L model §3.8 is not added. At 1.5
   million records a pass reads for about 2 400 s at the default rate.
 - 0.12.193 (the production stop of 2026-12-27, register §1.574; `actingd-config` revision 69): no
   commit pays for a long read. SQLite copies the write-ahead log into the database file after a
@@ -1662,8 +1664,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   and the first commit after it copied all of that: 21 s, with the appends behind it waiting.
   - **The whole-file check has its own pace.** The scrub runs `PRAGMA quick_check(1)` on the pass's
     connection at the end of the first pass that ends at least `scrub_whole_file_check_interval_ms`
-    after the writer opened, and then after the last one that ran to its end began. The interval is
-    the process's: a Runtime that never runs that long never runs the check. While it runs it looks
+    after the writer opened, and then after the last one that ran to its end began. (Until 0.12.195
+    the interval was the process's: a Runtime that never ran that long never ran the check; the
+    0.12.195 bullet below says how it is counted over a restart.) While it runs it looks
     at the log's length, every 1 000 pages or SQLite steps; a log longer than `wal_limit_bytes` ends
     it, which gives its snapshot back. That is no finding and no error:
     `ledger_whole_file_check_stopped` (info; `limit_bytes`, `elapsed_ms`, and `actual_bytes`, the
@@ -1671,10 +1674,9 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
     anew at the end of the next pass. A file that does not check is `state_database_corrupt` and
     stops the Runtime, as before. The rows are read and checked as before.
   - **A busy Runtime does not finish that check**, whatever the interval says. On the ledger of
-    2026-12-27 a pass takes more than nine hours, so the first check is due only after some 29 hours
-    without a restart; it needs about 41 minutes, and at that day's rate of writing the log passes
-    1 GiB in under three. Each attempt then ends in `ledger_whole_file_check_stopped`, and nothing
-    says how long no check has ended. The scrub's own reads still find damage in the records; what
+    2026-12-27 it needs about 41 minutes, and at that day's rate of writing the log passes 1 GiB in
+    under three. Each attempt then ends in `ledger_whole_file_check_stopped`; since 0.12.195
+    `ledger_check_overdue` says for how long none has ended. The scrub's own reads still find damage in the records; what
     only this check reads (the structure of the tables and indexes, the State store's tables) is
     checked by `ledger-maintenance verify --full` on a stopped Runtime, and by nothing else, until
     the check's schedule and limit are reworked.
@@ -1720,6 +1722,46 @@ sizes `false` — the queue exists before the ledger opens; probe periods `true`
   - The log's file is not cut back while the Runtime runs: it is written again from its beginning,
     and its length on disk is its largest use so far. An offline writer, and a writer without a
     scrub, copy at their commits as before.
+- 0.12.195 (`actingd-config` revision 73, `runtime-client` 42): how far the scrub is can be seen,
+  and a restart goes on where it stood. A pass over the ledger of 2026-12-27 takes more than nine
+  hours; every start began it at the first record, so a Runtime that is restarted more often never
+  read the last records, and nothing said so.
+  - **A round** is a pass over every record and the whole-file check at its end that finds the file
+    sound. What the checks read, in which order, and when the whole-file check gives way are as
+    before.
+  - **What is kept lies in the ledger**, in records `ledger.health_observed` (no new record type or
+    member, so `ledger` does not move): `ledger_check_progress` (info) while a pass goes on, at most
+    one in `scrub_progress_interval_ms`, and when its last record is read and the whole-file check
+    starts; `ledger_check_round_ended` (info); `ledger_whole_file_check_stopped`, which is now a
+    record too; `ledger_check_overdue` (warning). Each carries all of it: `check_position`, the last
+    record the pass authenticated; `check_phase` `rows`, `whole_file` or `waiting`, what comes next;
+    `checked_at_unix_ms`, the end of the latest round, or while none has ended
+    `unchecked_since_unix_ms`; `overdue_said_unix_ms`; and `interrupted_at_unix_ms` with
+    `interrupted_by`, the latest whole-file check that was cut off. An open reads the newest one
+    alone.
+  - **The next open goes on after `check_position`.** The first row it reads is that one, which is
+    authenticated again as the first row of any read is, on its own and against its predecessor's
+    stored hash; the pass goes on chained to its hash, up to the head of now. A row that does not
+    authenticate there is the scrub's finding, with the code and the stop of any other. What is
+    recorded is at most `scrub_progress_interval_ms` old, so a pass that stopped at damage finds it
+    again soon after each start, no longer hours later.
+  - **A record that does not hold together** (a value missing, or of another shape) is not guessed
+    at: the pass starts at the first record, the count of days starts at this open, and a
+    `ledger_check_progress` naming that record (`ledger_sequence`) is written at once.
+  - **The whole-file check's interval** counts over a restart, from the end of the latest round. One
+    the Runtime's end cut off (`check_phase` `whole_file` is the newest word) is `interrupted_by`
+    `runtime_ended`, recorded at the next open, and runs again as soon as the pass has read the
+    records written since. One the log's limit cut off (`log_over_limit`) runs again at the end of
+    the next whole pass, as before.
+  - **A round missing** for `scrub_overdue_days` (or for the whole-file check's own interval, when
+    that is longer) is `ledger_check_overdue`, once a day until a round ends, over restarts too: a
+    record and a line of the daemon's log. The first open that finds no record of the scrub counts
+    from itself, so the version that brings this says nothing before those days are over. It writes
+    its first record when it has been open for `scrub_progress_interval_ms`; an open that ends
+    earlier leaves the count to the next.
+  - **Where it is seen.** Each open says one line in the daemon's log (`ledger_check_progress
+    at=open …`): when the latest round ended, or that none has, and how far this one is. The
+    performance status has it as `ledger_check` ([performance-control.md](performance-control.md)).
 - #422 LN-WS (the production stop of 2026-10-26 19:12:43; v0.12.15,
   `actingd-config` revision 14): no read can make a write fail. A view page with a time window and
   no instance ran on the writer's thread as one SQLite step that scanned the history from sequence
@@ -1916,7 +1958,10 @@ unchanged). Nothing emits them before the slice named.
 | `ledger_tag_index_mismatch` | fatal | yes | `fact_key`; `event_id`, `expected_sha256`, `actual_sha256` | AO-6 |
 | `ledger_wal_checkpoint_failed` | error | no | `segment_edge`; `elapsed_ms`, the cause linked | 0.12.193 (§15) |
 | `ledger_wal_over_limit` | error | yes | `limit_bytes`, `elapsed_ms`; `segment_edge`, `actual_bytes` | 0.12.193 (§15) |
-| `ledger_whole_file_check_stopped` | info (daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes` | 0.12.193 (§15) |
+| `ledger_whole_file_check_stopped` | info (until 0.12.195 daemon log only) | no | `limit_bytes`, `elapsed_ms`; `actual_bytes`, since 0.12.195 the members of `ledger_check_progress` | 0.12.193 (§15) |
+| `ledger_check_progress` | info | no | `check_position`, `check_phase`; `checked_at_unix_ms` or `unchecked_since_unix_ms`, `overdue_said_unix_ms`, `interrupted_at_unix_ms` with `interrupted_by`, `ledger_sequence` | 0.12.195 (§15) |
+| `ledger_check_round_ended` | info | no | `elapsed_ms`; the members of `ledger_check_progress` | 0.12.195 (§15) |
+| `ledger_check_overdue` | warning | no | `elapsed_ms`, `limit_ms`; the members of `ledger_check_progress` | 0.12.195 (§15) |
 
 - In `ledger_store_mismatch` and `ledger_tag_index_mismatch`, `expected_*` is the ledger index's
   side and `actual_*` the store's or the record's side; neither side is authoritative over the

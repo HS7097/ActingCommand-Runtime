@@ -6,8 +6,8 @@
 
 use super::VocabularyToken;
 use crate::{
-    EventActor, EventSource, InstallSlot, InstallTransitionPhase, LedgerSegmentEdge, LedgerSource,
-    RuntimeReceiptState, Sensitivity,
+    EventActor, EventSource, InstallSlot, InstallTransitionPhase, LedgerCheckInterruption,
+    LedgerCheckPhase, LedgerSegmentEdge, LedgerSource, RuntimeReceiptState, Sensitivity,
 };
 
 crate::outcome_vocabulary! {
@@ -417,6 +417,33 @@ impl VocabularyToken for LedgerSegmentEdge {
         match self {
             Self::Started => "started",
             Self::Ended => "ended",
+        }
+    }
+}
+
+/// Since 0.12.195 (`contracts/ledger-observer.md` §15): where the ledger's background check stands,
+/// in its own records. The tokens are the wire's own spellings.
+impl VocabularyToken for LedgerCheckPhase {
+    const VOCABULARY: &'static str = "ledger_check_phase";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::Rows => "rows",
+            Self::WholeFile => "whole_file",
+            Self::Waiting => "waiting",
+        }
+    }
+}
+
+/// Since 0.12.195: what ended the ledger's latest unfinished whole-file check, in its own records.
+/// The tokens are the wire's own spellings.
+impl VocabularyToken for LedgerCheckInterruption {
+    const VOCABULARY: &'static str = "ledger_check_interruption";
+
+    fn token(self) -> &'static str {
+        match self {
+            Self::LogOverLimit => "log_over_limit",
+            Self::RuntimeEnded => "runtime_ended",
         }
     }
 }
