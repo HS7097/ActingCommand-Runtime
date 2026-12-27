@@ -42,8 +42,8 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | `common_causes` and `handling` both written | 4022 |
 | one of the two written, the other `TBD` or empty | 0 |
 | neither written (`TBD` or empty) | 90 |
-| `settled` | 3953 |
-| `pending` | 159 |
+| `settled` | 3951 |
+| `pending` | 161 |
 | all active codes | 4112 |
 
 ## By owner
@@ -74,9 +74,9 @@ locations are not in it, and 11 of the header's 40 owners have no fragment file 
 | [runtime-client](runtime-client.md) | 211 | 207 | 207 | 207 |
 | [runtime-config](runtime-config.md) | 13 | 13 | 13 | 12 |
 | [runtime-database](runtime-database.md) | 51 | 51 | 51 | 51 |
-| [runtime-host](runtime-host.md) | 1309 | 1223 | 1150 | 1112 |
+| [runtime-host](runtime-host.md) | 1309 | 1223 | 1150 | 1110 |
 | [runtime-state](runtime-state.md) | 176 | 176 | 172 | 172 |
 | [scheduler](scheduler.md) | 14 | 14 | 14 | 14 |
 | [selection-policy](selection-policy.md) | 27 | 27 | 27 | 27 |
 | [vision-ffi](vision-ffi.md) | 4 | 4 | 4 | 4 |
-| all | 4280 | 4112 | 4022 | 3953 |
+| all | 4280 | 4112 | 4022 | 3951 |

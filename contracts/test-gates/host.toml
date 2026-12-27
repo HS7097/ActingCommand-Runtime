@@ -1821,6 +1821,19 @@ tests = [
 ]
 incident = ["#411 A23"]
 
+# gate_designated_own_steps (since 0.12.193; contracts/resource-declarations.md, "Whose effects count"; no persisted shape, no code): a run's designated effect is completed by the steps of the package that declares it alone, told by the run's own layer records, never by an operation's name. A declared prerequisite's or the return-home package's step of the same name before the own package's is no second completion: the run succeeds, its effect completed once, by its own step (1); a prerequisite's step alone, the own package's not made, ends on the key without a designated effect (2); the own package's step made twice is a duplicate as before (3); a set member's count and cap are of the own steps, two of two after a prerequisite's third and 0 where none was made (4); an interrupt handler's step of the same name between the own package's steps counts for neither the tally nor the cap, and for no effect where the own package made none (5); a booking per confirmation on the outcome with the effect books one run and one loss for the own step and nothing for the prerequisite's alone (6). Before, 1, 5 and the first halves of 4 and 6 failed the run, and 2 and the second halves of 4 and 6 took the prerequisite's step for the run's own
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_1_a_layers_step_of_the_same_name_is_no_second_completion",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_2_a_layers_step_never_stands_for_the_one_the_package_did_not_make",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_3_the_packages_own_second_completion_is_still_a_duplicate",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_4_a_members_count_and_cap_are_of_the_packages_own_steps",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_5_an_interrupt_layers_step_between_the_packages_own_counts_for_none",
+    "actingcommand-runtime-host::lib::tests::gate_designated_own_steps::own_effects_6_a_layers_step_books_no_run_of_the_package",
+]
+incident = ["designated effect of a same-named layer step"]
+
 # Workflow #411 B15 R1 (v0.12.3; register §1.111 R1-5; no persisted ledger shape; contracts/remedies.md sections 2.2, 2.4; key assigned by the coordinator; the kernel's own provides tests stay exec 95): a source package directory whose control.json provides two capabilities, one irreversible with two parameters, and whose mapping declares a remedy is admitted by kernel admission by path (describe_path answers its package id), and the metadata reader read_remedy_declarations reads it by path without preparing it: its package id, its remedy with the mapping's outcome key, and every provided capability with its irreversible marker and its parameters' names, options and defaults, as declared
 [[gate]]
 key = "119"

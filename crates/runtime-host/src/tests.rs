@@ -1034,6 +1034,9 @@ mod gate_405_cf2;
 // #411 A23 (host key 118), register §1.125: a run whose own package dispatched no step after its
 // prerequisite layer is judged on its own recognition.
 mod gate_411_a23;
+// Since 0.12.193: a run's designated effect is completed by the steps of the package that declares
+// it alone; a same-named step of a prerequisite, return-home or interrupt layer counts for nothing.
+mod gate_designated_own_steps;
 // #411 A24 (host key 125), register §1.139: `actingd suspended` judges clock slots against the
 // ledger's latest time, the maximum timestamp.
 mod gate_411_a24;

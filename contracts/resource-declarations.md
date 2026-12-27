@@ -1364,6 +1364,22 @@ twice in one step, fails the run's outcome with `contained_task_outcome_designat
 The policy inputs are unchanged: a catalog reads the mapped outcome key; the counts stay in the
 ledger.
 
+**Whose effects count** (since 0.12.193; the one `designated_operation` and a set alike). A
+designated effect is completed by the steps of the package that declares it, and by no other step
+of its run: the mapping condition, a member's `count` and cap and the check for a duplicate take the
+run's own package's steps alone. A step of a layer (a prerequisite, return-home, navigation, entry
+recovery or interrupt package) completes none of them, whatever its operation is named, so packages
+that run together may name their steps alike. Whose a step is, the run's own records say: a
+layer's steps are those recorded from its `EntryRecoveryPackageAdmitted` to its
+`EntryRecoveryCompleted` ([linear-steps.md](linear-steps.md), "Prerequisite packages", *Ledger*), an
+interrupt layer's between the steps of the package it interrupts; the run's own package's are those
+recorded while no layer is open. No layer brings a designated effect of its own into a run: a
+package that declares one is refused as a layer (`contained_task_prerequisite_incompatible` with the
+reason `designated_operation`; a navigation or interrupt package
+`contained_task_navigation_package_invalid`; a request's own entry recovery package
+`contained_task_home_recovery_package_incompatible`), so its declaration judges only the runs of
+which it is the own package.
+
 ### Task schema `0.9` remedies and provided capabilities
 
 Workflow #411 B15 ([remedies.md](remedies.md)), package interface revision 4. **Status.** Written

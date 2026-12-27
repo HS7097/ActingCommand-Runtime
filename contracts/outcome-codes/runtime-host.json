@@ -4999,12 +4999,12 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "The task recorded too many designated effect completions or repeated one on the same step. Scheduling settlement rejected the count.",
-      "common_causes": "A single effect appeared more than once, or a grouped operation reused a step or exceeded its repeat limit.",
-      "handling": "Compare completion events by operation and step with the declared limits. Verify actual effects and the terminal before further input; do not replay to correct a tally."
+      "description": "The run's own package completed its designated effect more often than it may. Its one designated operation completed twice, or a member of its set past the member's limit or twice in one step; scheduling settlement rejected the count. Since 0.12.193 only the steps of the package that declares the effect count, never a step of the same name in a layer.",
+      "common_causes": "The designated operation was made again after its first input changed nothing in time, or a grouped operation reused a step or exceeded its repeat limit. Until 0.12.192 a step of the same name in a prerequisite, return-home, navigation, entry recovery or interrupt package was counted too, so a run that did its work once could end so.",
+      "handling": "Compare the completions of the run's own package, those recorded while no layer was open (a layer is open from its entry_recovery_package_admitted to its entry_recovery_completed), by operation and step with the declared limits. Verify actual effects and the terminal before further input; do not replay to correct a tally."
     },
     "contained_task_outcome_designated_step_not_unique": {
       "category": "error",
@@ -5179,11 +5179,11 @@
         "receipt_state": "optional",
         "request_id": "optional"
       },
-      "review": "settled",
+      "review": "pending",
       "status": "active",
       "since": "0.12.0",
-      "description": "Settlement requires a step count and matching grouped effect limits. The normal success draft supplies both, so this guard should not fire.",
-      "common_causes": "None in this version: the run builds the grouped effect limits from the same declaration, one per declared operation and in its order, and the host copies them into the success draft and always sets the step count there. One of the two would have to be lost or altered inside the Runtime.",
+      "description": "Settlement requires a step count, matching grouped effect limits and an end for each layer the run opened. The last is asked since 0.12.193, of a package with a designated effect. A successful run supplies all three, so this guard should not fire.",
+      "common_causes": "None in this version: the run builds the grouped effect limits from the same declaration, one per declared operation and in its order, and the host copies them into the success draft and always sets the step count there; a run that succeeds has recorded each layer's entry_recovery_package_admitted and its one entry_recovery_completed. One of the three would have to be lost or altered inside the Runtime.",
       "handling": "Seeing it means an internal invariant broke, whatever limits the package declares: keep the run's records and report the defect. Reconcile existing effects and the terminal before further work; do not infer zero progress."
     },
     "contained_task_outcome_requires_success": {

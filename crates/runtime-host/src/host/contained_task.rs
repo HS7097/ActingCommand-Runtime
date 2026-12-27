@@ -9513,6 +9513,42 @@ fn startup_package_admission_failure(mut failure: RequestFailure) -> RequestFail
     failure
 }
 
+/// Since 0.12.193: the effects the run's own package completed, in ledger order: the step index and
+/// the operation of each `EffectCompleted` recorded while no layer of the run was open. Every
+/// package that runs as a layer (a prerequisite, return-home, navigation, entry recovery or
+/// interrupt package) has its `EntryRecoveryPackageAdmitted` recorded before its first step and its
+/// `EntryRecoveryCompleted` or `EntryRecoveryFailed` after its last, an interrupt layer's inside the
+/// step or the layer it interrupts, so a step is the innermost open layer's, and the run's own
+/// package's when none is open (`contracts/linear-steps.md`, "Ledger"). An operation's name says
+/// nothing of whose step it is: two packages may name their steps alike. `None` when the records of
+/// the layers do not pair up, so that whose the steps are is not known; a run that succeeded closed
+/// each layer it opened.
+fn own_completed_effects(events: &[PersistedEvent]) -> Option<Vec<(u32, &str)>> {
+    let mut open_layers = 0_u32;
+    let mut effects = Vec::new();
+    for event in events {
+        let EventPayload::Task(TaskPayload::Semantic(payload)) = event.payload() else {
+            continue;
+        };
+        match payload.fact() {
+            TaskSemanticFact::EntryRecoveryPackageAdmitted { .. } => {
+                open_layers = open_layers.checked_add(1)?;
+            }
+            TaskSemanticFact::EntryRecoveryCompleted { .. }
+            | TaskSemanticFact::EntryRecoveryFailed { .. } => {
+                open_layers = open_layers.checked_sub(1)?;
+            }
+            TaskSemanticFact::EffectCompleted {
+                step_index,
+                operation_label,
+                ..
+            } if open_layers == 0 => effects.push((*step_index, operation_label.as_str())),
+            _ => {}
+        }
+    }
+    (open_layers == 0).then_some(effects)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn select_scheduling_disposition(
     events: &[PersistedEvent],
@@ -9543,24 +9579,22 @@ fn select_scheduling_disposition(
         scheduling_outcome_failure(HostCode::ContainedTaskOutcomeTerminalPageMissing)
     })?;
     // The completed effects of every designated operation (Workflow #390 OUT-2: of each member
-    // of a designated effect set), in ledger order.
+    // of a designated effect set), in ledger order. Since 0.12.193: of the steps of the run's own
+    // package, which declares them, alone. A layer's step of the same name completes none of them,
+    // so all that is read below (the count, its bounds, the condition the mapping is taken by, the
+    // evidence recorded) is of the own package's steps.
+    let own_effects = if declaration.has_designated_effect() {
+        own_completed_effects(events).ok_or_else(|| {
+            scheduling_outcome_failure(HostCode::ContainedTaskOutcomeProgressMissing)
+        })?
+    } else {
+        Vec::new()
+    };
     let effects_of = |designated: &str| {
-        events
+        own_effects
             .iter()
-            .filter_map(|event| {
-                let EventPayload::Task(TaskPayload::Semantic(payload)) = event.payload() else {
-                    return None;
-                };
-                let TaskSemanticFact::EffectCompleted {
-                    step_index,
-                    operation_label,
-                    ..
-                } = payload.fact()
-                else {
-                    return None;
-                };
-                (operation_label == designated).then_some((*step_index, operation_label.clone()))
-            })
+            .filter(|(_, operation_label)| *operation_label == designated)
+            .map(|(step_index, operation_label)| (*step_index, (*operation_label).to_owned()))
             .collect::<Vec<_>>()
     };
     let member_effects = declaration
