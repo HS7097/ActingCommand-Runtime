@@ -1043,6 +1043,13 @@ steps that require its success are never due. Write the chain on its head instea
   writes `"maintenance": true`; a step that spends a valued pool is never marked maintenance, or
   its spending would be judged by nothing.
 
+**A chain's bookings** (Workflow #522 BOOK-B4b, since 0.12.193; [resource-readings.md](resource-readings.md),
+"Bookings", *In a chain*). `resource_bookings` stand in the package of the step that really takes or
+gives, never in a head that only goes to the page; a head that takes some itself books that part. A
+consumption a step after the head already writes beside the head's stays as it is: while that step's
+package books nothing, it is what stops the book at the step's end. A step that takes nothing writes
+none: written and not booked, it stops the book at the head already.
+
 The head may so write the productions of the runs its chain hands over to (the drops a claim step
 after it yields, say), on purpose: a goal on them then reaches the one place the chain is judged
 (fix round 1, the coordinator's ruling 3). What follows: those productions bound the head's own

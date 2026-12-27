@@ -1590,7 +1590,10 @@ one.
   it stopped), the start (`restart`, every book the store holds), a client's pause of the instance
   (`takeover`) and every input no run sent on it (`outside_input`), each through the write above
   ([resource-readings.md](resource-readings.md), "Bookings"), the same whether the instance's switch
-  is on or off. A row's `base_event` is the record it rests on now: the reading it opened on, or the
+  is on or off. A run that only hands a key on to the steps of its chain after it (Workflow #522
+  BOOK-B4b, since 0.12.193; "In a chain" there) may open a row `in_force` with `runs` 0, written from
+  `resource_book:opened:<run>` when it changed no other row before it; an evaluation reads that key as
+  without a book until a step books on it. A row's `base_event` is the record it rests on now: the reading it opened on, or the
   latest adjustment write of the key whose change it booked (the coordinator's rulings of 12-20,
   rulings 1 and 5), or, on an `ended` row with `runs` 1 or more that did not end `drift`, the latest
   adjustment write that replaced the record it rested on, whose change it did not book (Workflow

@@ -15656,7 +15656,12 @@ impl HostShared {
                 .filter(|_| draft.outcome == TaskOutcome::Success)
                 .map(|disposition| disposition.outcome_key().to_owned());
             let book_notes = self
-                .book_run_under_gate(run_book, draft.run_id.transport(), succeeded_on.as_deref())
+                .book_run_under_gate(
+                    run_book,
+                    draft.run_id.transport(),
+                    draft.outcome == TaskOutcome::Success,
+                    succeeded_on.as_deref(),
+                )
                 .map(|notes| notes.on_run(&links));
             let mut appended = Vec::with_capacity(3);
             if !summary_committed && let Some(summary) = requested_summary {

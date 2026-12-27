@@ -44,6 +44,13 @@
 //!   it is a run of no catalog task), gets an ended row (`run_unbooked`) on the run's last record
 //!   of the key, so no other run opens a row on that reading. A recognition maintenance package's
 //!   reading is none of these and opens rows as before.
+//! - **Handed on** (Workflow #522 BOOK-B4b, the chain's head; the coordinator's rulings of 12-26 on B4b,
+//!   supplement F). A key the run's catalog task changes, that its package does not book and that the
+//!   run, the head of a chain, only hands on to the steps after it ([`RunBooking::hands_on`]), took
+//!   nothing yet: its row is neither booked on nor stopped, and the run's own reading of it is not
+//!   blocked. With no row on the key's record the run opens one, of no run yet, on the reading a run
+//!   that books the key could open one on, since the step after it no longer can: the head's own begin
+//!   came after that reading. A run that did not succeed hands nothing on.
 //!
 //! - **A stopped row and its record** (Workflow #522 BOOK-B4a-1, the coordinator's rulings of 12-26,
 //!   ruling 3). An adjustment writes its key whether the key's row is in force or not, and that
@@ -89,8 +96,8 @@ use actingcommand_contract::{
 };
 use actingcommand_execution_kernel::{PackageTurns, TurnUse};
 use actingcommand_policy::{
-    CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact, PoolProjection,
-    PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
+    ChainStep, CompiledCatalog, EvaluationTime, GivenBookState, ObservationRef, ObservedFact,
+    PoolProjection, PoolSpec, PoolValueSource, RegenProjection, ScopeSelector, pool_capacity_with,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
@@ -190,6 +197,27 @@ pub(crate) fn catalog_book_keys(
             .then(|| fact_key.clone())
         })
         .collect()
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: what the task `task_id` of `catalog`, a step after the head
+/// of a chain, does to the key `fact_key` of the instance `alias`, `booked` the keys its package books
+/// (`None` when it could not be read): it books it, or may change it without booking it, by its
+/// catalog entry ([`catalog_book_keys`]) or because nothing is known of it; else nothing says that it
+/// changes the key.
+pub(crate) fn chain_step(
+    catalog: &CompiledCatalog,
+    task_id: &str,
+    alias: &str,
+    fact_key: &str,
+    booked: Option<&BTreeSet<String>>,
+) -> ChainStep {
+    match booked {
+        Some(booked) if booked.contains(fact_key) => ChainStep::Books,
+        Some(_) if !catalog_book_keys(catalog, task_id, alias).contains(fact_key) => {
+            ChainStep::Untouched
+        }
+        _ => ChainStep::Unbooked,
+    }
 }
 
 /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): what the pools of a
@@ -526,6 +554,10 @@ pub(crate) struct RunBooking {
     /// produces (a scheduled run on an instance that holds a book), by the catalog its dispatch was
     /// judged by and by the one in force at its end (Workflow #522 BOOK-B4b-1).
     pub(crate) catalog: BTreeSet<String>,
+    /// Workflow #522 BOOK-B4b, the chain's head: the keys of `catalog` the run neither books nor
+    /// adjusts and only hands on to the steps after it, which book them
+    /// (`actingcommand_policy::chain_head_hands_on`); none for a run that did not succeed.
+    pub(crate) hands_on: BTreeSet<String>,
     /// Ruling 3: the run is no dispatch of a catalog task (a client's or the Lab's run submitted
     /// from outside; the second fix round's ruling 12: never the host's own, which books nothing),
     /// so it may have changed any key.
@@ -581,8 +613,9 @@ impl RunBooking {
 /// What one run's end writes on its book, and what the host records beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookWrite {
-    /// The write's word in its snapshot id: `booked` when a run booked a key, else the reason of
-    /// the first row it stopped, else (Workflow #522 BOOK-B4a-1) of the first row stopped before it
+    /// The write's word in its snapshot id: `booked` when a run booked a key, else what it did to the
+    /// first other row it changed (the reason it stopped it, or, Workflow #522 BOOK-B4b, the chain's
+    /// head, `opened`), else (Workflow #522 BOOK-B4a-1) the reason of the first row stopped before it
     /// that it moved to its own write of the key; `None` when no row changed (only `unwritten` is to
     /// be told).
     pub(crate) write: Option<ResourceBookWrite>,
@@ -647,7 +680,7 @@ pub(crate) enum Compared {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BookedRun {
     pub(crate) first_run: Option<String>,
-    /// The run opened the row.
+    /// The run is the first that booked on the row: it opened it, or the head of its chain did.
     pub(crate) opened: bool,
     /// It booked a change; `false` for a run that counted and changed nothing.
     pub(crate) changed: bool,
@@ -1042,12 +1075,15 @@ fn booked(value: i64, gains: i64, losses: i64, changes: &[BookChange]) -> Option
 
 /// One key's new row after the run.
 enum KeyOutcome {
-    /// Workflow #522 BOOK-B4b-1: with whether the run opened the row and booked a change on it.
+    /// Workflow #522 BOOK-B4b-1: with whether the run is the first on the row and booked a change on it.
     Booked {
         row: ResourceBookRow,
         opened: bool,
         changed: bool,
     },
+    /// Workflow #522 BOOK-B4b, the chain's head: a row of no run yet, opened for the steps after the
+    /// run.
+    Opened(ResourceBookRow),
     Stopped(ResourceBookRow, ResourceBookEndReason),
     Underflow(ResourceBookRow, u32),
     /// Workflow #522 BOOK-B4a-1: a row stopped before the run, for the reason it names, moved to the
@@ -1110,6 +1146,7 @@ pub(crate) fn book_run(
                 };
                 (row, ResourceBookWrite::Booked, Some(booked))
             }
+            KeyOutcome::Opened(row) => (row, ResourceBookWrite::Opened, None),
             KeyOutcome::Stopped(row, reason) => (row, ResourceBookWrite::Stopped(reason), None),
             KeyOutcome::Underflow(row, runs) => {
                 underflows.push((fact_key.clone(), runs));
@@ -1366,10 +1403,41 @@ fn book_key(
             };
             return Some(KeyOutcome::Booked {
                 row,
-                opened: new,
+                opened: runs == 1,
                 changed,
             });
         }
+    }
+    // Workflow #522 BOOK-B4b, the chain's head: the run took nothing of the key, a step after it does.
+    // The row stays as it is, and with none on the key's record one opens there for that step, by the
+    // rules a run that books the key opens one.
+    if run.hands_on.contains(fact_key) && !run.any_key {
+        let quiet_since_unix_ms = if trail.is_some() {
+            run.own_quiet_since_unix_ms
+        } else {
+            run.quiet_since_unix_ms
+        };
+        let base = base.filter(|base| {
+            !unreadable
+                && current
+                && base.reading
+                && !cleared(base.observed_at_unix_ms)
+                && row.is_none_or(|row| row.base_event != base.event)
+                && opens(
+                    Some(base),
+                    base.observed_at_unix_ms,
+                    quiet_since_unix_ms,
+                    now_unix_ms,
+                )
+        })?;
+        return base.value.map(|value| {
+            KeyOutcome::Opened(opened(
+                &base.event,
+                value,
+                base.observed_at_unix_ms,
+                now_unix_ms,
+            ))
+        });
     }
     // The second fix round's ruling 11: not booked, the key's trail starts on the run's own
     // reading, still the key's last record, and the run may have changed the key after it: an
@@ -1430,8 +1498,8 @@ fn book_key(
 /// an evaluation of an instance whose books are in use. `None` reads the record as without a book:
 ///
 /// - the row rests on another record: a newer reading, or a write it does not follow;
-/// - no run booked on it (it only keeps other runs from opening a row on the record), or it is
-///   `held`: the record is good as it is;
+/// - no run booked on it (it only keeps other runs from opening a row on the record, or a chain's head
+///   opened it for the step after it), or it is `held`: the record is good as it is;
 /// - it ended `drift`: it rests on the real reading that did not match it.
 ///
 /// A row in force gives its booked value; one that ended for any other reason, and one whose numbers

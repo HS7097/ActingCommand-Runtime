@@ -104,6 +104,13 @@
 //!   ([`HostShared::run_catalog_keys`]).
 //! - **What it found and booked** is noted with its package's content once the book's write is made
 //!   ([`BookUse::note_proof`], `crate::book_proof`), in memory only: a start knows none.
+//!
+//! Workflow #522 BOOK-B4b, the chain's head (the coordinator's rulings of 12-26 on B4b, supplement F;
+//! `contracts/resource-readings.md`, "Bookings", *In a chain*): the head of a chain declares in the
+//! catalog what the whole chain takes, and a step after it takes and books it. Which keys a run only
+//! hands on is read at its end, before the gate ([`HostShared::handed_on_keys`]), from memory alone:
+//! the catalog in force and what each step's package books, as the policy host's table of the bound
+//! packages read it. What cannot be told that way is as before: the run stops the key's row.
 
 use super::facts::FactPublicationPurpose;
 use super::instance_activity::OutsideMove;
@@ -113,14 +120,16 @@ use crate::codes::{ResourceBookCode, ResourceBookLocation};
 use crate::resource_booking::{
     BookBase, BookDrift, BookReading, BookRule, CountedTurns, KeyRegeneration, KeyTrail,
     RunBooking, RunProof, RunTrails, TrailRoot, awaits_reading, book_run, catalog_book_keys,
-    fact_capacity, key_regeneration, row_state, stop_book,
+    chain_step, fact_capacity, key_regeneration, row_state, stop_book,
 };
 use actingcommand_contract::{
     PoolBookState, PoolBookStop, PoolViewBook, RESOURCE_BOOK_DETECTOR, RESOURCE_BOOK_FACT_KEY,
     ResourceBook, ResourceBookDefect, ResourceBookEndReason, ResourceBookProblem, ResourceBookRow,
     ResourceBookState, ResourceBookWrite, ResourceBookingDeclaration, resource_book_snapshot_id,
 };
-use actingcommand_policy::{GivenBook, GivenBookState, GivenBooks, PoolBooked};
+use actingcommand_policy::{
+    GivenBook, GivenBookState, GivenBooks, PoolBooked, chain_head_hands_on,
+};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
@@ -474,6 +483,8 @@ struct DispatchedTask {
     /// The keys the task may change ([`catalog_book_keys`]) by the catalog the dispatch was judged
     /// by; `None` when that catalog could not be read, which was told then.
     keys: Option<BTreeSet<String>>,
+    /// Workflow #522 BOOK-B4b, the chain's head: that catalog's hash, `None` with `keys`.
+    catalog_hash: Option<String>,
 }
 
 /// Workflow #522 BOOK-B2: what a run's control notes for its end's book as the run goes
@@ -836,22 +847,26 @@ impl HostShared {
         let read = self.policy().and_then(|policy| {
             let catalog = lock(policy, ResourceBookLocation::BookRun)?
                 .dispatched_catalog(context, ResourceBookLocation::BookRun)?;
-            Ok(catalog_book_keys(catalog.compiled(), task_id, alias))
+            Ok((
+                catalog_book_keys(catalog.compiled(), task_id, alias),
+                catalog.generation().catalog_hash().to_owned(),
+            ))
         });
-        let keys = match read {
-            Ok(keys) => Some(keys),
+        let (keys, catalog_hash) = match read {
+            Ok((keys, catalog_hash)) => (Some(keys), Some(catalog_hash)),
             Err(error) => {
                 self.record_book_notes(BookNotes::failed(
                     alias,
                     ResourceBookLocation::BookRun,
                     error,
                 ));
-                None
+                (None, None)
             }
         };
         let _ = cell.dispatched.set(DispatchedTask {
             task_id: task_id.to_owned(),
             keys,
+            catalog_hash,
         });
     }
 
@@ -907,7 +922,9 @@ impl HostShared {
     /// rulings 2 and 6: for a run that books, the instants after which a reading may open a row.
     /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 22): for the readings
     /// to compare, if any, how each is compared ([`Self::book_rules`]); a catalog or a clock that
-    /// cannot be read compares none of them.
+    /// cannot be read compares none of them. Workflow #522 BOOK-B4b, the chain's head: with the keys the
+    /// run only hands on to the steps after it ([`Self::handed_on_keys`]); a run that hands one on goes
+    /// on as one that books does, on an instance that holds no book too, since it may open a row.
     /// Nothing fails here: what could not be read is told once and books nothing.
     pub(super) fn run_book_before_gate(
         &self,
@@ -938,7 +955,11 @@ impl HostShared {
                 error,
             ));
         };
-        if notes.booking.bookings.is_empty() {
+        match self.handed_on_keys(&notes) {
+            Ok(keys) => notes.booking.hands_on = keys,
+            Err(error) => failed(error),
+        }
+        if notes.booking.bookings.is_empty() && notes.booking.hands_on.is_empty() {
             let holds = lock(&self.facts, ResourceBookLocation::BookRun).map(|facts| {
                 facts
                     .active_record(
@@ -990,7 +1011,7 @@ impl HostShared {
                 }
             }
         }
-        if !notes.booking.bookings.is_empty() {
+        if !notes.booking.bookings.is_empty() || !notes.booking.hands_on.is_empty() {
             let start_unix_ms = self.instance_facts_loaded_at_unix_ms.max(since_unix_ms);
             let quiet = self.instance_activities.quiet_of(instance_id, request_id);
             let taken_over = lock(&self.scheduling_pause, ResourceBookLocation::BookRun)
@@ -1040,6 +1061,55 @@ impl HostShared {
             ));
         }
         Ok(Some(keys))
+    }
+
+    /// Workflow #522 BOOK-B4b, the chain's head (the coordinator's rulings of 12-26 on B4b, supplement F;
+    /// `contracts/resource-readings.md`, "Bookings", *In a chain*): the keys the catalog task of the
+    /// dispatch `notes` tells of changes, which its package neither books nor adjusts, and which it
+    /// only hands on to the steps after it: it is the head of a chain whose every step that may change
+    /// the key books it, and which comes to such a step whichever way it goes
+    /// ([`chain_head_hands_on`]). What the step's package books is read from the policy host's table of
+    /// the bound packages, in memory ([`chain_step`]). None where that cannot be told: a catalog that
+    /// is no longer the one the dispatch was judged by, no table of it or one whose packages' files
+    /// changed since, an instance the policy does not name (which steps run on it is not known then).
+    /// Nothing but the notes is read for a run whose task changes no such key.
+    fn handed_on_keys(&self, notes: &RunBookNotes) -> RuntimeHostResult<BTreeSet<String>> {
+        let Some(dispatched) = &notes.dispatched else {
+            return Ok(BTreeSet::new());
+        };
+        let mut keys = dispatched.keys.clone().unwrap_or_default();
+        keys.retain(|fact_key| {
+            !notes.booking.adjusts.contains(fact_key)
+                && notes
+                    .booking
+                    .bookings
+                    .iter()
+                    .all(|booking| booking.fact_key != *fact_key)
+        });
+        if keys.is_empty() {
+            return Ok(keys);
+        }
+        let (catalog, booked) = {
+            let policy = lock(self.policy()?, ResourceBookLocation::BookRun)?;
+            (policy.active_loaded(), policy.task_booked_keys())
+        };
+        let (Some(catalog), Some(booked)) = (catalog, booked) else {
+            return Ok(BTreeSet::new());
+        };
+        if dispatched.catalog_hash.as_deref() != Some(catalog.generation().catalog_hash()) {
+            return Ok(BTreeSet::new());
+        }
+        let (alias, compiled) = (notes.alias.as_str(), catalog.compiled());
+        let instance = self.book_instance(alias)?;
+        if instance.game_id.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        keys.retain(|fact_key| {
+            chain_head_hands_on(compiled, &instance, &dispatched.task_id, |step| {
+                chain_step(compiled, &step.id, alias, fact_key, booked.get(&step.id))
+            })
+        });
+        Ok(keys)
     }
 
     /// Workflow #522 BOOK-B3 (the coordinator's rulings of 12-20 on B3, ruling 20): of `keys`,
@@ -1151,10 +1221,10 @@ impl HostShared {
     }
 
     /// Workflow #522 BOOK-B4a-3: when a timeline reset of the catalog in force last cleared, by now,
-    /// each key of the instance `alias` the run `booking` books or adjusts, as an evaluation judges a
-    /// reset ([`Self::book_rules`] judges those of its readings at their frames). The catalog is read
-    /// only for a run that names such a key, and the instance and the clock only for a key a reset of
-    /// it names.
+    /// each key of the instance `alias` the run `booking` books, adjusts or hands on, as an evaluation
+    /// judges a reset ([`Self::book_rules`] judges those of its readings at their frames). The catalog
+    /// is read only for a run that names such a key, and the instance and the clock only for a key a
+    /// reset of it names.
     fn book_resets(
         &self,
         alias: &str,
@@ -1165,6 +1235,7 @@ impl HostShared {
             .iter()
             .map(|booking| booking.fact_key.as_str())
             .chain(booking.adjusts.iter().map(String::as_str))
+            .chain(booking.hands_on.iter().map(String::as_str))
             .collect::<BTreeSet<_>>();
         if keys.is_empty() {
             return Ok(BTreeMap::new());
@@ -1330,13 +1401,15 @@ impl HostShared {
     /// Workflow #522 BOOK-B2 (`contracts/resource-readings.md`, "Bookings"): the book of a run by
     /// what it noted (`notes`, [`Self::run_book_before_gate`]), under the fact write gate the
     /// caller holds, in the hold its terminal is committed in and before it. `run_id` is the run's,
-    /// `succeeded_on` the outcome key its terminal selects when it succeeded. A run that failed at
-    /// its entry, or that can change nothing of the book, writes nothing. What the write met is
-    /// answered for [`Self::record_book_notes`]; nothing of it changes the terminal.
+    /// `succeeded` whether it did, and `succeeded_on` the outcome key its terminal selects when it
+    /// did. A run that failed at its entry, or that can change nothing of the book, writes nothing.
+    /// Workflow #522 BOOK-B4b, the chain's head: one that did not succeed hands no key on. What the
+    /// write met is answered for [`Self::record_book_notes`]; nothing of it changes the terminal.
     pub(super) fn book_run_under_gate(
         &self,
         notes: Option<RunBookNotes>,
         run_id: &impl serde::Serialize,
+        succeeded: bool,
         succeeded_on: Option<&str>,
     ) -> Option<BookNotes> {
         let notes = notes?;
@@ -1353,7 +1426,10 @@ impl HostShared {
         };
         booking.run = run;
         booking.outcome_key = succeeded_on.map(str::to_owned);
-        let books_anything = !booking.bookings.is_empty();
+        if !succeeded {
+            booking.hands_on.clear();
+        }
+        let may_open = !booking.bookings.is_empty() || !booking.hands_on.is_empty();
         let keys = booking.read_keys();
         let mut proof = RunProof::default();
         let edited = self.edit_resource_book_under_gate(
@@ -1364,7 +1440,7 @@ impl HostShared {
                 ResourceBookWrite::Stopped(ResourceBookEndReason::RunUnbooked),
                 booking.run.as_str(),
             ),
-            |book| books_anything || !book.is_empty(),
+            |book| may_open || !book.is_empty(),
             |book, read, now_unix_ms| {
                 let plan = book_run(book, &booking, &read.bases, now_unix_ms, read.unreadable);
                 proof = plan.proof;

@@ -2393,6 +2393,17 @@ fn scheduled_package() -> Vec<u8> {
 // `resource.neutral_a` on `home` (its first pixel read by OCR: "0" on red); with `books`, a booking
 // of a gain of 5 of that key per run on `done`; with either, the mapping `done` of `done`.
 pub(super) fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<u8> {
+    let got = json!({"id": "got", "fact_key": KEY_A, "direction": "gain", "amount": 5, "per": "run",
+                     "on_outcomes": ["done"], "max_runs": 8});
+    policy_package_booking(package_id, reads, books.then_some(got))
+}
+
+// [`policy_package`] whose one booking is `booking`, when it is given one.
+pub(super) fn policy_package_booking(
+    package_id: &str,
+    reads: bool,
+    booking: Option<Value>,
+) -> Vec<u8> {
     let space = json!({"width": 2, "height": 1});
     let control = json!({
         "schema_version": "Lab-1y.control.v2",
@@ -2429,7 +2440,7 @@ pub(super) fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<
         color("page/home", [255, 0, 0]),
         color("page/done", [255, 255, 255]),
     ];
-    if reads || books {
+    if reads || booking.is_some() {
         task["scheduling_outcome"] = json!({"mappings": [
             {"outcome_key": "done", "effect": "no_designated_effect", "terminal_pages": ["done"]}
         ]});
@@ -2449,11 +2460,8 @@ pub(super) fn policy_package(package_id: &str, reads: bool, books: bool) -> Vec<
             "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }));
     }
-    if books {
-        task["resource_bookings"] = json!([
-            {"id": "got", "fact_key": KEY_A, "direction": "gain", "amount": 5, "per": "run",
-             "on_outcomes": ["done"], "max_runs": 8}
-        ]);
+    if let Some(booking) = booking {
+        task["resource_bookings"] = json!([booking]);
     }
     let pack = json!({
         "schema_version": "0.7",

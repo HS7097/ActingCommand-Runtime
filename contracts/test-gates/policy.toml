@@ -2272,3 +2272,19 @@ tests = [
     "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_b4b::t8_a_chain_s_head_is_covered_once_the_run_that_takes_has_gone_by",
 ]
 incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head (since 0.12.193; the coordinator's rulings of 12-26 on B4b, supplement F; contracts/resource-readings.md, "Bookings", In a chain): a task hands a key on when every step after it by the chain links that may change the key books it and every way on comes to a step that books it, one step on or two; not with no step, an end that books nothing, a step that may change the key unbooked, or a ring; a step under an any, one that waits for a failure and one the instance's override turns off are no steps
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_chain::the_head_of_a_chain_hands_a_key_on_when_every_way_on_books_it",
+]
+incident = ["#522 BOOK-B4b"]
+
+# Workflow #522 BOOK-B4b, the chain's head: the head is the first business task of its chain, an unmarked task before it or none; a business task after another, through an unmarked one too, and an unmarked task after any are none
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-policy::lib::tests::gate_522_book_b4a::gate_522_book_chain::only_the_first_business_task_of_a_chain_is_its_head",
+]
+incident = ["#522 BOOK-B4b"]

@@ -1,0 +1,844 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Workflow #522 BOOK-B4b, the chain's head (the coordinator's rulings of 12-26 on B4b, supplements E and
+// F; `contracts/resource-readings.md`, "Bookings", *In a chain*), beside the bench of
+// `gate_522_book_b3`: the head of a chain declares in the catalog what the whole chain takes, only goes
+// to the page, and a step after it takes and books it.
+//
+// - p1, the plan of the head's end: it neither books nor stops the key's row, and opens one for the
+//   step after it where a run that books the key could.
+// - End to end, through the host's own path of a scheduled run on a manual Runtime clock: one reading,
+//   and the chain's step is booked on it round after round (e1); the evaluator takes the head as
+//   covered by the row the step left (e2); a head that took some of the key unsaid is found by the
+//   next reading, which takes back what was proved (e3); and which chains leave the row as it is, and
+//   which stop it as before (e4).
+//
+// The keys, the runs and the events are made up. Nothing sleeps and nothing here reads a clock but the
+// manual one, which the fake device's frames carry too.
+
+use super::super::gate_384_d2s4::intent_of;
+use super::super::gate_522_book_b2::policy_package_booking;
+use super::*;
+use crate::resource_booking::{BookBase, RunPlan, RunProof, book_run, row_state};
+use actingcommand_contract::outcome::Record;
+use actingcommand_policy::{
+    GivenBook, GivenBooks, GivenPoolReadings, HandedRuns, NeedHolding, NeedsProjection, PolicyCode,
+    PolicyEvaluation, SCHEDULING_SCHEMA_VERSION_V2, TaskRuntimeSnapshot, TaskTerminalState,
+};
+use std::cell::Cell;
+
+const HEAD: &str = "fixture.observe";
+const STEP: &str = "fixture.step";
+const OTHER: &str = "fixture.other";
+const POOL: &str = "fixture-pool-a";
+const MINUTE_MS: u64 = 60_000;
+
+// ---- The plan of the head's end. ----
+
+// `run`, a dispatch of a task whose catalog entry consumes `resource.neutral_a`, which its package does
+// not book; `hands_on`: it only hands the key on to the steps after it.
+fn head(run: RunBooking, hands_on: bool) -> RunBooking {
+    let keys = BTreeSet::from([KEY_A.to_owned()]);
+    RunBooking {
+        hands_on: if hands_on {
+            keys.clone()
+        } else {
+            BTreeSet::new()
+        },
+        catalog: keys,
+        ..run
+    }
+}
+
+// The end of `run` on `book` at `NOW_MS`, the key's record then `record`.
+fn end(book: &mut ResourceBook, run: &RunBooking, record: &BookBase) -> RunPlan {
+    let bases = BTreeMap::from([(KEY_A.to_owned(), record.clone())]);
+    book_run(book, run, &bases, NOW_MS, false)
+}
+
+// A head that hands the key on leaves the row in force as it is, where the same run that does not ends
+// it. With no row on the key's reading it opens one of no run, and the step after it, before which the
+// head itself moved since the reading, is the first to book on it; without that row the step opens
+// none. It opens none on a reading that expired, that something moved after or a reset cleared, on a
+// record that is no reading, or where a row stopped. Its own reading of the key is not kept from the
+// step either: the row opens on it, where the same run that does not hand it on leaves an ended one.
+#[test]
+fn book_chain_p1_the_head_neither_books_nor_stops_the_key_it_hands_on() {
+    let plain = || run("run-head", Some("done"), Vec::new(), &[]);
+    let record = base("event-a", 100, START_MS + 10);
+    let live = in_force(
+        "event-a",
+        100,
+        START_MS + 10,
+        0,
+        30,
+        1,
+        ("run-1", "run-1"),
+        NOW_MS - 100,
+    );
+    let ended = |row: &ResourceBookRow, by: &str| {
+        stopped(
+            row,
+            ResourceBookState::Ended,
+            ResourceBookEndReason::RunUnbooked,
+            Some(by),
+        )
+    };
+    let mut book = book_of(&[(KEY_A, live.clone())]);
+    assert_eq!(
+        end(&mut book, &head(plain(), true), &record),
+        RunPlan::default()
+    );
+    assert_eq!(book.row(KEY_A), Some(&live), "as it was");
+    end(&mut book, &head(plain(), false), &record);
+    assert_eq!(
+        book.row(KEY_A),
+        Some(&ended(&live, "run-head")),
+        "as before"
+    );
+
+    let empty = in_force("event-a", 100, START_MS + 10, 0, 0, 0, ("", ""), NOW_MS);
+    let mut book = ResourceBook::default();
+    let opened = end(&mut book, &head(plain(), true), &record);
+    assert_eq!(opened.proof, RunProof::default(), "nothing booked");
+    assert_eq!(
+        opened.write.and_then(|written| written.write),
+        Some(ResourceBookWrite::Opened)
+    );
+    assert_eq!(book, book_of(&[(KEY_A, empty)]));
+
+    let step = RunBooking {
+        quiet_since_unix_ms: START_MS + 20,
+        ..run("run-step", Some("done"), vec![spent(8)], &[NOW_MS - 1])
+    };
+    let booked = end(&mut book, &step, &record);
+    assert_eq!(
+        book.row(KEY_A),
+        Some(&in_force(
+            "event-a",
+            100,
+            START_MS + 10,
+            0,
+            30,
+            1,
+            ("run-step", "run-step"),
+            NOW_MS,
+        ))
+    );
+    let [(_, first)] = booked.proof.booked.as_slice() else {
+        panic!("one key booked: {:?}", booked.proof);
+    };
+    assert!(first.opened && first.changed, "the first on it: {first:?}");
+    assert_eq!(
+        end(&mut ResourceBook::default(), &step, &record),
+        RunPlan::default(),
+        "the step alone opens none"
+    );
+
+    for (case, head_run, on, row) in [
+        (
+            "expired",
+            head(plain(), true),
+            BookBase {
+                expires_at_unix_ms: Some(NOW_MS),
+                ..record.clone()
+            },
+            None,
+        ),
+        (
+            "moved since",
+            RunBooking {
+                quiet_since_unix_ms: START_MS + 10,
+                ..head(plain(), true)
+            },
+            record.clone(),
+            None,
+        ),
+        (
+            "cleared since",
+            RunBooking {
+                cleared: BTreeMap::from([(KEY_A.to_owned(), START_MS + 10)]),
+                ..head(plain(), true)
+            },
+            record.clone(),
+            None,
+        ),
+        (
+            "no reading",
+            head(plain(), true),
+            BookBase {
+                reading: false,
+                ..record.clone()
+            },
+            None,
+        ),
+        (
+            "a row stopped there",
+            head(plain(), true),
+            record.clone(),
+            Some(ended(&live, "run-2")),
+        ),
+    ] {
+        let mut book = row.map_or_else(ResourceBook::default, |row| book_of(&[(KEY_A, row)]));
+        let before = book.clone();
+        assert_eq!(end(&mut book, &head_run, &on), RunPlan::default(), "{case}");
+        assert_eq!(book, before, "{case}");
+    }
+
+    let fresh = in_force("event-own", 500, READ_AT, 0, 0, 0, ("", ""), NOW_MS);
+    for (hands_on, expected) in [(true, fresh.clone()), (false, ended(&fresh, "run-head"))] {
+        let reads = reader("run-head", "event-0", "event-own", 500, None);
+        let mut book = ResourceBook::default();
+        end(
+            &mut book,
+            &head(reads, hands_on),
+            &base("event-own", 500, READ_AT),
+        );
+        assert_eq!(book.row(KEY_A), Some(&expected), "hands on: {hands_on}");
+    }
+}
+
+// ---- End to end. ----
+
+/// A step of a test's chain: the task it follows, whether its catalog entry declares what the chain
+/// takes again, and whether its package books it.
+#[derive(Clone, Copy)]
+struct Step {
+    id: &'static str,
+    follows: &'static str,
+    declares: bool,
+    books: bool,
+}
+
+const fn step(id: &'static str, follows: &'static str, declares: bool, books: bool) -> Step {
+    Step {
+        id,
+        follows,
+        declares,
+        books,
+    }
+}
+
+// The procedure of the task `task_id`.
+fn procedure_of(task_id: &str) -> String {
+    task_id.replace("fixture.", "procedure.")
+}
+
+// The fixture catalog declared `actingcommand.scheduling.v2`: the head, due but for its cooldown of
+// eight minutes, declares the 30 its chain takes (or, `gains`, the 5 it gives) of the pool read from
+// `resource.neutral_a`, which does not regenerate; each step is due once the task it follows succeeded
+// since its own last run. Nothing is counted or paced.
+fn chain(gains: bool, steps: &[Step]) -> CatalogSources {
+    let mut sources = key_a_catalog_with(json!({"kind": "none"}));
+    for source in [
+        &mut sources.tasks,
+        &mut sources.pools,
+        &mut sources.activity,
+        &mut sources.timeline,
+    ] {
+        let mut document: Value = serde_json::from_slice(&source.bytes).expect("fixture document");
+        document["schema_version"] = json!(SCHEDULING_SCHEMA_VERSION_V2);
+        if let Some(events) = document.get_mut("events").and_then(Value::as_array_mut) {
+            for event in events {
+                event["validity"] = json!({"from_unix_ms": 0, "until_unix_ms": null});
+            }
+        }
+        if let Some(profiles) = document.get_mut("profiles").and_then(Value::as_array_mut) {
+            for profile in profiles {
+                profile["windows"] = json!([{
+                    "weekdays": [1, 2, 3, 4, 5, 6, 7],
+                    "utc_offset_minutes": 0,
+                    "start_minute_of_day": 0,
+                    "end_minute_of_day": 0
+                }]);
+                profile["minimum_interval_ms"] = json!(1);
+                profile["maximum_interval_ms"] = json!(1);
+                let profile = profile.as_object_mut().expect("a profile");
+                for quota in ["daily_budget", "max_window_iterations", "session_max_ms"] {
+                    profile.remove(quota);
+                }
+            }
+        }
+        source.bytes = serde_json::to_vec_pretty(&document).expect("V2 fixture bytes");
+    }
+    let effect = |direction: &str, amount: u64| {
+        json!([{
+            "pool_id": POOL,
+            "direction": direction,
+            "amount": amount,
+            "observation_source": "scan_verified",
+            "confidence_milli": 1000
+        }])
+    };
+    let (consumes, produces) = if gains {
+        (json!([]), effect("produce", 5))
+    } else {
+        (effect("consume", 30), json!([]))
+    };
+    let mut tasks: Value = serde_json::from_slice(&sources.tasks.bytes).expect("fixture tasks");
+    let mut head = tasks["tasks"][0].clone();
+    head["trigger"] = json!({
+        "kind": "clock",
+        "schedule": {"kind": "interval", "clock_source": {"kind": "local"}, "every_ms": 1,
+                     "anchor_ms": 0}
+    });
+    head["cooldown_ms"] = json!(8 * MINUTE_MS);
+    head["consumes"] = consumes;
+    head["produces"] = produces;
+    head["instance_overrides"] = json!([]);
+    head.as_object_mut().expect("a task").remove("loop_budget");
+    let mut listed = vec![head.clone()];
+    for step in steps {
+        let mut task = head.clone();
+        task["id"] = json!(step.id);
+        task["procedure_ref"] = json!(procedure_of(step.id));
+        task["cooldown_ms"] = json!(1_000);
+        task["trigger"] = json!({
+            "kind": "dependency_completed",
+            "task_id": step.follows,
+            "terminal_states": ["succeeded"],
+            "since_own_run": true
+        });
+        if !step.declares {
+            task["consumes"] = json!([]);
+            task["produces"] = json!([]);
+        }
+        listed.push(task);
+    }
+    tasks["tasks"] = Value::Array(listed);
+    sources.tasks.bytes = serde_json::to_vec_pretty(&tasks).expect("fixture task bytes");
+    sources
+}
+
+// A package that goes from `home` to `done` and declares nothing.
+fn navigates(package_id: &str) -> Vec<u8> {
+    policy_package(package_id, false, false)
+}
+
+// The same package, which takes 30 of `resource.neutral_a` a run and books it.
+fn spends(package_id: &str) -> Vec<u8> {
+    policy_package_booking(
+        package_id,
+        false,
+        Some(json!({
+            "id": "spent", "fact_key": KEY_A, "direction": "consume", "amount": 30, "per": "run",
+            "on_outcomes": ["done"], "max_runs": 8
+        })),
+    )
+}
+
+/// The policy instance on a fake device, its host on a manual Runtime clock that the device's frames
+/// carry (each capture a millisecond on): `home` (red) until a run's own input, then `done` (white),
+/// every OCR read showing `shown`. Each task's procedure is bound to its package, and books are in use
+/// from the start.
+struct ChainBench {
+    _root: TempDir,
+    clock: Arc<ManualRuntimeClock>,
+    state: Arc<FakeState>,
+    inputs: Arc<AtomicUsize>,
+    shown: Arc<AtomicU64>,
+    packages: BTreeMap<&'static str, PathBuf>,
+    approved: Cell<bool>,
+    host: RuntimeHost,
+}
+
+/// One run of a chain's task: its identifier's text, when it was dispatched and when it had settled.
+struct Ran {
+    run: String,
+    dispatched: u64,
+    ended: u64,
+}
+
+impl ChainBench {
+    fn new(sources: &CatalogSources, packages: Vec<(&'static str, Vec<u8>)>) -> Self {
+        let root = TempDir::new().expect("tempdir");
+        let packages = packages
+            .into_iter()
+            .map(|(task_id, bytes)| {
+                let path = root.path().join(format!("{task_id}.zip"));
+                fs::write(&path, bytes).expect("write the package");
+                (task_id, path)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let manifest = ProcedureManifest::new(packages.iter().map(|(task_id, path)| {
+            ProcedureBinding::new(
+                procedure_of(task_id),
+                "operation.observe",
+                vec!["after_observation".to_owned()],
+            )
+            .expect("procedure binding")
+            .with_package_path(path.to_string_lossy())
+        }))
+        .expect("procedure manifest");
+        let clock = Arc::new(ManualRuntimeClock::new(POLICY_NOW_UNIX_MS, 0));
+        let state = Arc::new(FakeState::default());
+        *state.capture_clock.lock().expect("capture clock") = Some(Arc::clone(&clock));
+        let inputs = Arc::new(AtomicUsize::new(0));
+        let (seen, captures) = (Arc::clone(&inputs), Arc::clone(&clock));
+        *state.pixel_script.lock().expect("pixel script") = Some(Arc::new(
+            move |_capture: usize, count: usize| -> Vec<(usize, [u8; 3])> {
+                captures.advance(1);
+                let home = count <= seen.load(Ordering::Acquire);
+                vec![(0, if home { [255, 0, 0] } else { [255, 255, 255] })]
+            },
+        ));
+        let shown = Arc::new(AtomicU64::new(0));
+        let instance = instance_id();
+        let host = RuntimeHost::start(
+            config(&root)
+                .with_policy_inputs(PolicyInputSnapshot::new(Self::facts(), Self::resources()))
+                .with_runtime_clock(clock.clone())
+                .with_config_manifest(no_progress_off_manifest(&instance))
+                .with_procedure_manifest(manifest),
+            Arc::new(
+                FakeProvider::one(POLICY_INSTANCE_ALIAS, instance, Arc::clone(&state))
+                    .with_vision_provider(Arc::new(ShownCount(Arc::clone(&shown))))
+                    .fixture_simulation(),
+            ),
+        )
+        .expect("runtime host");
+        host.activate_policy_catalog(sources)
+            .expect("the chain's catalog");
+        host.begin_book_use_for_test(POLICY_NOW_UNIX_MS)
+            .expect("books in use");
+        clock.advance(1_000);
+        Self {
+            _root: root,
+            clock,
+            state,
+            inputs,
+            shown,
+            packages,
+            approved: Cell::new(false),
+            host,
+        }
+    }
+
+    // The fixture's facts without a scheduling outcome: the catalog names none.
+    fn facts() -> EvaluationFacts {
+        let mut facts = policy_facts();
+        facts.outcomes.clear();
+        facts
+    }
+
+    // The configured resources: the host alone, since the pool reads a `ledger_fact`.
+    fn resources() -> EvaluationResources {
+        let mut resources = policy_resources();
+        resources.pools.clear();
+        resources
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.sample().expect("the manual clock").unix_ms
+    }
+
+    // A real reading of `resource.neutral_a` holding `value`, published now, before any run: its
+    // event's text and when it was observed.
+    fn read(&self, value: i64) -> (String, u64) {
+        let at = self.now();
+        let event = self
+            .host
+            .publish_fact(policy_reading(KEY_A, value, at))
+            .expect("a reading is published");
+        (event_text(&event), at)
+    }
+
+    fn evaluate(&self) -> PolicyEvaluation {
+        let at = self.now();
+        self.host
+            .evaluate_policy_cycle_with_test_inputs(
+                &Self::facts(),
+                &Self::resources(),
+                EvaluationTime {
+                    unix_ms: at,
+                    monotonic_ms: at,
+                },
+                7,
+                PolicyTrigger::Recovery,
+            )
+            .unwrap_or_else(|error| panic!("the cycle at {at}: {error}"))
+            .evaluation
+            .expect("an evaluated cycle")
+    }
+
+    // Five minutes on, evaluates, then admits, runs and settles the dispatch of `task_id` with its
+    // package, as the scheduler does; it succeeds. The device's counts show `shows`.
+    fn run(&self, task_id: &str, shows: u64) -> Ran {
+        self.clock.advance(5 * MINUTE_MS);
+        let (intent, reasons) = intent_of(&self.evaluate(), task_id);
+        self.shown.store(shows, Ordering::Release);
+        self.inputs.store(
+            self.state.input_count.load(Ordering::Acquire),
+            Ordering::Release,
+        );
+        self.host
+            .capacity_sampler_for_test()
+            .expect("capacity owner")()
+        .expect("capacity sample at the admission time");
+        if !self.approved.replace(true) {
+            record_policy_approval(&self.host, &intent);
+        }
+        let request =
+            ContainedTaskRequest::new(self.packages[task_id].to_string_lossy().into_owned())
+                .expect("contained task request");
+        let PolicyDispatchAdmission::Granted { context } = self
+            .host
+            .admit_scheduled_policy_dispatch(
+                &intent,
+                &reasons,
+                &policy_context(&self.host, &intent),
+                &request,
+            )
+            .expect("policy admission")
+        else {
+            panic!("expected one policy run context")
+        };
+        let receipt = self
+            .host
+            .run_scheduled_contained_task(&context, &request)
+            .expect("the scheduled run");
+        assert!(succeeded(&receipt), "{task_id}: {receipt:?}");
+        self.host
+            .complete_scheduled_policy_run(&context, &receipt)
+            .expect("the run settles");
+        let run = serde_json::to_value(context.run_id()).expect("a run's text");
+        Ran {
+            run: run.as_str().expect("a run's text").to_owned(),
+            dispatched: context.admission().activity.admitted_at_unix_ms,
+            ended: self.now(),
+        }
+    }
+
+    fn row(&self) -> ResourceBookRow {
+        stored_book(&self.host, POLICY_INSTANCE_ALIAS)
+            .row(KEY_A)
+            .cloned()
+            .expect("the row of a")
+    }
+
+    // The row's state, its booked value and the runs booked on it.
+    fn booked(&self) -> (ResourceBookState, i64, u32) {
+        let row = self.row();
+        (row.state, row.value, row.runs)
+    }
+
+    // How many package contents a real reading has proved for the key.
+    fn proved(&self) -> usize {
+        self.host
+            .proved_book_contents_for_test(POLICY_INSTANCE_ALIAS, KEY_A)
+            .expect("the proofs")
+            .len()
+    }
+
+    // What the record of `resource.neutral_a` holds now.
+    fn record(&self) -> Option<i64> {
+        self.host
+            .instance_fact_snapshot(InstanceFactContext {
+                instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                server_id: SCHEDULED_SERVER.to_owned(),
+                game_id: SCHEDULED_GAME.to_owned(),
+            })
+            .expect("instance facts")
+            .records
+            .into_iter()
+            .find(|record| record.key == KEY_A)
+            .and_then(|record| match record.content {
+                FactContent::Inline {
+                    value: ContractFactValue::Integer(value),
+                } => Some(value),
+                _ => None,
+            })
+    }
+
+    fn close(self) {
+        assert!(warnings_of(&self.host, UNWRITTEN).is_empty());
+        assert!(self.host.fatal_error().expect("runtime health").is_none());
+        self.host.close().expect("close the host");
+    }
+}
+
+// One reading of 100, then two rounds of a chain whose head declares 30, goes to the page and books
+// nothing, and whose step, which declares nothing, takes and books it. The head's end leaves a row in
+// force on that reading with nothing booked; the step's end books 30 on it, 70 left; the next head
+// leaves it as it is and the next step books it down to 40. The key was read once.
+#[test]
+fn book_chain_e1_one_reading_serves_a_chain_whose_step_spends() {
+    let bench = ChainBench::new(
+        &chain(false, &[step(STEP, HEAD, false, true)]),
+        vec![
+            (HEAD, navigates("neutral.chain.head")),
+            (STEP, spends("neutral.chain.step")),
+        ],
+    );
+    let (event, at) = bench.read(100);
+    bench.run(HEAD, 0);
+    let opened = bench.row();
+    assert_eq!(
+        opened,
+        in_force(&event, 100, at, 0, 0, 0, ("", ""), opened.as_of_unix_ms),
+        "nothing booked and nothing stopped"
+    );
+
+    let first = bench.run(STEP, 0);
+    let booked = bench.row();
+    assert_eq!(
+        booked,
+        in_force(
+            &event,
+            100,
+            at,
+            0,
+            30,
+            1,
+            (first.run.as_str(), first.run.as_str()),
+            booked.as_of_unix_ms,
+        )
+    );
+
+    bench.run(HEAD, 0);
+    assert_eq!(bench.row(), booked, "the next head leaves it as it is");
+    let second = bench.run(STEP, 0);
+    let again = bench.row();
+    assert_eq!(
+        again,
+        in_force(
+            &event,
+            100,
+            at,
+            0,
+            60,
+            2,
+            (first.run.as_str(), second.run.as_str()),
+            again.as_of_unix_ms,
+        )
+    );
+    assert_eq!(bench.record(), Some(100), "the one reading");
+    bench.close();
+}
+
+// The evaluator's own judgement (BOOK-B4b-3, `covered`) of what the host left. The head declares the 5
+// its chain gives and was told a gap of 5 on the pool, read at 100; its step gives and books them. On
+// the row as it stands after the head alone the pool is unread, as without a book. On the row the step
+// left, marked as covering the runs before it, the head is covered: the step set the row, after the
+// head had ended, and has succeeded since. The pool holds 105.
+#[test]
+fn book_chain_e2_the_row_a_step_leaves_covers_its_head() {
+    let sources = chain(true, &[step(STEP, HEAD, false, true)]);
+    let bench = ChainBench::new(
+        &sources,
+        vec![
+            (HEAD, navigates("neutral.chain.head")),
+            (STEP, policy_package("neutral.chain.step", false, true)),
+        ],
+    );
+    let compiled = compile_catalog(&sources)
+        .unwrap_or_else(|failure| panic!("the catalog: {:?}", failure.diagnostics()));
+    let (event, at) = bench.read(100);
+    let record = base(&event, 100, at);
+    let told = Outcome::new(PolicyCode::PolicyDispatchParameters)
+        .gaps_remaining([Record::new().effect_index(0_usize).gap_remaining(5_i64)]);
+    let holding = |head: &Ran, step: Option<&Ran>| {
+        let mut facts = ChainBench::facts();
+        facts.facts.push(ObservedFact {
+            scope: ScopeSelector::Instance {
+                instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+            },
+            fact_key: KEY_A.to_owned(),
+            value: FactValue::Integer(100),
+            observed_at_unix_ms: at,
+            expires_at_unix_ms: None,
+            confidence_milli: 1_000,
+        });
+        facts.tasks = std::iter::once((HEAD, head))
+            .chain(step.map(|step| (STEP, step)))
+            .map(|(task_id, ran)| TaskRuntimeSnapshot {
+                task_id: task_id.to_owned(),
+                instance_id: POLICY_INSTANCE_ALIAS.to_owned(),
+                last_dispatched_unix_ms: Some(ran.dispatched),
+                eligible_since_unix_ms: None,
+                terminal_state: Some(TaskTerminalState::Succeeded),
+                completed_window: None,
+                last_duration_ms: None,
+                failure_streak: None,
+                expected_runtime_ms: None,
+                expected_runtime_runs: None,
+                clock_owed: false,
+            })
+            .collect();
+        let row = bench.row();
+        let mut books = GivenBooks::default();
+        if let (Some(state), Some(last_run)) = (row_state(&row, &record), &row.last_run) {
+            books.give_covering(
+                POLICY_INSTANCE_ALIAS,
+                KEY_A,
+                GivenBook {
+                    record_observed_at_unix_ms: at,
+                    state,
+                },
+                last_run,
+            );
+        }
+        let mut given = GivenPoolReadings::default();
+        given.give_books(books);
+        let mut handed = HandedRuns::default();
+        handed.note_dispatch_at(
+            HEAD,
+            POLICY_INSTANCE_ALIAS,
+            &head.run,
+            head.dispatched,
+            Some(head.ended),
+            [&told],
+        );
+        let now = EvaluationTime {
+            unix_ms: bench.now(),
+            monotonic_ms: bench.now(),
+        };
+        NeedsProjection::new(&compiled, &facts, &given, now, &handed)
+            .unwrap_or_else(|error| panic!("the needs' projection: {error}"))
+            .holding(POLICY_INSTANCE_ALIAS, POOL)
+    };
+
+    let head = bench.run(HEAD, 0);
+    assert_eq!(bench.booked(), (ResourceBookState::InForce, 100, 0));
+    assert_eq!(holding(&head, None), NeedHolding::Unread);
+    let step = bench.run(STEP, 0);
+    assert_eq!(bench.booked(), (ResourceBookState::InForce, 105, 1));
+    let covered = holding(&head, Some(&step));
+    assert!(
+        matches!(covered, NeedHolding::Known { held: 105, .. }),
+        "{covered:?}"
+    );
+    bench.close();
+}
+
+// A head that reads the key on its way. The second round's reading (80) is what the first booked: it
+// proves the step's package, and the row opens again on it for the next step. The third round's (35)
+// is 15 below the 50 booked, as when a head took some of the key and its package did not say so: one
+// Warning `resource_book_drift` by 15, the row ended on that reading by that run, and what was proved
+// is taken back. The step after it books nothing on that reading, and the next head's reading (5) opens
+// a row again.
+#[test]
+fn book_chain_e3_what_a_head_took_unsaid_is_found_by_the_next_reading() {
+    let bench = ChainBench::new(
+        &chain(false, &[step(STEP, HEAD, false, true)]),
+        vec![
+            (HEAD, policy_package("neutral.chain.head", true, false)),
+            (STEP, spends("neutral.chain.step")),
+        ],
+    );
+    let in_force_at = |value: i64, runs: u32| (ResourceBookState::InForce, value, runs);
+    bench.read(110);
+    bench.run(HEAD, 110);
+    assert_eq!(bench.booked(), in_force_at(110, 0), "opened on its reading");
+    bench.run(STEP, 0);
+    assert_eq!(bench.booked(), in_force_at(80, 1));
+    assert_eq!(bench.proved(), 0);
+
+    bench.run(HEAD, 80);
+    assert_eq!(bench.booked(), in_force_at(80, 0), "on the next reading");
+    assert_eq!(bench.proved(), 1, "matched");
+    assert!(warnings_of(&bench.host, DRIFT).is_empty());
+    bench.run(STEP, 0);
+    assert_eq!(bench.booked(), in_force_at(50, 1));
+
+    let unsaid = bench.run(HEAD, 35);
+    let drifted = bench.row();
+    assert_eq!(
+        (
+            drifted.state,
+            drifted
+                .end
+                .as_ref()
+                .map(|end| (end.reason, end.by.as_deref())),
+        ),
+        (
+            ResourceBookState::Ended,
+            Some((ResourceBookEndReason::Drift, Some(unsaid.run.as_str())))
+        )
+    );
+    assert_eq!(bench.proved(), 0, "taken back");
+    let drifts = warnings_of(&bench.host, DRIFT);
+    let [drift] = drifts.as_slice() else {
+        panic!("one drift: {drifts:?}");
+    };
+    assert_eq!(drift.value("drift_by"), Some(&json!(-15)));
+    assert_eq!(bench.record(), Some(35), "the reading is the key's record");
+
+    bench.run(STEP, 0);
+    assert_eq!(bench.row(), drifted, "nothing is booked on that reading");
+    bench.run(HEAD, 5);
+    assert_eq!(bench.booked(), in_force_at(5, 0));
+    assert_eq!(warnings_of(&bench.host, DRIFT).len(), 1);
+    bench.close();
+}
+
+// 70 of the 100 read is booked in force when a head that declares 30 and books nothing ends. The row is
+// as it was where its step declares the key again and books it. Else it ends (`run_unbooked`, by the
+// head), its sums kept, as for any run that may have changed the key: a step that books none, one of
+// two that books none, and a step after the one that books which declares the key again and does not
+// book it. What each step does is read from the packages bound to the catalog's tasks and from the
+// catalog; the shapes of a chain are `chain_head_hands_on`'s own gate.
+#[test]
+fn book_chain_e4_a_head_stops_the_row_unless_every_step_it_may_come_to_books() {
+    for (case, steps, kept) in [
+        (
+            "the step declares it again and books",
+            vec![step(STEP, HEAD, true, true)],
+            true,
+        ),
+        (
+            "the step books none",
+            vec![step(STEP, HEAD, false, false)],
+            false,
+        ),
+        (
+            "one of two books none",
+            vec![
+                step(STEP, HEAD, false, true),
+                step(OTHER, HEAD, false, false),
+            ],
+            false,
+        ),
+        (
+            "a later one declares it and books none",
+            vec![
+                step(STEP, HEAD, false, true),
+                step(OTHER, STEP, true, false),
+            ],
+            false,
+        ),
+    ] {
+        let mut packages = vec![(HEAD, navigates("neutral.chain.head"))];
+        packages.extend(steps.iter().map(|step| {
+            let package_id = step.id.replace("fixture.", "neutral.chain.");
+            let bytes = if step.books {
+                spends(&package_id)
+            } else {
+                navigates(&package_id)
+            };
+            (step.id, bytes)
+        }));
+        let bench = ChainBench::new(&chain(false, &steps), packages);
+        let (event, at) = bench.read(100);
+        let live = in_force(&event, 100, at, 0, 30, 1, ("run-1", "run-1"), at);
+        write_rows(
+            &bench.host,
+            POLICY_INSTANCE_ALIAS,
+            "run-1",
+            &[(KEY_A, live.clone())],
+        );
+        let head = bench.run(HEAD, 0);
+        let expected = if kept {
+            live
+        } else {
+            stopped(
+                &live,
+                ResourceBookState::Ended,
+                ResourceBookEndReason::RunUnbooked,
+                Some(head.run.as_str()),
+            )
+        };
+        assert_eq!(bench.row(), expected, "{case}");
+        bench.close();
+    }
+}

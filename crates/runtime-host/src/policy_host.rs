@@ -3872,6 +3872,20 @@ impl PolicyHost {
             .map(|table| table.task_packages().clone())
     }
 
+    /// Workflow #522 BOOK-B4b, the chain's head: the fact keys the package of each task of the active
+    /// catalog books, by task id, from the same table and `None` where [`Self::task_packages`] is; a
+    /// task whose package that table could not read has no entry.
+    pub(crate) fn task_booked_keys(&self) -> Option<BTreeMap<String, BTreeSet<String>>> {
+        let active = self.active.as_ref()?;
+        self.remedies
+            .table()
+            .filter(|table| {
+                table.catalog_hash() == active.generation.catalog_hash()
+                    && !table.changed_since_built()
+            })
+            .map(|table| table.booked_keys().clone())
+    }
+
     pub(crate) fn active_loaded_at(
         &self,
         ledger: &GlobalLedger,

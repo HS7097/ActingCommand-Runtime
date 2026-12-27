@@ -214,6 +214,11 @@ pub struct RemedyDeclarations {
     /// control declaration names in `prerequisite_package_id`, `None` when it names none. The
     /// standard-pack composer's classification reads it ([`DeclaredCapabilities::prerequisite`]).
     pub prerequisite_package_id: Option<String>,
+    /// Workflow #522 BOOK-B4b, the chain's head (`contracts/resource-readings.md`, "Bookings", *In a
+    /// chain*): the fact keys its entry task books (`resource_bookings[].fact_key`), each once, in
+    /// declaration order; empty for a package that books nothing. The host reads them of the steps
+    /// after a chain's head at the end of the head's run.
+    pub booked_fact_keys: Vec<String>,
 }
 
 impl RemedyDeclarations {
@@ -297,6 +302,29 @@ fn press_fact_keys(
         }
     }
     Ok((keys, maximum))
+}
+
+/// Workflow #522 BOOK-B4b, the chain's head: the fact keys the task document `task` books, each once, in
+/// declaration order. A member that does not read refuses the package, as the task's own reader
+/// refuses it at admission (`contained_task_program_invalid`).
+fn booked_fact_keys(task: &serde_json::Value) -> Result<Vec<String>, ContainedTaskError> {
+    let Some(declared) = task
+        .get("resource_bookings")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(Vec::new());
+    };
+    let bookings: Vec<actingcommand_contract::ResourceBookingDeclaration> =
+        serde_json::from_value(declared.clone()).map_err(|_| {
+            ContainedTaskError::new(ExecutionKernelCode::ContainedTaskProgramInvalid.code())
+        })?;
+    let mut keys = Vec::new();
+    for booking in bookings {
+        if !keys.contains(&booking.fact_key) {
+            keys.push(booking.fact_key);
+        }
+    }
+    Ok(keys)
 }
 
 /// STOP-LINT (`contracts/standard-pack-schedule.md`, "A rule that runs again after nothing was
@@ -403,6 +431,8 @@ impl PreparedContainedTask {
             .iter()
             .flat_map(|declaration| no_effect_end_keys(&control, bundle.operation(), declaration))
             .collect();
+        // Workflow #522 BOOK-B4b, the chain's head: and the keys it books.
+        let booked_fact_keys = booked_fact_keys(bundle.operation())?;
         Ok(RemedyDeclarations {
             store_update: control.store_update.is_some(),
             package_id: control.package_id,
@@ -423,6 +453,7 @@ impl PreparedContainedTask {
             no_effect_end_keys,
             maximum_press,
             prerequisite_package_id: control.prerequisite_package_id,
+            booked_fact_keys,
         })
     }
 

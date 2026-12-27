@@ -793,7 +793,8 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   opens one as before (the coordinator's rulings of 12-20, ruling 19).
 - **Stopping.** Every other end (a failure, a cancellation, an end by a condition, a reading the
   store refused, an outcome a booking does not list), a run of a scheduled task whose catalog task
-  consumes or produces the key's pool with no booking of it (ruling 12) and an adjustment of a key
+  consumes or produces the key's pool with no booking of it (ruling 12), but for a chain's head that
+  hands the key on ("In a chain" below), and an adjustment of a key
   with no booking whose run cannot book it ends the row in force that rests on the record the key
   held before the run (`run_unbooked`). Which keys its catalog task changes is read from the catalog
   its dispatch was judged by, noted then, and from the one in force at its end (Workflow #522
@@ -823,6 +824,32 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   based at or before the reset, nor opens one on such a reading (Workflow #522 BOOK-B4a-3; the reset
   as "Not compared" below judges it, by the run's end): what the row holds is of before the reset, so
   the row ends `run_unbooked`, and a step it could not take is no `underflow`.
+- **In a chain** (Workflow #522 BOOK-B4b, the chain's head, since 0.12.193; the coordinator's rulings of
+  12-26 on B4b). The head of a chain declares in the catalog what the whole chain takes, though it may
+  only go to the page and a later step takes and books it
+  ([standard-pack-schedule.md](standard-pack-schedule.md), "A chain is judged once, at its head"). A
+  scheduled run that succeeded, whose package neither books nor adjusts a key its catalog task changes,
+  *hands the key on* when its task is the head of a chain and the steps after it, by the chain links of
+  their triggers ([scheduling/README.md](scheduling/README.md), "Ties and chain heads"), directly or
+  further down, among those that run on the instance, are such that
+
+  - no step whose own catalog entry changes the key leaves it unbooked, and
+  - every way on from the head comes to a step whose package books the key: of several steps each may
+    be the one that runs, so each must.
+
+  Its end neither books nor stops the key's row, and its own reading of the key is not blocked. With no
+  row on the key's record it opens one on which nothing is booked (`runs` 0), where "Opening a row" lets
+  a run that books the key open one, for the step after it: the head began after that reading, so that
+  step could not open it itself. The step's own end then books, or stops the row, by the rules above.
+
+  Which task is the head: one that no chain link leads up from, or a business task none of whose links
+  lead up to a business task. What a step's package books is read from the packages bound to the
+  catalog's tasks, as the Runtime last read their declarations. Where any of it cannot be told (a
+  package that could not be read, one whose files changed since, another catalog in force than the one
+  the dispatch was judged by), and for a head that did not succeed, the row stops as above. **A head
+  that takes some of the key itself declares its own booking of it**: one that does not and still hands
+  the key on leaves the row too high until the next real reading, which drifts from it
+  ("Reconciliation" below).
 - **Read by the scheduler** (Workflow #522 BOOK-B4a-3, since 0.12.190; the coordinator's rulings of
   12-26). Where `scheduling.resource_book.enabled` is on, an evaluation and the admission of its
   intents read a key at its row's booked value, the spending gates at what they may count on, and a
@@ -864,7 +891,9 @@ for it (Workflow #522 BOOK-B4a-3, since 0.12.190; off by default; *Read by the s
   noted, read or written. A run of a package that books nothing on an instance that holds no book
   reads that it holds none and nothing more, but when it read a key itself it may have changed
   after: then it reads its catalog task's keys when it must and notes the move of ruling 19, and
-  still writes nothing. Once books are in use, and for a run whose package books, a scheduled run's
+  still writes nothing. A scheduled run whose catalog task changes a key its package does not book
+  reads, in memory, whether it hands the key on ("In a chain" above) and, when it does, goes on as a
+  run that books. Once books are in use, and for a run whose package books, a scheduled run's
   dispatch reads its catalog task once in the catalog it was judged by (Workflow #522 BOOK-B4b-1). An
   input no run sent and a takeover read the
   instance's book and stop there unless it holds a row in force (the second fix round's ruling

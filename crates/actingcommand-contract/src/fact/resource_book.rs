@@ -403,15 +403,19 @@ impl ResourceBook {
 pub enum ResourceBookWrite {
     /// A run booked on it.
     Booked,
+    /// Workflow #522 BOOK-B4b, the chain's head: a run that only hands a key on to the steps after it
+    /// opened its row, and booked nothing on it.
+    Opened,
     /// A row stopped or holds booking back, for this reason.
     Stopped(ResourceBookEndReason),
 }
 
 impl ResourceBookWrite {
-    /// The write's word: `booked`, or the reason's word.
+    /// The write's word: `booked`, `opened`, or the reason's word.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Booked => "booked",
+            Self::Opened => "opened",
             Self::Stopped(reason) => reason.as_str(),
         }
     }
