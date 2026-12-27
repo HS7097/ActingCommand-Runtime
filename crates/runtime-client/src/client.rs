@@ -2330,7 +2330,10 @@ impl RuntimeClient {
     /// error's received receipt; the receipt is waited for as long as the action judges at most
     /// (`actingcommand_contract::realtime_control_receipt_wait`). Send it only to a Runtime whose
     /// manifest declares `runtime-client` 33 or later (35 or later for a realtime takeover's
-    /// judgement, 42 or later for the action `press`): one that does not know the request or the
+    /// judgement, 42 or later for the action `press`, 44 or later for `hand_over`, whose answer says
+    /// itself where it is completed with a warning, `RealtimeControlAnswer::handed_over_unresumed` and
+    /// `handed_over_unwatched`; that its terminal record was not written is in the receipt and the
+    /// daemon's log alone, not in what this call answers): one that does not know the request or the
     /// action drops the connection, which this call reports as `runtime_operation_unsupported`.
     pub fn realtime_control(
         &self,

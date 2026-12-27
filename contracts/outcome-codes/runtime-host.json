@@ -19661,7 +19661,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Resume was denied while a non-standing instance pause was still draining runs. The host did not lift the pause at this check.",
+      "description": "Resume was denied while a non-standing instance pause was still draining runs. The host did not lift the pause at this check. Since 0.12.195 a realtime hand-over is denied so too, before anything is looked at or pressed.",
       "common_causes": "The current instance hold is in its draining stage under quiet-or-lift mode.",
       "handling": "Wait for the pause attempt to finish, then refresh the stage and revision. Request resume only if the hold remains and allows it."
     },
@@ -19841,7 +19841,7 @@
       "review": "settled",
       "status": "active",
       "since": "0.12.0",
-      "description": "Resume found a non-standing instance pause still in the hand-back stage. It denied the lift before release completed.",
+      "description": "Resume found a non-standing instance pause still in the hand-back stage. It denied the lift before release completed. Since 0.12.195 a realtime hand-over is denied so too, before anything is looked at or pressed.",
       "common_causes": "The hold has reached the paused stage but is not yet marked released.",
       "handling": "Refresh the stage and revision after hand-back. If the hold remains, resume only when its mode and stage allow it."
     },
@@ -26995,7 +26995,7 @@
       "status": "active",
       "since": "0.12.181",
       "description": "Real-time control could not verify the required timed instance pause. The pause may have changed since control began.",
-      "common_causes": "The pause is absent, untimed or under another reason, or its deadline changed before a recheck.",
+      "common_causes": "The pause is absent, untimed or under another reason, or its deadline changed before a recheck. Since 0.12.195 also: the takeover was handed over already (pause_reason takeover.running_out), or the request named that pause, which is nobody's takeover.",
       "handling": "Compare hold_reason with any pause_reason and due_at_unix_ms. Verify the current pause and any earlier input before attempting further control."
     },
     "realtime_declaration_absent": {
@@ -27352,6 +27352,75 @@
       "description": "A realtime takeover pressed the game's pause or resume control but could not confirm the result, so the game may be paused or running. realtime_press names the control and presses counts the presses that were sent. The request failed; its answer, with the last frames read, is on the receipt. If the same request declared the takeover realtime, that declaration still stands. With realtime_press agent (since 0.12.195) it is the agent's own input that was sent (presses 1) with no pause judged after it, or that failed at its device and may have been sent (presses 0).",
       "common_causes": "The expected page did not appear within confirm_within_ms of the set (realtime_limit confirm) or within the request's own bound (total), for example because of a slow menu, a countdown or a page the package does not recognise. Without realtime_limit, either a step still saw the pause page after its resume, or a capture, an input, the lease or the hold failed after the press and is linked as the cause; for a press in one action (since 0.12.195) also its terminal record that could not be written, where the pause itself may have been seen.",
       "handling": "Do not press the control again on the strength of this code. Look at the answer's last frames and any linked cause, then take a fresh frame to see whether the game is paused or running; an input linked as the cause is not counted in presses and may have landed as well. After that, act by hand or ask for a new realtime pause or resume, which reads the screen first and presses only on the page that press belongs to. If the right page was on screen but was not recognised or came late, correct the package's page or the confirm_within_ms of realtime_set in the game's realtime.json."
+    },
+    "realtime_hand_over_unresumed": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": true,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A realtime takeover of alias was handed over, but its battle was not seen running, so the game may still sit in its pause menu. The hand-over itself is done and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. It is the cause of the request's success code, and the linked cause says why the resume was not pressed or not confirmed.",
+      "common_causes": "The screen showed no page of the package or an ambiguous one, so nothing was pressed (realtime_not_pressed), or the resume was pressed and the battle did not show in time, or a capture, the input or the lease failed after the press (realtime_unconfirmed).",
+      "handling": "Do not hand the takeover over again: it is over. The Runtime looks at the game every scheduling.realtime.look_interval_ms and presses the resume of a paused battle again while rounds of scheduling.realtime.resume_rounds are left. To end it sooner, bring the game out of the battle by hand or resume the application's scheduling. If the linked cause repeats, correct the package's pages or the game's realtime.json."
+    },
+    "realtime_hand_over_unwatched": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out. But the row of host.realtime_holds by which the Runtime looks at the battle could not be written, so nothing looks at it and nothing presses its resume again: the pause ends at due_at_unix_ms and not before, even when the battle is over sooner. The answer's run_out.watched is false. It is the cause of the request's success code, or stands beside realtime_hand_over_unresumed as its secondary link, and is one line in the daemon's log; the linked cause says why the row was not written.",
+      "common_causes": "The fact store refused the row, or the stored host.realtime_holds is not a record this version writes (invalid_runtime_state_fact).",
+      "handling": "Do not hand the takeover over again: it is over. Nothing has to be done for the application to come back; it does at due_at_unix_ms. To have it back sooner, make sure the battle is over and resume the application's scheduling. Settle the linked cause before the next realtime takeover, whose declaration writes the same fact."
+    },
+    "realtime_hand_over_unrecorded": {
+      "category": "warning",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "alias": "required",
+        "due_at_unix_ms": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "A realtime takeover of alias was handed over and the request completed: the takeover's holds are replaced by the Runtime's own pause takeover.running_out, which ends at due_at_unix_ms at the latest. Only the request's terminal record could not be written, so the ledger does not hold what the hand-over saw and pressed, and the receipt names no terminal; its answer does say it. It is the cause of the request's success code, or stands beside an earlier warning of the hand-over as its secondary link, and is one line in the daemon's log; the linked cause says why the record was not written.",
+      "common_causes": "The artifact store refused the record, for example for want of room.",
+      "handling": "Do not hand the takeover over again: it is over, and the looks at its battle go on unless realtime_hand_over_unwatched stands beside this code. Keep the receipt's answer if what was seen and pressed matters, and settle the linked cause: other requests' records meet it too."
+    },
+    "realtime_battle_left": {
+      "category": "info",
+      "ladder_class": "none",
+      "owner": "runtime-host",
+      "layer": "host",
+      "uncertain": false,
+      "values": {
+        "pause_reason": "required",
+        "due_at_unix_ms": "required",
+        "pause_stage": "required"
+      },
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "The battle a handed-over application was left in is over: two looks one after another showed a page outside it, and the pause it ran out under (pause_reason takeover.running_out) was lifted before its deadline due_at_unix_ms. Every application of the device the takeover had held writes one, whether or not the battle was its own. Other holds may remain.",
+      "common_causes": "The battle ended by itself, or somebody left it, and the declaration's package recognised the page that followed.",
+      "handling": "Nothing to do: the application is back with the scheduler after its reconnect. If the game was still in its battle, a page that also shows during a battle stands in the declaration's package outside its sets; move it into the set or out of the package."
     },
     "contained_task_unknown_screen_pressed": {
       "category": "warning",
@@ -34907,6 +34976,22 @@
       "status": "active",
       "since": "0.12.169",
       "description": "Running a granted pause expiry claim and preparing a reconnect after the matching pause is lifted."
+    },
+    "queue_realtime_looks": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "Finding the battles handed over that still run out under the Runtime's own pause and queueing the look at each that is due."
+    },
+    "run_realtime_look": {
+      "owner": "runtime-host",
+      "layer": "host",
+      "review": "settled",
+      "status": "active",
+      "since": "0.12.195",
+      "description": "Running a granted look at a battle that runs out: one frame, one evaluation and at most one press of its resume, and counting what it saw."
     }
   }
 }

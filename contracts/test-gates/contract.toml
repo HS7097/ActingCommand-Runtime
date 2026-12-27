@@ -1282,6 +1282,16 @@ tests = [
 ]
 incident = ["12-27 stop"]
 
+# A realtime takeover handed over (0.12.195; runtime-client 44; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/runtime-interface.md, RealtimeControl), the contract's half, no Runtime and no clock: the action hand_over is one word, reads back and judges one judgement of 40 000 ms (h1); an answer without run_out is written as before, one with it holds together only beside the one judgement of a resume that did not find the battle over before it pressed, of the reason takeover.running_out, a deadline and the battle's application first, reads back and never falls short, handed_over_unresumed saying where the resume did and handed_over_unwatched where nothing looks at the battle (h2); its receipt is completed with the success code alone, or with the host's warning as that code's cause, always where the resume fell short or nothing looks at the battle and never where nothing was replaced, and a resume that fell short with the holds standing fails its request (h3). Adapted: every answer a test writes out names run_out none (gate_realtime_press, the host's gate_realtime_s2, actinglab's gate_realtime_s4 and gate_realtime_s5), asserting what it did
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h1_the_action_is_one_word_and_judges_one_judgement",
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h2_an_answer_says_what_replaced_the_holds_and_never_falls_short",
+    "actingcommand-contract::lib::runtime::gate_realtime_hand_over::realtime_hand_over_h3_a_hand_over_that_fell_short_is_completed_with_its_warning",
+]
+incident = ["Realtime hand-over"]
+
 # External runners E4 (runtime-client 40; contracts/runtime-interface.md, "The external runners"), the contract's half: an ApplyInstanceChange without with_paused_tasks and its answer are the text of revision 39, a request that spells it false reads back as one without it; asked, the request carries true and the answer paused_tasks with each task's application, id and runner, and each reads back as it was; a dry run, or a change of another kind, that names a paused task does not hold together. Adapted, the requirement raising runtime-client max to 40: actinglab-architecture's component_interfaces::the_runtime_declares_each_v0120_interface_revision_once ([18, 40])
 [[gate]]
 coverage = "Y"

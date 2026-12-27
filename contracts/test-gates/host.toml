@@ -3555,6 +3555,14 @@ tests = [
 ]
 incident = ["#522 BOOK-B4a-3"]
 
+# A realtime takeover handed over (0.12.195; actingd-config 76; contracts/runtime-config.md, "The scheduling section"): scheduling.realtime.run_out_within_ms, look_interval_ms and resume_rounds default to 1 200 000 ms, 20 000 ms and 3 from the defaults file, settable; their bounds are taken and one past them is config_value_invalid (out_of_range) in the file and in an instruction
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-config::lib::gate_realtime_hand_over::hand_over_k_the_three_keys_default_from_the_defaults_file_bounded_and_settable",
+]
+incident = ["Realtime hand-over"]
+
 # Workflow #522 BOOK-B4a-3 (contracts/runtime-config.md, "The scheduling section"; actingd-config revision 65): scheduling.resource_book.enabled defaults to false, for the section and for every instance; the file or an instruction turns it on for one instance alone, an instance's own value stands against the section's, and a cleared instruction returns to it
 [[gate]]
 coverage = "Y"
@@ -8104,6 +8112,42 @@ tests = [
     "actingcommand-runtime-host::lib::tests::gate_realtime_press::realtime_press_o_another_page_after_the_resume_sends_nothing_and_a_battle_after_it_is_paused",
     "actingcommand-runtime-host::lib::tests::gate_realtime_press::realtime_press_p_a_terminal_record_that_is_not_written_keeps_what_became_of_the_input",
     "actingcommand-runtime-host::lib::tests::gate_realtime_press::realtime_press_q_a_capture_that_fails_after_the_resume_sends_nothing_and_the_battle_is_paused_again",
+]
+incident = ["Realtime press"]
+
+# A realtime takeover handed over (0.12.195; runtime-client 44; actingd-config 76; the owner's direction of 12-27; the coordinator's rulings of 12-27 on it; contracts/scheduling-pause.md, "A battle that runs out"), through the host's own request entry on gate_realtime_s2's harness and gate_realtime_s3's screens, the manual Runtime clock, the lease sweep's own ticks waited for by what they leave: a paused battle is resumed and the takeover's hold replaced by takeover.running_out 20 minutes ahead, its row of the same eight members, the takeover over by either reason (a); a running battle is not pressed and a page after the press is waited out (b); no battle on changes nothing, the hold released as before (c); a normal takeover is answered normal, none and a hold not quiet yet refused before anything is looked at (d); a resume not pressed, not confirmed or followed by a failed capture replaces the hold and is completed with realtime_hand_over_unresumed caused by the shortfall (e); no frame before a press fails the request and the hold stands (f); no reader of the pauses finds the application without one meanwhile (g); two looks one after another outside the battle end the pause with one realtime_battle_left, one alone or two with anything between them do not (h); a battle that runs on ends with the deadline (i); after a restart the deadline stands, the row reads back and the looks press nothing (j); three rounds press the resume and none after (k); a battle once seen running is never resumed again (l); both applications of one device are held and let go together (m); a hold gone while the resume is judged replaces nothing and the request says what it pressed (n); a person's pause takes its place and the looks end (o); a person's pause of the other application of the device is neither replaced nor lifted (p); under the global pause no look comes, that pause lifted leaves the application's own, whose deadline leaves the global one (q); a look that finds the device in use is none and comes once it is free (r); the look after a press comes in the set's confirm_within_ms (s); a row that cannot be written is completed with realtime_hand_over_unwatched, in the daemon's log too, nothing looks and the deadline ends the pause (t); a terminal record that cannot be written is completed with realtime_hand_over_unrecorded, in the daemon's log too, the looks go on, and fails a hand-over that replaced nothing (u). Adapted: gate_realtime_s2's harness also starts with its two instances on one device and keeps the daemon's log; gate_realtime_press (o) also shows the pause menu once more between the page after the resume and the battle, which is then paused
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_a_a_paused_battle_is_resumed_and_its_hold_replaced_until_a_deadline",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_b_a_running_battle_is_not_pressed_and_a_page_after_the_press_is_waited_out",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_c_with_no_battle_on_nothing_changes_and_the_hold_is_released_as_before",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_d_under_a_normal_takeover_or_none_and_before_the_hold_is_quiet_nothing_is_looked_at",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_e_a_resume_that_falls_short_replaces_the_hold_and_says_so",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_f_without_a_frame_the_request_fails_and_the_hold_stands",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_g_no_reader_finds_the_application_without_a_pause_while_its_hold_is_replaced",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_h_two_looks_one_after_another_outside_the_battle_end_the_pause_and_one_does_not",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_i_a_battle_that_runs_on_ends_with_the_deadline",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_j_after_a_restart_the_deadline_stands_and_the_looks_press_nothing",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_k_three_rounds_press_the_resume_of_a_battle_that_stays_paused_and_none_after",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_l_a_battle_once_seen_running_is_never_resumed_again",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_m_both_applications_of_one_device_are_held_until_the_battle_is_over",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_n_a_hold_gone_while_the_resume_is_judged_replaces_nothing_and_says_what_was_pressed",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_o_a_persons_pause_takes_its_place_and_nothing_looks_at_the_battle_any_more",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_p_a_persons_pause_of_the_other_application_is_neither_replaced_nor_lifted",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_q_under_the_global_pause_nothing_looks_and_neither_pause_ends_the_other",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_r_a_look_that_finds_the_device_in_use_is_none_and_comes_once_it_is_free",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_s_the_look_after_a_press_comes_in_the_sets_own_time_to_confirm_it",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_t_a_row_that_is_not_written_leaves_the_battle_to_its_deadline_and_says_so",
+    "actingcommand-runtime-host::lib::tests::gate_realtime_hand_over::hand_over_u_a_terminal_record_that_is_not_written_is_a_warning_and_the_looks_go_on",
+]
+incident = ["Realtime hand-over"]
+
+# The press in one action, left by its review (0.12.195; contracts/runtime-interface.md, RealtimeControl): a failure that came once the agent's input was handed to its device and leaves no answer is Failed, never Denied, whatever it was, and so is a terminal record of a press that poisons and any one of a hand-over that replaced nothing; every other action's is answered as it is; built by hand, no host
+[[gate]]
+coverage = "Y"
+tests = [
+    "actingcommand-runtime-host::lib::host::realtime::tests::a_failure_after_the_input_was_handed_over_is_failed_whatever_it_was",
 ]
 incident = ["Realtime press"]
 

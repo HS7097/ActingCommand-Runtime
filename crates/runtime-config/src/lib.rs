@@ -193,8 +193,8 @@ pub use scheduling::{
     BlackoutConfig, BlackoutEntry, BlackoutListKey, BlackoutWindow, CostCommitConfig,
     EvaluationRetryConfig, ExpectedRuntimeConfig, FactRefreshConfig, FeatureLockConfig,
     InstancePoolLineSet, InstanceSchedulingFile, PacingStage, PackAdmissionConfig, PoolLineValue,
-    QuietHorizon, RandomDelay, RemedyChoiceRow, RemedyConfig, RerunConfig, RerunExpiry,
-    SchedulingConfig, SchedulingFile, TaskHeldConfig, UnavailableProbeConfig,
+    QuietHorizon, RandomDelay, RealtimeRunOutConfig, RemedyChoiceRow, RemedyConfig, RerunConfig,
+    RerunExpiry, SchedulingConfig, SchedulingFile, TaskHeldConfig, UnavailableProbeConfig,
 };
 pub use standard_packs::{
     CACHED_GENERATIONS as STANDARD_PACKS_CACHED_GENERATIONS,
@@ -378,6 +378,11 @@ mod gate_ss4;
 // Workflow #522 BOOK-B4a-3: the resource book switch, off by default and per instance.
 #[cfg(test)]
 mod gate_522_book_b4a;
+
+// A realtime takeover handed over: how long its battle runs out, the looks at it and the rounds that
+// press its resume.
+#[cfg(test)]
+mod gate_realtime_hand_over;
 
 // Workflow #432 AGT-1a: the `agent_wake` section's checks and settable keys.
 #[cfg(test)]

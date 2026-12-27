@@ -32,10 +32,19 @@
 //! what became of that input ([`RealtimeAgentPress`]) beside the judgements of the resume before it
 //! and of the pause after it; one that was not sent though the battle was seen running, or whose
 //! sending or pause is not known, fails the request as a judgement that fell short does.
+//!
+//! The hand-over (since 0.12.195, `runtime-client` 44; the owner's direction of 12-27 that an
+//! application handed back while its battle still runs is resumed and marked as being operated;
+//! the coordinator's rulings of 12-27 on it): [`RealtimeAction::HandOver`], sent before a realtime
+//! takeover's holds are released, resumes a paused battle and replaces those holds by the Runtime's
+//! own pause until a deadline ([`TAKEOVER_RUNNING_OUT_PAUSE_REASON`], [`RealtimeRunOut`]), under
+//! which the battle runs out. A resume that fell short does not fail that request, nor does a row or a
+//! terminal record that could not be written once the holds were replaced: it is completed, a warning
+//! saying so. Where no battle is on, nothing is replaced and the holds are released as before.
 
 use super::{
     InputAction, LabOperationFrame, RuntimeContractError, RuntimeContractResult,
-    validate_instance_alias,
+    SchedulingPauseReason, validate_instance_alias,
 };
 use crate::codes::RuntimeContractCode;
 use crate::standard_pack::MAX_STANDARD_PACK_PAGE_ID_BYTES;
@@ -51,6 +60,12 @@ use std::time::Duration;
 /// one row per application whose takeover was declared realtime, which counts only while the
 /// application's pause is the one the row was written under.
 pub const REALTIME_HOLDS_FACT_KEY: &str = "host.realtime_holds";
+
+/// Since 0.12.195 (`runtime-client` 44): the reason of the Runtime's own pause of an application whose
+/// realtime takeover was handed over with its battle on ([`RealtimeAction::HandOver`]), until the
+/// battle is seen over or a deadline: nobody holds that takeover any more, so no `RealtimeControl`
+/// names it as its hold.
+pub const TAKEOVER_RUNNING_OUT_PAUSE_REASON: &str = "takeover.running_out";
 
 /// The longest `run_ms` of a `step` (the coordinator's rulings of 12-20, item 13: a contract
 /// constant); the shortest is 1. Since 0.12.195 the longest `run_ms` of a `press` too, whose
@@ -117,6 +132,12 @@ pub enum RealtimeAction {
         #[serde(default)]
         run_ms: u64,
     },
+    /// Since 0.12.195 (`runtime-client` 44): hands a realtime takeover over with its battle on: the
+    /// Runtime resumes a paused battle (one that runs is not pressed) and replaces the takeover's
+    /// holds on the device by its own pause until a deadline ([`RealtimeRunOut`]). Where no battle
+    /// is on, and under a normal takeover, nothing is replaced: the caller releases its holds as
+    /// before.
+    HandOver,
 }
 
 impl RealtimeAction {
@@ -149,12 +170,12 @@ impl RealtimeAction {
     /// Realtime S3 fix round 1 (since 0.12.182; the coordinator's rulings of 12-20 on S3, item 3):
     /// the longest the Runtime judges for this action under the format's bounds, in milliseconds,
     /// from its judging's start: none for a normal declaration; one judgement
-    /// ([`REALTIME_JUDGEMENT_BOUND_MS`], 40 000) for a realtime declaration, an after-press and a
-    /// resume; for a step its resume's look (`settle_within_ms` at its bound, 10 000), the
-    /// countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and its pause's judgement
-    /// (40 000); for a press its resume's judgement (40 000), the countdown (5 000), the time its
-    /// input itself takes, its `run_ms` and its pause's judgement (40 000). The Runtime ends a
-    /// judgement that reaches it where it is (`realtime_limit` `total`).
+    /// ([`REALTIME_JUDGEMENT_BOUND_MS`], 40 000) for a realtime declaration, an after-press, a
+    /// resume and a hand-over (its resume's); for a step its resume's look (`settle_within_ms` at
+    /// its bound, 10 000), the countdown (`resume_lead_ms` at its bound, 5 000), its `run_ms` and
+    /// its pause's judgement (40 000); for a press its resume's judgement (40 000), the countdown
+    /// (5 000), the time its input itself takes, its `run_ms` and its pause's judgement (40 000).
+    /// The Runtime ends a judgement that reaches it where it is (`realtime_limit` `total`).
     pub const fn judging_bound_ms(&self) -> u64 {
         match self {
             Self::Declare {
@@ -164,7 +185,8 @@ impl RealtimeAction {
                 mode: RealtimeMode::Realtime,
             }
             | Self::AfterPress
-            | Self::Resume => REALTIME_JUDGEMENT_BOUND_MS,
+            | Self::Resume
+            | Self::HandOver => REALTIME_JUDGEMENT_BOUND_MS,
             Self::Step { run_ms } => MAX_REALTIME_WINDOW_MS
                 .saturating_add(MAX_REALTIME_RESUME_LEAD_MS)
                 .saturating_add(*run_ms)
@@ -274,6 +296,47 @@ pub struct RealtimeControlAnswer {
     /// a press alone and in every one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_press: Option<RealtimeAgentPress>,
+    /// Since 0.12.195 (`runtime-client` 44): the pause that replaced the takeover's holds, in the
+    /// answer of a hand-over alone and only where they were replaced; `judgement` is then its
+    /// resume's. Without it every hold stands as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_out: Option<RealtimeRunOut>,
+}
+
+/// Since 0.12.195 (`runtime-client` 44): the Runtime's own pause under which a battle handed over runs
+/// out ([`RealtimeAction::HandOver`]), one of the same reason and deadline on every application of the
+/// device the takeover held, put in the place of its holds in one step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RealtimeRunOut {
+    /// [`TAKEOVER_RUNNING_OUT_PAUSE_REASON`].
+    pub pause_reason: SchedulingPauseReason,
+    /// When the pause ends by itself at the latest, on the Runtime's clock.
+    pub expires_at_unix_ms: u64,
+    /// The applications it holds, the one of the battle first.
+    pub instance_aliases: Vec<String>,
+    /// Whether the Runtime looks at the battle until then, so that the pause ends sooner once the
+    /// battle is seen over. `false` where the row those looks go by could not be written: the pause
+    /// then ends at that time and no sooner ([`RealtimeControlAnswer::handed_over_unwatched`]).
+    pub watched: bool,
+}
+
+impl RealtimeRunOut {
+    /// Whether it holds together for the battle of `instance_alias`: the reason, a deadline, that
+    /// application first and each one once.
+    fn is_well_formed(&self, instance_alias: &str) -> bool {
+        let mut aliases = BTreeSet::new();
+        self.pause_reason.as_str() == TAKEOVER_RUNNING_OUT_PAUSE_REASON
+            && self.expires_at_unix_ms > 0
+            && self
+                .instance_aliases
+                .first()
+                .is_some_and(|first| first == instance_alias)
+            && self
+                .instance_aliases
+                .iter()
+                .all(|alias| validate_instance_alias(alias).is_ok() && aliases.insert(alias))
+    }
 }
 
 /// Since 0.12.195 (`runtime-client` 42): what became of the agent's own input of a press
@@ -313,7 +376,8 @@ impl RealtimeControlAnswer {
     /// `realtime` a declaration or a judgement, each that holds together, a step's resume a
     /// judgement of the resume beside the judgement of a pause, and `ran_ms` exactly when both
     /// are there; `agent_press` only beside a judgement of the resume that allows it
-    /// (`agent_press_holds`); `invalid_realtime_control` otherwise.
+    /// (`agent_press_holds`), `run_out` only beside a hand-over's (`run_out_holds`);
+    /// `invalid_realtime_control` otherwise.
     pub fn validate(&self) -> RuntimeContractResult<()> {
         validate_instance_alias(&self.instance_alias)?;
         let holds = match (self.mode, &self.declaration) {
@@ -322,6 +386,7 @@ impl RealtimeControlAnswer {
                     && self.resumed.is_none()
                     && self.ran_ms.is_none()
                     && self.agent_press.is_none()
+                    && self.run_out.is_none()
             }
             (RealtimeMode::Realtime, declaration) => {
                 declaration
@@ -342,6 +407,7 @@ impl RealtimeControlAnswer {
                             .is_none_or(|judged| judged.press == RealtimePress::Pause))
                     && self.ran_ms.is_some() == (self.resumed.is_some() && self.judgement.is_some())
                     && self.agent_press_holds()
+                    && self.run_out_holds()
             }
             _ => false,
         };
@@ -379,6 +445,41 @@ impl RealtimeControlAnswer {
         }
     }
 
+    /// Whether `run_out`, where it is there, agrees with the answer beside it: a hand-over's, whose one
+    /// judgement is of a resume that did not find the battle over before it pressed.
+    fn run_out_holds(&self) -> bool {
+        let Some(run_out) = &self.run_out else {
+            return true;
+        };
+        self.declaration.is_none()
+            && self.resumed.is_none()
+            && self.agent_press.is_none()
+            && run_out.is_well_formed(&self.instance_alias)
+            && self.judgement.as_deref().is_some_and(|judged| {
+                judged.press == RealtimePress::Resume && !judged.found_no_battle()
+            })
+    }
+
+    /// Since 0.12.195 (`runtime-client` 44): whether a hand-over replaced the takeover's holds though its
+    /// resume fell short: the request is completed all the same, its receipt carrying why as the
+    /// success code's cause.
+    pub fn handed_over_unresumed(&self) -> bool {
+        self.run_out.is_some()
+            && self
+                .judgement
+                .as_deref()
+                .is_some_and(RealtimeJudgement::fell_short)
+    }
+
+    /// Since 0.12.195 (`runtime-client` 44): whether a hand-over replaced the takeover's holds and
+    /// nothing looks at the battle ([`RealtimeRunOut::watched`]): the request is completed all the
+    /// same, its receipt carrying why as the success code's cause.
+    pub fn handed_over_unwatched(&self) -> bool {
+        self.run_out
+            .as_ref()
+            .is_some_and(|run_out| !run_out.watched)
+    }
+
     /// Since 0.12.195: whether the agent's own input of a press fell short
     /// ([`RealtimeAgentPress::fell_short`]).
     pub fn agent_press_fell_short(&self) -> bool {
@@ -393,13 +494,15 @@ impl RealtimeControlAnswer {
     /// answer carried on its failed receipt. A declaration's judgement too (the coordinator's
     /// rulings of 12-20 on S3, item 5): its request fails so, and its row stands, as the answer's
     /// declaration and mode say. Since 0.12.195 the agent's own input of a press too
-    /// ([`Self::agent_press_fell_short`]).
+    /// ([`Self::agent_press_fell_short`]), and a hand-over that replaced the holds never
+    /// ([`Self::handed_over_unresumed`]).
     pub fn fell_short(&self) -> bool {
-        self.agent_press_fell_short()
-            || [&self.judgement, &self.resumed]
-                .into_iter()
-                .flatten()
-                .any(|judged| judged.fell_short())
+        self.run_out.is_none()
+            && (self.agent_press_fell_short()
+                || [&self.judgement, &self.resumed]
+                    .into_iter()
+                    .flatten()
+                    .any(|judged| judged.fell_short()))
     }
 }
 
@@ -597,6 +700,12 @@ impl RealtimeJudgement {
     /// battle may be over, or that page may only stand between the click and the battle.
     pub fn pressed_out_of_battle(&self) -> bool {
         self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses > 0
+    }
+
+    /// Since 0.12.195: whether it saw a page that is no set's before anything was pressed: no battle
+    /// is on.
+    pub fn found_no_battle(&self) -> bool {
+        self.verdict == Some(RealtimeVerdict::NotInBattle) && self.presses == 0
     }
 
     /// Whether it holds together: of a set's own click, never of the agent's input; a verdict of

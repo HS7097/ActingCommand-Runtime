@@ -2587,6 +2587,7 @@ impl RuntimeHost {
             scheduling_pause_persist_gate: Mutex::new(()),
             pause_expiry_attempts: Mutex::new(BTreeMap::new()),
             realtime_observers: Mutex::new(BTreeMap::new()),
+            realtime_run_outs: Mutex::new(BTreeMap::new()),
             instance_table: Mutex::new(instance_table::InstanceTable::default()),
             instance_reassembler: config.instance_reassembler.clone(),
             instance_registry: OnceLock::new(),
@@ -2735,6 +2736,8 @@ impl RuntimeHost {
             linear_detail_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             realtime_record_refusal_for_test: AtomicBool::new(false),
+            #[cfg(test)]
+            realtime_row_refusal_for_test: AtomicBool::new(false),
             #[cfg(test)]
             touch_responses_for_test: Mutex::new(std::collections::VecDeque::new()),
             #[cfg(test)]
@@ -8495,6 +8498,9 @@ struct HostShared {
     /// (dropped with its row, loaded again when wanted). A leaf lock: a request takes its entry out
     /// for its time and puts it back.
     realtime_observers: Mutex<BTreeMap<String, realtime::RealtimeObserver>>,
+    /// Since 0.12.195 (`realtime/run_out.rs`): what the Runtime saw and pressed so far of each battle
+    /// handed over that runs out, by the alias of its paused application, memory only. A leaf lock.
+    realtime_run_outs: Mutex<realtime::RunOutWatches>,
     // Workflow #513 B1-0 (`instance_table.rs`): what the configuration gives each registered
     // instance (slice #316-B3: its startup package; #369 S6c: whether the daemon starts its
     // emulator, in configuration order; #316-B4: its stuck-recovery settings; #324-r1: its
@@ -8789,6 +8795,10 @@ struct HostShared {
     // (`HostShared::persist_realtime_record`).
     #[cfg(test)]
     realtime_record_refusal_for_test: AtomicBool,
+    // Since 0.12.195, test only: the fact store refuses the next change of `host.realtime_holds`,
+    // which leaves the Runtime running (`HostShared::write_realtime_holds_under_gate`).
+    #[cfg(test)]
+    realtime_row_refusal_for_test: AtomicBool,
     // Since 0.12.181, test only: the backend's span of each next committed input, in order, in
     // place of the kernel's measurement (`HostShared::committed_touch_response`).
     #[cfg(test)]
@@ -9691,6 +9701,13 @@ fn lease_sweep_loop(shared: Arc<HostShared>) -> RuntimeHostResult<()> {
         // Runtime's own whose worker reconnects the instance). One instance's failure is contained
         // in the step, said and tried again after a rest; only a failure of the whole comes here.
         if let Err(error) = shared.expire_scheduling_pauses() {
+            shared.fatal.mark(error.clone().into_fatal())?;
+            return Err(error);
+        }
+        // A realtime takeover handed over (`realtime/run_out.rs`): the battles that run out under the
+        // Runtime's own pause are looked at when their next look is due, on a claim of the Runtime's
+        // own. One application's failure is contained in the step and said.
+        if let Err(error) = shared.look_at_run_outs() {
             shared.fatal.mark(error.clone().into_fatal())?;
             return Err(error);
         }

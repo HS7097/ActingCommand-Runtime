@@ -641,6 +641,17 @@ both checks ([policy-suspension.md](policy-suspension.md), "Task package suspens
 | `scheduling.unavailable_probe.factor` (Workflow #489 AVAIL-1, since 0.12.76) | integer `1..=16` | `2` |
 | `scheduling.unavailable_probe.max_interval_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `10000..=86400000` | `1800000` |
 | `scheduling.unavailable_probe.attention_after_ms` (Workflow #489 AVAIL-1, since 0.12.76) | milliseconds `60000..=604800000` | `3600000` |
+| `scheduling.realtime.run_out_within_ms` (a realtime takeover handed over, since 0.12.195) | milliseconds `60000..=86400000` | `1200000` |
+| `scheduling.realtime.look_interval_ms` (a realtime takeover handed over, since 0.12.195) | milliseconds `1000..=3600000` | `20000` |
+| `scheduling.realtime.resume_rounds` (a realtime takeover handed over, since 0.12.195) | integer `1..=10` | `3` |
+
+**A realtime takeover handed over (since 0.12.195; `actingd-config` revision 76;
+[scheduling-pause.md](scheduling-pause.md), "A battle that runs out").** `run_out_within_ms` is how
+long at most a battle handed over runs out under the Runtime's own pause, `look_interval_ms` how far
+apart the Runtime looks at it at most (sooner after a look that pressed), and `resume_rounds` in how
+many rounds it presses the resume of one it finds paused, the hand-over's own among them. The first and the last are read at the hand-over, the
+interval at every look, so an instruction applies from the next; a deadline already set stays. None
+has a per-instance form.
 
 **The probes of an unavailable instance (Workflow #489 AVAIL-1, since 0.12.76; `actingd-config`
 revision 35; [scheduling/README.md](scheduling/README.md), "An unavailable instance is probed

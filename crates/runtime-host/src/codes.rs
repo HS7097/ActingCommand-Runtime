@@ -3327,6 +3327,11 @@ actingcommand_contract::outcome_locations! {
         // lift under the persist gate and the reconnect on its key).
         ExpireSchedulingPauses => "expire_scheduling_pauses",
         RunSchedulingPauseExpiry => "run_scheduling_pause_expiry",
+        // A realtime takeover handed over (0.12.195): the lease sweep's step that looks at the
+        // battles that run out (which ones, when, the queueing of a claim of the Runtime's own), and
+        // one look on the device's worker.
+        QueueRealtimeLooks => "queue_realtime_looks",
+        RunRealtimeLook => "run_realtime_look",
     }
 }
 
@@ -4973,6 +4978,32 @@ actingcommand_contract::outcome_codes! {
         /// a press (`realtime_press` `agent`): sent with no pause judged after it (`presses` 1), or
         /// failed at its device (`presses` 0).
         Unconfirmed => "realtime_unconfirmed": error / none,
+        /// Warning (since 0.12.195; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
+        /// `due_at_unix_ms`, but its battle was not seen running: the resume was not pressed or not
+        /// confirmed (its `caused_by`, `realtime_not_pressed` or `realtime_unconfirmed`). The game may
+        /// still be paused; the Runtime looks again and presses the resume of a paused battle in the
+        /// rounds left. The cause of the completed request's success code.
+        HandOverUnresumed => "realtime_hand_over_unresumed": warning / none,
+        /// Warning (since 0.12.195; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause, but the row of
+        /// `host.realtime_holds` the looks at its battle go by could not be written (its `caused_by`):
+        /// nothing looks at the battle, and the pause ends at `due_at_unix_ms`, not before. The cause
+        /// of the completed request's success code, or beside `realtime_hand_over_unresumed` as its
+        /// `secondary`; a line of the daemon's log too.
+        HandOverUnwatched => "realtime_hand_over_unwatched": warning / none,
+        /// Warning (since 0.12.195; `runtime-client` 44). A realtime takeover of the application
+        /// (`alias`) was handed over and its holds replaced by the Runtime's own pause until
+        /// `due_at_unix_ms` at the latest, but the request's terminal record could not be written (its
+        /// `caused_by`), so the ledger does not hold what the hand-over saw and pressed; nothing else
+        /// changes. The cause of the completed request's success code, or beside an earlier warning of
+        /// it as its `secondary`; a line of the daemon's log too.
+        HandOverUnrecorded => "realtime_hand_over_unrecorded": warning / none,
+        /// Info (since 0.12.195; `runtime-client` 44). The battle an application's pause
+        /// (`pause_reason` `takeover.running_out`) waited for is over: two looks one after another
+        /// showed a page outside the battle, so the pause is lifted before its deadline
+        /// (`due_at_unix_ms`), in the stage `pause_stage`.
+        BattleLeft => "realtime_battle_left": info / none,
     }
 }
 // ---- Realtime S2: end ----

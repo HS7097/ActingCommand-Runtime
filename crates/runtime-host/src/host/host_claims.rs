@@ -41,6 +41,7 @@ use super::device_link::PendingLinkRestore;
 use super::emulator_autostart::PendingAutostart;
 use super::idle::{IdleEndWatch, PendingIdleAction};
 use super::pause_expiry::PendingPauseExpiry;
+use super::realtime::PendingRunOutLook;
 use super::recovery_ladder::PendingRecoveryLadder;
 use super::resource_close::{PendingDeferredResumeReconnect, PendingHeldStartPreparation};
 use super::resource_fence::PendingFenceRecheck;
@@ -87,6 +88,9 @@ pub(super) enum HostClaimWork {
     /// `released` instance pause at its deadline and the instance's reconnect, queued by the lease
     /// sweep on a claim of the Runtime's own of the resume's kind (`resume_reconnect`).
     PauseExpiry(PendingPauseExpiry),
+    /// A realtime takeover handed over (`contracts/scheduling-pause.md`, "A battle that runs out"):
+    /// one look at a battle that runs out, on a self-check claim (no new claim kind).
+    RunOutLook(PendingRunOutLook),
 }
 
 impl HostClaimWork {
@@ -110,6 +114,8 @@ impl HostClaimWork {
             Self::DeferredResumeReconnect(_) => HostLocation::RunDeferredResumeReconnect.as_str(),
             // The payload runs the registered host operation of a pause's lift at its deadline.
             Self::PauseExpiry(_) => HostLocation::RunSchedulingPauseExpiry.as_str(),
+            // The payload runs the registered host operation of a look at a battle handed over.
+            Self::RunOutLook(_) => HostLocation::RunRealtimeLook.as_str(),
         }
     }
 }
@@ -619,6 +625,7 @@ impl HostShared {
                 self.run_deferred_resume_reconnect(&pending, key)
             }
             HostClaimWork::PauseExpiry(pending) => self.run_pause_expiry(&pending, key),
+            HostClaimWork::RunOutLook(pending) => self.run_run_out_look(&pending, key),
         }
     }
 
@@ -665,6 +672,7 @@ impl HostShared {
             HostClaimWork::UnavailableProbe(pending) => pending.links.clone(),
             HostClaimWork::DeferredResumeReconnect(pending) => pending.links.clone(),
             HostClaimWork::PauseExpiry(pending) => pending.links.clone(),
+            HostClaimWork::RunOutLook(pending) => pending.links.clone(),
         })
     }
 

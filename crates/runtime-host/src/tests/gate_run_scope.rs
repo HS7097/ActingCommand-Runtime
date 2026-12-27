@@ -117,11 +117,16 @@ impl RuntimeDaemonReporter for DaemonLog {
 impl DaemonLog {
     /// The breach warnings handed to the log so far.
     pub(super) fn breaches(&self) -> Vec<Outcome> {
+        self.warned(BREACH_WARNING)
+    }
+
+    /// The warnings of `code` handed to the log so far.
+    pub(super) fn warned(&self, code: &str) -> Vec<Outcome> {
         self.warnings
             .lock()
             .expect("daemon log")
             .iter()
-            .filter(|outcome| outcome.code().as_str() == BREACH_WARNING)
+            .filter(|outcome| outcome.code().as_str() == code)
             .cloned()
             .collect()
     }
