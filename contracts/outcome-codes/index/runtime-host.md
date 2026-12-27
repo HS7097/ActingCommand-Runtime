@@ -380,8 +380,8 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `emulator_control_host_split` | error | none | 0.12.114 | active | settled | written | The host denied a start or restart before control because emulator placement was split or the host service was duplicated. |
 | `emulator_control_instance_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | Defensive check: an emulator control answered success, but the state it returned is not the requested one or it names another instance index than the instance's… |
 | `emulator_control_timeout_settled` | warning | stability_warning | 0.12.9 | active | settled | written | The emulator manager command timed out, but a follow-up status read showed the requested state and the host accepted that phase. |
-| `emulator_control_unavailable` | error | none | 0.12.0 | active | pending | TBD | Emulator control refused because the instance has no bound emulator control (fixture instance, explicit registration without discovery, or unregistered… |
-| `emulator_control_unsupported` | error | none | 0.12.0 | active | pending | TBD | Emulator control refused because the provider does not support the requested control. |
+| `emulator_control_unavailable` | error | none | 0.12.0 | active | settled | written | The provider denied emulator control because it held no discovered emulator binding for the instance. |
+| `emulator_control_unsupported` | error | none | 0.12.0 | active | settled | written | The selected execution provider does not implement emulator control. |
 | `emulator_control_wait_timeout` | error | environment_fault | 0.12.0 | active | settled | written | MuMuManager accepted a start or stop of an emulator instance, but the instance did not read running or stopped within the readiness wait. |
 | `emulator_device_unrecognized` | error | environment_fault | 0.12.9 | active | settled | written | A running emulator process could not be recognized as a usable device during self-check. |
 | `emulator_host_breakaway_refused` | warning | none | 0.12.115 | active | settled | written | Placement could not obtain the process breakaway needed to launch an emulator host. |
@@ -548,7 +548,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `instance_entry_task_set_aside` | info | none | 0.12.77 | active | settled | written | Policy deferred this task on the instance for the rest of its activity window after repeated entry failures. |
 | `instance_entry_task_set_aside_reported` | warning | none | 0.12.77 | active | settled | written | Entry failure settlement placed a task and instance pair aside for its activity window and raised a warning. |
 | `instance_entry_task_waiting` | info | none | 0.12.77 | active | settled | written | Policy held this task on the instance after an entry failure because its wait, or an associated recovery or its cool-down window, is still active. |
-| `instance_fact_snapshot_too_large_for_frame` | error | none | 0.12.0 | active | pending | TBD | An InstanceFactSnapshot read (Workflow #389 MCP-4) whose reply receipt would exceed the host's maximum_frame_bytes is refused (receipt state denied) instead of… |
+| `instance_fact_snapshot_too_large_for_frame` | error | none | 0.12.0 | active | settled | written | The encoded instance fact snapshot receipt exceeds one IPC frame for the requested selection. |
 | `instance_idle_action` | info | none | 0.12.13 | active | settled | written | The host recorded an idle action or its wake or scheduling state. |
 | `instance_idle_action_unsupported` | warning | none | 0.12.13 | active | settled | written | The idle planner could not use an action because a required wake path was missing, or a return-home declaration was missing or could not be read. |
 | `instance_idle_held_after_failed_stop` | warning | none | 0.12.139 | active | settled | written | The idle planner withheld an action during the backoff after a failed emulator stop. |
@@ -1065,7 +1065,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `recovery_ladder_key_lost` | warning | none | 0.11.6 | active | settled | written | A recovery ladder lost the instance key at a holding check and could not continue under that lease. |
 | `recovery_ladder_package_missing` | error | declaration_error | 0.12.0 | active | settled | written | Recovery setup would fail if a task without a recovery binding also lacked its package identity. |
 | `recovery_ladder_recovery_package_missing` | error | declaration_error | 0.12.0 | active | settled | written | The host would halt if return-home recovery reached comparison or execution without its package binding. |
-| `recovery_ladder_shutdown_requested` | error | planned_stop | 0.12.0 | active | pending | TBD | A stuck-recovery rung ended because a Runtime shutdown was requested while the ladder held its instance. |
+| `recovery_ladder_shutdown_requested` | error | planned_stop | 0.12.0 | active | settled | written | A recovery holding check found the Runtime shutdown flag set. |
 | `recovery_ladder_startup_package_missing` | error | declaration_error | 0.12.0 | active | settled | written | The host would halt if an application restart rung lost its startup package. |
 | `recovery_preparation_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | Recovery would lack a self-check or a preparation record after boot. |
 | `recovery_readiness_adb_unconfirmed` | error | environment_fault | 0.12.0 | active | settled | written | An ADB readiness probe could not confirm child or pipe cleanup. |
@@ -1108,22 +1108,22 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `resource_book_underflow` | warning | none | 0.12.182 | active | settled | written | A proposed resource adjustment could not produce a valid nonnegative balance or representable total. |
 | `resource_book_unwritten` | warning | none | 0.12.182 | active | settled | written | The host could not account for all intended resource book changes. |
 | `resource_close_instance_missing` | error | none | 0.12.0 | active | settled | written | The host could not find the registered instance needed for an internal lease. |
-| `resource_target_view_instance_unconfigured` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view instance unconfigured. |
-| `resource_target_view_internal` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view internal. |
-| `resource_target_view_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view invalid. |
-| `resource_target_view_policy_inconsistent` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports resource target view policy inconsistent. |
+| `resource_target_view_instance_unconfigured` | error | none | 0.12.0 | active | settled | written | The requested instance had no matching policy entry for a target, goal or pool operation. |
+| `resource_target_view_internal` | error | none | 0.12.0 | active | settled | written | The host could not encode an already decoded stored target into the resource target view. |
+| `resource_target_view_invalid` | error | none | 0.12.0 | active | settled | written | The assembled resource target view failed the response contract. |
+| `resource_target_view_policy_inconsistent` | error | none | 0.12.0 | active | settled | written | The projected target policy could not be matched to the active fact revision for this instance. |
 | `resource_target_view_policy_unreadable` | error | none | 0.12.0 | active | settled | written | The stored target policy was classified as unreadable. |
 | `resource_targets_formal_entry_required` | error | none | 0.12.0 | active | settled | written | A fact publication outside the resource target workflow included its reserved policy key. |
 | `resource_targets_key_reserved` | error | none | 0.12.0 | active | settled | written | Policy input already contained the reserved resource target key before the host added stored facts. |
-| `resource_targets_record_invalid` | error | none | 0.12.0 | active | pending | written | A session.resource_targets record the Runtime built is not one its readers take. |
+| `resource_targets_record_invalid` | error | none | 0.12.0 | active | settled | written | The host composed a resource target record that it could not validate or read back before publication. |
 | `resource_targets_rejected` | error | none | 0.12.0 | active | settled | written | The host rejected a resource target document or its proposed composition before publishing a policy fact. |
 | `restore_artifact_size_overflow` | error | none | 0.12.0 | active | settled | written | The cumulative byte count for artifact restore attempts overflowed after the database was restored. |
 | `restore_source_changed` | error | none | 0.12.0 | active | settled | written | With both ledger storage states missing, restore found that the backup does not identify the current source. |
 | `restore_state_has_advanced` | error | none | 0.12.0 | active | settled | written | The current state digest differs from the one bound to the backup. |
 | `restore_target_exists` | error | none | 0.12.0 | active | settled | written | Restore found that the selected target already exists. |
 | `restore_would_discard_new_events` | error | none | 0.12.0 | active | settled | written | The current ledger status does not match the backup or an allowed migration cutover. |
-| `restored_projection_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports restored projection mismatch. |
-| `restored_state_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports restored state mismatch. |
+| `restored_projection_mismatch` | error | none | 0.12.0 | active | settled | written | The rebuilt ledger and artifact binding differs from the verified backup after restore. |
+| `restored_state_mismatch` | error | none | 0.12.0 | active | settled | written | The reopened restore target has a state digest different from the verified backup. |
 | `run_duration_key_reserved` | error | none | 0.12.15 | active | settled | written | The host rejected an attempt to publish run duration history outside its duration recorder. |
 | `run_duration_row_dropped` | warning | none | 0.12.15 | active | settled | written | Run duration recording omitted a package row or failed to save a new sample. |
 | `run_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The host halted when it could not issue a run identifier for a new debug context. |
@@ -1135,44 +1135,44 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `runtime_accept_failed` | error | none | 0.12.0 | active | settled | written | The Runtime halted after the listener failed to accept a connection. |
 | `runtime_accept_spawn_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup failed to launch the connection accept thread after binding the listener. |
 | `runtime_bind_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not bind its TCP listener to the configured address. |
-| `runtime_component_already_prepared` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime component already prepared. |
-| `runtime_component_not_prepared` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime component not prepared. |
+| `runtime_component_already_prepared` | error | none | 0.12.0 | active | settled | written | Runtime preparation tried to set an initialized component or reuse closed instance admission. |
+| `runtime_component_not_prepared` | error | none | 0.12.0 | active | settled | written | The Runtime could not access required prepared state or adopt the instance configuration. |
 | `runtime_connection_panicked` | error | none | 0.12.0 | active | settled | written | A connection handler panicked while serving a client or reported a panic at join. |
 | `runtime_connection_spawn_failed` | error | none | 0.12.0 | active | settled | written | The Runtime accepted a socket but could not start its connection handler. |
 | `runtime_debug_context_conflict` | error | none | 0.12.0 | active | settled | written | A debug request reused a correlation already bound to a different package or inspection summary. |
-| `runtime_debug_context_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime debug context missing. |
+| `runtime_debug_context_missing` | error | none | 0.12.0 | active | settled | written | The host found no debug run for the supplied correlation when recording a lab run event or exporting evidence. |
 | `runtime_debug_context_missing_after_terminal` | error | none | 0.12.0 | active | settled | written | The host would halt if the debug context disappeared after the lab run terminal was recorded. |
 | `runtime_evidence_export_conflict` | error | none | 0.12.0 | active | settled | written | The debug run already has a completed evidence export with a different requested destination or task outcome. |
 | `runtime_fact_capacity_exceeded` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact capacity exceeded. |
-| `runtime_fact_instance_unknown` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact instance unknown. |
-| `runtime_fact_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact missing. |
+| `runtime_fact_instance_unknown` | error | none | 0.12.0 | active | settled | written | The host could not link a Runtime fact change to a registered instance. |
+| `runtime_fact_missing` | error | none | 0.12.0 | active | settled | written | Invalidation found no Runtime fact for the selected scope and key. |
 | `runtime_fact_refresh_status_too_large_for_frame` | error | none | 0.12.0 | active | settled | written | The host denied the fact refresh status read because its complete reply exceeded one frame. |
 | `runtime_fact_snapshot_too_large_for_frame` | error | none | 0.12.0 | active | settled | written | The encoded Runtime fact snapshot receipt exceeds one IPC frame even after any requested prefix filtering. |
-| `runtime_fact_stale` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact stale. |
-| `runtime_fact_store_desync` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime fact store desync. |
+| `runtime_fact_stale` | error | none | 0.12.0 | active | settled | written | A different fact already had an equal or later observation time for the same scope and key. |
+| `runtime_fact_store_desync` | error | none | 0.12.0 | active | settled | written | Runtime fact changes reached the ledger but did not match the in-memory store. |
 | `runtime_frame_encode_failed` | error | none | 0.12.0 | active | settled | written | JSON encoding failed while measuring a goal page or preparing a receipt frame. |
 | `runtime_frame_length_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected a zero-length or oversized frame on receipt or before writing a reply. |
 | `runtime_frame_read_failed` | error | none | 0.12.0 | active | settled | written | The host encountered a socket error while looking for or reading a request frame. |
 | `runtime_frame_timeout` | error | none | 0.12.0 | active | settled | written | The host timed out reading a request frame after detecting a readable byte. |
 | `runtime_frame_truncated` | error | none | 0.12.0 | active | settled | written | The peer closed the stream partway through a request header or before the declared body was complete. |
 | `runtime_frame_write_failed` | error | none | 0.12.0 | active | settled | written | The host could not finish writing or flushing a framed reply. |
-| `runtime_host_closed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime host closed. |
+| `runtime_host_closed` | error | none | 0.12.0 | active | settled | written | An operation could not obtain the host's live shared Runtime state and stopped before accessing it. |
 | `runtime_info_create_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not create the temporary file for publishing connection information. |
 | `runtime_info_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not serialize its Runtime connection information for publication. |
 | `runtime_info_parent_missing` | error | none | 0.12.0 | active | settled | written | Startup would stop if the Runtime information path had no parent. |
 | `runtime_info_publish_failed` | error | none | 0.12.0 | active | settled | written | The host could not rename the synchronized temporary Runtime information into place. |
-| `runtime_info_remove_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime info remove failed. |
+| `runtime_info_remove_failed` | error | none | 0.12.0 | active | settled | written | Runtime shutdown, or the cleanup of a failed startup, could not remove the connection information file. |
 | `runtime_info_replace_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not remove the previous connection information before replacement. |
 | `runtime_info_temp_remove_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not clear its temporary connection information file, either before publication or while handling a publication failure. |
 | `runtime_info_write_failed` | error | none | 0.12.0 | active | settled | written | The host created a temporary Runtime information file but could not finish writing or synchronizing it. |
-| `runtime_instance_identity_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime instance identity mismatch. |
-| `runtime_instance_registry_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime instance registry incomplete. |
+| `runtime_instance_identity_mismatch` | error | none | 0.12.0 | active | settled | written | The Runtime could not reconcile instance identity across resolution, admission or retirement checks. |
+| `runtime_instance_registry_incomplete` | error | none | 0.12.0 | active | settled | written | An internal instance operation required a registry record that was absent. |
 | `runtime_listener_address_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup bound and configured the listener but could not determine its local address. |
 | `runtime_listener_config_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not put the bound listener into nonblocking mode. |
 | `runtime_monitor_spawn_failed` | error | none | 0.12.0 | active | settled | written | The host could not launch the monitor probe loop or the emulator watch. |
 | `runtime_pack_admission_spawn_failed` | error | none | 0.12.0 | active | settled | written | The host could not start its package admission worker. |
-| `runtime_performance_spawn_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime performance spawn failed. |
-| `runtime_protocol_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime protocol invalid. |
+| `runtime_performance_spawn_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not launch the performance thread, which samples capacity, cleans up saved frames and seals fact snapshots. |
+| `runtime_protocol_invalid` | error | none | 0.12.0 | active | settled | written | The host could not complete a protocol step for a connection, request or read result. |
 | `runtime_read_too_large_for_frame` | error | none | 0.12.105 | active | settled | written | The host substituted a denial for an oversized general read reply that it could not fit into one frame. |
 | `runtime_receipt_build_failed` | error | none | 0.12.0 | active | settled | written | The host could not construct a request receipt, and this failure halts the host. |
 | `runtime_reference_leaked` | error | none | 0.12.0 | active | settled | written | Shutdown could not take exclusive ownership of shared Runtime state. |
@@ -1182,14 +1182,14 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `runtime_shutdown_settling` | error | none | 0.12.83 | active | settled | written | Shutdown was denied for now because other threads still have work. |
 | `runtime_socket_mode_failed` | error | none | 0.12.0 | active | settled | written | The host could not switch the client socket into polling mode or back to blocking mode. |
 | `runtime_state_poisoned` | error | none | 0.12.0 | active | settled | written | The host could not use required shared state or complete a suspension lift check. |
-| `runtime_status_projection_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime status projection invalid. |
+| `runtime_status_projection_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct valid instance or control-plane status and halted the Runtime. |
 | `runtime_status_queue_count_overflow` | error | none | 0.12.0 | active | settled | written | The host would halt if a queue count did not fit the 32-bit status field. |
 | `runtime_stopping` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime stopping. |
 | `runtime_sweeper_spawn_failed` | error | none | 0.12.0 | active | settled | written | Runtime startup could not start the lease sweeper thread. |
-| `runtime_task_outcome_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime task outcome conflict. |
-| `runtime_task_terminal_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime task terminal missing. |
-| `runtime_thread_panicked` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports runtime thread panicked. |
-| `safe_reset_action_id_missing` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports safe reset action id missing. |
+| `runtime_task_outcome_conflict` | error | none | 0.12.0 | active | settled | written | Evidence export requested a task outcome different from the debug run's known terminal result. |
+| `runtime_task_terminal_missing` | error | none | 0.12.0 | active | settled | written | Evidence export could not find the expected task terminal in the projected run history. |
+| `runtime_thread_panicked` | error | none | 0.12.0 | active | settled | written | A Runtime thread or guarded worker panicked. |
+| `safe_reset_action_id_missing` | error | none | 0.12.0 | active | settled | written | Safe reset recovery found a reset commit followed by lease release but no action identifier on the commit. |
 | `safe_reset_durable_state_inconsistent` | error | none | 0.12.0 | active | settled | written | Safe reset recovery found incompatible commit and lease-release records. |
 | `safe_reset_input_result_invalid` | error | none | 0.12.0 | active | settled | written | The host would halt if a successful safe reset returned the wrong result type. |
 | `safe_reset_previous_attempt_incomplete` | error | none | 0.12.0 | active | settled | written | Safe reset found an earlier validated request with neither a reset commit nor a lease release. |
@@ -1213,7 +1213,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `saved_source_incomplete` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR could not establish a complete, closed source ledger with the requested prefix. |
 | `saved_source_is_target` | error | none | 0.12.0 | active | settled | written | The resolved source ledger and the receiving Runtime's ledger are the same. |
 | `saved_source_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | The host resolved the saved source root but could not resolve its ledger directory. |
-| `saved_source_links_mismatch` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports saved source links mismatch. |
+| `saved_source_links_mismatch` | error | none | 0.12.0 | active | settled | written | The saved artifact's own run or correlation link differs from the capture completion. |
 | `saved_source_lock_unavailable` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR could not open the source ledger's writer lock file. |
 | `saved_source_not_frozen` | error | none | 0.12.0 | active | settled | written | Saved-frame OCR opened the source writer lock file but could not acquire a shared lock. |
 | `saved_source_position_invalid` | error | none | 0.12.0 | active | settled | written | The host would reject a saved ledger position that cannot fit its event index. |
@@ -1225,7 +1225,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `scheduling_pause_carry_on_spawn_failed` | error | none | 0.12.73 | active | settled | written | The host halted because it could not start background work to finish an established instance pause. |
 | `scheduling_pause_displaced` | info | none | 0.12.169 | active | settled | written | A standing pause displaced an existing timed instance pause. |
 | `scheduling_pause_drain_count_overflow` | error | none | 0.12.0 | active | settled | written | The host could not count all finished or cancelled runs during a scheduling pause. |
-| `scheduling_pause_drain_deadline_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause drain deadline overflow. |
+| `scheduling_pause_drain_deadline_overflow` | error | none | 0.12.0 | active | settled | written | The host could not calculate the instance pause drain deadline or its grace limit. |
 | `scheduling_pause_drain_incomplete` | error | none | 0.12.0 | active | pending | written | A tool's hold (an instance pause with pause_mode quiet_or_lift: a rescue operation's hold, a recording's hold) failed because runs of the instance were still in… |
 | `scheduling_pause_drain_interrupted` | error | none | 0.12.0 | active | settled | written | Runtime shutdown interrupted the contained-run drain for a quiet-or-lift pause. |
 | `scheduling_pause_draining` | error | none | 0.12.0 | active | settled | written | Resume was denied while a non-standing instance pause was still draining runs. |
@@ -1246,22 +1246,22 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `scheduling_pause_releasing` | error | none | 0.12.0 | active | settled | written | Resume found a non-standing instance pause still in the hand-back stage. |
 | `scheduling_pause_restored` | info | none | 0.12.0 | active | settled | written | The start restored a scheduling pause that was in force when the previous Runtime stopped: an instance's (alias names it) or the global one (no alias);… |
 | `scheduling_pause_revision_mismatch` | error | none | 0.12.0 | active | settled | written | The supplied pause expectation names the current owner but a different revision. |
-| `scheduling_pause_revision_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause revision overflow. |
+| `scheduling_pause_revision_overflow` | error | none | 0.12.0 | active | settled | written | The host could not advance a scheduling pause revision without overflowing. |
 | `scheduling_pause_settled` | info | none | 0.12.74 | active | settled | written | Background work finished the standing pause's drain and handback. |
 | `scheduling_pause_standing` | info | none | 0.12.73 | active | settled | written | The host kept the instance paused while drain or device handback remained incomplete. |
-| `scheduling_pause_state_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports scheduling pause state invalid. |
-| `scheduling_pause_state_lost` | error | none | 0.12.0 | active | pending | written | The Runtime host lost an instance pause's state, which stops the Runtime (runtime_code runtime_halted): an instance pause's stage move found the pause held at… |
+| `scheduling_pause_state_invalid` | error | none | 0.12.0 | active | settled | written | The Runtime could not establish a required instance startup hold. |
+| `scheduling_pause_state_lost` | error | none | 0.12.0 | active | settled | written | The host could not find the expected pause state during a stage transition or after reinstalling a startup hold. |
 | `scheduling_resume_reconnect_deferred` | info | none | 0.12.164 | active | settled | written | The host deferred reconnection after another group member held the device past the resume wait. |
 | `scheduling_resume_without_backend` | info | none | 0.12.74 | active | settled | written | The host would lift the pause without reconnecting an instance missing scheduling backends. |
 | `scheduling_resume_without_reconnect` | info | none | 0.12.73 | active | settled | written | Resume lifted an instance pause before handback finished. |
 | `session_dispatch_key_reserved` | error | none | 0.12.3 | active | settled | written | The host rejected a publication containing a key reserved for dispatch parameters. |
 | `session_feature_fact_invalid` | error | none | 0.12.0 | active | pending | written | A session.feature. |
-| `session_pack_schedule_invalid` | error | none | 0.12.0 | active | pending | written | A session.pack.schedule record breaks the pack schedule rules (field points at the offending member): its value is not a record_list of package_id,… |
+| `session_pack_schedule_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected invalid package scheduling rows or ignored an unreadable stored layer during policy evaluation. |
 | `session_remedy_choices_invalid` | error | none | 0.12.3 | active | settled | written | The host refused a session remedy choices record before publishing it. |
 | `session_timeout` | warning | budget_or_permission | 0.12.0 | retired | settled | written | The former agent dispatcher escalated an active session past its time allowance for human attention. |
 | `standard_pack_goal_tables_not_applied` | warning | none | 0.12.92 | active | settled | written | The standard-pack check could not apply the game's goal tables. |
 | `standard_pack_goals_not_applied` | warning | none | 0.12.61 | active | settled | written | The standard-pack check could not apply the game's goals document. |
-| `standard_pack_registered` | info | none | 0.12.0 | active | pending | TBD | A standard-pack game root's registry (package id to package directory, from bundle.json) was read at startup, or a run's preparation read a registry that… |
+| `standard_pack_registered` | info | none | 0.12.0 | active | settled | written | The host recorded a new or changed package registry, or a changed schedule after activating a composed catalog. |
 | `standard_pack_root_unreadable` | error | declaration_error | 0.12.0 | active | settled | written | The host could not read the configured standard-pack root directory (then without game) or something in a game's root, or could not carry a scheduled package's… |
 | `standard_pack_table_column_expired` | warning | none | 0.12.12 | active | settled | written | The configuration check found a standard-pack column past its last valid second. |
 | `standard_pack_table_mismatch` | error | declaration_error | 0.12.37 | active | settled | written | A readable standard-pack table did not satisfy the selection declaration. |
@@ -1270,7 +1270,7 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `startup_package_adb_not_ready` | error | environment_fault | 0.12.0 | active | settled | written | A startup or idle return-home package could not pass its ADB readiness probe. |
 | `startup_package_admission_failed` | error | declaration_error | 0.12.0 | active | settled | written | The host rejected a package during startup preparation or found a store-update declaration incompatible with this run. |
 | `startup_package_claim_request_invalid` | error | none | 0.12.0 | active | settled | written | The host could not construct the startup package's lease request and halted before submitting that claim. |
-| `startup_package_instance_mismatch` | error | none | 0.12.0 | active | pending | written | The instance a host package run was queued for is registered under another id now (a breach of one run's own account; contracts/runtime-outcomes.md, "A breach… |
+| `startup_package_instance_mismatch` | error | none | 0.12.0 | active | settled | written | A pending host package resolved to an instance different from the one recorded for the run. |
 | `startup_package_instance_unknown` | error | none | 0.12.0 | active | settled | written | Startup stopped because a package binding named an unregistered instance. |
 | `startup_package_missing` | error | declaration_error | 0.12.0 | active | settled | written | The required startup package was not configured for the switch or its content directory was missing during preparation. |
 | `startup_package_request_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected its generated package run request before task execution. |
@@ -1280,33 +1280,33 @@ hand. The [summary](README.md) says what each column means. 1309 codes.
 | `state_root_installation_mismatch` | fatal | none | 0.12.60 | active | pending | written | Workflow #453 S11 (contracts/state-root-installation.md): the state root's record installation.json names another installation than the one the Runtime, actingd… |
 | `state_root_installation_record_invalid` | fatal | none | 0.12.60 | active | settled | written | The host could not validate an installation identity or state root record, or could not inspect the installer marker. |
 | `strategic_catalog_unavailable` | error | none | 0.12.0 | active | settled | written | Strategic report preparation found no loaded active catalog after checking evidence and projecting inputs. |
-| `strategic_evidence_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports strategic evidence invalid. |
+| `strategic_evidence_invalid` | error | none | 0.12.0 | active | settled | written | Strategic preparation rejected a malformed projected evidence reference before using it to substantiate the report. |
 | `strategic_evidence_mismatch` | error | none | 0.12.0 | active | settled | written | The sorted evidence pointers derived from verified material differ from the report's evidence list. |
 | `strategic_evidence_unavailable` | error | none | 0.11.5 | active | settled | written | A strategic report was refused because the host could not read back a verified evidence artifact. |
 | `strategic_evidence_unverified` | error | none | 0.12.0 | active | settled | written | A strategic evidence item was not eligible as verified material at the report's ledger position. |
 | `strategic_feasibility_red` | info | none | 0.12.0 | active | settled | written | The strategic projection found a goal infeasible for an instance even at best effort. |
 | `strategic_report_encode_failed` | error | none | 0.12.0 | active | settled | written | The host could not produce canonical bytes for the strategic report. |
-| `strategic_report_identity_conflict` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports strategic report identity conflict. |
+| `strategic_report_identity_conflict` | error | none | 0.12.0 | active | settled | written | Strategic report reuse found different bytes under a matching digest, or commit returned an unexpected reference. |
 | `strategic_report_position_unavailable` | error | none | 0.12.0 | active | settled | written | The report would be refused if its ledger position exceeded the projected facts. |
 | `strategic_signal_identity_encode_failed` | error | none | 0.12.0 | active | settled | written | The host would halt if it could not encode a strategic signal identity. |
 | `strategic_timeline_reached` | info | none | 0.12.0 | active | settled | written | The strategic report found an instance past or at its goal deadline with a positive shortfall. |
 | `strategy_catalog_source_invalid` | error | none | 0.12.0 | active | settled | written | The host would halt if strategic planning could not decode the loaded task or activity source. |
 | `strategy_patch_budget_exceeded` | error | none | 0.12.0 | active | settled | written | The proposed strategy changes exceed the allowed patch count or overflow the count calculation. |
 | `strategy_patch_encode_failed` | error | none | 0.12.0 | active | settled | written | The host failed to encode a strategic task or activity profile as a patch value. |
-| `strategy_patch_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports strategy patch invalid. |
+| `strategy_patch_invalid` | error | none | 0.12.0 | active | settled | written | A generated strategy task or activity profile addition did not fit the declaration patch contract. |
 | `strategy_plan_shape_invalid` | error | none | 0.12.0 | active | settled | written | The host would halt if a strategic plan contained only a proposal or only a preview. |
-| `strategy_proposal_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports strategy proposal invalid. |
+| `strategy_proposal_invalid` | error | none | 0.12.0 | active | settled | written | The complete generated strategy diff did not form a valid catalog proposal. |
 | `strategy_version_patch_invalid` | error | none | 0.12.0 | active | settled | written | The host would halt if a generated catalog version patch failed validation. |
 | `stuck_recovery_instance_unknown` | error | none | 0.12.0 | active | settled | written | Startup stopped because a stuck-recovery setting named an unregistered instance. |
 | `suspended_frame_missing` | info | none | 0.12.0 | active | settled | written | The suspension report could not compare two runs because at least one lacked a recorded error frame reference. |
 | `suspended_frame_unreadable` | warning | none | 0.12.0 | active | settled | written | The suspension report found both frame references but could not read and verify at least one artifact. |
 | `suspended_ledger_incomplete` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports suspended ledger incomplete. |
 | `suspended_ledger_unavailable` | error | none | 0.12.0 | active | settled | written | The suspension reporter could not access the state directory or read the ledger evidence it needed. |
-| `synthetic_request_invalid` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports synthetic request invalid. |
-| `system_clock_overflow` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports system clock overflow. |
+| `synthetic_request_invalid` | error | none | 0.12.0 | active | settled | written | The host rejected an internal request for lease event links or a recovery observation. |
+| `system_clock_overflow` | error | none | 0.12.0 | active | settled | written | A system or capture timestamp exceeded the unsigned 64-bit Unix millisecond range. |
 | `task_held` | warning | none | 0.12.56 | active | settled | written | A task and instance stayed behind a reportable gate for at least the configured hold interval. |
 | `task_held_ended` | info | none | 0.12.56 | active | settled | written | A previously reported task hold ended. |
-| `task_id_issue_failed` | error | none | 0.12.0 | active | pending | TBD | The Runtime host reports task id issue failed. |
+| `task_id_issue_failed` | error | none | 0.12.0 | active | settled | written | The host issued a run identifier but failed to issue the task identifier for a new debug context. |
 | `task_id_too_long_for_facts` | error | none | 0.12.0 | active | settled | written | A task identifier would make at least one settlement fact key too long. |
 | `terminal_already_committed` | error | none | 0.12.0 | active | settled | written | A contained run already had one committed task terminal. |
 | `unknown_emulator_capability` | error | none | 0.12.0 | active | settled | written | Capability admission rejected an unknown emulator capability before probing the backend. |

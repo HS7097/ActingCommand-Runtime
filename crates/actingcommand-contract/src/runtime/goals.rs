@@ -27,6 +27,9 @@
 //!   still needs of each pool and which tasks that need lifted (`needs`), the items those rows
 //!   name (`items`), and which stored targets are a pool's line and which tasks the last evaluation
 //!   pressed below each (`lines`). The parts of 15 answer as before, byte for byte.
+//! - Workflow #522 BOOK-B5-3 (`runtime-client` 41): asked with `with_book`, the part `needs` also
+//!   names the pools whose holding its numbers took from the application's resource book
+//!   (`booked_pools` of the row `set`). A page not asked is the one of 40, byte for byte.
 
 use crate::outcome::CodeStr;
 use crate::{EventId, Initiator, ResourceTargetObservation, ResourceTargetView, RuntimeChannel};
@@ -973,7 +976,13 @@ pub enum GoalPageRow {
     /// evaluation ran, the set's identity (the one its decisions hash), the tables' sha256 it was
     /// computed with, when the records it read were set, until when it is fresh, and whether it is
     /// still the set of the records and tables now (`current`: false between an edit or a new
-    /// tables file and the next evaluation).
+    /// tables file and the next evaluation). Workflow #522 BOOK-B5-3 (`runtime-client` 41):
+    /// `booked_pools`, in the answer to a page that asks for the book (`with_book`) and in no other,
+    /// the pools whose holding that evaluation took from the application's resource book when it
+    /// worked the numbers of these rows out, by the ids the `pool` rows give them, in their order;
+    /// empty when it took none. A `pool` row's `goal.held` is a booked amount exactly when its pool
+    /// is named, and a pool only its recipe reads, behind a `need`, a `made` or a `kind`, is named
+    /// too. The set's identity does not cover it.
     Set {
         evaluated_at_unix_ms: u64,
         identity: String,
@@ -983,6 +992,8 @@ pub enum GoalPageRow {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fresh_until_unix_ms: Option<u64>,
         current: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        booked_pools: Option<Vec<String>>,
     },
     /// Workflow #455 RR4b-2: one pool of the set, by the id the root's files write it, with the
     /// first item of the accepted tables it holds, how its need was reached (`kind`; `made` the

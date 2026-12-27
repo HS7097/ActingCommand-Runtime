@@ -2027,7 +2027,43 @@ impl RuntimeClient {
         cursor: Option<actingcommand_contract::GoalPageCursor>,
         limit: Option<u32>,
     ) -> RuntimeClientResult<actingcommand_contract::GoalPageView> {
+        self.goal_page_view_asking(instance_alias, part, cursor, limit, false)
+    }
+
+    /// Workflow #522 BOOK-B5-3 (`runtime-client` 41): [`Self::goal_page_view`] that also asks the
+    /// part `needs` which holdings of its numbers came from the application's resource book
+    /// (`GoalPageView.with_book`): the row `set` then names their pools (`booked_pools`, empty when
+    /// there is none); every other part answers as without it. A row `set` that does not say is
+    /// unexpected. Send it only to a Runtime whose manifest declares `runtime-client` 41 or later:
+    /// one that does not know the member drops the connection, which this call reports as
+    /// `runtime_operation_unsupported`.
+    pub fn goal_page_view_with_book(
+        &self,
+        instance_alias: &str,
+        part: actingcommand_contract::GoalPagePart,
+        cursor: Option<actingcommand_contract::GoalPageCursor>,
+        limit: Option<u32>,
+    ) -> RuntimeClientResult<actingcommand_contract::GoalPageView> {
+        self.goal_page_view_asking(instance_alias, part, cursor, limit, true)
+    }
+
+    /// One page of the goal page, the book asked for or not (`with_book`): a row `set` names the
+    /// booked pools exactly when it was asked.
+    fn goal_page_view_asking(
+        &self,
+        instance_alias: &str,
+        part: actingcommand_contract::GoalPagePart,
+        cursor: Option<actingcommand_contract::GoalPageCursor>,
+        limit: Option<u32>,
+        with_book: bool,
+    ) -> RuntimeClientResult<actingcommand_contract::GoalPageView> {
         const OPERATION: Location = ClientLocation::RuntimeGoalPageView.location();
+        let as_asked = |row: &actingcommand_contract::GoalPageRow| match row {
+            actingcommand_contract::GoalPageRow::Set { booked_pools, .. } => {
+                booked_pools.is_some() == with_book
+            }
+            _ => true,
+        };
         match self.send_or_dropped(
             OPERATION,
             RuntimeOperation::GoalPageView {
@@ -2035,10 +2071,13 @@ impl RuntimeClient {
                 part,
                 cursor,
                 limit,
+                with_book,
             },
         )? {
             SentOutcome::Answered(result) => match *result {
-                RuntimeResult::GoalPageViewed { page } if page.instance_alias == instance_alias => {
+                RuntimeResult::GoalPageViewed { page }
+                    if page.instance_alias == instance_alias && page.rows.iter().all(as_asked) =>
+                {
                     Ok(*page)
                 }
                 _ => Err(self.unexpected_result(OPERATION)),

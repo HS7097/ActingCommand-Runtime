@@ -186,7 +186,8 @@ fn rr3c_t3_the_pool_values_the_target_and_the_needs_read_the_pool_as_unread() {
         world.holding(A, TIERED),
         NeedHolding::Known {
             held: 0,
-            fresh_until_unix_ms: None
+            fresh_until_unix_ms: None,
+            booked: false,
         }
     );
     world.run(&first, "task_t", A);
